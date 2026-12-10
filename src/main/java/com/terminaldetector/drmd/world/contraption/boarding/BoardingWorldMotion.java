@@ -12,32 +12,48 @@ import java.util.*;
 
 /** One bounded collision snapshot per motor tick. Unknown XYZ volumes are solid, never generated. */
 public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
+    private record CaptureBounds(int x0,int x1,int y0,int y1,int z0,int z1) {}
     private final PlayerEntity player;
     private final OrientedCharacterClip clip;
     private final boolean replay;
     private final FlightLoadingClip loading;
-    private BoardingWorldMotion(PlayerEntity player,OrientedCharacterClip clip,boolean replay,FlightLoadingClip loading){this.player=player;this.clip=clip;this.replay=replay;this.loading=loading;}
+    private final CaptureBounds flightReplayBounds;
+    private BoardingWorldMotion(PlayerEntity player,OrientedCharacterClip clip,boolean replay,FlightLoadingClip loading,
+                                CaptureBounds flightReplayBounds) {
+        this.player=player;this.clip=clip;this.replay=replay;this.loading=loading;this.flightReplayBounds=flightReplayBounds;
+    }
     public static BoardingWorldMotion capture(PlayerEntity player,DynamicBodyAttachment.State state,boolean replay) {
-        return capture(player,state,replay,false);
+        return capture(player,state,replay,false,null);
     }
     public static BoardingWorldMotion captureFlight(PlayerEntity player,DynamicBodyAttachment.State state,boolean replay) {
-        return capture(player,state,replay,true);
+        return capture(player,state,replay,true,null);
     }
-    private static BoardingWorldMotion capture(PlayerEntity player,DynamicBodyAttachment.State state,boolean replay,boolean flight) {
-        var world=player.getWorld();
-        if(!CubicAvailability.onWorldThread(world))throw new IllegalStateException("Passenger geometry requires the world thread");
-        double reach=3+Math.min(3,state.velocity().length()*.05);
-        var p=state.feet();int x0=MathHelper.floor(p.x()-reach),x1=MathHelper.floor(p.x()+reach);
-        int y0=MathHelper.floor(p.y()-reach),y1=MathHelper.floor(p.y()+reach);
-        int z0=MathHelper.floor(p.z()-reach),z1=MathHelper.floor(p.z()+reach);
+    /** Reuse only the previous read-only capture from the same synchronous packet replay. */
+    public static BoardingWorldMotion captureFlightReplay(PlayerEntity player,DynamicBodyAttachment.State state,BoardingWorldMotion previous) {
+        return capture(player,state,true,true,previous);
+    }
+    private static CaptureBounds captureBounds(DynamicBodyAttachment.State state,boolean flight) {
+        var p=state.feet();
         if(flight) {
             var delta=state.velocity().scaled(.05);
-            // Bound snapshot work on each axis. An extreme administrative speed reaches the
-            // solid snapshot fence instead of reading/generating an unbounded world volume.
-            x0=MathHelper.floor(p.x()+Math.min(0,Math.max(-32,delta.x()))-3);x1=MathHelper.floor(p.x()+Math.max(0,Math.min(32,delta.x()))+3);
-            y0=MathHelper.floor(p.y()+Math.min(0,Math.max(-32,delta.y()))-3);y1=MathHelper.floor(p.y()+Math.max(0,Math.min(32,delta.y()))+3);
-            z0=MathHelper.floor(p.z()+Math.min(0,Math.max(-32,delta.z()))-3);z1=MathHelper.floor(p.z()+Math.max(0,Math.min(32,delta.z()))+3);
+            // Extreme administrative speeds run into the snapshot fence instead of extending the capture.
+            return new CaptureBounds(
+                MathHelper.floor(p.x()+Math.min(0,Math.max(-32,delta.x()))-3), MathHelper.floor(p.x()+Math.max(0,Math.min(32,delta.x()))+3),
+                MathHelper.floor(p.y()+Math.min(0,Math.max(-32,delta.y()))-3), MathHelper.floor(p.y()+Math.max(0,Math.min(32,delta.y()))+3),
+                MathHelper.floor(p.z()+Math.min(0,Math.max(-32,delta.z()))-3), MathHelper.floor(p.z()+Math.max(0,Math.min(32,delta.z()))+3));
         }
+        double reach=3+Math.min(3,state.velocity().length()*.05);
+        return new CaptureBounds(MathHelper.floor(p.x()-reach),MathHelper.floor(p.x()+reach),
+            MathHelper.floor(p.y()-reach),MathHelper.floor(p.y()+reach),
+            MathHelper.floor(p.z()-reach),MathHelper.floor(p.z()+reach));
+    }
+    private static BoardingWorldMotion capture(PlayerEntity player,DynamicBodyAttachment.State state,boolean replay,
+                                                boolean flight,BoardingWorldMotion previous) {
+        var world=player.getWorld();
+        if(!CubicAvailability.onWorldThread(world))throw new IllegalStateException("Passenger geometry requires the world thread");
+        var captureBounds=captureBounds(state,flight);
+        if(previous!=null&&previous.player==player&&captureBounds.equals(previous.flightReplayBounds))return previous;
+        int x0=captureBounds.x0,x1=captureBounds.x1,y0=captureBounds.y0,y1=captureBounds.y1,z0=captureBounds.z0,z1=captureBounds.z1;
         var access=WorldAccess.of(world);var shapes=new ArrayList<BodyBounds>();
         boolean nativeFlight=flight&&access.backend()!=CubicAvailability.Backend.STOCK;
         var unknown=new ArrayList<BodyBounds>();
@@ -81,7 +97,9 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
         fences.add(new BodyBounds(new Vec3(x0-1,y1+1,z0-1),new Vec3(x1+2,y1+2,z1+2)));
         fences.add(new BodyBounds(new Vec3(x0-1,y0-1,z0-1),new Vec3(x1+2,y1+2,z0)));
         fences.add(new BodyBounds(new Vec3(x0-1,y0-1,z1+1),new Vec3(x1+2,y1+2,z1+2)));
-        return new BoardingWorldMotion(player,new OrientedCharacterClip(new CompoundCollider(shapes),player.getWidth(),player.getHeight()),replay,nativeFlight?new FlightLoadingClip(unknown,player.getWidth(),player.getHeight()):null);
+        return new BoardingWorldMotion(player,new OrientedCharacterClip(new CompoundCollider(shapes),player.getWidth(),player.getHeight()),
+            replay,nativeFlight?new FlightLoadingClip(unknown,player.getWidth(),player.getHeight()):null,
+            flight&&replay?captureBounds:null);
     }
     @Override public boolean canOrient(Vec3 feet,Quat frame){return clip.canOrient(feet,frame)&&(loading==null||loading.canOrient(feet,frame));}
     private DynamicBodyAttachment.Move checkedMove(Vec3 feet,Quat frame,Vec3 requested) {

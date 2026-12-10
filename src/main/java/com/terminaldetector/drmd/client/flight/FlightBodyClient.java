@@ -109,10 +109,13 @@ public final class FlightBodyClient {
         }
         active=packet.active();HISTORY.headMap(packet.acknowledgment(),true).clear();
         var replay=new DynamicBodyAttachment.State(feet,velocity,false,-1);int lead=0;
+        BoardingWorldMotion replayWorld=null;
         for(var entry:HISTORY.entrySet()) {
             var v=replay.velocity().plus(entry.getValue().impulse());
             var from=new DynamicBodyAttachment.State(replay.feet(),v,false,-1);
-            replay=DynamicBodyAttachment.freeFlight(from,motions(p,from,lead++),p.getWidth(),p.getHeight(),.05,BoardingWorldMotion.captureFlight(p,from,true));
+            var hulls=motions(p,from,lead++);
+            replayWorld=BoardingWorldMotion.captureFlightReplay(p,from,replayWorld);
+            replay=DynamicBodyAttachment.freeFlight(from,hulls,p.getWidth(),p.getHeight(),.05,replayWorld);
             entry.setValue(new Prediction(entry.getValue().impulse(),replay));
         }
         correction=replay.feet().minus(BoardingSystem.pure(p.getPos()));lastVelocity=replay.velocity();

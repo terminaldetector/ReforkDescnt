@@ -26,6 +26,9 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 
 	private static final int CRUST_BLEND_BOTTOM = -128;
 	private static final int CRUST_BLEND_TOP = -64;
+	private static final int SPAWN_CENTER = 8;
+	private static final int SPAWN_LANDING_RADIUS = 52;
+	private static final double SPAWN_LANDING_CREST_Y = 68.5;
 	private static final int FAULT_BOTTOM = -6_400;
 	private static final int FAULT_TOP = -72;
 	private static final double SHAFT_RADIUS = 12;
@@ -56,6 +59,9 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 			double blend = MathHelper.clamp(
 					(double) (y - CRUST_BLEND_BOTTOM) / (CRUST_BLEND_TOP - CRUST_BLEND_BOTTOM), 0.0, 1.0);
 			density = MathHelper.lerp(blend, density, Math.min(surface, surfaceCap));
+			if (density < 1.0 && y < SPAWN_LANDING_CREST_Y) {
+				density = Math.max(density, spawnLanding(pos.blockX(), y, pos.blockZ()));
+			}
 		}
 		if (y < FAULT_TOP) {
 			density = Math.min(density, underground(pos, y));
@@ -73,6 +79,18 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 			}
 		}
 		return MathHelper.clamp(density, -1.0, 1.0);
+	}
+
+	private static double spawnLanding(int x, int y, int z) {
+		// An empty spawn target samples the origin chunk. Leave enough dry ground for its spawn radius.
+		double dx = (double) x - SPAWN_CENTER;
+		double dz = (double) z - SPAWN_CENTER;
+		double radiusSquared = (dx * dx + dz * dz) / (SPAWN_LANDING_RADIUS * SPAWN_LANDING_RADIUS);
+		if (radiusSquared >= 1.0) return -1.0;
+
+		// Start level at the crest, then slope below the water line before joining the old seafloor.
+		double groundY = SPAWN_LANDING_CREST_Y - 148.0 * radiusSquared * radiusSquared * radiusSquared;
+		return Math.min((groundY - y) / 8.0, (1.0 - radiusSquared) * 4.0);
 	}
 
 	private double underground(NoisePos pos, int y) {
