@@ -4,6 +4,7 @@ import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.world.access.ServerBlockEdits;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
+import com.terminaldetector.drmd.world.geometry.BoundedHybridShape;
 import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.minecraft.block.Block;
@@ -42,6 +43,7 @@ public final class PortalPlacementPolicy {
     private static final int APERTURE_CELL_SPAN = MathHelper.ceil(PortalPanelBlock.HALF_SPAN * 2) + 1;
     public static final int MAX_EDITS = 3 + 2 * APERTURE_CELL_SPAN * APERTURE_CELL_SPAN;
     private static final double FACE_DEPTH = 1.0 / 1024;
+    private static final double HYBRID_BACKING_TOLERANCE = 3 * BoundedHybridShape.PITCH;
     private static final ServerBlockEdits.Cell AIR = new ServerBlockEdits.Cell(Blocks.AIR.getDefaultState(), null);
 
     enum Failure { NO_SURFACE, UNLOADED, PROTECTED, FLUID, OBSTRUCTED, UNSUPPORTED_SURFACE }
@@ -156,6 +158,14 @@ public final class PortalPlacementPolicy {
         double x0 = Math.max(0, patch.minX), y0 = Math.max(0, patch.minY), z0 = Math.max(0, patch.minZ);
         double x1 = Math.min(1, patch.maxX), y1 = Math.min(1, patch.maxY), z1 = Math.min(1, patch.maxZ);
         boolean positive = face.getDirection() == Direction.AxisDirection.POSITIVE;
+        if (shape instanceof BoundedHybridShape) {
+            // The collider's two tangential coordinates follow cyclic axis order.
+            return switch (face.getAxis()) {
+                case X -> coversHybridFace(shape, face, y0, z0, y1, z1);
+                case Y -> coversHybridFace(shape, face, z0, x0, z1, x1);
+                case Z -> coversHybridFace(shape, face, x0, y0, x1, y1);
+            };
+        }
         double low = positive ? 1 - FACE_DEPTH : 0;
         double high = positive ? 1 : FACE_DEPTH;
         return switch (face.getAxis()) {
@@ -168,6 +178,23 @@ public final class PortalPlacementPolicy {
     private static boolean covers(VoxelShape shape, Box patch, VoxelShape backing) {
         return !VoxelShapes.matchesAnywhere(backing, shape, BooleanBiFunction.ONLY_FIRST)
                 && !VoxelShapes.matchesAnywhere(VoxelShapes.cuboid(patch), shape, BooleanBiFunction.AND);
+    }
+
+    private static boolean coversHybridFace(VoxelShape shape, Direction face, double u0, double v0, double u1, double v1) {
+        // Rounded edges can move a few collider cells from the nominal backing plane. Every
+        // column under the clipped footprint must still have support close to that plane.
+        // This tolerance leaves the entry face, a block farther out, free of the backing mesh.
+        Direction.Axis axis = face.getAxis();
+        boolean positive = face.getDirection() == Direction.AxisDirection.POSITIVE;
+        double nominal = positive ? 1 : 0;
+        double pitch = BoundedHybridShape.PITCH;
+        for (double u = u0 + pitch / 2; u < u1; u += pitch) {
+            for (double v = v0 + pitch / 2; v < v1; v += pitch) {
+                double surface = positive ? shape.getEndingCoord(axis, u, v) : shape.getStartingCoord(axis, u, v);
+                if (Math.abs(surface - nominal) > HYBRID_BACKING_TOLERANCE) return false;
+            }
+        }
+        return true;
     }
 
     private static Failure panelConflict(ServerWorld world, WorldAccess access, Box panel, BlockPos ignoredPanel) {

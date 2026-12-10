@@ -155,7 +155,8 @@ public final class PortalProjectorGameTests implements FabricGameTest {
     }
     private BlockPos at(TestContext c,int x,int z){return c.getAbsolutePos(new BlockPos(x,80,z));}
     private void placed(TestContext c,ServerPlayerEntity p,int slot,BlockHitResult hit) {
-        c.assertTrue(PortalProjector.place(p,slot,hit)==PortalProjector.Result.PLACED,"projector placement succeeds");
+        var result=PortalProjector.place(p,slot,hit);
+        c.assertTrue(result==PortalProjector.Result.PLACED,"projector placement succeeds, received "+result+" at "+hit.getBlockPos()+" facing "+hit.getSide());
     }
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-projector-twocolourslinkautomaticallywithoutfusionandkeepownership")
     public void twoColoursLinkAutomaticallyWithoutFusionAndKeepOwnership(TestContext c) {
@@ -236,11 +237,19 @@ public final class PortalProjectorGameTests implements FabricGameTest {
             placed(c,player,1,wall(c,a,Direction.NORTH));
             placed(c,player,2,wall(c,b,Direction.SOUTH));
             var floor=wall(c,next,Direction.UP);
+            world.setBlockState(next.down(),Blocks.GRASS_BLOCK.getDefaultState(),2);
             TallPlantBlock.placeAt(world,Blocks.LARGE_FERN.getDefaultState(),next,2);
             UUID owner=player.getUuid();
             BlockPos protectedHalf=next.up();
-            PlayerBlockBreakEvents.BEFORE.register((w,p,pos,state,be)->!p.getUuid().equals(owner) || !pos.equals(protectedHalf));
-            c.assertTrue(PortalProjector.place(player,1,floor)==PortalProjector.Result.DENIED,"claim veto on out-of-plane plant half is visible");
+            c.assertTrue(world.getBlockState(next).isOf(Blocks.LARGE_FERN) && world.getBlockState(protectedHalf).isOf(Blocks.LARGE_FERN),"both halves survive vanilla placement on soil before firing");
+            boolean[] vetoCalled={false};
+            PlayerBlockBreakEvents.BEFORE.register((w,p,pos,state,be)->{
+                if(!p.getUuid().equals(owner) || !pos.equals(protectedHalf) || !state.isOf(Blocks.LARGE_FERN))return true;
+                vetoCalled[0]=true;
+                return false;
+            });
+            var result=PortalProjector.place(player,1,floor);
+            c.assertTrue(result==PortalProjector.Result.DENIED && vetoCalled[0],"claim veto on out-of-plane plant half is visible, received "+result+" and listener invoked="+vetoCalled[0]);
             c.assertTrue(world.getBlockState(next).isOf(Blocks.LARGE_FERN) && world.getBlockState(protectedHalf).isOf(Blocks.LARGE_FERN),"veto preserves both halves");
             c.assertTrue(PortalGunState.get(world).pair(owner).equals(new PortalGunState.Pair(a,b)),"persistent pair remains at the old anchors");
             c.assertTrue(((PortalPanelBlockEntity)world.getBlockEntity(a)).isLinked() && ((PortalPanelBlockEntity)world.getBlockEntity(b)).isLinked(),"old pair remains linked");
@@ -258,12 +267,13 @@ public final class PortalProjectorGameTests implements FabricGameTest {
             world.setBlockState(plant.down(),Blocks.GRASS_BLOCK.getDefaultState(),2);
             world.setBlockState(plant,Blocks.SHORT_GRASS.getDefaultState(),2);
             world.setBlockState(water,Blocks.WATER.getDefaultState(),2);
-            c.assertTrue(PortalProjector.placeLegacy(player,floor).result()==PortalProjector.Result.FLUID,"legacy shot rejects a fluid in a partial footprint cell");
+            var blocked=PortalProjector.placeLegacy(player,floor).result();
+            c.assertTrue(blocked==PortalProjector.Result.FLUID,"legacy shot rejects a fluid in a partial footprint cell, received "+blocked);
             c.assertTrue(world.getBlockState(plant).isOf(Blocks.SHORT_GRASS) && world.getBlockState(anchor).isAir(),"rejection does not clear plants or create a panel");
             world.setBlockState(water,Blocks.AIR.getDefaultState(),2);
             player.setPosition(Vec3d.ofCenter(anchor).add(0,5,0));
             var result=PortalProjector.fireLegacy(player,new Vec3d(0,-1,0));
-            c.assertTrue(result.result()==PortalProjector.Result.PLACED && anchor.equals(result.anchor()),"legacy ray reaches the floor and installs a panel");
+            c.assertTrue(result.result()==PortalProjector.Result.PLACED && anchor.equals(result.anchor()),"legacy ray reaches the floor and installs a panel, received "+result);
             c.assertTrue(world.getBlockState(plant).isAir() && world.getBlockState(anchor).get(PortalPanelBlock.CHANNEL)==0,"legacy panel clears grass without gaining a projector channel");
             c.assertTrue(world.getBlockEntity(anchor) instanceof PortalPanelBlockEntity panel && panel.projectorOwner()==null && !panel.isLinked(),"legacy panel is available for the existing Fusion pairing");
         } finally {world.setBlockState(anchor,Blocks.AIR.getDefaultState(),3);player.discard();}
