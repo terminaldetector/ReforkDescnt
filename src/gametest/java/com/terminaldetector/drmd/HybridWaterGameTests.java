@@ -1,4 +1,6 @@
 package com.terminaldetector.drmd;
+import com.terminaldetector.drmd.world.level.WorldLevels;
+import com.terminaldetector.drmd.world.smoke.SmokeSystem;
 import com.terminaldetector.drmd.world.geometry.*;
 import com.terminaldetector.drmd.world.micro.*;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
@@ -7,8 +9,47 @@ import net.minecraft.fluid.*;
 import net.minecraft.state.property.Properties;
 import net.minecraft.test.*;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec3d;
 import java.util.List;
 public class HybridWaterGameTests implements FabricGameTest {
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="lava-heat-contact")
+    public void lavaQuenchesNormallyAndOnlyVaporizesItsContactStreamInUngravity(TestContext ctx) {
+        var world = ctx.getWorld();
+        var hot = ctx.getAbsolutePos(new BlockPos(2,4,2));
+        var stream = hot.east();
+        var farStream = stream.east();
+        var sourceContact = ctx.getAbsolutePos(new BlockPos(2,4,5));
+        var slabContact = ctx.getAbsolutePos(new BlockPos(5,4,5));
+        var flowingWater = Blocks.WATER.getDefaultState().with(FluidBlock.LEVEL, 3);
+        var wetSlab = Blocks.STONE_SLAB.getDefaultState().with(Properties.WATERLOGGED, true);
+        world.setBlockState(stream, flowingWater);
+        world.setBlockState(farStream, flowingWater);
+        world.setBlockState(sourceContact.east(), Blocks.WATER.getDefaultState());
+        world.setBlockState(slabContact.east(), wetSlab);
+
+        // Real FluidBlock.onBlockAdded callbacks own these three reactions.
+        world.setBlockState(hot, Blocks.LAVA.getDefaultState());
+        world.setBlockState(sourceContact, Blocks.LAVA.getDefaultState());
+        world.setBlockState(slabContact, Blocks.LAVA.getDefaultState().with(FluidBlock.LEVEL, 3));
+
+        ctx.assertTrue(world.getBlockState(hot).isOf(Blocks.OBSIDIAN)
+                && world.getBlockState(sourceContact).isOf(Blocks.OBSIDIAN)
+                && world.getBlockState(slabContact).isOf(Blocks.COBBLESTONE), "actual vanilla cooling products are retained");
+        ctx.assertTrue(world.getBlockState(sourceContact.east()).isOf(Blocks.WATER)
+                && world.getFluidState(sourceContact.east()).isStill(), "still source water is retained");
+        ctx.assertTrue(world.getBlockState(slabContact.east()).equals(wetSlab), "waterlogged carrier is untouched");
+        ctx.assertTrue(world.getBlockState(farStream).equals(flowingWater), "only the contacting fluid cell can evaporate");
+
+        boolean advanced = WorldLevels.isAdvancedColumn(world);
+        var contact = Vec3d.ofCenter(stream);
+        boolean steam = SmokeSystem.visible(world, contact).stream().anyMatch(cloud -> cloud.position().equals(contact));
+        ctx.assertTrue(advanced ? world.getBlockState(stream).isAir() && steam
+                : world.getBlockState(stream).equals(flowingWater) && !steam,
+                "Ungravity evaporates the contact stream and ordinary worlds keep vanilla flow");
+        System.out.println("LAVA_HEAT_CONTACT advanced="+advanced+" steam="+steam);
+        ctx.complete();
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE,tickLimit=300)
     public void normalWaterFlowsThroughTheCutAndDecaysWithoutDestroyingItsRetainedSolid(TestContext ctx){
         var w=ctx.getWorld();var p=ctx.getAbsolutePos(new BlockPos(3,4,2));

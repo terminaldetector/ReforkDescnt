@@ -15,7 +15,8 @@ import java.util.WeakHashMap;
 public final class SmokeSystem {
     public enum Source {
         TNT(0x666666), FIRE(0x554433), ENGINE(0x888888), REACTOR(0x336655),
-        DAMAGE(0x666666), VOLCANO(0x343434), INDUSTRIAL(0x666666), BOMB_TRAIL(0x554433);
+        DAMAGE(0x666666), VOLCANO(0x343434), INDUSTRIAL(0x666666), BOMB_TRAIL(0x554433),
+        STEAM(0xc1d6dc);
 
         final int color;
         Source(int color) { this.color = color; }
