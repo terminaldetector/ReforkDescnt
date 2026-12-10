@@ -1,0 +1,9 @@
+{
+  "drmd:lunar": {
+    "generation_min_y": -64,
+    "generation_height": 384,
+    "lod_sky_min_y": 9856,
+    "lod_sky_max_y": 10048,
+    "air_above_y": 10048
+  }
+}

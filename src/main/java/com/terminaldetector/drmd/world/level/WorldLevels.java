@@ -1,10 +1,16 @@
 package com.terminaldetector.drmd.world.level;
 
+import com.terminaldetector.drmd.DescentMod;
+import com.terminaldetector.drmd.world.access.CubicAvailability;
+import net.minecraft.registry.RegistryKey;
+import net.minecraft.registry.RegistryKeys;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.Identifier;
 import net.minecraft.world.World;
+import net.minecraft.world.dimension.DimensionType;
 
 /**
- * Tall Overworld bands — three layers form one parallelepiped in scale; display via hooks.
+ * Legacy tall Overworld altitude bands and the native lunar preset identity.
  *
  * <p>{@code overworld.json} keeps −784…1888 — 2672 blocks, up from the original 1536, and still well
  * inside the engine's absolute ceiling (min_y ≥ −2032, height ≤ 4064, min_y+height ≤ 2032). We do not
@@ -36,9 +42,11 @@ import net.minecraft.world.World;
 public final class WorldLevels {
 	private WorldLevels() {}
 
-	/** Matches the dimension type override. Nothing may be written outside this. */
+	/** Bounds of the legacy tall-column generator. */
 	public static final int WORLD_BOTTOM = -784;
 	public static final int WORLD_TOP = 1888;
+	private static final RegistryKey<DimensionType> LUNAR_OVERWORLD = RegistryKey.of(
+			RegistryKeys.DIMENSION_TYPE, Identifier.of(DescentMod.MOD_ID, "lunar_overworld"));
 
 	public static final int NETHER_FLOOR = -684;
 	public static final int NETHER_CEILING = -324;
@@ -149,5 +157,12 @@ public final class WorldLevels {
 		ServerWorld overworld = anyWorld.getServer().getWorld(World.OVERWORLD);
 		if (overworld == null) return true;
 		return overworld.getBottomY() == WORLD_BOTTOM && overworld.getHeight() == WORLD_TOP - WORLD_BOTTOM;
+	}
+
+	/** True for the opt-in lunar save with its authored dimension type and active native cubes. */
+	public static boolean isLunarColumn(World world) {
+		return world.getRegistryKey().equals(World.OVERWORLD)
+				&& world.getDimensionEntry().matchesKey(LUNAR_OVERWORLD)
+				&& CubicAvailability.backend(world) == CubicAvailability.Backend.NATIVE_CUBIC;
 	}
 }
