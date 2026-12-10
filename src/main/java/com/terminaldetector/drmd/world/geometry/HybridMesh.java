@@ -7,10 +7,21 @@ import java.util.List;
 /** Shared surface-net corner field, interpolated onto the quarter-cell damage lattice. */
 public final class HybridMesh {
     public enum LogAxis {NONE, X, Y, Z}
-    public record Block(long mask,boolean organic,boolean anchor,boolean occludes,List<com.terminaldetector.drmd.world.micro.ThermalBore> bores,LogAxis logAxis) {
+    public record Block(long mask, boolean organic, boolean anchor, boolean occludes,
+                        List<com.terminaldetector.drmd.world.micro.ThermalBore> bores, LogAxis logAxis,
+                        HybridMaterialPolicy.Relief relief) {
         public Block(long mask,boolean organic,boolean anchor,boolean occludes){this(mask,organic,anchor,occludes,List.of(),LogAxis.NONE);}
         public Block(long mask,boolean organic,boolean anchor,boolean occludes,List<com.terminaldetector.drmd.world.micro.ThermalBore> bores){this(mask,organic,anchor,occludes,bores,LogAxis.NONE);}
-        public Block{bores=List.copyOf(bores);java.util.Objects.requireNonNull(logAxis);if(bores.size()>2)throw new IllegalArgumentException("thermal shape budget");}
+        public Block(long mask, boolean organic, boolean anchor, boolean occludes,
+                     List<com.terminaldetector.drmd.world.micro.ThermalBore> bores, LogAxis logAxis) {
+            this(mask, organic, anchor, occludes, bores, logAxis, HybridMaterialPolicy.Relief.DENSE);
+        }
+        public Block {
+            bores = List.copyOf(bores);
+            java.util.Objects.requireNonNull(logAxis);
+            java.util.Objects.requireNonNull(relief);
+            if (bores.size() > 2) throw new IllegalArgumentException("thermal shape budget");
+        }
         public static final Block AIR = new Block(0, false, false, false);
     }
     public record Neighbourhood(List<Block> blocks) {
@@ -141,14 +152,21 @@ public final class HybridMesh {
      * This is a small relaxation of the existing damage lattice, never a change to its occupancy mask. */
     private Point cavityOffset(int x,int y,int z) {
         boolean[] solid=new boolean[8];boolean damaged=false;
+        double smoothing = 0;
+        int occupiedCells = 0;
         for(int dy=0;dy<2;dy++)for(int dz=0;dz<2;dz++)for(int dx=0;dx<2;dx++) {
             int qx=x+dx-1,qy=y+dy-1,qz=z+dz-1;
             var block=neighbours.at(Math.floorDiv(qx,4),Math.floorDiv(qy,4),Math.floorDiv(qz,4));
             if(block.anchor&&block.mask==MicroGrid.FULL||!block.bores.isEmpty()||block.logAxis!=LogAxis.NONE)return ZERO;
             damaged|=block.mask!=0&&block.mask!=MicroGrid.FULL;
-            solid[(dy*2+dz)*2+dx]=MicroGrid.get(block.mask,Math.floorMod(qx,4),Math.floorMod(qy,4),Math.floorMod(qz,4));
+            int index = (dy*2+dz)*2+dx;
+            solid[index] = MicroGrid.get(block.mask,Math.floorMod(qx,4),Math.floorMod(qy,4),Math.floorMod(qz,4));
+            if (solid[index]) {
+                smoothing += block.relief.smoothing();
+                occupiedCells++;
+            }
         }
-        if(!damaged)return ZERO;
+        if(!damaged || occupiedCells == 0)return ZERO;
         Point sum=ZERO;int count=0;
         for(int dy=0;dy<2;dy++)for(int dz=0;dz<2;dz++)for(int dx=0;dx<2;dx++) {
             int i=(dy*2+dz)*2+dx;
@@ -156,7 +174,7 @@ public final class HybridMesh {
             if(dy==0&&solid[i]!=solid[i+4]){sum=sum.plus(new Point(dx-.5,0,dz-.5));count++;}
             if(dz==0&&solid[i]!=solid[i+2]){sum=sum.plus(new Point(dx-.5,dy-.5,0));count++;}
         }
-        return count==0?ZERO:sum.times(.375*MicroGrid.CELL_SIZE/count);
+        return count == 0 ? ZERO : sum.times(.375 * MicroGrid.CELL_SIZE * smoothing / (occupiedCells * count));
     }
 
     /** Same eight world blocks choose the offset on either side of any section boundary. */
@@ -164,10 +182,14 @@ public final class HybridMesh {
         int solid = 0;
         int gx = 0, gy = 0, gz = 0;
         boolean pinned = false;
+        int occupiedBlocks = 0;
+        double smoothing = 0;
         for (int dy=0;dy<2;dy++) for (int dz=0;dz<2;dz++) for (int dx=0;dx<2;dx++) {
             Block b = neighbours.at(x+dx-1,y+dy-1,z+dz-1);
             pinned |= b.anchor || !b.bores.isEmpty();
             if (b.mask == 0) continue;
+            smoothing += b.relief.smoothing();
+            occupiedBlocks++;
             solid |= 1 << ((dy*2+dz)*2+dx);
             gx += 1 - 2*dx;
             gy += 1 - 2*dy;
@@ -186,7 +208,7 @@ public final class HybridMesh {
             if (dy==0 && bit != ((solid>>(i+4))&1)) { a += 2*dx-1; c += 2*dz-1; count++; }
             if (dz==0 && bit != ((solid>>(i+2))&1)) { a += 2*dx-1; b += 2*dy-1; count++; }
         }
-        double weight = .375 / count;
+        double weight = .375 * smoothing / (occupiedBlocks * count);
         return new Point(a*weight, b*weight, c*weight);
     }
     private static int index(int x,int y,int z) { return (y*5+z)*5+x; }

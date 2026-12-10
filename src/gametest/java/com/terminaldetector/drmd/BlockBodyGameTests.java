@@ -16,6 +16,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -64,6 +65,43 @@ public class BlockBodyGameTests implements FabricGameTest {
         restored.disassemble();
         ctx.assertTrue(world.getBlockState(p).isOf(Blocks.IRON_BLOCK),"iron restored at original position");
         ctx.assertTrue(world.getBlockState(p.east()).isOf(Blocks.GLASS),"glass restored at original position");
+        ctx.complete();
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE)
+    public void orbitalConstructionKeepsItsMarkerAndMotionAfterSaveAndLoad(TestContext ctx) {
+        var world = ctx.getWorld();
+        var gridOrigin = Vec3d.of(ctx.getAbsolutePos(new BlockPos(2, 3, 2)));
+        var cells = List.of(new BlockBodyEntity.Cell(BlockPos.ORIGIN, Blocks.IRON_BLOCK.getDefaultState()),
+                new BlockBodyEntity.Cell(BlockPos.ORIGIN.up(), Blocks.IRON_BLOCK.getDefaultState()));
+        var velocity = new Vec3d(2, -1, 0);
+        var spin = new Vec3d(0, .35, 0);
+        var original = BlockBodyEntity.createOrbitalConstruction(world, cells, gridOrigin, velocity, spin);
+        var restored = new BlockBodyEntity(ModEntities.BLOCK_BODY, world);
+        try {
+            ctx.assertTrue(original.isOrbitalConstruction() && !original.physicsGravity(),
+                    "the authored body spawns marked and inertial");
+            ctx.assertTrue(original.surfaceVelocityAt(gridOrigin).squaredDistanceTo(velocity) < 1e-12,
+                    "the factory preserves the source frame's velocity at the grid origin");
+            double previousX = original.getX();
+            original.tick();
+            ctx.assertTrue(original.getX() > previousX && original.physicsVelocity().x > 0,
+                    "the normal entity tick advances the marked body");
+            var saved = original.writeNbt(new NbtCompound());
+            restored.readNbt(saved);
+            ctx.assertTrue(restored.isOrbitalConstruction() && restored.getUuid().equals(original.getUuid())
+                            && restored.getLocalBlock(BlockPos.ORIGIN.up()).isOf(Blocks.IRON_BLOCK),
+                    "registration, identity and shape survive the normal entity codec");
+            ctx.assertTrue(restored.physicsVelocity().squaredDistanceTo(original.physicsVelocity()) < 1e-12
+                            && restored.physicsAngularVelocity().squaredDistanceTo(original.physicsAngularVelocity()) < 1e-12,
+                    "loading preserves the linear and angular state");
+            saved.getCompound("body").remove("orbitalConstruction");
+            restored.readNbt(saved);
+            ctx.assertTrue(!restored.isOrbitalConstruction(), "older bodies remain outside the orbital drag path");
+        } finally {
+            restored.discard();
+            original.discard();
+        }
         ctx.complete();
     }
 

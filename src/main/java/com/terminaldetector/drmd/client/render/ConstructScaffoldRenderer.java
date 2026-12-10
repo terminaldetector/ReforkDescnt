@@ -6,36 +6,68 @@ import com.terminaldetector.drmd.world.build.ConstructLaserItem;
 import com.terminaldetector.drmd.world.build.ConstructLaserTier;
 import com.terminaldetector.drmd.world.build.ConstructShape;
 import com.terminaldetector.drmd.world.build.ConstructShapes;
+import com.terminaldetector.drmd.world.build.OrbitalConstruction;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.render.BufferBuilder;
 import net.minecraft.client.render.BufferRenderer;
 import net.minecraft.client.render.GameRenderer;
 import net.minecraft.client.render.Tessellator;
 import net.minecraft.client.render.VertexFormat;
 import net.minecraft.client.render.VertexFormats;
+import net.minecraft.client.world.ClientWorld;
 import net.minecraft.item.ItemStack;
+import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 6DoF construction scaffold — wireframe frame before commit, live aim ghost while holding a laser.
  */
 public final class ConstructScaffoldRenderer {
+	private record OrbitalPreview(ClientWorld world, ClientPlayerEntity player, List<BlockPos> cells,
+			OrbitalConstruction.Admission admission, boolean locked) {}
+	private static OrbitalPreview orbitalPreview;
+
 	private ConstructScaffoldRenderer() {}
 
 	public static void register() {
+		ClientTickEvents.END_CLIENT_TICK.register(ConstructScaffoldRenderer::updateOrbitalPreview);
 		WorldRenderEvents.AFTER_TRANSLUCENT.register(ConstructScaffoldRenderer::render);
+	}
+
+	private static void updateOrbitalPreview(MinecraftClient client) {
+		orbitalPreview = null;
+		if (client.player == null || client.world == null || client.currentScreen != null || client.options.hudHidden) return;
+		var held = client.player.getMainHandStack();
+		if (!(held.getItem() instanceof ConstructLaserItem laser)
+				|| ConstructLaserItem.shapeOf(held, laser.tier()) != ConstructShape.ORBITAL_ROD) return;
+		var scaffold = ScaffoldClientState.INSTANCE;
+		boolean locked = scaffold.active() && scaffold.shapeId().equals(ConstructShape.ORBITAL_ROD.id);
+		var cells = locked ? scaffold.positions() : OrbitalConstruction.positions(client.player, laser.tier());
+		var admission = OrbitalConstruction.preview(client.world, client.player, laser.tier(), cells);
+		orbitalPreview = new OrbitalPreview(client.world, client.player, cells, admission, locked);
+	}
+
+	private static OrbitalPreview currentOrbitalPreview(MinecraftClient client) {
+		var preview = orbitalPreview;
+		return preview != null && preview.world() == client.world && preview.player() == client.player
+				&& !client.options.hudHidden && client.currentScreen == null ? preview : null;
 	}
 
 	private static void render(WorldRenderContext ctx) {
 		MinecraftClient mc = MinecraftClient.getInstance();
-		if (mc.player == null || mc.world == null) return;
+		if (mc.player == null || mc.world == null || ctx.matrixStack() == null
+				|| com.terminaldetector.drmd.client.portal.OffscreenWorldView.busy()) return;
 
 		ItemStack stack = mc.player.getMainHandStack();
 		if (!(stack.getItem() instanceof ConstructLaserItem laser)) {
@@ -53,13 +85,20 @@ public final class ConstructScaffoldRenderer {
 
 		BufferBuilder buf = Tessellator.getInstance().begin(VertexFormat.DrawMode.DEBUG_LINES, VertexFormats.POSITION_COLOR);
 
-		if (ScaffoldClientState.INSTANCE.active()) {
+		var orbital = currentOrbitalPreview(mc);
+		if (orbital != null) {
+			if (orbital.admission() != OrbitalConstruction.Admission.REQUIRES_ORBIT) {
+				boolean ready = orbital.admission() == OrbitalConstruction.Admission.READY;
+				var rgb = ready ? new Vector3f(.25f, .9f, 1f) : new Vector3f(1f, .25f, .25f);
+				drawCells(buf, mat, cam, orbital.cells(), rgb, orbital.locked() ? .95f : .45f, 24);
+			}
+		} else if (ScaffoldClientState.INSTANCE.active()) {
 			Vector3f rgb = colorForShape(ScaffoldClientState.INSTANCE.shapeId());
 			drawCells(buf, mat, cam, ScaffoldClientState.INSTANCE.positions(), rgb, 0.95f, 220);
 		} else if (stack.getItem() instanceof ConstructLaserItem laser) {
 			ConstructLaserTier tier = laser.tier();
 			ConstructShape shape = ConstructLaserItem.shapeOf(stack, tier);
-			if (shape.usesScaffold()) {
+			if (shape.usesScaffold() && shape != ConstructShape.ORBITAL_ROD) {
 				List<BlockPos> ghost = ConstructShapes.resolve(mc.world, mc.player, tier, shape, false);
 				drawCells(buf, mat, cam, ghost, tier.beamRgb, 0.45f, 160);
 			}
@@ -72,6 +111,21 @@ public final class ConstructScaffoldRenderer {
 		RenderSystem.enableCull();
 		RenderSystem.disableBlend();
 		RenderSystem.lineWidth(1f);
+	}
+
+	public static void caption(DrawContext context) {
+		var client = MinecraftClient.getInstance();
+		var preview = currentOrbitalPreview(client);
+		if (preview == null) return;
+		var reason = preview.admission();
+		boolean ready = reason == OrbitalConstruction.Admission.READY;
+		Text text = ready ? Text.translatable(preview.locked() ? "message.drmd.orbital_rod.drafted"
+				: "message.drmd.orbital_rod.preview", preview.cells().size())
+				: Text.translatable("message.drmd.orbital_rod." + reason.name().toLowerCase(Locale.ROOT));
+		int width = client.getWindow().getScaledWidth(), height = client.getWindow().getScaledHeight();
+		String line = client.textRenderer.trimToWidth(text.getString(), width - 24);
+		context.drawCenteredTextWithShadow(client.textRenderer, line, width / 2,
+				Math.min(height / 2 + 26, height - 60), ready ? 0x55dfff : 0xff7755);
 	}
 
 	private static Vector3f colorForShape(String shapeId) {

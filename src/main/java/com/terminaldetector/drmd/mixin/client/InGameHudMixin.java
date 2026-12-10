@@ -15,5 +15,6 @@ public class InGameHudMixin {
 	private void drmd$hud(DrawContext context, RenderTickCounter tickCounter, CallbackInfo ci) {
 		DescentHud.render(context, tickCounter.getTickDelta(false));
         com.terminaldetector.drmd.client.render.BuildToolPreview.caption(context);
+        com.terminaldetector.drmd.client.render.ConstructScaffoldRenderer.caption(context);
 	}
 }

@@ -34,12 +34,12 @@ public enum ConstructLaserTier {
 
 	public ConstructShape[] shapes() {
 		return switch (this) {
-			case GREEN -> new ConstructShape[]{ConstructShape.LINE};
+			case GREEN -> new ConstructShape[]{ConstructShape.LINE, ConstructShape.ORBITAL_ROD};
 			case YELLOW -> new ConstructShape[]{
-					ConstructShape.LINE, ConstructShape.WALL, ConstructShape.BOX_FRAME};
+					ConstructShape.LINE, ConstructShape.WALL, ConstructShape.BOX_FRAME, ConstructShape.ORBITAL_ROD};
 			case BLUE -> new ConstructShape[]{
 					ConstructShape.LINE, ConstructShape.WALL, ConstructShape.BOX_FRAME,
-					ConstructShape.SOLID, ConstructShape.CYLINDER, ConstructShape.STREAM};
+					ConstructShape.SOLID, ConstructShape.CYLINDER, ConstructShape.STREAM, ConstructShape.ORBITAL_ROD};
 			case PURPLE -> ConstructShape.values();
 		};
 	}

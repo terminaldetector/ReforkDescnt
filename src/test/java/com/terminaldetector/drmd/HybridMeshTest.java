@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.world.geometry.HybridMesh;
+import com.terminaldetector.drmd.world.geometry.HybridMaterialPolicy.Relief;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
 import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
@@ -62,13 +63,17 @@ class HybridMeshTest {
         }
     }
     @Test void sharedVerticesMatchAcrossAllAxesAndNegativeSectionBoundaries() {
+        var looseSoil = new HybridMesh.Block(-1, true, false, true, java.util.List.of(), HybridMesh.LogAxis.NONE, Relief.SOFT);
+        var hardRock = new HybridMesh.Block(-1, true, false, true, java.util.List.of(), HybridMesh.LogAxis.NONE, Relief.HARD);
         Random random=new Random(71329);
         for(int run=0;run<80;run++) {
             long seed=random.nextLong();
             Field field=(x,y,z)-> {
-                if(x==-16&&y==-16&&z==-16 || x==-15&&y==-16&&z==-16 || x==-16&&y==-15&&z==-16 || x==-16&&y==-16&&z==-15) return SOFT;
+                if (y == -16 && z == -16 && x == -16) return looseSoil;
+                if (x == -15 && y == -16 && z == -16 || x == -16 && y == -15 && z == -16
+                        || x == -16 && y == -16 && z == -15) return hardRock;
                 long h=(x*73856093L ^ y*19349663L ^ z*83492791L)^seed;
-                return (h&3)==0?HybridMesh.Block.AIR:(h&3)==1?HARD:SOFT;
+                return (h&3)==0?HybridMesh.Block.AIR:(h&3)==1?HARD:(h&3)==2?looseSoil:hardRock;
             };
             var a=mesh(field,-16,-16,-16);
             for(int axis=0;axis<3;axis++) {

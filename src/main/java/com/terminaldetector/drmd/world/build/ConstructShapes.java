@@ -25,6 +25,7 @@ public final class ConstructShapes {
 
 	public static List<BlockPos> resolve(World world, PlayerEntity player, ConstructLaserTier tier,
 			ConstructShape shape, boolean sneak) {
+		if (shape == ConstructShape.ORBITAL_ROD) return OrbitalConstruction.positions(player, tier);
 		int scale = sneak ? 2 : 1;
 		int len = Math.min(tier.defaultLength * scale, tier.maxBlocks);
 		Vec3d eye = player.getEyePos();
@@ -48,6 +49,7 @@ public final class ConstructShapes {
 			case PLATFORM -> platform(anchor, right, up, 7 * scale, tier.maxBlocks);
 			case HANGAR -> hangar(anchor, right, up, aim, 6 * scale, 5 * scale, 8 * scale, tier.maxBlocks);
 			case TORUS -> torus(anchor, right, up, 7 * scale, 2, tier.maxBlocks);
+			case ORBITAL_ROD -> OrbitalConstruction.positions(player, tier);
 		};
 	}
 

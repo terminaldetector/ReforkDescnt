@@ -14,7 +14,8 @@ public enum ConstructShape {
 	RING("ring", "Ring preset"),
 	PLATFORM("platform", "Platform preset"),
 	HANGAR("hangar", "Hangar preset"),
-	TORUS("torus", "Torus preset");
+	TORUS("torus", "Torus preset"),
+	ORBITAL_ROD("orbital_rod", "Orbital rod");
 
 	public final String id;
 	public final String label;

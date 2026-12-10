@@ -5,6 +5,7 @@ import com.terminaldetector.drmd.world.micro.MicroGrid;
 import net.minecraft.block.BlockState;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.BlockView;
+import net.minecraft.world.EmptyBlockView;
 import java.util.ArrayList;
 
 /** Material/shape adapter shared by server collision and chunk-worker meshing. */
@@ -17,7 +18,11 @@ public final class HybridTerrain {
         public HybridMaterialPolicy material(){return HybridMaterialPolicy.of(organic,mask,heat,!bores.isEmpty(),false);}
         private HybridMesh.Block meshBlock(boolean occludes,boolean anchorEmpty){
             var policy=HybridMaterialPolicy.of(organic,mask,heat,!bores.isEmpty(),anchorEmpty);
-            return new HybridMesh.Block(mask,policy.smooth(),policy.anchor(),occludes,bores,NaturalGeometry.logAxis(source));
+            var relief = policy.smooth()
+                    ? HybridMaterialPolicy.Relief.forHardness(source.getHardness(EmptyBlockView.INSTANCE, BlockPos.ORIGIN))
+                    : HybridMaterialPolicy.Relief.DENSE;
+            return new HybridMesh.Block(mask, policy.smooth(), policy.anchor(), occludes, bores,
+                    NaturalGeometry.logAxis(source), relief);
         }
     }
 

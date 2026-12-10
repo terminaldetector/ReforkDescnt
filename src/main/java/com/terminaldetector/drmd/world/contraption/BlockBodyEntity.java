@@ -5,9 +5,11 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.d6.*;
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
+import com.terminaldetector.drmd.flight.FlightEnvironment;
 import com.terminaldetector.drmd.physics.PhysicsTarget;
 import com.terminaldetector.drmd.physics.collision.*;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlAARotation;
+import com.terminaldetector.drmd.world.atmosphere.BlockBodyAirDrag;
 import com.terminaldetector.drmd.world.cubic.CubicBlockCodec;
 import com.terminaldetector.drmd.world.geometry.HybridMesh;
 import com.terminaldetector.drmd.world.geometry.HybridTerrain;
@@ -15,6 +17,7 @@ import com.terminaldetector.drmd.world.geometry.NaturalGeometry;
 import com.terminaldetector.drmd.world.geometry.OrganicBlock;
 import com.terminaldetector.drmd.world.geometry.RigidTerrainBlock;
 import com.terminaldetector.drmd.world.gravity.GravityFields;
+import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
 import net.minecraft.block.*;
 import net.minecraft.block.entity.BlockEntity;
@@ -37,6 +40,9 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     public static final int MAX_BLOCKS=32768,MAX_ASSEMBLY_EDGE=128;
     public static final int MIN_LOCAL=-32,MAX_LOCAL=128;
     public static final int PATCH_LIMIT=256;
+    private static final Vec3 WORLD_DOWN = new Vec3(0, -1, 0);
+    private static final Vec3 NO_GRAVITY = new Vec3(0, 0, 0);
+    private static final double GRAVITY_ACCELERATION = 9.81;
     /** Refuse an atomic damage batch before mutation if it would flood the world with entities. */
     public static final int MAX_NEW_FRAGMENTS_PER_EDIT=256;
     public static boolean validLocal(BlockPos p){return p.getX()>=MIN_LOCAL&&p.getY()>=MIN_LOCAL&&p.getZ()>=MIN_LOCAL&&p.getX()<MAX_LOCAL&&p.getY()<MAX_LOCAL&&p.getZ()<MAX_LOCAL;}
@@ -107,6 +113,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     private Vec3 localAim=new Vec3(0,0,0);
     private Vec3 pendingTorque = new Vec3(0, 0, 0);
     private boolean gravity;
+    private boolean orbitalConstruction;
     private Vec3 passengerGravity=new Vec3(0,0,0);
     public Vec3 passengerGravity(){return passengerGravity;}
     public com.terminaldetector.drmd.world.contraption.boarding.BodyGravityField passengerField(Vec3 acceleration) {
@@ -120,6 +127,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     }
     public void setPhysicsGravity(boolean value) {gravity=value;dataTracker.set(POSE,pose());}
     public boolean physicsGravity() {return gravity;}
+    public boolean isOrbitalConstruction() {return orbitalConstruction;}
     public static boolean supports(BlockState state) {
         if (state.getBlock() instanceof OrganicBlock || state.getBlock() instanceof RigidTerrainBlock) return true;
         return state.isOf(Blocks.LEVER) || BodyLocalHatches.supports(state) || BodyLocalDoors.supports(state) || state.getBlock() instanceof com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingBlock || SUPPORTED.contains(state.getBlock()) || BlastStructuralCollapse.buildingMaterial(state) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.UNSTABLE_REACTOR) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_CONTROL_CORE) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_THRUSTER) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_LASER) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_ROCKET) || state.isIn(BlockTags.LOGS) || state.isIn(BlockTags.LEAVES) || state.isIn(BlockTags.PLANKS);
@@ -230,7 +238,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             Vec3 before=body.position(),velocity=body.linearVelocity(),momentum=body.angularMomentum();Quat q=body.rotation();body.step(seconds/steps);
             boolean collision=blocked();
             if(collisionUnavailable){body.withPosition(before).withRotation(q).withLinearVelocity(velocity).withAngularMomentum(momentum);physicsTick=Long.MIN_VALUE;break;}
-            if(collision&&!(gravity&&gravityContacts(before,q,gravityDirection().scaled(-1)))) {
+            if(collision&&!gravityContacts(before,q,gravityAcceleration(before))) {
                 body.withPosition(before).withRotation(q).withLinearVelocity(new Vec3(0,0,0)).withAngularMomentum(new Vec3(0,0,0));break;
             }
         }
@@ -502,6 +510,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             fragment.physicsTick=physicsTick;
             for(var cell:fragmentCells)if(materialDamage.containsKey(cell.pos()))fragment.materialDamage.put(cell.pos(),materialDamage.get(cell.pos()));
             fragment.gravity=gravity; // Artificial gravity stays with the parent until ControlCore ownership exists.
+            fragment.orbitalConstruction = orbitalConstruction;
             fragment.resetShapeBaseline();fragment.dataTracker.set(POSE,fragment.pose());
             fragment.setBoundingBox(new Box(fragment.getPos(),fragment.getPos()).expand(fragment.radius));fragments.add(fragment);
         }
@@ -590,6 +599,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         tag.putDouble("qz", q.z()); tag.putDouble("qw", q.w());
         tag.putLong("portalEpoch",portalEpoch);vector(tag,"origin",pure(getPos()));
         tag.putBoolean("gravity",gravity);
+        if (orbitalConstruction) tag.putBoolean("orbitalConstruction", true);
         tag.putBoolean("motionPaused",boardingMotionPaused());
         vector(tag,"passengerGravity",passengerGravity);
         vector(tag, "v", body.linearVelocity()); vector(tag, "l", body.angularMomentum());
@@ -607,6 +617,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         if (!n.contains("qw")) return;
         portalEpoch=n.getLong("portalEpoch");
         gravity=n.getBoolean("gravity");
+        orbitalConstruction = n.getBoolean("orbitalConstruction");
         remoteMotionPaused=n.getBoolean("motionPaused");
         passengerGravity=vector(n,"passengerGravity");passengerField(passengerGravity);
         Quat q = new Quat(n.getDouble("qx"), n.getDouble("qy"), n.getDouble("qz"), n.getDouble("qw"));
@@ -662,6 +673,16 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     }
     /** A saved catalogue may reserve the entity identity before first materialization. */
     public static BlockBodyEntity createLocal(ServerWorld world,List<Cell> cells,Vec3d gridOrigin,Quat rotation,Vec3d originVelocity,Vec3d angularVelocity,UUID identity) {
+        return createLocal(world, cells, gridOrigin, rotation, originVelocity, angularVelocity, identity, false);
+    }
+    /** An authored orbital grid uses the same registered physics body, enabled before tracking. */
+    public static BlockBodyEntity createOrbitalConstruction(ServerWorld world, List<Cell> cells, Vec3d gridOrigin,
+                                                           Vec3d originVelocity, Vec3d angularVelocity) {
+        return createLocal(world, cells, gridOrigin, Quat.IDENTITY, originVelocity, angularVelocity, null, true);
+    }
+    private static BlockBodyEntity createLocal(ServerWorld world, List<Cell> cells, Vec3d gridOrigin, Quat rotation,
+                                               Vec3d originVelocity, Vec3d angularVelocity, UUID identity,
+                                               boolean orbitalConstruction) {
         BodyBounds.finite(pure(gridOrigin));BodyBounds.finite(pure(originVelocity));BodyBounds.finite(pure(angularVelocity));
         new OrientedBox(new Vec3(0,0,0),new Vec3(1,1,1),rotation);
         if(!world.getServer().isOnThread()||cells.isEmpty())throw new IllegalArgumentException("nonempty server-owned body required");
@@ -669,6 +690,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             throw new IllegalStateException("Body identity is already in use");
         var entity=new BlockBodyEntity(ModEntities.BLOCK_BODY,world);
         if(identity!=null)entity.setUuid(identity);
+        entity.orbitalConstruction = orbitalConstruction;
         entity.initializeLocal(cells,gridOrigin);
         var offset=rotation.rotate(entity.centre);entity.body.withRotation(rotation).withPosition(pure(gridOrigin).plus(offset))
             .withLinearVelocity(pure(originVelocity).plus(pure(angularVelocity).cross(offset))).withAngularVelocity(pure(angularVelocity));
@@ -813,20 +835,22 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         }
         BodyJointSystem.cancelDeferred(this);
         // Substeps bound corner travel to about 0.15 blocks, including rotation. Inelastic contact.
-        int steps=BodyStepBudget.steps(body,pendingTorque,radius,gravity);
+        int steps=BodyStepBudget.steps(body,pendingTorque,radius,gravity || continuumOrbitalBody());
+        double seconds = .05 / steps;
         Vec3 externalTorque=pendingTorque;pendingTorque=new Vec3(0,0,0);
         for (int step = 0; step < steps; step++) {
             Vec3 before = body.position(); Quat rotation = body.rotation();
             Vec3 velocityBefore=body.linearVelocity(),momentumBefore=body.angularMomentum();
-            Vec3 gravityDown = gravityDirection();
-            if(gravity)body.applyForce(gravityDown.scaled(9.81*body.mass()));
+            Vec3 gravityAcceleration = gravityAcceleration(before);
+            if (gravityAcceleration != NO_GRAVITY) body.applyForce(gravityAcceleration.scaled(body.mass()));
+            accumulateOrbitalDrag(seconds);
             controlCore.accumulateForces(this);
             com.terminaldetector.drmd.world.contraption.mechanism.HeavyOperatorSystem.accumulateForces(this);
             // D6PhysicsBody clears force/torque after every integration step. Reapply the frame's
             // external torque to each collision substep so its total impulse remains torque*0.05,
             // independent of body speed/radius and therefore of the chosen substep count.
             body.applyTorque(externalTorque);
-            body.step(.05 / steps);
+            body.step(seconds);
             boolean collision=blocked();
             if(collisionUnavailable) {
                 // Unavailable terrain is not an impact. Pause with momentum intact; no
@@ -834,7 +858,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                 body.withPosition(before).withRotation(rotation).withLinearVelocity(velocityBefore).withAngularMomentum(momentumBefore);
                 physicsTick=Long.MIN_VALUE;controlCore.discardFrame();break;
             }
-            if (collision && !(gravity && gravityContacts(before,rotation,gravityDown.scaled(-1)))) {
+            if (collision && !gravityContacts(before,rotation,gravityAcceleration)) {
                 body.withPosition(before).withRotation(rotation)
                     .withLinearVelocity(new Vec3(0,0,0)).withAngularMomentum(new Vec3(0,0,0));
                 break;
@@ -848,11 +872,23 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
 
     /** Joint-island phase: force integration, shared constraints, then terrain-checked pose. */
     public void integrateJointForces(double seconds,Vec3 torque) {
-        if(gravity)body.applyForce(gravityDirection().scaled(9.81*body.mass()));controlCore.accumulateForces(this);com.terminaldetector.drmd.world.contraption.mechanism.HeavyOperatorSystem.accumulateForces(this);body.applyTorque(torque);body.integrateForces(seconds);body.limitMotion();
+        Vec3 gravityAcceleration = gravityAcceleration(body.position());
+        if (gravityAcceleration != NO_GRAVITY) body.applyForce(gravityAcceleration.scaled(body.mass()));
+        accumulateOrbitalDrag(seconds);
+        controlCore.accumulateForces(this);
+        com.terminaldetector.drmd.world.contraption.mechanism.HeavyOperatorSystem.accumulateForces(this);
+        body.applyTorque(torque);
+        body.integrateForces(seconds);
+        body.limitMotion();
+    }
+    private void accumulateOrbitalDrag(double seconds) {
+        if (!continuumOrbitalBody()) return;
+        var bounds = collider.bounds().orElse(null);
+        if (bounds != null) BlockBodyAirDrag.accumulate(body, bounds, getWorld().getTopY(), seconds);
     }
     public boolean integrateJointPose(double seconds,D6PhysicsBody.Snapshot before) {
         body.integrateSolvedPose(seconds);boolean collision=blocked();if(collisionUnavailable)return false;
-        if(collision&&!(gravity&&gravityContacts(before.position(),before.rotation(),gravityDirection().scaled(-1))))
+        if(collision&&!gravityContacts(before.position(),before.rotation(),gravityAcceleration(before.position())))
             body.withPosition(before.position()).withRotation(before.rotation()).withLinearVelocity(new Vec3(0,0,0)).withAngularMomentum(new Vec3(0,0,0));
         return true;
     }
@@ -863,14 +899,21 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         setBoundingBox(new Box(getPos(),getPos()).expand(radius));publishPhysicsState();
     }
 
-    /** A falling assembly follows station gravity, but remains ordinary world-gravity debris outside it. */
-    private Vec3 gravityDirection() {
-        if (!gravity) return new Vec3(0,-1,0);
-        GravityFields.Sample field = GravityFields.sample(getWorld(), getPos());
-        if (field == null || field.strength() < .05f || field.downDir().lengthSquared() < 1e-10)
-            return new Vec3(0,-1,0);
-        Vec3d down = field.downDir().normalize();
-        return new Vec3(down.x,down.y,down.z);
+    private boolean continuumOrbitalBody() {
+        return orbitalConstruction && ContinuumAltitudeProfile.applies(getWorld());
+    }
+
+    /** Authored orbital bodies follow Continuum and nearby fields, including after a gravity throw. */
+    private Vec3 gravityAcceleration(Vec3 position) {
+        boolean orbital = continuumOrbitalBody();
+        if (!orbital && !gravity) return NO_GRAVITY;
+        double scale = orbital ? FlightEnvironment.ambientGravity(getWorld(), position.y()) : 1;
+        var field = GravityFields.sample(getWorld(), orbital ? minecraft(position) : getPos());
+        if (field != null && field.strength() >= .05f && field.downDir().lengthSquared() >= 1e-10) {
+            if (orbital) scale = Math.max(scale, Math.min(1, field.strength()));
+            return pure(field.downDir().normalize()).scaled(GRAVITY_ACCELERATION * scale);
+        }
+        return scale > 0 ? WORLD_DOWN.scaled(GRAVITY_ACCELERATION * scale) : NO_GRAVITY;
     }
 
     private List<Vec3> surfaceCorners(Cell cell,Vec3 position,Quat rotation) {
@@ -895,9 +938,10 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
      * The local-gravity floor may be a world floor, wall or ceiling. Resolve against the cardinal
      * face most aligned with local UP, transfer point impulses there and keep tangential motion.
      */
-    private boolean gravityContacts(Vec3 before,Quat previous,Vec3 up) {
-        if (up.lengthSquared()<1e-10) return false;
-        up=up.scaled(1/up.length());
+    private boolean gravityContacts(Vec3 before,Quat previous,Vec3 acceleration) {
+        double gravityMagnitude = acceleration.length();
+        if (gravityMagnitude == 0) return false;
+        Vec3 up = acceleration.scaled(-1 / gravityMagnitude);
         int axis=dominantAxis(up);double sign=component(up,axis)>=0?1:-1;
         Vec3 normal=axisVector(axis,sign);
         List<Vec3> contacts=new ArrayList<>();double lift=0;

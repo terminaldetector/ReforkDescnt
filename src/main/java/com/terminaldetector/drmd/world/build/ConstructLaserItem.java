@@ -22,6 +22,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Tiered construction laser (green → purple).
@@ -82,12 +83,14 @@ public class ConstructLaserItem extends Item {
 		}
 
 		ConstructShape shape = shapeOf(stack, tier);
+		if (shape == ConstructShape.ORBITAL_ROD && user.getItemCooldownManager().isCoolingDown(this))
+			return TypedActionResult.fail(stack);
 
 		// Sneak + empty draft: cycle shape
 		if (user.isSneaking() && !ConstructScaffold.hasDraft(user.getUuid())) {
 			ConstructShape next = cycleShape(stack, tier);
 			user.sendMessage(Text.literal(tier.colorCode + tier.label
-					+ " laser §7shape: §f" + next.label), true);
+					+ " laser §7shape: §f").append(shapeLabel(next)), true);
 			return TypedActionResult.success(stack);
 		}
 
@@ -109,6 +112,15 @@ public class ConstructLaserItem extends Item {
 		if (tier.continuous && shape == ConstructShape.STREAM) {
 			user.setCurrentHand(hand);
 			return TypedActionResult.consume(stack);
+		}
+		if (shape == ConstructShape.ORBITAL_ROD && user instanceof ServerPlayerEntity player) {
+			var cells = OrbitalConstruction.positions(user, tier);
+			var admission = OrbitalConstruction.preview(world, user, tier, cells);
+			if (admission != OrbitalConstruction.Admission.READY) return rejectOrbital(player, stack, admission);
+			ConstructScaffold.setDraft(player, tier, shape, cells);
+			player.sendMessage(Text.translatable("message.drmd.orbital_rod.drafted", cells.size()), true);
+			beam(world, user, cells.getFirst());
+			return TypedActionResult.success(stack);
 		}
 
 		// Draft new scaffold (Construction Mode: frame → build)
@@ -148,6 +160,14 @@ public class ConstructLaserItem extends Item {
 				|| draft.material() != AdaptivePlacement.resolveMaterial(sp, true)) {
 			sp.sendMessage(Text.translatable("message.drmd.scaffold.changed"), true);
 			return TypedActionResult.fail(stack);
+		}
+		if (shape == ConstructShape.ORBITAL_ROD) {
+			var admission = OrbitalConstruction.place(sp, tier, draft.positions());
+			if (admission != OrbitalConstruction.Admission.READY) return rejectOrbital(sp, stack, admission);
+			sp.getItemCooldownManager().set(this, 6);
+			beam(world, sp, draft.positions().getFirst());
+			sp.sendMessage(Text.translatable("message.drmd.orbital_rod.built", draft.positions().size()), true);
+			return TypedActionResult.success(stack);
 		}
 		int n = AdaptivePlacement.placeMany(world, sp, draft.positions(), true);
 		if (n > 0) {
@@ -201,9 +221,23 @@ public class ConstructLaserItem extends Item {
 	public void appendTooltip(ItemStack stack, TooltipContext context, List<Text> tooltip, TooltipType type) {
 		ConstructShape shape = shapeOf(stack, tier);
 		tooltip.add(Text.literal(tier.colorCode + tier.label + " §7construction laser"));
-		tooltip.add(Text.literal("§7Shape: §f" + shape.label
-				+ (tier.continuous ? " §8· stream from blue+" : "")));
+		tooltip.add(Text.literal("§7Shape: §f").append(shapeLabel(shape))
+				.append(tier.continuous ? " §8· stream from blue+" : ""));
+		if (shape == ConstructShape.ORBITAL_ROD) {
+			tooltip.add(Text.translatable("message.drmd.orbital_rod.size", OrbitalConstruction.length(tier)));
+		}
 		tooltip.add(Text.literal("§8Off-hand block · sneak cycle · frame→build in Construct Mode"));
+	}
+
+	private static Text shapeLabel(ConstructShape shape) {
+		return shape == ConstructShape.ORBITAL_ROD ? Text.translatable("message.drmd.orbital_rod.label")
+			: Text.literal(shape.label);
+	}
+
+	private static TypedActionResult<ItemStack> rejectOrbital(ServerPlayerEntity player, ItemStack stack,
+			OrbitalConstruction.Admission admission) {
+		player.sendMessage(Text.translatable("message.drmd.orbital_rod." + admission.name().toLowerCase(Locale.ROOT)), true);
+		return TypedActionResult.fail(stack);
 	}
 
 	private void beam(World world, PlayerEntity user, BlockPos target) {

@@ -19,6 +19,33 @@ import net.minecraft.world.GameMode;
 
 public class HybridTerrainGameTests implements FabricGameTest {
     @GameTest(templateName = EMPTY_STRUCTURE)
+    public void naturalRockHardnessAffectsSharedMeshAndCollider(TestContext ctx) {
+        var world = ctx.getWorld();
+        var soil = ctx.getAbsolutePos(new BlockPos(2, 4, 2));
+        var rock = soil.east(3);
+        for (BlockPos pos : BlockPos.iterate(soil.add(-1, -1, -1), rock.add(1, 1, 1))) {
+            world.setBlockState(pos, Blocks.AIR.getDefaultState());
+        }
+        var loose = Blocks.DIRT.getDefaultState();
+        var dense = Blocks.DEEPSLATE.getDefaultState();
+        world.setBlockState(soil, loose);
+        world.setBlockState(rock, dense);
+        var looseMesh = new HybridMesh(HybridTerrain.snapshot(world, soil,
+                new HybridTerrain.Data(loose, MicroGrid.FULL, true)));
+        var rockMesh = new HybridMesh(HybridTerrain.snapshot(world, rock,
+                new HybridTerrain.Data(dense, MicroGrid.FULL, true)));
+        double softCorner = looseMesh.vertex(0, 0, 0).x();
+        double hardCorner = rockMesh.vertex(0, 0, 0).x();
+        ctx.assertTrue(softCorner > hardCorner && hardCorner > 0,
+                "loose soil rounds more while hard rock still has a non-cubic surface");
+        var soilCollision = loose.getCollisionShape(world, soil).getBoundingBox();
+        var rockCollision = dense.getCollisionShape(world, rock).getBoundingBox();
+        ctx.assertTrue(soilCollision.minX > rockCollision.minX && rockCollision.minX > 0,
+                "physical and rendered shapes respond in the same direction");
+        ctx.complete();
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE)
     public void normalAndToolPlacementSaveRigidMasonry(TestContext ctx) {
         var world = ctx.getWorld();
         var support = ctx.getAbsolutePos(new BlockPos(2, 4, 2));

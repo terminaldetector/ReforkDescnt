@@ -16,6 +16,37 @@ import java.util.List;
 
 /** Actual inventory/world transactions, not a second implementation of the placement policy. */
 public final class ConstructionPlacementGameTests implements FabricGameTest {
+    @GameTest(templateName = EMPTY_STRUCTURE)
+    public void orbitalRodModeNeverWritesTerrainAtGroundLevel(TestContext context) {
+        var world = context.getWorld();
+        var player = context.createMockCreativeServerPlayerInWorld();
+        player.changeGameMode(GameMode.SURVIVAL);
+        var origin = context.getAbsolutePos(new BlockPos(4, 5, 4));
+        player.setPosition(Vec3d.ofCenter(origin));
+        var laser = com.terminaldetector.drmd.entity.ModWorldBlocks.CONSTRUCTION_LASER_GREEN;
+        var tier = com.terminaldetector.drmd.world.build.ConstructLaserTier.GREEN;
+        var stack = new ItemStack(laser);
+        var selected = com.terminaldetector.drmd.world.build.ConstructLaserItem.cycleShape(stack, tier);
+        context.assertTrue(selected == com.terminaldetector.drmd.world.build.ConstructShape.ORBITAL_ROD,
+            "existing shape control can select the orbital rod");
+        var material = new ItemStack(Blocks.IRON_BLOCK, 8);
+        player.setStackInHand(Hand.MAIN_HAND, stack);
+        player.setStackInHand(Hand.OFF_HAND, material);
+        var proposed = com.terminaldetector.drmd.world.build.OrbitalConstruction.positions(player, tier);
+        var before = proposed.stream().map(world::getBlockState).toList();
+        try {
+            context.assertTrue(!laser.use(world, player, Hand.MAIN_HAND).getResult().isAccepted(),
+                "orbital mode declines placement in surface gravity");
+            context.assertTrue(!com.terminaldetector.drmd.world.build.ConstructScaffold.hasDraft(player.getUuid())
+                    && material.getCount() == 8 && proposed.stream().map(world::getBlockState).toList().equals(before),
+                "declined draft leaves the offhand and terrain untouched");
+        } finally {
+            com.terminaldetector.drmd.world.build.ConstructionMode.clear(player.getUuid());
+            player.discard();
+        }
+        context.complete();
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE, batchId="construction-draft-authority")
     public void changingTheToolOrMaterialInvalidatesAnUnspentDraft(TestContext context) {
         var world = context.getWorld();
