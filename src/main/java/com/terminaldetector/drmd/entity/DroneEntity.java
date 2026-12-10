@@ -7,6 +7,7 @@ import com.terminaldetector.drmd.ai.DroneAi;
 import com.terminaldetector.drmd.ai.HostileEnvironment;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
 import com.terminaldetector.drmd.weapon.core.WeaponCore;
+import com.terminaldetector.drmd.world.smoke.SmokeSystem;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.ai.goal.LookAtEntityGoal;
@@ -240,9 +241,11 @@ public class DroneEntity extends HostileEntity {
             ||com.terminaldetector.drmd.world.threat.SurvivalThreatDirector.retreatFrom(this)!=null)return false;
         if(!Float.isFinite(modEnergy)||modEnergy<role.weaponCost)return false;
         Vec3d from=getPos().add(0,getHeight()*.5,0);
-        Vec3d delta=target.getBoundingBox().getCenter().subtract(from);
+        Vec3d targetCenter=target.getBoundingBox().getCenter();
+        Vec3d delta=targetCenter.subtract(from);
         if(!Double.isFinite(from.lengthSquared())||!Double.isFinite(delta.lengthSquared())||delta.lengthSquared()<1e-12
-            ||!com.terminaldetector.drmd.world.edit.WorldEditSafety.loadedSegment(world,from,from))return false;
+            ||!com.terminaldetector.drmd.world.edit.WorldEditSafety.loadedSegment(world,from,from)
+            ||SmokeSystem.obscures(world,from,targetCenter))return false;
         Vec3d dir=delta.normalize();
 
 		WeaponCore.FireConfig cfg = new WeaponCore.FireConfig();

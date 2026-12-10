@@ -14,12 +14,19 @@ import java.util.WeakHashMap;
 
 public final class SmokeSystem {
     public enum Source {
-        TNT(0x666666), FIRE(0x554433), ENGINE(0x888888), REACTOR(0x336655),
-        DAMAGE(0x666666), VOLCANO(0x343434), INDUSTRIAL(0x666666), BOMB_TRAIL(0x554433),
-        STEAM(0xc1d6dc);
+        TNT(0x666666), FIRE(0x554433), ENGINE(0x888888, false), REACTOR(0x336655),
+        DAMAGE(0x666666), VOLCANO(0x343434), INDUSTRIAL(0x666666), BOMB_TRAIL(0x554433, false),
+        STEAM(0xc1d6dc, false);
 
         final int color;
-        Source(int color) { this.color = color; }
+        final boolean conceals;
+
+        Source(int color) { this(color, true); }
+
+        Source(int color, boolean conceals) {
+            this.color = color;
+            this.conceals = conceals;
+        }
     }
 
     public static final int SNAPSHOT_INTERVAL = 5;
@@ -31,16 +38,16 @@ public final class SmokeSystem {
 
     private static final class Cloud {
         final long id;
-        final int color;
+        final Source source;
         Vec3d position;
         Vec3d drift;
         float radius;
         final float density;
         int life;
 
-        Cloud(long id, int color, Vec3d position, Vec3d drift, float radius, float density, int life) {
+        Cloud(long id, Source source, Vec3d position, Vec3d drift, float radius, float density, int life) {
             this.id = id;
-            this.color = color;
+            this.source = source;
             this.position = position;
             this.drift = drift;
             this.radius = radius;
@@ -63,7 +70,11 @@ public final class SmokeSystem {
         }
 
         Sample sample() {
-            return new Sample(id, position, radius, density * Math.min(1f, life / 20f), color);
+            return new Sample(id, position, radius, effectiveDensity(), source.color);
+        }
+
+        float effectiveDensity() {
+            return density * Math.min(1f, life / 20f);
         }
     }
 
@@ -72,6 +83,8 @@ public final class SmokeSystem {
         static final int MAX_PUFFS = 72;
         static final int PLUMES_PER_TICK = 8;
         static final int PUFFS_PER_TICK = 16;
+        private static final double CONCEALMENT_THRESHOLD = .65;
+        private static final double CONTACT_RANGE_SQUARED = 4;
 
         private final ArrayDeque<Cloud> plumes = new ArrayDeque<>();
         private final ArrayDeque<Cloud> puffs = new ArrayDeque<>();
@@ -91,7 +104,7 @@ public final class SmokeSystem {
             else puffBirths++;
             var clouds = plume ? plumes : puffs;
             if (clouds.size() >= (plume ? MAX_PLUMES : MAX_PUFFS)) clouds.removeFirst();
-            clouds.addLast(new Cloud(++sequence, source.color, position, drift != null ? drift : defaultDrift(source),
+            clouds.addLast(new Cloud(++sequence, source, position, drift != null ? drift : defaultDrift(source),
                     Math.min(24f, radius), density, life));
         }
 
@@ -101,6 +114,47 @@ public final class SmokeSystem {
         }
 
         int size() { return plumes.size() + puffs.size(); }
+
+        boolean obscures(Vec3d from, Vec3d to) {
+            if (size() == 0) return false;
+            double dx = to.x - from.x;
+            double dy = to.y - from.y;
+            double dz = to.z - from.z;
+            double distanceSquared = dx * dx + dy * dy + dz * dz;
+            if (distanceSquared <= CONTACT_RANGE_SQUARED || !Double.isFinite(distanceSquared)) return false;
+            double length = Math.sqrt(distanceSquared);
+            double ux = dx / length;
+            double uy = dy / length;
+            double uz = dz / length;
+            double depth = visibilityDepth(plumes, from, ux, uy, uz, length, 0);
+            return depth >= CONCEALMENT_THRESHOLD
+                    || visibilityDepth(puffs, from, ux, uy, uz, length, depth) >= CONCEALMENT_THRESHOLD;
+        }
+
+        private static double visibilityDepth(ArrayDeque<Cloud> clouds, Vec3d from, double ux, double uy, double uz,
+                                              double length, double depth) {
+            for (Cloud cloud : clouds) {
+                double radius = cloud.radius;
+                if (!cloud.source.conceals || radius <= 0) continue;
+                double x = cloud.position.x - from.x;
+                double y = cloud.position.y - from.y;
+                double z = cloud.position.z - from.z;
+                double along = x * ux + y * uy + z * uz;
+                if (along <= -radius || along >= length + radius) continue;
+                double lateralX = x - along * ux;
+                double lateralY = y - along * uy;
+                double lateralZ = z - along * uz;
+                double radiusSquared = radius * radius;
+                double lateralSquared = lateralX * lateralX + lateralY * lateralY + lateralZ * lateralZ;
+                if (lateralSquared >= radiusSquared) continue;
+                double halfChord = Math.sqrt(radiusSquared - lateralSquared);
+                double chord = Math.min(length, along + halfChord) - Math.max(0, along - halfChord);
+                if (chord <= 0) continue;
+                depth += cloud.effectiveDensity() * (chord / (2 * radius)) * (1 - lateralSquared / radiusSquared);
+                if (depth >= CONCEALMENT_THRESHOLD) break;
+            }
+            return depth;
+        }
 
         List<Sample> visible(Vec3d viewer) {
             var nearby = new ArrayList<Cloud>();
@@ -145,6 +199,13 @@ public final class SmokeSystem {
     public static List<Sample> visible(ServerWorld world, Vec3d viewer) {
         var clouds = WORLDS.get(world);
         return clouds == null ? List.of() : clouds.visible(viewer);
+    }
+
+    /** Whether server-owned smoke conceals a sight segment. Terrain occlusion is handled by the caller. */
+    public static boolean obscures(ServerWorld world, Vec3d from, Vec3d to) {
+        if (!world.getServer().isOnThread()) return false;
+        var clouds = WORLDS.get(world);
+        return clouds != null && clouds.obscures(from, to);
     }
 
     public static void emit(ServerWorld world, Vec3d pos, Source source, float radius, float density, int lifeTicks) {

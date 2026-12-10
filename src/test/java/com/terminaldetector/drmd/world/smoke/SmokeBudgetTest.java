@@ -40,4 +40,36 @@ class SmokeBudgetTest {
         clouds.emit(3, ORIGIN, SmokeSystem.Source.ENGINE, .4f, .4f, 30, Vec3d.ZERO);
         assertEquals(3, clouds.visible(ORIGIN).getFirst().id());
     }
+
+    @Test
+    void denseSmokeConcealsOnlyTheIntersectedSightSegment() {
+        var clouds = new SmokeSystem.Clouds();
+        Vec3d below = ORIGIN.add(0, -10, 0);
+        Vec3d above = ORIGIN.add(0, 10, 0);
+        assertFalse(clouds.obscures(below, above));
+        clouds.emit(0, ORIGIN, SmokeSystem.Source.TNT, 4, .8f, 30, Vec3d.ZERO);
+        assertTrue(clouds.obscures(below, above));
+        assertTrue(clouds.obscures(above, below));
+        assertFalse(clouds.obscures(below.add(3, 0, 0), above.add(3, 0, 0)));
+        assertFalse(clouds.obscures(below, ORIGIN.add(0, -3, 0)));
+        assertFalse(clouds.obscures(ORIGIN.add(0, -1, 0), ORIGIN.add(0, 1, 0)));
+        for (int tick = 0; tick < 20; tick++) clouds.tick();
+        assertEquals(1, clouds.size());
+        assertFalse(clouds.obscures(below, above));
+    }
+
+    @Test
+    void visibilityCombinesConcealingSourcesAndIgnoresDecorativePuffs() {
+        var clouds = new SmokeSystem.Clouds();
+        Vec3d from = ORIGIN.add(-10, 0, 0);
+        Vec3d to = ORIGIN.add(10, 0, 0);
+        for (var source : new SmokeSystem.Source[]{SmokeSystem.Source.ENGINE, SmokeSystem.Source.BOMB_TRAIL, SmokeSystem.Source.STEAM}) {
+            clouds.emit(0, ORIGIN, source, 3, .8f, 60, Vec3d.ZERO);
+        }
+        assertFalse(clouds.obscures(from, to));
+        clouds.emit(0, ORIGIN, SmokeSystem.Source.TNT, 3, .4f, 60, Vec3d.ZERO);
+        assertFalse(clouds.obscures(from, to));
+        clouds.emit(0, ORIGIN, SmokeSystem.Source.FIRE, 3, .4f, 60, Vec3d.ZERO);
+        assertTrue(clouds.obscures(from, to));
+    }
 }
