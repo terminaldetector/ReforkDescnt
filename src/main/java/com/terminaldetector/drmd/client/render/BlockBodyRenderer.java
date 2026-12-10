@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.client.render;
 
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.render.LightmapTextureManager;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.render.OverlayTexture;
 import net.minecraft.client.render.entity.EntityRenderer;
@@ -14,6 +15,9 @@ public class BlockBodyRenderer extends EntityRenderer<BlockBodyEntity> {
     public BlockBodyRenderer(EntityRendererFactory.Context context) { super(context); }
     @Override public void render(BlockBodyEntity body, float yaw, float delta, MatrixStack matrices,
             VertexConsumerProvider consumers, int light) {
+        int heatLight = Math.round(body.reentryHeat() * 15);
+        int materialLight = heatLight > LightmapTextureManager.getBlockLightCoordinates(light)
+                ? LightmapTextureManager.pack(heatLight, LightmapTextureManager.getSkyLightCoordinates(light)) : light;
         matrices.push();
         var predicted=com.terminaldetector.drmd.client.flight.BoardingClient.bodyView(body,delta);
         if(predicted!=null) {
@@ -28,8 +32,8 @@ public class BlockBodyRenderer extends EntityRenderer<BlockBodyEntity> {
         for (var cell : body.visibleCells()) {
             matrices.push(); matrices.translate(cell.pos().getX(), cell.pos().getY(), cell.pos().getZ());
             var surface = body.renderSurface(cell);
-            if(!surface.isEmpty()) SmoothBodySurface.render(body,cell,surface,matrices,consumers,light);
-            else renderFaces(body,cell,matrices,consumers,light);
+            if(!surface.isEmpty()) SmoothBodySurface.render(body,cell,surface,matrices,consumers,materialLight);
+            else renderFaces(body,cell,matrices,consumers,materialLight);
             matrices.pop();
         }
         matrices.pop();

@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd;
 
+import com.terminaldetector.drmd.flight.GrappleAnchor;
 import com.terminaldetector.drmd.world.geometry.*;
 import com.terminaldetector.drmd.world.micro.*;
 import com.terminaldetector.drmd.world.build.AdaptivePlacement;
@@ -18,6 +19,40 @@ import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.world.GameMode;
 
 public class HybridTerrainGameTests implements FabricGameTest {
+    @GameTest(templateName = EMPTY_STRUCTURE)
+    public void grappleReleasesWhenCarvingRemovesItsRoundedContact(TestContext ctx) {
+        var world = ctx.getWorld();
+        var target = ctx.getAbsolutePos(new BlockPos(5, 5, 5));
+        var stone = Blocks.DEEPSLATE.getDefaultState();
+        world.setBlockState(target, stone);
+        var carved = CarvedBlock.replace(world, target, stone, MicroGrid.FULL);
+        ctx.assertTrue(carved != null, "natural carving fixture was admitted");
+        var player = ctx.createMockCreativeServerPlayerInWorld();
+        Vec3d eye = target.toCenterPos().add(-3, 0, 0);
+        player.setPosition(eye.subtract(player.getEyePos().subtract(player.getPos())));
+        try {
+            var anchor = GrappleAnchor.acquire(player, new Vec3d(1, 0, 0), 7);
+            ctx.assertTrue(anchor != null && anchor.block().equals(target) && anchor.face() == Direction.WEST,
+                "the ray attaches to the facing terrain collider");
+            ctx.assertTrue(anchor.point().x > target.getX() && anchor.supported(player, 7),
+                "the hook uses the actual rounded collision surface inside the block");
+            ctx.assertTrue(!anchor.supported(player, 8), "an old portal frame cannot retain an anchor");
+
+            long eastHalf = MicroGrid.EMPTY;
+            for (int x = 2; x < MicroGrid.EDGE; x++) for (int y = 0; y < MicroGrid.EDGE; y++) {
+                for (int z = 0; z < MicroGrid.EDGE; z++) eastHalf = MicroGrid.set(eastHalf, x, y, z);
+            }
+            var state = world.getBlockState(target);
+            carved.setMask(eastHalf);
+            ctx.assertTrue(world.getBlockState(target).equals(state)
+                    && !state.getCollisionShape(world, target).isEmpty() && !anchor.supported(player, 7),
+                "losing the contact invalidates the hook while the original block still has other solid material");
+        } finally {
+            player.discard();
+        }
+        ctx.complete();
+    }
+
     @GameTest(templateName = EMPTY_STRUCTURE)
     public void naturalRockHardnessAffectsSharedMeshAndCollider(TestContext ctx) {
         var world = ctx.getWorld();

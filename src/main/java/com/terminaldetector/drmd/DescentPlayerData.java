@@ -3,6 +3,7 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.energy.EnergyPreset;
+import com.terminaldetector.drmd.flight.GrappleAnchor;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
@@ -84,8 +85,7 @@ public class DescentPlayerData {
 	private float gravityFactor;
 	private float dashCooldown;
 	private float dashTimer;
-	private boolean hookActive;
-	private Vec3d hookPos = Vec3d.ZERO;
+	private GrappleAnchor hookAnchor;
 	private boolean radarEnabled = true;
 
 	/** Descent ship basis (synced from client while 6DoF). */
@@ -292,10 +292,8 @@ public class DescentPlayerData {
 	public void setDashCooldown(float dashCooldown) { this.dashCooldown = dashCooldown; }
 	public float getDashTimer() { return dashTimer; }
 	public void setDashTimer(float dashTimer) { this.dashTimer = dashTimer; }
-	public boolean isHookActive() { return hookActive; }
-	public void setHookActive(boolean hookActive) { this.hookActive = hookActive; }
-	public Vec3d getHookPos() { return hookPos; }
-	public void setHookPos(Vec3d hookPos) { this.hookPos = hookPos; }
+	public GrappleAnchor hookAnchor() { return hookAnchor; }
+	public void setHookAnchor(GrappleAnchor anchor) { hookAnchor = anchor; }
 	public boolean isRadarEnabled() { return radarEnabled; }
 	public void setRadarEnabled(boolean radarEnabled) { this.radarEnabled = radarEnabled; }
 

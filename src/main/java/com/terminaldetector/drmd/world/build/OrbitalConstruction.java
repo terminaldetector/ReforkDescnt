@@ -108,6 +108,7 @@ public final class OrbitalConstruction {
             held.decrement(cells.size());
             player.getInventory().markDirty();
         }
+        body.attributeOrbitalImpact(player);
         return Admission.READY;
     }
 

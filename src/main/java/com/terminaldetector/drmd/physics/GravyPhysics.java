@@ -189,6 +189,8 @@ public final class GravyPhysics {
 			Vec3d holdPoint = player.getEyePos().add(aim.multiply(holdDistance(grab.mode(),radius))).add(formation);
 			Vec3d centre = centreOf(target);
 			Vec3d impulse = springImpulse(grab.mode(), holdPoint.subtract(centre), velocityOf(target), held.mass());
+			if (target instanceof com.terminaldetector.drmd.world.contraption.BlockBodyEntity body)
+				body.attributeOrbitalImpact(player);
 			applyImpulse(target, centre, impulse, held.mass());
 			if (grab.mode() == Mode.RAIL && target instanceof PhysicsTarget physics) {
 				alignLongAxis(physics, aim, held.mass());
@@ -215,6 +217,8 @@ public final class GravyPhysics {
 			Vec3d desiredVelocity = direction.multiply(grab.mode().launchSpeed());
 			Vec3d impulse = desiredVelocity.subtract(velocityOf(target)).multiply(held.mass());
 			impulse = clampVector(impulse, held.mass() * grab.mode().launchSpeed() * 1.5);
+			if (target instanceof com.terminaldetector.drmd.world.contraption.BlockBodyEntity body)
+				body.attributeOrbitalImpact(player);
 			applyImpulse(target, centreOf(target), impulse, held.mass());
 			if (grab.mode() == Mode.SHIFT) {
 				if (target instanceof PhysicsTarget physics) physics.enablePhysicsGravity();

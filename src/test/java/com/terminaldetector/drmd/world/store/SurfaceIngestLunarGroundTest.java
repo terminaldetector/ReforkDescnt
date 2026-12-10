@@ -7,9 +7,21 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SurfaceIngestLunarGroundTest {
+    @Test
+    void onlySignedGroundCubesFeedTheContinuumEarthObservation() {
+        assertFalse(SurfaceIngest.intersectsContinuumGround(-80, -64));
+        assertTrue(SurfaceIngest.intersectsContinuumGround(-64, -48));
+        assertTrue(SurfaceIngest.intersectsContinuumGround(304, 320));
+        assertFalse(SurfaceIngest.intersectsContinuumGround(320, 336));
+        assertFalse(SurfaceIngest.intersectsContinuumGround(2048, 2064));
+        assertFalse(SurfaceIngest.intersectsContinuumGround(80_032, 80_048));
+    }
+
     @Test
     void groundSearchStopsAtTheFirstFullSectionWithASurface() {
         var checked = new ArrayList<Integer>();

@@ -10,6 +10,7 @@ import com.terminaldetector.drmd.physics.PhysicsTarget;
 import com.terminaldetector.drmd.physics.collision.*;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlAARotation;
 import com.terminaldetector.drmd.world.atmosphere.BlockBodyAirDrag;
+import com.terminaldetector.drmd.world.atmosphere.OrbitalReentryThermal;
 import com.terminaldetector.drmd.world.cubic.CubicBlockCodec;
 import com.terminaldetector.drmd.world.geometry.HybridMesh;
 import com.terminaldetector.drmd.world.geometry.HybridTerrain;
@@ -25,9 +26,12 @@ import net.minecraft.entity.*;
 import net.minecraft.entity.data.*;
 import net.minecraft.fluid.FluidState;
 import net.minecraft.nbt.*;
+import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.*;
+import net.minecraft.util.shape.VoxelShape;
 import net.minecraft.world.BlockView;
+import net.minecraft.world.BlockCollisionSpliterator;
 import net.minecraft.world.World;
 import net.minecraft.registry.tag.BlockTags;
 import java.util.*;
@@ -114,6 +118,12 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     private Vec3 pendingTorque = new Vec3(0, 0, 0);
     private boolean gravity;
     private boolean orbitalConstruction;
+    private OrbitalReentryThermal.State orbitalThermal = OrbitalReentryThermal.COLD;
+    private float remoteReentryHeat;
+    private double acceptedThermalSeconds, acceptedThermalExposure;
+    private Vec3 thermalAirflow = NO_GRAVITY;
+    private int thermalSurfaceCursor;
+    private UUID orbitalImpactActor;
     private Vec3 passengerGravity=new Vec3(0,0,0);
     public Vec3 passengerGravity(){return passengerGravity;}
     public com.terminaldetector.drmd.world.contraption.boarding.BodyGravityField passengerField(Vec3 acceleration) {
@@ -128,6 +138,12 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     public void setPhysicsGravity(boolean value) {gravity=value;dataTracker.set(POSE,pose());}
     public boolean physicsGravity() {return gravity;}
     public boolean isOrbitalConstruction() {return orbitalConstruction;}
+    public float reentryHeat() {
+        return getWorld().isClient ? remoteReentryHeat : (float) orbitalThermal.heat();
+    }
+    public void attributeOrbitalImpact(ServerPlayerEntity actor) {
+        if (orbitalConstruction && actor.getWorld() == getWorld()) orbitalImpactActor = actor.getUuid();
+    }
     public static boolean supports(BlockState state) {
         if (state.getBlock() instanceof OrganicBlock || state.getBlock() instanceof RigidTerrainBlock) return true;
         return state.isOf(Blocks.LEVER) || BodyLocalHatches.supports(state) || BodyLocalDoors.supports(state) || state.getBlock() instanceof com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingBlock || SUPPORTED.contains(state.getBlock()) || BlastStructuralCollapse.buildingMaterial(state) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.UNSTABLE_REACTOR) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_CONTROL_CORE) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_THRUSTER) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_LASER) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_ROCKET) || state.isIn(BlockTags.LOGS) || state.isIn(BlockTags.LEAVES) || state.isIn(BlockTags.PLANKS);
@@ -511,6 +527,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             for(var cell:fragmentCells)if(materialDamage.containsKey(cell.pos()))fragment.materialDamage.put(cell.pos(),materialDamage.get(cell.pos()));
             fragment.gravity=gravity; // Artificial gravity stays with the parent until ControlCore ownership exists.
             fragment.orbitalConstruction = orbitalConstruction;
+            fragment.orbitalThermal = new OrbitalReentryThermal.State(orbitalThermal.heat(), 0);
+            fragment.orbitalImpactActor = orbitalImpactActor;
             fragment.resetShapeBaseline();fragment.dataTracker.set(POSE,fragment.pose());
             fragment.setBoundingBox(new Box(fragment.getPos(),fragment.getPos()).expand(fragment.radius));fragments.add(fragment);
         }
@@ -600,6 +618,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         tag.putLong("portalEpoch",portalEpoch);vector(tag,"origin",pure(getPos()));
         tag.putBoolean("gravity",gravity);
         if (orbitalConstruction) tag.putBoolean("orbitalConstruction", true);
+        int heat = trackedReentryHeat();
+        if (heat > 0) tag.putByte("reentryHeat", (byte) heat);
         tag.putBoolean("motionPaused",boardingMotionPaused());
         vector(tag,"passengerGravity",passengerGravity);
         vector(tag, "v", body.linearVelocity()); vector(tag, "l", body.angularMomentum());
@@ -618,6 +638,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         portalEpoch=n.getLong("portalEpoch");
         gravity=n.getBoolean("gravity");
         orbitalConstruction = n.getBoolean("orbitalConstruction");
+        remoteReentryHeat = orbitalConstruction ? MathHelper.clamp(n.getByte("reentryHeat"), 0, 32) / 32f : 0;
         remoteMotionPaused=n.getBoolean("motionPaused");
         passengerGravity=vector(n,"passengerGravity");passengerField(passengerGravity);
         Quat q = new Quat(n.getDouble("qx"), n.getDouble("qy"), n.getDouble("qz"), n.getDouble("qw"));
@@ -626,6 +647,12 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     }
     @Override protected void readCustomDataFromNbt(NbtCompound n) {
         loadShape(n.getCompound("shape")); readPose(n.getCompound("body"));
+        var thermal = n.getCompound("orbitalThermal");
+        orbitalThermal = orbitalConstruction
+                ? new OrbitalReentryThermal.State(thermal.getDouble("heat"), thermal.getDouble("wear"))
+                : OrbitalReentryThermal.COLD;
+        thermalSurfaceCursor = orbitalConstruction ? MathHelper.clamp(thermal.getInt("sample"), 0, MAX_BLOCKS) : 0;
+        orbitalImpactActor = orbitalConstruction && n.containsUuid("orbitalImpactActor") ? n.getUuid("orbitalImpactActor") : null;
         mountedWeapons.read(this,n.getCompound("mountedWeapons"));
         materialDamage.clear();var damage=n.getList("materialDamage",net.minecraft.nbt.NbtElement.COMPOUND_TYPE);
         for(int i=0;i<Math.min(damage.size(),MAX_BLOCKS);i++) {
@@ -638,6 +665,14 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     }
     @Override protected void writeCustomDataToNbt(NbtCompound n) {
         n.put("shape", shapeTag()); n.put("body", pose());n.put("mountedWeapons",mountedWeapons.write(this));
+        if (orbitalThermal.heat() > 0 || orbitalThermal.wear() > 0) {
+            var thermal = new NbtCompound();
+            thermal.putDouble("heat", orbitalThermal.heat());
+            thermal.putDouble("wear", orbitalThermal.wear());
+            if (thermalSurfaceCursor > 0) thermal.putInt("sample", thermalSurfaceCursor);
+            n.put("orbitalThermal", thermal);
+        }
+        if (orbitalImpactActor != null) n.putUuid("orbitalImpactActor", orbitalImpactActor);
         var damage=new NbtList();
         materialDamage.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry->{var cell=new NbtCompound();cell.putInt("pos",BodyShapeCodec.pack(entry.getKey()));cell.putDouble("damage",entry.getValue());damage.add(cell);});
         n.put("materialDamage",damage);
@@ -834,6 +869,11 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             Vec3 torque=pendingTorque;pendingTorque=new Vec3(0,0,0);BodyJointSystem.defer(this,torque);return;
         }
         BodyJointSystem.cancelDeferred(this);
+        var world = (ServerWorld) getWorld();
+        var impactActor = orbitalImpactActor == null ? null : world.getServer().getPlayerManager().getPlayer(orbitalImpactActor);
+        var terrainImpact = impactActor != null && impactActor.getWorld() == world
+                && com.terminaldetector.drmd.physics.PhysicsProfileState.expanded(world)
+                ? new OrbitalImpact(impactActor) : null;
         // Substeps bound corner travel to about 0.15 blocks, including rotation. Inelastic contact.
         int steps=BodyStepBudget.steps(body,pendingTorque,radius,gravity || continuumOrbitalBody());
         double seconds = .05 / steps;
@@ -851,7 +891,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             // independent of body speed/radius and therefore of the chosen substep count.
             body.applyTorque(externalTorque);
             body.step(seconds);
-            boolean collision=blocked();
+            boolean collision=blocked(terrainImpact);
             if(collisionUnavailable) {
                 // Unavailable terrain is not an impact. Pause with momentum intact; no
                 // synchronous generation or fake collision may destroy a ship's velocity.
@@ -863,8 +903,12 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                     .withLinearVelocity(new Vec3(0,0,0)).withAngularMomentum(new Vec3(0,0,0));
                 break;
             }
+            if (!collisionUnavailable) recordReentryStep(seconds);
         }
         positionFromPhysics();
+        if (terrainImpact != null && !collisionUnavailable) terrainImpact.apply(world);
+        finishReentryFrame();
+        if (isRemoved()) return;
         Vec3 v = pure(surfaceVelocityAt(getPos())); setVelocity(v.x()/20, v.y()/20, v.z()/20);
         setBoundingBox(new Box(getPos(), getPos()).expand(radius));
         dataTracker.set(POSE, pose()); velocityModified = true;
@@ -885,6 +929,64 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         if (!continuumOrbitalBody()) return;
         var bounds = collider.bounds().orElse(null);
         if (bounds != null) BlockBodyAirDrag.accumulate(body, bounds, getWorld().getTopY(), seconds);
+    }
+
+    /** Called after a successful loaded-only step. A retried or rolled-back step contributes nothing. */
+    void recordReentryStep(double seconds) {
+        if (!continuumOrbitalBody()) return;
+        var velocity = body.linearVelocity();
+        double exposure = OrbitalReentryThermal.exposure(body.position().y(), getWorld().getTopY(), velocity.length());
+        if (exposure == 0 && acceptedThermalSeconds == 0 && orbitalThermal.equals(OrbitalReentryThermal.COLD)) return;
+        acceptedThermalSeconds += seconds;
+        acceptedThermalExposure += exposure * seconds;
+        if (exposure > 0) thermalAirflow = velocity;
+    }
+
+    /** A single edit admission after the frame, outside the terrain and joint rollback windows. */
+    void finishReentryFrame() {
+        if (acceptedThermalSeconds <= 0) return;
+        int previousGlow = trackedReentryHeat();
+        long previousShape = shapeRevision;
+        orbitalThermal = OrbitalReentryThermal.advance(orbitalThermal,
+                acceptedThermalExposure / acceptedThermalSeconds, acceptedThermalSeconds);
+        acceptedThermalSeconds = 0;
+        acceptedThermalExposure = 0;
+        if (thermalAirflow != NO_GRAVITY && orbitalThermal.wear() >= .05 && !isRemoved()
+                && getWorld() instanceof ServerWorld world && OrbitalReentryThermal.tryMaterialUpdate(world)) {
+            var local = body.rotation().inverse().rotate(thermalAirflow);
+            var face = Direction.getFacing(local.x(), local.y(), local.z());
+            var target = thermalSurface(face);
+            if (target != null) {
+                double wear = Math.min(OrbitalReentryThermal.MAX_WEAR_PER_FRAME, orbitalThermal.wear());
+                if (damageLocalMaterial(Map.of(target, wear))) orbitalThermal = orbitalThermal.spend(wear);
+            }
+        }
+        thermalAirflow = NO_GRAVITY;
+        if (isRemoved()) return;
+        if (shapeRevision != previousShape) publishJointPose();
+        else if (trackedReentryHeat() != previousGlow) dataTracker.set(POSE, pose());
+    }
+
+    private int trackedReentryHeat() {
+        return (int) Math.round(orbitalThermal.heat() * 32);
+    }
+
+    private BlockPos thermalSurface(Direction face) {
+        int size = visibleCells.size();
+        if (size == 0) return null;
+        int start = thermalSurfaceCursor % size;
+        int count = Math.min(size, 24);
+        for (int i = 0; i < count; i++) {
+            int index = (start + i) % size;
+            var cell = visibleCells.get(index);
+            if (visibleFace(cell.pos(), face) && Double.isFinite(materialStrength(cell.pos()))
+                    && collisionRegionAvailable(box(cell))) {
+                thermalSurfaceCursor = index;
+                return cell.pos();
+            }
+        }
+        thermalSurfaceCursor = (start + count) % size;
+        return null;
     }
     public boolean integrateJointPose(double seconds,D6PhysicsBody.Snapshot before) {
         body.integrateSolvedPose(seconds);boolean collision=blocked();if(collisionUnavailable)return false;
@@ -1056,7 +1158,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         damageLocalMaterial(loads);
     }
     /** One blast performs one atomic topology/mass/collider edit; no item entity per lost cell. */
-    private void damageLocalMaterial(Map<BlockPos,Double> loads) {
+    private boolean damageLocalMaterial(Map<BlockPos,Double> loads) {
         var next=new HashMap<BlockPos,Double>();var edits=new HashMap<BlockPos,BlockState>();
         for(var load:loads.entrySet()) {
             var pos=load.getKey();if(getLocalBlock(pos).isAir()||!Double.isFinite(load.getValue())||load.getValue()<=0)continue;
@@ -1064,11 +1166,12 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             if(total>=materialStrength(pos))edits.put(pos,Blocks.AIR.getDefaultState());else next.put(pos,total);
         }
         // A refused fragment/speed admission cannot partially consume material damage either.
-        if(edits.isEmpty()){materialDamage.putAll(next);return;}
+        if(edits.isEmpty()){materialDamage.putAll(next);return !next.isEmpty();}
         var before=new HashMap<>(materialDamage);materialDamage.putAll(next);
         try {
-            if(!edits.isEmpty()&&!setLocalBlocks(edits)){materialDamage.clear();materialDamage.putAll(before);}
+            if(!setLocalBlocks(edits)){materialDamage.clear();materialDamage.putAll(before);return false;}
         }catch(RuntimeException failure){materialDamage.clear();materialDamage.putAll(before);throw failure;}
+        return true;
     }
     @Override public Optional<PhysicsTarget.ProjectileHit> physicsProjectileRaycast(Vec3d start,Vec3d end) {
         return boardingMotion().traceProjectile(pure(start),pure(end)).map(h->new PhysicsTarget.ProjectileHit(minecraft(h.worldPoint()),localToWorld(minecraft(h.localPoint()))));
@@ -1103,20 +1206,41 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     }
     /** World shape boxes are candidates. Only an actual oriented overlap blocks the body. */
     private boolean blocked() {
+        return blocked(null);
+    }
+
+    private boolean blocked(OrbitalImpact impact) {
         collisionUnavailable=false;
         Quat inverse=body.rotation().inverse();
+        boolean capture = impact != null && !impact.pending();
         // Visit occupied section envelopes rather than the entire (possibly mostly empty)
         // ship AABB. A long sparse hull must not scan millions of intervening world blocks.
         for(var section:colliderSections.values()) {
             var localBounds=section.bounds().orElseThrow();
             Box broad=minecraft(OrientedBox.local(localBounds,body.position(),centre,body.rotation()).bounds());
             if(!collisionRegionAvailable(broad)){collisionUnavailable=true;return true;}
-            for(var shape:getWorld().getBlockCollisions(this,broad.contract(1e-6)))for(Box obstacle:shape.getBoundingBoxes()) {
+            Box check = broad.contract(1e-6);
+            Iterable<VoxelShape> shapes = capture
+                    ? () -> new BlockCollisionSpliterator<>(getWorld(), this, check, false, (pos, shape) -> {
+                        impact.candidate.set(pos);
+                        return shape;
+                    })
+                    : getWorld().getBlockCollisions(this, check);
+            for (var shape : shapes) for (Box obstacle : shape.getBoundingBoxes()) {
                 BodyBounds worldBox=bounds(obstacle);
                 var localObstacle=new OrientedBox(inverse.rotate(worldBox.centre().minus(body.position())).plus(centre),worldBox.half(),inverse);
-                for(BodyBounds solid:section.query(localObstacle.bounds()))
-                    if(OrientedBox.axisAligned(solid).contact(localObstacle,0)
-                        .filter(contact->contact.penetration()>1e-6).isPresent())return true;
+                for (BodyBounds solid : section.query(localObstacle.bounds())) {
+                    var contact = OrientedBox.axisAligned(solid).contact(localObstacle, 0).orElse(null);
+                    if (contact == null || contact.penetration() <= 1e-6) continue;
+                    if (capture) {
+                        var normal = body.rotation().rotate(contact.normal());
+                        var occupied = OrientedBox.local(solid, body.position(), centre, body.rotation());
+                        var point = OrientedBox.axisAligned(worldBox).closestPoint(occupied.supportCentre(normal.scaled(-1)));
+                        var velocity = body.linearVelocity().plus(body.angularVelocity().cross(point.minus(body.position())));
+                        impact.capture(point, normal, velocity);
+                    }
+                    return true;
+                }
             }
         }
         return false;

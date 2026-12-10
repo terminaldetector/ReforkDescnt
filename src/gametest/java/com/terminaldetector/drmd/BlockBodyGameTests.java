@@ -88,6 +88,10 @@ public class BlockBodyGameTests implements FabricGameTest {
             ctx.assertTrue(original.getX() > previousX && original.physicsVelocity().x > 0,
                     "the normal entity tick advances the marked body");
             var saved = original.writeNbt(new NbtCompound());
+            var thermal = new NbtCompound();
+            thermal.putDouble("heat", .72);
+            thermal.putDouble("wear", .43);
+            saved.put("orbitalThermal", thermal);
             restored.readNbt(saved);
             ctx.assertTrue(restored.isOrbitalConstruction() && restored.getUuid().equals(original.getUuid())
                             && restored.getLocalBlock(BlockPos.ORIGIN.up()).isOf(Blocks.IRON_BLOCK),
@@ -95,9 +99,13 @@ public class BlockBodyGameTests implements FabricGameTest {
             ctx.assertTrue(restored.physicsVelocity().squaredDistanceTo(original.physicsVelocity()) < 1e-12
                             && restored.physicsAngularVelocity().squaredDistanceTo(original.physicsAngularVelocity()) < 1e-12,
                     "loading preserves the linear and angular state");
+            ctx.assertTrue(Math.abs(restored.reentryHeat() - .72) < 1e-6
+                            && thermal.equals(restored.writeNbt(new NbtCompound()).getCompound("orbitalThermal")),
+                    "the full thermal state persists separately from the quantized display value");
             saved.getCompound("body").remove("orbitalConstruction");
             restored.readNbt(saved);
-            ctx.assertTrue(!restored.isOrbitalConstruction(), "older bodies remain outside the orbital drag path");
+            ctx.assertTrue(!restored.isOrbitalConstruction() && restored.reentryHeat() == 0,
+                    "older bodies remain outside the orbital simulation");
         } finally {
             restored.discard();
             original.discard();

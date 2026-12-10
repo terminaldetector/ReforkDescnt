@@ -124,11 +124,15 @@ public final class BodyJointSystem {
                 if(!available) {
                     for(var e:bodies.entrySet()){e.getValue().restoreJointStep(saved.get(e.getKey()));e.getValue().pauseJointMotion();}paused++;stop=true;break;
                 }
-                for(var body:bodies.values())body.publishJointPose();
+                for(var body:bodies.values()){
+                    body.recordReentryStep(dt);
+                    body.publishJointPose();
+                }
                 for(var id:brokenNow)if(registry.remove(id))broken++;
                 remaining-=dt;steps++;
             }
             if(!stop&&remaining>1e-10){bodies.values().forEach(BlockBodyEntity::pauseJointMotion);paused++;}
+            bodies.values().forEach(BlockBodyEntity::finishReentryFrame);
             bodies.values().forEach(registry::rememberLocation);
         }
         LAST.put(world,new Stats(islands,steps,paused,broken));return steps;

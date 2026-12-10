@@ -240,27 +240,18 @@ public final class FlightSystem {
 		}
 
 		// Grapple / hook
-		if (in.hook && !data.isHookActive()) {
-			Vec3d eye = player.getEyePos();
-			var hit = player.getWorld().raycast(new net.minecraft.world.RaycastContext(
-					eye, eye.add(look.multiply(DescentMod.su(HOOK_DIST))),
-					net.minecraft.world.RaycastContext.ShapeType.COLLIDER,
-					net.minecraft.world.RaycastContext.FluidHandling.NONE, player));
-			if (hit.getType() != net.minecraft.util.hit.HitResult.Type.MISS) {
-				data.setHookActive(true);
-				data.setHookPos(hit.getPos());
-			}
+		if (in.hook) {
 			in.hook = false;
-		} else if (!in.hook && data.isHookActive()) {
-			// release when key up handled via packet toggle; keep pull while active
+			if (data.hookAnchor() == null) data.setHookAnchor(GrappleAnchor.acquire(player, look, data.portalEpoch()));
 		}
 
-		if (data.isHookActive()) {
-			Vec3d to = data.getHookPos().subtract(player.getPos());
+		var anchor = data.hookAnchor();
+		if (anchor != null) {
+			Vec3d to = anchor.point().subtract(player.getPos());
 			double dist = to.length();
 			double maxDist = DescentMod.su(HOOK_DIST);
-			if (dist < DescentMod.su(55) || dist > maxDist * 1.2) {
-				data.setHookActive(false);
+			if (dist < DescentMod.su(55) || dist > maxDist * 1.2 || !anchor.supported(player, data.portalEpoch())) {
+				data.setHookAnchor(null);
 			} else {
 				vel = vel.add(to.normalize().multiply(DescentMod.su(HOOK_PULL) * dt));
 			}
@@ -371,7 +362,7 @@ public final class FlightSystem {
 		data.setRoll(0);
 		data.setRollVel(0);
 		data.setFlightVelocity(Vec3d.ZERO);
-		data.setHookActive(false);
+		data.setHookAnchor(null);
 		// Foot gravity may immediately reclaim noGravity; default to vanilla until then
 		if (!com.terminaldetector.drmd.world.gravity.FootGravitySystem.isActive(player.getUuid())) {
 			player.setNoGravity(false);
@@ -441,8 +432,8 @@ public final class FlightSystem {
 
 	public static void toggleHook(ServerPlayerEntity player) {
 		DescentPlayerData data = DescentPlayerData.get(player);
-		if (data.isHookActive()) {
-			data.setHookActive(false);
+		if (data.hookAnchor() != null) {
+			data.setHookAnchor(null);
 		} else {
 			input(player).hook = true;
 		}

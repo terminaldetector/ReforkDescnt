@@ -15,9 +15,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(targets = "dev.fallingcloud.bettercubicchunks.server.CubeApplier", remap = false)
 public abstract class NativeCubicCubeLoadMixin {
     @Inject(method = "applyLoaded", at = @At("RETURN"), remap = false)
-    private void drmd$nativeCubeArrived(Chunk chunk, int cubeY, @Coerce Object data, CallbackInfo ci) {
+    private void drmd$nativeCubeArrived(Chunk chunk, int sectionIndex, @Coerce Object data, CallbackInfo ci) {
         if (chunk instanceof WorldChunk full) {
-            com.terminaldetector.drmd.world.store.SurfaceIngest.nativeCubeLoaded(full);
+            com.terminaldetector.drmd.world.store.SurfaceIngest.nativeCubeLoaded(full, full.sectionIndexToCoord(sectionIndex));
             NativeCubicSkylight.loaded(full);
         }
     }

@@ -102,10 +102,17 @@ public final class SurfaceIngest {
 	public static long nativeRefreshEvictions() { return nativePending.evictions(); }
 
 	/** Optional native callback; independent of skylight configuration or availability. */
-	public static void nativeCubeLoaded(WorldChunk chunk) {
+	public static void nativeCubeLoaded(WorldChunk chunk, int sectionY) {
 		if (!(chunk.getWorld() instanceof ServerWorld world)
 				|| !CubicAvailability.onWorldThread(world) || world != storeWorld || store == null) return;
+		int minY = D6ChunkPos.chunkToMinBlock(sectionY);
+		if (ContinuumAltitudeProfile.applies(world)
+				&& !intersectsContinuumGround(minY, minY + D6ChunkPos.CHUNK_SIZE)) return;
 		nativePending.offer(chunk.getPos().toLong());
+	}
+
+	static boolean intersectsContinuumGround(int minY, int maxY) {
+		return minY < ContinuumTerrain.SURFACE_LIMIT_Y && maxY > LunarTerrain.GROUND_MIN_Y;
 	}
 
 	public static void onServerStarted(MinecraftServer server) {
@@ -168,7 +175,7 @@ public final class SurfaceIngest {
 					ingestEarthGround(world, chunk, live, LunarTerrain.GROUND_MAX_Y);
 					return;
 				}
-				if (continuum && y >= ContinuumAltitudeProfile.END_START_Y) {
+				if (continuum && y >= ContinuumTerrain.SURFACE_LIMIT_Y) {
 					ingestEarthGround(world, chunk, live, ContinuumTerrain.SURFACE_LIMIT_Y);
 					return;
 				}
@@ -208,6 +215,12 @@ public final class SurfaceIngest {
 		if (!WorldAccess.of(world).isVolumeAvailable(
 				D6ChunkPos.ofBlock(top.getX(), top.getY(), top.getZ()))) {
 			if (world == storeWorld) nativePending.offer(chunk.getPos().toLong());
+			return;
+		}
+		if (continuum && (!intersectsContinuumGround(bestY, bestY + 1) || chunk.getBlockState(top).isAir())) {
+			// A sparse native heightmap can point to an empty block after a cube changes.
+			// Keep the last observation unless the loaded ground sections resolve its replacement.
+			ingestEarthGround(world, chunk, live, ContinuumTerrain.SURFACE_LIMIT_Y);
 			return;
 		}
 		int rgb = colourAt(world, chunk, top);
@@ -396,6 +409,7 @@ public final class SurfaceIngest {
 		SurfaceStore live = store;
 		if (live == null) return;
 		if (world.getRegistryKey() != World.OVERWORLD) return;
+		if (ContinuumAltitudeProfile.applies(world) && !intersectsContinuumGround(pos.getY(), pos.getY() + 1)) return;
 		if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) return;
         dirtyChunks.add(net.minecraft.util.math.ChunkPos.toLong(pos.getX() >> 4,pos.getZ() >> 4));
 	}

@@ -3,11 +3,13 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.flight.FlightSystem;
+import com.terminaldetector.drmd.flight.GrappleAnchor;
 import com.terminaldetector.drmd.world.LocalOrientation;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
 
 /** UG-001/005/009/021: exercise the actual player/vehicle lifecycle and velocity assignment. */
@@ -22,13 +24,15 @@ public final class FlightRecoveryGameTests implements FabricGameTest {
         context.assertTrue(com.terminaldetector.drmd.world.gravity.GravityMount.uprightDismountPosition(player,ship).isPresent(),
             "ordinary lifecycle case starts with a real loaded standing exit");
         var data=DescentPlayerData.get(player); data.setEnabled(true); data.setRoll(117);
-        data.setFlightVelocity(new Vec3d(12,4,-20)); data.setDashTimer(.15f); data.setHookActive(true);
+        data.setFlightVelocity(new Vec3d(12,4,-20)); data.setDashTimer(.15f);
+        data.setHookAnchor(new GrappleAnchor(world.getRegistryKey(), data.portalEpoch(),
+                BlockPos.ofFloored(position), position, Direction.UP));
         FlightSystem.input(player).afterburner=true;
         player.startRiding(ship,true);
         FlightSystem.disable(player,data);
         context.assertTrue(!player.hasVehicle() && !ship.hasPassengers(),"H-off severs both mount links");
         context.assertTrue(!data.isEnabled() && !player.hasNoGravity(),"ordinary control restored");
-        context.assertTrue(data.getFlightVelocity().lengthSquared()==0 && data.getRoll()==0 && !data.isHookActive(),"no stale flight motion");
+        context.assertTrue(data.getFlightVelocity().lengthSquared()==0 && data.getRoll()==0 && data.hookAnchor()==null,"no stale flight motion");
         context.assertTrue(!FlightSystem.input(player).afterburner,"held thrust cleared");
         ship.tick();
         context.assertTrue(!data.isEnabled() && !player.hasVehicle(),"old hull cannot rearm H-off");
