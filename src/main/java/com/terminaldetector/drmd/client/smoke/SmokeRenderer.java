@@ -8,6 +8,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.BufferBuilder;
 import net.minecraft.client.render.GameRenderer;
 import net.minecraft.client.render.RenderLayer;
@@ -31,7 +32,6 @@ import java.util.Map;
 public final class SmokeRenderer {
     private static final int SNAPSHOT_TIMEOUT = 20;
     private static final float MAX_ANGULAR_RADIUS = .35f;
-    private static final double FRAME_COVERAGE = .65;
     private static final Map<Long, Cloud> CLOUDS = new LinkedHashMap<>();
     private static final ArrayList<Puff> PUFFS = new ArrayList<>(SmokeSystem.MAX_VISIBLE);
     private static final Comparator<Puff> BACK_TO_FRONT = Comparator.comparingDouble(Puff::depth).reversed();
@@ -107,6 +107,12 @@ public final class SmokeRenderer {
         var rotation = camera.getRotation();
         var forward = new Vector3f(0, 0, -1).rotate(rotation);
         var frustum = context.frustum();
+        int drawLimit = switch (MinecraftClient.getInstance().options.getParticles().getValue()) {
+            case MINIMAL -> 8;
+            case DECREASED -> 16;
+            case ALL -> SmokeSystem.MAX_VISIBLE;
+        };
+        double coverageLimit = .65 * drawLimit / SmokeSystem.MAX_VISIBLE;
         float blend = blend(snapshotAge + context.tickCounter().getTickDelta(false));
         double coverage = 0;
         PUFFS.clear();
@@ -133,9 +139,10 @@ public final class SmokeRenderer {
 
             double angularRadius = radius / depth;
             double area = angularRadius * angularRadius;
-            if (coverage + area > FRAME_COVERAGE) continue;
+            if (coverage + area > coverageLimit) continue;
             coverage += area;
             PUFFS.add(new Puff(depth, x, y, z, radius, alpha, cloud.color()));
+            if (PUFFS.size() == drawLimit) break;
         }
 
         if (PUFFS.isEmpty()) return;
