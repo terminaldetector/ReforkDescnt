@@ -1,0 +1,35 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    { "item": "minecraft:book" },
+    { "item": "minecraft:redstone" }
+  ],
+  "result": {
+    "id": "minecraft:written_book",
+    "components": {
+      "minecraft:item_name": "{\"translate\":\"book.drmd.blockbody.name\"}",
+      "minecraft:written_book_content": {
+        "title": "BlockBody",
+        "author": "Ungravity",
+        "resolved": true,
+        "pages": [
+          "{\"translate\":\"book.drmd.blockbody.start\"}",
+          "{\"translate\":\"book.drmd.blockbody.deck\"}",
+          "{\"translate\":\"book.drmd.blockbody.assemble\"}",
+          "{\"translate\":\"book.drmd.blockbody.pilot\"}",
+          "{\"translate\":\"book.drmd.blockbody.edit\"}",
+          "{\"translate\":\"book.drmd.blockbody.joints\"}",
+          "{\"translate\":\"book.drmd.blockbody.drive\"}",
+          "{\"translate\":\"book.drmd.blockbody.weapons\"}",
+          "{\"translate\":\"book.drmd.blockbody.recipe_tools\"}",
+          "{\"translate\":\"book.drmd.blockbody.recipe_materials\"}",
+          "{\"translate\":\"book.drmd.blockbody.recipe_core\"}",
+          "{\"translate\":\"book.drmd.blockbody.recipe_modules\"}",
+          "{\"translate\":\"book.drmd.blockbody.recipe_rotary\"}",
+          "{\"translate\":\"book.drmd.blockbody.recipe_linear\"}"
+        ]
+      }
+    }
+  }
+}

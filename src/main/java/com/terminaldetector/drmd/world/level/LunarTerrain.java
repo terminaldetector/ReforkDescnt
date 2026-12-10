@@ -18,10 +18,17 @@ public record LunarTerrain(DensityFunction ground, DensityFunction roughness) im
 	public static final int SURFACE_Y = 10_000;
 	public static final int GROUND_MIN_Y = -64;
 	public static final int GROUND_MAX_Y = 256; // Exclusive.
-	public static final int BASE_Y = 9860;
-	static final int RADIUS = 384;
+	public static final int BASE_Y = 4096;
+	private static final int WIDTH = 50_000;
+	// Expand away from the Earth spawn while keeping the original landing area and craters.
+	private static final int MIN_X = CENTER_X - 1024;
+	private static final int MAX_X = MIN_X + WIDTH;
+	private static final int MIN_Z = CENTER_Z - WIDTH / 2;
+	private static final int MAX_Z = MIN_Z + WIDTH;
 
 	private static final int HEIGHT_VARIATION = 24;
+	// Below the deepest crater, the volume can skip all surface noise.
+	private static final int SOLID_INTERIOR_TOP = SURFACE_Y - HEIGHT_VARIATION - 128;
 	private static final Crater[] CRATERS = {
 			new Crater(-105, 74, 69, 32),
 			new Crater(113, -91, 104, 45),
@@ -45,23 +52,16 @@ public record LunarTerrain(DensityFunction ground, DensityFunction roughness) im
 			double top = (GROUND_MAX_Y - y) / 16.0 - 1.0;
 			return MathHelper.clamp(Math.min(ground.sample(pos), top), -1.0, 1.0);
 		}
-		if (y <= BASE_Y || y > SURFACE_Y + HEIGHT_VARIATION + 8) return -1.0;
+		if (y < BASE_Y || y > SURFACE_Y + HEIGHT_VARIATION + 8) return -1.0;
 
-		double x = (double) pos.blockX() - CENTER_X;
-		double z = (double) pos.blockZ() - CENTER_Z;
-		double distanceSquared = x * x + z * z;
-		if (distanceSquared >= RADIUS * RADIUS) return -1.0;
+		int x = pos.blockX();
+		int z = pos.blockZ();
+		if (x < MIN_X || x >= MAX_X || z < MIN_Z || z >= MAX_Z) return -1.0;
+		if (y <= SOLID_INTERIOR_TOP) return 1.0;
 
-		double distance = Math.sqrt(distanceSquared);
-		double edgeFalloff = smoothStep(Math.max(0.0, (distance - 312.0) / (RADIUS - 312.0)));
-		double surface = SURFACE_Y - 105.0 * edgeFalloff
-				+ HEIGHT_VARIATION * MathHelper.clamp(roughness.sample(pos), -1.0, 1.0);
-		for (Crater crater : CRATERS) surface += crater.profile(x, z);
-
-		// Both the rim and the crust bottom taper into open space.
-		double bottom = BASE_Y + 30.0 * edgeFalloff;
-		double density = Math.min(Math.min(surface - y, y - bottom), (RADIUS - distance) * 0.5);
-		return MathHelper.clamp(density / 8.0, -1.0, 1.0);
+		double surface = SURFACE_Y + HEIGHT_VARIATION * MathHelper.clamp(roughness.sample(pos), -1.0, 1.0);
+		for (Crater crater : CRATERS) surface += crater.profile(x - CENTER_X, z - CENTER_Z);
+		return MathHelper.clamp((surface - y) / 8.0, -1.0, 1.0);
 	}
 
 	@Override

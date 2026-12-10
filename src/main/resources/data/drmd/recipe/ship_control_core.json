@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": ["ARA", "RER", "ARA"],
+  "key": {
+    "A": { "item": "drmd:alloy_plate" },
+    "R": { "item": "minecraft:redstone" },
+    "E": { "item": "drmd:energy_cell" }
+  },
+  "result": {
+    "id": "drmd:ship_control_core"
+  }
+}

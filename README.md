@@ -55,9 +55,14 @@ JAR Sodium и Iris, а также базовый `*-cubic-stack-local.jar`, ес
 
 Для нового лунного мира в меню создания открой «Ещё» → «Наборы данных» и включи
 «Ungravity — лунный мир». Во вкладке «Мир» выбери тип «Ungravity: лунный мир».
-Лунная поверхность находится в том же Overworld около X=2048, Y=10000, Z=0.
+Луна занимает 50 000 × 50 000 блоков по X/Z в том же Overworld.
+Точка посадки осталась около X=2048, Y=10000, Z=0. Сплошной каменный объём начинается с Y=4096
+и тянется от X=1024 на восток, оставляя земной спавн за пределами лунного контура.
+Этот рельеф применяется при генерации новых кубов. Уже записанные кубы сохраняют свои блоки.
 На выделенном сервере при создании мира укажи `level-type=drmd:lunar` и
 `initial-enabled-packs=vanilla,drmd:lunar_column` в `server.properties`.
+
+Для руководства «Сборка BlockBody» объедини обычную книгу и красную пыль в сетке крафта.
 
 [Better Cubic Chunks и лицензия](https://www.curseforge.com/minecraft/mc-mods/better-cubic-chunks/license) ·
 [Distant Horizons Cubic и исходники](https://github.com/falling-colud/Distant-Horizons-Cubic/releases/tag/3.3.4%2Bcubic.1) ·
