@@ -83,6 +83,35 @@ class HybridMeshTest {
             }
         }
     }
+    @Test void buriedSolidHasNoMeshAndCanUseVanillaCubeCollision() {
+        var buried = mesh((x,y,z) -> SOFT, 0,0,0);
+        assertTrue(buried.faces().isEmpty());
+        assertSame(net.minecraft.util.shape.VoxelShapes.fullCube(),
+                com.terminaldetector.drmd.world.geometry.BoundedHybridShape.from(buried));
+
+        var exposed = mesh((x,y,z) -> y == 1 ? HybridMesh.Block.AIR : SOFT, 0,0,0);
+        assertEquals(1, exposed.faces().size());
+        assertSame(net.minecraft.util.shape.VoxelShapes.fullCube(),
+                com.terminaldetector.drmd.world.geometry.BoundedHybridShape.from(exposed));
+    }
+
+    @Test void slopeNormalsAgreeAcrossAChunkBoundary() {
+        Field slope = (x,y,z) -> y <= (z < 0 ? 0 : 1) ? SOFT : HybridMesh.Block.AIR;
+        var left = mesh(slope, -1,1,0);
+        var right = mesh(slope, 0,1,0);
+        var a = normalAt(left, 1);
+        var b = normalAt(right, 0);
+        assertEquals(a, b);
+        assertTrue(a.y() > .1 && a.z() < -.1, "The lip shades continuously into the cliff");
+    }
+
+    private static HybridMesh.Point normalAt(HybridMesh mesh, int x) {
+        return mesh.faces().stream().filter(face -> face.direction() == 1)
+                .flatMap(face -> face.vertices().stream())
+                .filter(vertex -> vertex.texturePosition().equals(new HybridMesh.Point(x,1,0)))
+                .findFirst().orElseThrow().normal();
+    }
+
     @Test void everyCornerPatternProducesFiniteNonInvertedCells() {
         for(int pattern=0;pattern<256;pattern++) {
             final int bits=pattern;

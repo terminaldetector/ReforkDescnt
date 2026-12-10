@@ -2,6 +2,10 @@ package com.terminaldetector.drmd.client.render.terrain;
 
 import com.terminaldetector.drmd.world.geometry.HybridMesh;
 import com.terminaldetector.drmd.world.geometry.HybridTerrain;
+import com.terminaldetector.drmd.world.geometry.NaturalGeometry;
+import com.terminaldetector.drmd.world.geometry.OrganicBlock;
+import com.terminaldetector.drmd.world.micro.CarvedBlock;
+import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
 import net.fabricmc.fabric.api.client.model.loading.v1.ModelLoadingPlugin;
 import net.fabricmc.fabric.api.renderer.v1.RendererAccess;
@@ -11,11 +15,14 @@ import net.fabricmc.fabric.api.renderer.v1.mesh.QuadEmitter;
 import net.fabricmc.fabric.api.renderer.v1.model.ForwardingBakedModel;
 import net.fabricmc.fabric.api.renderer.v1.render.RenderContext;
 import net.minecraft.block.BlockState;
-import net.minecraft.block.Blocks;
+import net.minecraft.block.LeavesBlock;
+import net.minecraft.block.PillarBlock;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.RenderLayers;
 import net.minecraft.client.render.model.BakedModel;
 import net.minecraft.client.render.model.BakedQuad;
+import net.minecraft.client.util.ModelIdentifier;
+import net.minecraft.registry.Registries;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
@@ -35,10 +42,21 @@ public final class HybridTerrainModel extends ForwardingBakedModel {
     public static void register() {
         CarvedWaterRendering.register();
         ModelLoadingPlugin.register(plugin -> plugin.modifyModelAfterBake().register((model,context) ->
-            (MODEL.equals(context.resourceId()) || context.resourceId()!=null && context.resourceId().getNamespace().equals("drmd") && context.resourceId().getPath().startsWith("block/organic_")
-                || context.topLevelId()!=null && !context.topLevelId().getVariant().equals("inventory"))
-                && model!=null && !(model instanceof HybridTerrainModel) ? new HybridTerrainModel(model) : model));
+            model != null && !(model instanceof HybridTerrainModel) && manages(context.resourceId(), context.topLevelId())
+                ? new HybridTerrainModel(model) : model));
     }
+    private static boolean manages(Identifier resource, ModelIdentifier topLevel) {
+        if (MODEL.equals(resource) || resource != null && resource.getNamespace().equals("drmd")
+                && resource.getPath().startsWith("block/organic_")) return true;
+        if (topLevel == null || topLevel.getVariant().equals(ModelIdentifier.INVENTORY_VARIANT)) return false;
+        var id = topLevel.id();
+        // Third-party block tags can arrive after models bake on a multiplayer client.
+        if (!id.getNamespace().equals("minecraft") && !id.getNamespace().equals("drmd")) return true;
+        var block = Registries.BLOCK.get(id);
+        return block instanceof PortalPanelBlock || block instanceof CarvedBlock || block instanceof OrganicBlock
+                || block instanceof LeavesBlock || block instanceof PillarBlock || NaturalGeometry.applies(block.getDefaultState());
+    }
+
     @Override public boolean isVanillaAdapter() { return false; }
     @Override public boolean isBuiltin() { return false; }
     @Override public boolean useAmbientOcclusion() { return true; }
@@ -46,8 +64,8 @@ public final class HybridTerrainModel extends ForwardingBakedModel {
     @Override
     public void emitBlockQuads(BlockRenderView world, BlockState state, BlockPos pos,
             Supplier<Random> random, RenderContext context) {
-        if(state.getBlock() instanceof com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock) {
-            var axis=state.get(com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock.FACING).getAxis();
+        if(state.getBlock() instanceof PortalPanelBlock) {
+            var axis=state.get(PortalPanelBlock.FACING).getAxis();
             context.pushTransform(quad->{
                 for(int i=0;i<4;i++)quad.pos(i,
                     axis==Direction.Axis.X?quad.x(i):.5f+(quad.x(i)-.5f)*4,
@@ -57,16 +75,19 @@ public final class HybridTerrainModel extends ForwardingBakedModel {
             });
             super.emitBlockQuads(world,state,pos,random,context);context.popTransform();return;
         }
-        Object attachment=world.getBlockEntityRenderData(pos);
-        boolean natural=com.terminaldetector.drmd.world.geometry.NaturalGeometry.applies(state);
-        if(!natural && !(state.getBlock() instanceof com.terminaldetector.drmd.world.geometry.OrganicBlock)
+        Object attachment = state.getBlock() instanceof CarvedBlock
+                ? world.getBlockEntityRenderData(pos) : null;
+        boolean natural=NaturalGeometry.applies(state);
+        if(!natural && !(state.getBlock() instanceof OrganicBlock)
                 && !(attachment instanceof HybridTerrain.Data)) {
             super.emitBlockQuads(world,state,pos,random,context);return;
         }
-        HybridTerrain.Data data=state.getBlock() instanceof com.terminaldetector.drmd.world.geometry.OrganicBlock organic ?
+        HybridTerrain.Data data=state.getBlock() instanceof OrganicBlock organic ?
             new HybridTerrain.Data(organic.source(),MicroGrid.FULL,true) : attachment instanceof HybridTerrain.Data d ? d :
             new HybridTerrain.Data(state,MicroGrid.FULL,natural);
         if (data.mask()==0) return;
+        var faces = new HybridMesh(HybridTerrain.snapshot(world, pos, data)).faces();
+        if (faces.isEmpty()) return;
         MinecraftClient client=MinecraftClient.getInstance();
         BakedModel source=client.getBlockRenderManager().getModel(data.source());
         var renderer=RendererAccess.INSTANCE.getRenderer();
@@ -76,14 +97,21 @@ public final class HybridTerrainModel extends ForwardingBakedModel {
             .disableColorIndex(true).emissive(data.heat()>0).find();
         List<List<BakedQuad>> templates=new ArrayList<>(6);
         long seed=data.source().getRenderingSeed(pos);
-        List<BakedQuad> unculled=source.getQuads(data.source(),null,Random.create(seed));
-        for (Direction direction:DIRECTIONS) {
-            var quads=new ArrayList<>(source.getQuads(data.source(),direction,Random.create(seed)));
-            for (var q:unculled) if (q.getFace()==direction) quads.add(q);
-            templates.add(quads);
+        var modelRandom = Random.create(seed);
+        var unculled = source.getQuads(data.source(), null, modelRandom);
+        for (Direction direction : DIRECTIONS) {
+            modelRandom.setSeed(seed);
+            var quads = source.getQuads(data.source(), direction, modelRandom);
+            if (unculled.isEmpty()) {
+                templates.add(quads);
+                continue;
+            }
+            var combined = new ArrayList<>(quads);
+            for (var quad : unculled) if (quad.getFace()==direction) combined.add(quad);
+            templates.add(combined);
         }
         QuadEmitter emitter=context.getEmitter();
-        for (var face:new HybridMesh(HybridTerrain.snapshot(world,pos,data)).faces()) {
+        for (var face : faces) {
             var quads=templates.get(face.direction());
             if (quads.isEmpty()) {
                 if (data.organic() || data.mask()!=MicroGrid.FULL) {
@@ -115,7 +143,12 @@ public final class HybridTerrainModel extends ForwardingBakedModel {
         for (int i=0;i<4;i++) {
             var vertex=face.vertices().get(order[i]); var p=vertex.position(); var t=vertex.texturePosition();
             out.pos(i,(float)p.x(),(float)p.y(),(float)p.z());
-            out.normal(i,(float)(nx/length),(float)(ny/length),(float)(nz/length));
+            var n = vertex.normal();
+            if (n.x()*nx + n.y()*ny + n.z()*nz > length * .15) {
+                out.normal(i,(float)n.x(),(float)n.y(),(float)n.z());
+            } else {
+                out.normal(i,(float)(nx/length),(float)(ny/length),(float)(nz/length));
+            }
             out.color(i,0xff000000 | colour);
             if (template!=null) {
                 // Original face UVs preserve texture phase across neighbouring fragments.

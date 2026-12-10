@@ -24,7 +24,7 @@ public final class HybridMesh {
         Point plus(Point b) { return new Point(x+b.x,y+b.y,z+b.z); }
         Point times(double a) { return new Point(x*a,y*a,z*a); }
     }
-    public record Vertex(Point position, Point texturePosition) {}
+    public record Vertex(Point position, Point texturePosition, Point normal) {}
     /** Direction order: DOWN, UP, NORTH, SOUTH, WEST, EAST. Outward winding. */
     public record Face(int direction, List<Vertex> vertices) {
         public Face { vertices = List.copyOf(vertices); }
@@ -39,33 +39,61 @@ public final class HybridMesh {
     private final Neighbourhood neighbours;
     private final Block self;
     private final boolean thermal, axisAware, fracture;
-    private final Point[] vertices = new Point[125];
+    private final boolean smoothLighting;
+    private Point[] vertices;
+    private Point[] cornerOffsets;
+    private Point[] cornerNormals;
 
     public HybridMesh(Neighbourhood neighbours) {
         this.neighbours = neighbours;
         self = neighbours.at(0,0,0);
-        thermal=neighbours.blocks.stream().anyMatch(b->!b.bores.isEmpty());
-        axisAware=self.organic&&neighbours.blocks.stream().anyMatch(b->b.logAxis!=LogAxis.NONE);
-        fracture=(self.organic||self.mask!=MicroGrid.FULL)&&neighbours.blocks.stream().anyMatch(b->b.mask!=0&&b.mask!=MicroGrid.FULL&&b.bores.isEmpty());
-        Point[] corners = new Point[8];
-        for (int y=0;y<2;y++) for (int z=0;z<2;z++) for (int x=0;x<2;x++)
-            corners[(y*2+z)*2+x] = self.organic&&self.bores.isEmpty() ? cornerOffset(x,y,z) : ZERO;
-        for (int y=0;y<=4;y++) for (int z=0;z<=4;z++) for (int x=0;x<=4;x++) {
-            double px=x*.25, py=y*.25, pz=z*.25;
-            Point offset=ZERO;
-            for (int cy=0;cy<2;cy++) for (int cz=0;cz<2;cz++) for (int cx=0;cx<2;cx++) {
-                double weight=(cx==0?1-px:px)*(cy==0?1-py:py)*(cz==0?1-pz:pz);
-                offset=offset.plus(corners[(cy*2+cz)*2+cx].times(weight));
-            }
-            Point point=new Point(px,py,pz).plus(offset);
-            boolean logPoint=false;
-            if(axisAware) {
-                Point rounded=logVertex(new Point(px,py,pz),x,y,z);
-                if(rounded!=null){point=rounded;logPoint=true;}
-            }
-            if(fracture&&!logPoint)point=point.plus(cavityOffset(x,y,z));
-            vertices[index(x,y,z)]=thermal?thermalVertex(point,x,y,z):point;
+        boolean hasBore = false, hasLog = false, hasCut = false;
+        for (Block block : neighbours.blocks) {
+            hasBore |= !block.bores.isEmpty();
+            hasLog |= block.logAxis != LogAxis.NONE;
+            hasCut |= block.mask != 0 && block.mask != MicroGrid.FULL && block.bores.isEmpty();
         }
+        thermal = hasBore;
+        axisAware = self.organic && hasLog;
+        fracture = (self.organic || self.mask != MicroGrid.FULL) && hasCut;
+        smoothLighting = self.organic && !axisAware && !thermal && !fracture;
+    }
+
+    private void prepareCorners() {
+        if (cornerOffsets != null) return;
+        cornerOffsets = new Point[8];
+        if (smoothLighting) cornerNormals = new Point[8];
+        for (int y=0;y<2;y++) for (int z=0;z<2;z++) for (int x=0;x<2;x++) {
+            cornerOffsets[(y*2+z)*2+x] = self.organic && self.bores.isEmpty() ? cornerOffset(x,y,z) : ZERO;
+        }
+    }
+
+    private static Point interpolate(Point[] corners, double x, double y, double z) {
+        double a = 0, b = 0, c = 0;
+        for (int i = 0; i < corners.length; i++) {
+            var corner = corners[i];
+            if (corner == ZERO) continue;
+            double weight = ((i&1)==0?1-x:x) * ((i&4)==0?1-y:y) * ((i&2)==0?1-z:z);
+            a += corner.x * weight;
+            b += corner.y * weight;
+            c += corner.z * weight;
+        }
+        return new Point(a, b, c);
+    }
+
+    boolean unwarpedFullCube() {
+        if (self.mask != MicroGrid.FULL || axisAware || thermal || fracture) return false;
+        prepareCorners();
+        for (Point offset : cornerOffsets) if (!offset.equals(ZERO)) return false;
+        return true;
+    }
+
+    private Point smoothNormal(Point tex) {
+        if (!smoothLighting) return ZERO;
+        prepareCorners();
+        Point gradient = interpolate(cornerNormals, tex.x, tex.y, tex.z);
+        double length = Math.sqrt(squared(gradient, ZERO));
+        return length > 1e-12 ? gradient.times(1 / length) : ZERO;
     }
 
     /** The same incident log axes choose a shared point on either side of a seam, including
@@ -133,23 +161,50 @@ public final class HybridMesh {
 
     /** Same eight world blocks choose the offset on either side of any section boundary. */
     private Point cornerOffset(int x, int y, int z) {
-        boolean[] solid=new boolean[8];
+        int solid = 0;
+        int gx = 0, gy = 0, gz = 0;
+        boolean pinned = false;
         for (int dy=0;dy<2;dy++) for (int dz=0;dz<2;dz++) for (int dx=0;dx<2;dx++) {
-            Block b=neighbours.at(x+dx-1,y+dy-1,z+dz-1);
-            if (b.anchor||!b.bores.isEmpty()) return ZERO;
-            solid[(dy*2+dz)*2+dx]=b.mask!=0;
+            Block b = neighbours.at(x+dx-1,y+dy-1,z+dz-1);
+            pinned |= b.anchor || !b.bores.isEmpty();
+            if (b.mask == 0) continue;
+            solid |= 1 << ((dy*2+dz)*2+dx);
+            gx += 1 - 2*dx;
+            gy += 1 - 2*dy;
+            gz += 1 - 2*dz;
         }
-        Point sum=ZERO; int count=0;
+        int corner = (y*2+z)*2+x;
+        // Both blocks across a seam sample the same incident occupancies (and anchor mask).
+        if (smoothLighting) cornerNormals[corner] = pinned ? ZERO : new Point(gx, gy, gz);
+        if (pinned || solid == 0xff || solid == 0) return ZERO;
+
+        int a = 0, b = 0, c = 0, count = 0;
         for (int dy=0;dy<2;dy++) for (int dz=0;dz<2;dz++) for (int dx=0;dx<2;dx++) {
-            int i=(dy*2+dz)*2+dx;
-            if (dx==0 && solid[i]!=solid[i+1]) {sum=sum.plus(new Point(0,dy-.5,dz-.5));count++;}
-            if (dy==0 && solid[i]!=solid[i+4]) {sum=sum.plus(new Point(dx-.5,0,dz-.5));count++;}
-            if (dz==0 && solid[i]!=solid[i+2]) {sum=sum.plus(new Point(dx-.5,dy-.5,0));count++;}
+            int i = (dy*2+dz)*2+dx;
+            int bit = (solid>>i)&1;
+            if (dx==0 && bit != ((solid>>(i+1))&1)) { b += 2*dy-1; c += 2*dz-1; count++; }
+            if (dy==0 && bit != ((solid>>(i+4))&1)) { a += 2*dx-1; c += 2*dz-1; count++; }
+            if (dz==0 && bit != ((solid>>(i+2))&1)) { a += 2*dx-1; b += 2*dy-1; count++; }
         }
-        return count==0?ZERO:sum.times(.75/count);
+        double weight = .375 / count;
+        return new Point(a*weight, b*weight, c*weight);
     }
     private static int index(int x,int y,int z) { return (y*5+z)*5+x; }
-    public Point vertex(int x,int y,int z) { return vertices[index(x,y,z)]; }
+
+    public Point vertex(int x,int y,int z) {
+        if (vertices == null) vertices = new Point[125];
+        int index = index(x,y,z);
+        Point point = vertices[index];
+        if (point != null) return point;
+        prepareCorners();
+        var grid = new Point(x*.25,y*.25,z*.25);
+        point = grid.plus(interpolate(cornerOffsets,grid.x,grid.y,grid.z));
+        var rounded = axisAware ? logVertex(grid,x,y,z) : null;
+        if (rounded != null) point = rounded;
+        else if (fracture) point = point.plus(cavityOffset(x,y,z));
+        if (thermal) point = thermalVertex(point,x,y,z);
+        return vertices[index] = point;
+    }
 
     private boolean occupied(int x,int y,int z) {
         if (MicroGrid.inRange(x,y,z)) return MicroGrid.get(self.mask,x,y,z);
@@ -158,6 +213,15 @@ public final class HybridMesh {
     }
 
     public List<Face> faces() {
+        if (self.mask == 0) return List.of();
+        if (self.mask == MicroGrid.FULL) {
+            boolean buried = true;
+            for (int[] step : STEPS) {
+                Block side = neighbours.at(step[0], step[1], step[2]);
+                if (side.mask != MicroGrid.FULL || !side.occludes) { buried = false; break; }
+            }
+            if (buried) return List.of();
+        }
         List<Face> out=new ArrayList<>();
         for (int d=0;d<6;d++) for (int slice=0;slice<4;slice++) {
             boolean[][] visible=new boolean[4][4];
@@ -190,7 +254,10 @@ public final class HybridMesh {
                     default -> new int[][]{{plane,v+height,u+width},{plane,v,u+width},{plane,v,u},{plane,v+height,u}};
                 };
                 List<Vertex> q=new ArrayList<>(4);
-                for (int[] c:p) q.add(new Vertex(vertex(c[0],c[1],c[2]),new Point(c[0]*.25,c[1]*.25,c[2]*.25)));
+                for (int[] c:p) {
+                    var tex = new Point(c[0]*.25, c[1]*.25, c[2]*.25);
+                    q.add(new Vertex(vertex(c[0],c[1],c[2]), tex, smoothNormal(tex)));
+                }
                 out.add(new Face(d,q));
             }
         }
