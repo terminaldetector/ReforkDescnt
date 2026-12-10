@@ -22,8 +22,9 @@ public final class ArchonShellGameTests implements FabricGameTest {
         var world = c.getWorld();
         var profile = PhysicsProfileState.get(world);
         var before = profile.profile();
-        var face = c.getAbsolutePos(new BlockPos(4, 12, 4));
+        var face = c.getAbsolutePos(new BlockPos(4, 32, 4));
         var site = new ArchonShellFragments.Site(Direction.DOWN, face, 3);
+        c.assertTrue(world.isAir(site.at(-3, 0, 0)), "escape face must be above the vanilla GameTest barrier roof");
         var source = new ArrayList<BlockPos>();
         for (int d = 0; d <= 3; d++) for (int u = -1; u <= 1; u++) for (int v = -1; v <= 1; v++) {
             if (Math.abs(u) + Math.abs(v) > 1) continue;
