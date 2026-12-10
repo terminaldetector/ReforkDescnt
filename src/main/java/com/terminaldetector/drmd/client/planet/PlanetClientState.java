@@ -130,6 +130,9 @@ public final class PlanetClientState {
 		return observed.colourAt((int) Math.floor(worldX), (int) Math.floor(worldZ), level);
 	}
 
+    /** New reader for one worker build. The revision/epoch check still governs publication. */
+    MeshSurfaceReader readForMesh() { return new MeshSurfaceReader(observed); }
+
 	/** Bracket an asynchronous read of multiple cells to catch concurrent observation updates. */
 	public synchronized int observationRevision() {
 		return generation.get();

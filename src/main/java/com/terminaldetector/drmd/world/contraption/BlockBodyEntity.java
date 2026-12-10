@@ -943,6 +943,14 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             body.applyTorque(externalTorque);
             body.step(seconds);
             boolean collision=blocked(terrainImpact);
+            if (collision && !collisionUnavailable && naturalOrbitalDebris && body.angularVelocity().lengthSquared() > 1e-10) {
+                // A spall can slide axially out of its socket before there is room for it to turn.
+                // Keep the accepted centre only if the entire translated, unturned collider clears real terrain.
+                var attemptedTurn = body.rotation();
+                body.withRotation(rotation);
+                collision = blocked();
+                if (collision) body.withRotation(attemptedTurn);
+            }
             if(collisionUnavailable) {
                 // Unavailable terrain is not an impact. Pause with momentum intact; no
                 // synchronous generation or fake collision may destroy a ship's velocity.

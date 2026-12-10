@@ -257,6 +257,7 @@ final class PortalTransfer {
         }
         private void applyActor(Actor a){
             var e=a.entity;var feet=destination(a);Vec3 forward=transform.rotation().rotate(a.forward),head=transform.rotation().rotate(a.headForward);
+            if (e instanceof com.terminaldetector.drmd.entity.PyroShipEntity ship && ship.isSolGlider()) ship.crossSolPortal(transform);
             Vec3 movedUp=transform.rotation().rotate(a.actorUp);var boardingFrame=a.boarding==null?null:transform.transformOrientation(a.boarding.frame());
             if(boardingFrame!=null){forward=boardingFrame.inverse().rotate(forward);head=boardingFrame.inverse().rotate(head);}
             else if(a.foot==null&&movedUp.lengthSquared()>.5){forward=pure(ActorFrameMath.toLocal(mc(forward),mc(movedUp)));head=pure(ActorFrameMath.toLocal(mc(head),mc(movedUp)));}

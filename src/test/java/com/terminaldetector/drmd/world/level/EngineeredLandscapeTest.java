@@ -1,6 +1,8 @@
 package com.terminaldetector.drmd.world.level;
 
 import org.junit.jupiter.api.Test;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
 import static org.junit.jupiter.api.Assertions.*;
 
 class EngineeredLandscapeTest {
@@ -50,4 +52,21 @@ class EngineeredLandscapeTest {
         assertEquals(.7, ruins.density(.7, 384, -3000, 384));
         assertEquals(.7, ruins.density(.7, 384, 45064, 384));
     }
+
+    @Test void salvageStoresFitTheirOwningCubeIncludingTheTurnedDoorApron() {
+        var straight = OrbitalRuinStore.site(new ChunkPos(29,23),0);
+        assertEquals(new BlockPos(471,3954,382),straight.at(7,2,14));
+        assertNull(OrbitalRuinStore.site(new ChunkPos(30,23),0));
+        var chunk = new ChunkPos(-24,29);
+        var turned = OrbitalRuinStore.site(chunk,0);
+        assertNotNull(turned);
+        BlockPos door = turned.at(7,2,14);
+        assertEquals(door.west(),turned.at(7,2,15));
+        for (int x : new int[]{0,14}) for (int y : new int[]{0,7}) for (int z : new int[]{0,15}) {
+            BlockPos corner = turned.at(x,y,z);
+            assertEquals(chunk,new ChunkPos(corner));
+            assertEquals(turned.origin().getY() >> 4,corner.getY() >> 4);
+        }
+    }
+
 }

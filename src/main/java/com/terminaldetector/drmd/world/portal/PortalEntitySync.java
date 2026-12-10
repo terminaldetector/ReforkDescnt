@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.portal;
 
 import com.terminaldetector.drmd.entity.RagdollEntity;
+import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.minecraft.entity.Entity;
@@ -15,9 +16,10 @@ final class PortalEntitySync {
     static void publish(List<Entity> group){
         var occupants=group.stream().filter(ServerPlayerEntity.class::isInstance).map(ServerPlayerEntity.class::cast).toList();
         for(var e:group){
-            if(!(e instanceof BlockBodyEntity)&&!(e instanceof RagdollEntity)&&!(e instanceof com.terminaldetector.drmd.entity.DroneEntity))continue;
+            boolean sol = e instanceof PyroShipEntity ship && ship.isSolGlider();
+            if(!(e instanceof BlockBodyEntity)&&!(e instanceof RagdollEntity)&&!(e instanceof com.terminaldetector.drmd.entity.DroneEntity)&&!sol)continue;
             var tracking=new LinkedHashSet<>(PlayerLookup.tracking(e));var recipients=new LinkedHashSet<>(tracking);recipients.addAll(occupants);
-            var pose=e instanceof BlockBodyEntity b?b.portalTrackedPose():e instanceof RagdollEntity r?r.portalTrackedPose():((com.terminaldetector.drmd.entity.DroneEntity)e).portalTrackedPose();
+            var pose=e instanceof BlockBodyEntity b?b.portalTrackedPose():e instanceof RagdollEntity r?r.portalTrackedPose():sol?((PyroShipEntity)e).portalTrackedPose():((com.terminaldetector.drmd.entity.DroneEntity)e).portalTrackedPose();
             var position=new EntityPositionS2CPacket(e);var update=new EntityTrackerUpdateS2CPacket(e.getId(),pose);
             EntitySpawnS2CPacket spawn=null;EntityTrackerUpdateS2CPacket initial=null;
             for(var recipient:recipients){
@@ -30,7 +32,7 @@ final class PortalEntitySync {
                     recipient.networkHandler.sendPacket(spawn);if(initial!=null)recipient.networkHandler.sendPacket(initial);
                 }
                 recipient.networkHandler.sendPacket(position);recipient.networkHandler.sendPacket(update);
-                if(e instanceof com.terminaldetector.drmd.entity.DroneEntity){
+                if(e instanceof com.terminaldetector.drmd.entity.DroneEntity || sol){
                     recipient.networkHandler.sendPacket(new EntityVelocityUpdateS2CPacket(e));
                     recipient.networkHandler.sendPacket(new EntityStatusS2CPacket(e,com.terminaldetector.drmd.entity.DroneEntity.PORTAL_DISCONTINUITY_STATUS));
                 }

@@ -20,7 +20,7 @@ public final class DroneInventoryHandler extends ScreenHandler {
    public int getMaxItemCount(){return 1;}
    // The loadout screen already highlights the socket border. Keep its item pixels untinted.
    @Override public boolean canBeHighlighted(){return false;}
-   public boolean canInsert(ItemStack s){return index==4?s.getItem() instanceof com.terminaldetector.drmd.flight.AcceleratorModuleItem:index==3||DroneArsenal.supported(s);}
+   public boolean canInsert(ItemStack s){return index==4?s.getItem() instanceof com.terminaldetector.drmd.flight.AcceleratorModuleItem:(index==3 && !DroneArsenal.hasRightWeapon(owner))||DroneArsenal.supported(s);}
   });}
   for(int y=0;y<3;y++)for(int x=0;x<9;x++)addSlot(new Slot(inventory,x+y*9+9,8+x*18,126+y*18));
   for(int x=0;x<9;x++)addSlot(new Slot(inventory,x,8+x*18,184));

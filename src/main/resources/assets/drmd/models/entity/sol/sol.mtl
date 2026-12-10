@@ -1,0 +1,76 @@
+# Original Sol hull materials, sRGB components.
+newmtl coat_iron_58646a
+Kd 0.34510 0.39216 0.41569
+Ke 0 0 0
+
+newmtl coat_shadow_232e33
+Kd 0.13725 0.18039 0.20000
+Ke 0 0 0
+
+newmtl coat_charcoal_303c42
+Kd 0.18824 0.23529 0.25882
+Ke 0 0 0
+
+newmtl coat_silver_aab4ae
+Kd 0.66667 0.70588 0.68235
+Ke 0 0 0
+
+newmtl coat_highlight_dedcc6
+Kd 0.87059 0.86275 0.77647
+Ke 0 0 0
+
+newmtl coat_titanium_86918b
+Kd 0.52549 0.56863 0.54510
+Ke 0 0 0
+
+newmtl coat_ochre_c97a39
+Kd 0.78824 0.47843 0.22353
+Ke 0 0 0
+
+newmtl coat_orange_f09e4e
+Kd 0.94118 0.61961 0.30588
+Ke 0 0 0
+
+newmtl coat_rust_80492d
+Kd 0.50196 0.28627 0.17647
+Ke 0 0 0
+
+newmtl coat_seam_16232a
+Kd 0.08627 0.13725 0.16471
+Ke 0 0 0
+
+newmtl coat_glass_21505b
+Kd 0.12941 0.31373 0.35686
+Ke 0 0 0
+
+newmtl coat_glasslight_448492
+Kd 0.26667 0.51765 0.57255
+Ke 0 0 0
+
+newmtl coat_rim_955b43
+Kd 0.58431 0.35686 0.26275
+Ke 0 0 0
+
+newmtl coat_ceramic_d4c2a3
+Kd 0.83137 0.76078 0.63922
+Ke 0 0 0
+
+newmtl lit_hot_ff8248
+Kd 1.00000 0.50980 0.28235
+Ke 1.00000 0.50980 0.28235
+
+newmtl lit_core_fff2c6
+Kd 1.00000 0.94902 0.77647
+Ke 1.00000 0.94902 0.77647
+
+newmtl lit_red_fe5453
+Kd 0.99608 0.32941 0.32549
+Ke 0.99608 0.32941 0.32549
+
+newmtl lit_cyan_77e4df
+Kd 0.46667 0.89412 0.87451
+Ke 0.46667 0.89412 0.87451
+
+newmtl lit_signal_fdd569
+Kd 0.99216 0.83529 0.41176
+Ke 0.99216 0.83529 0.41176

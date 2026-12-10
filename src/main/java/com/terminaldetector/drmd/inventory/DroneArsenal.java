@@ -17,23 +17,26 @@ public final class DroneArsenal {
 
  private static final Map<UUID,Controls> STATES=new HashMap<>();
  private static final class Controls {
-  int mask,edges;long received;final Hold[] holds=new Hold[3];
-  final ItemStack[] edgeStacks=new ItemStack[3];
+  int mask,edges;long received;final Hold[] holds=new Hold[4];
+  final ItemStack[] edgeStacks=new ItemStack[4];
  }
  private static final class Hold {ItemStack stack;int age,max;Hold(ItemStack s,int max){stack=s;this.max=max;}}
  public static ItemStack weapon(net.minecraft.entity.player.PlayerEntity p,int channel){
-  if(channel<0||channel>2)return ItemStack.EMPTY;
+  if(channel<0 || channel>3 || (channel==3 && !hasRightWeapon(p)))return ItemStack.EMPTY;
   if(DescentPlayerData.get(p).isEnabled()){
    var s=DroneLoadout.of(p).getStack(channel);if(supported(s))return s;
   }
   return channel<2 && supported(p.getMainHandStack())?p.getMainHandStack():ItemStack.EMPTY;
  }
+ public static boolean hasRightWeapon(net.minecraft.entity.player.PlayerEntity player){
+  return player != null && player.getVehicle() instanceof PyroShipEntity ship && ship.isSolGlider();
+ }
  public static void receive(ServerPlayerEntity p,int mask){
   var s=STATES.computeIfAbsent(p.getUuid(),id->new Controls());
    s.received=p.getWorld().getTime();
    if(com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p)||!p.isAlive()||p.isSpectator()||p.currentScreenHandler!=p.playerScreenHandler){s.mask=0;clearEdges(s);return;}
-   int next=mask&7,rising=next&~s.mask;
-   for(int i=0;i<3;i++){
+   int next=mask & (hasRightWeapon(p) ? 15 : 7),rising=next&~s.mask;
+   for(int i=0;i<s.holds.length;i++){
     int bit=1<<i;var selected=weapon(p,i);
     if((s.edges&bit)!=0 && s.edgeStacks[i]!=selected){s.edges&=~bit;s.edgeStacks[i]=null;}
     if((rising&bit)!=0 && !selected.isEmpty()){s.edges|=bit;s.edgeStacks[i]=selected;}
@@ -57,8 +60,11 @@ public final class DroneArsenal {
    if(p.isAlive() && java.util.Arrays.stream(state.holds).anyMatch(java.util.Objects::nonNull))com.terminaldetector.drmd.network.ModNetworking.weaponLoad(p,0);
     state.mask=0;clearEdges(state);java.util.Arrays.fill(state.holds,null);return;
   }
+   if(!hasRightWeapon(p) && (state.mask>=8 || state.holds[3]!=null)){
+     state.mask&=7;state.edges&=7;state.edgeStacks[3]=null;state.holds[3]=null;
+   }
    int taps=state.edges;state.edges=0;
-   for(int i=0;i<3;i++){
+   for(int i=0;i<state.holds.length;i++){
     if((taps&(1<<i))!=0 && state.edgeStacks[i]!=weapon(p,i))taps&=~(1<<i);
     state.edgeStacks[i]=null;
    }
@@ -67,20 +73,20 @@ public final class DroneArsenal {
    int requested=state.mask|taps;
    // A physical stack already charging on a held bank owns that lifecycle.
    // A fallback click on another bank must not release or restart its charge.
-   for(int i=0;i<3;i++){
+   for(int i=0;i<state.holds.length;i++){
     var hold=state.holds[i];int bit=1<<i;
     if(hold==null || (state.mask&requested&bit)==0 || hold.stack!=weapon(p,i))continue;
-    for(int j=0;j<3;j++)if(j!=i && weapon(p,j)==hold.stack)requested&=~(1<<j);
+    for(int j=0;j<state.holds.length;j++)if(j!=i && weapon(p,j)==hold.stack)requested&=~(1<<j);
    }
-   for(int i=1;i<3;i++)if((requested&1)!=0 && weapon(p,i)==weapon(p,0))requested&=~(1<<i);
+   for(int i=1;i<state.holds.length;i++)if((requested&1)!=0 && weapon(p,i)==weapon(p,0))requested&=~(1<<i);
    int heldMask=state.mask&requested;
    // Finish genuinely released/replaced charges first, so their real stop
    // cooldown is visible before a new bank tries to start another use.
-   for(int i=0;i<3;i++){
+   for(int i=0;i<state.holds.length;i++){
     var hold=state.holds[i];
     if(hold!=null && ((heldMask&(1<<i))==0 || hold.stack!=weapon(p,i)))stop(p,state,i);
    }
-  for(int i=0;i<3;i++){
+  for(int i=0;i<state.holds.length;i++){
     var selected=weapon(p,i);var hold=state.holds[i];boolean held=(heldMask&(1<<i))!=0,pressed=(requested&(1<<i))!=0;
    if(!pressed || selected.isEmpty())continue;
    if(hold!=null){var h=hold;h.age++;withHand(p,h.stack,()->h.stack.getItem().usageTick(p.getWorld(),p,h.stack,Math.max(0,h.max-h.age)));if(h.age>=h.max)stop(p,state,i);continue;}

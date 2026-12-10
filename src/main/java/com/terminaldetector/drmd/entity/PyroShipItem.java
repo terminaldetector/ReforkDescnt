@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.entity;
 
+import net.minecraft.component.DataComponentTypes;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
@@ -20,8 +21,14 @@ import net.minecraft.world.World;
  * Pyro GX — placeable Descent transport for survival craft + creative quick deploy.
  */
 public class PyroShipItem extends Item {
+    private final boolean sol;
 	public PyroShipItem(Settings settings) {
+		this(settings, false);
+	}
+
+	public PyroShipItem(Settings settings, boolean sol) {
 		super(settings);
+        this.sol = sol;
 	}
 
 	@Override
@@ -59,8 +66,12 @@ public class PyroShipItem extends Item {
 		if (!(world instanceof ServerWorld sw)) return false;
 		PyroShipEntity ship = ModEntities.PYRO_SHIP.create(sw);
 		if (ship == null) return false;
+        ship.setSolGlider(sol);
+        ship.setCustomName(stack.get(DataComponentTypes.CUSTOM_NAME));
+        var equipment = stack.get(DataComponentTypes.CONTAINER);
+        if (sol && equipment != null) ship.restoreEquipment(equipment);
 		ship.refreshPositionAndAngles(at.x, at.y, at.z, yaw, 0);
-		sw.spawnEntity(ship);
+		if (!sw.spawnEntity(ship)) return false;
 		world.playSound(null, at.x, at.y, at.z, SoundEvents.BLOCK_ANVIL_PLACE, SoundCategory.PLAYERS, 0.7f, 1.2f);
 		if (!user.getAbilities().creativeMode) {
 			stack.decrement(1);

@@ -47,6 +47,11 @@ import org.joml.Vector3f;
  * Mining laser = continuous drill / melt installation (hold use).
  */
 public final class EngineerTools {
+    private static Vec3d toolOrigin(PlayerEntity pilot) {
+        Vec3d socket = com.terminaldetector.drmd.entity.SolHardpoints.equippedMuzzle(pilot);
+        return socket == null ? pilot.getEyePos() : socket;
+    }
+
 	private EngineerTools() {}
 
 	/**
@@ -70,7 +75,7 @@ public final class EngineerTools {
 			if (!(world instanceof ServerWorld sw) || !(user instanceof ServerPlayerEntity sp)
 					|| !user.isAlive() || user.isSpectator() || !user.getAbilities().allowModifyWorld
 					|| !(sp.interactionManager.getGameMode()==GameMode.SURVIVAL || sp.interactionManager.getGameMode()==GameMode.CREATIVE)) return TypedActionResult.fail(stack);
-			Vec3d eye=user.getEyePos(),direction=WeaponCore.aimDir(user);
+			Vec3d eye = toolOrigin(user), direction = WeaponCore.aimDir(user);
 			if (!Double.isFinite(direction.lengthSquared()) || direction.lengthSquared()<1e-12) return TypedActionResult.fail(stack);
 			Vec3d end=WorldEditSafety.loadedEnd(world,eye,eye.add(direction.normalize().multiply(16)));
 			if (eye.squaredDistanceTo(end)<1e-12) return TypedActionResult.fail(stack);
@@ -199,7 +204,7 @@ public final class EngineerTools {
 					|| !player.getAbilities().allowModifyWorld) return;
 			boolean extended = player.isSneaking();
 			double range = extended ? profile.extendedRange : profile.range;
-			Vec3d eye = player.getEyePos();
+			Vec3d eye = toolOrigin(player);
 			Vec3d direction = WeaponCore.aimDir(player);
 			if (!Double.isFinite(direction.lengthSquared()) || direction.lengthSquared() < 1e-12) return;
 			direction = direction.normalize();
@@ -267,7 +272,7 @@ public final class EngineerTools {
 				ThermalDrillCut.stop(sw, player);
 				return;
 			}
-			Vec3d eye = player.getEyePos();
+			Vec3d eye = toolOrigin(player);
 			Vec3d dir = WeaponCore.aimDir(player);
 			if (!Double.isFinite(dir.lengthSquared()) || dir.lengthSquared() < 1e-12) {
 				ThermalDrillCut.stop(sw, player);

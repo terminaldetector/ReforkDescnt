@@ -599,6 +599,8 @@ public final class DescentHud {
         return String.format(Locale.ROOT,"%02d",Math.min(99,stack.getCount()));
     }
     private static int activeBank(MinecraftClient mc){
+        if(com.terminaldetector.drmd.inventory.DroneArsenal.hasRightWeapon(mc.player)
+                && com.terminaldetector.drmd.client.input.DescentKeybinds.solRightWeapon.isPressed())return 3;
         if(com.terminaldetector.drmd.client.input.DescentKeybinds.auxiliary.isPressed())return 2;
         return mc.options.useKey.isPressed()?1:0;
     }
@@ -606,9 +608,10 @@ public final class DescentHud {
         return com.terminaldetector.drmd.client.input.DroneCombatInput.weapon(mc,activeBank(mc));
     }
     private static int drawWeapons(DrawContext ctx,MinecraftClient mc,int x,int y,int w){
-        int h=78;panel(ctx,x,y,w,h);line(ctx,mc,x+4,y+4,"WEAPONS",GREEN);
-        var keys=new net.minecraft.client.option.KeyBinding[]{mc.options.attackKey,mc.options.useKey,com.terminaldetector.drmd.client.input.DescentKeybinds.auxiliary};
-        for(int bank=0;bank<3;bank++){
+        int banks=com.terminaldetector.drmd.inventory.DroneArsenal.hasRightWeapon(mc.player)?4:3;
+        int h=78+(banks-3)*11;panel(ctx,x,y,w,h);line(ctx,mc,x+4,y+4,"WEAPONS",GREEN);
+        var keys=new net.minecraft.client.option.KeyBinding[]{mc.options.attackKey,mc.options.useKey,com.terminaldetector.drmd.client.input.DescentKeybinds.auxiliary,com.terminaldetector.drmd.client.input.DescentKeybinds.solRightWeapon};
+        for(int bank=0;bank<banks;bank++){
             var stack=com.terminaldetector.drmd.client.input.DroneCombatInput.weapon(mc,bank);
             String resource=armamentResource(stack);int width=mc.textRenderer.getWidth(resource);
             int color=com.terminaldetector.drmd.inventory.DroneArsenal.supported(stack)?(activeBank(mc)==bank?GREEN:CYAN):GREEN_DIM;
@@ -628,8 +631,8 @@ public final class DescentHud {
         int[] counts={countAll(mc,bombItems()),countAll(mc,new Item[]{ModItems.SHIELD_ORB})};
         for(int i=0;i<2;i++){
             String count=String.format(Locale.ROOT,"%02d",Math.min(99,counts[i]));
-            line(ctx,mc,x+4,y+48+11*i,clip(mc,names[i],w-mc.textRenderer.getWidth(count)-14),GREEN_DIM);
-            line(ctx,mc,x+w-4-mc.textRenderer.getWidth(count),y+48+11*i,count,GREEN_DIM);
+            line(ctx,mc,x+4,y+15+11*(banks+i),clip(mc,names[i],w-mc.textRenderer.getWidth(count)-14),GREEN_DIM);
+            line(ctx,mc,x+w-4-mc.textRenderer.getWidth(count),y+15+11*(banks+i),count,GREEN_DIM);
         }
         return y+h;
     }

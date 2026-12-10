@@ -50,6 +50,30 @@ public final class OrbitalBeltGameTests implements FabricGameTest {
             var restored = new OrbitalStationLaser();
             restored.read(laser.write());
             world.setBlockState(wall, Blocks.BEDROCK.getDefaultState());
+            int columnX = wall.getX() >> 4, columnZ = wall.getZ() >> 4;
+            var exact = new StationLaserPath(world, cube -> cube.x() == columnX && cube.z() == columnZ);
+            var lineStart = Vec3d.ofCenter(wall).add(0, 30, 0);
+            var lineEnd = Vec3d.ofCenter(wall).add(0, -3, 0);
+            var preciseHit = exact.segment(lineStart, lineEnd);
+            ctx.assertTrue(preciseHit.terrain() != null && preciseHit.terrain().getBlockPos().equals(wall)
+                    && !preciseHit.clipped(), "fully known line reaches the wall while off-axis cubes are unavailable");
+            int firstUnknown = wall.getY() >> 4;
+            var missing = new StationLaserPath(world, cube -> cube.x() == columnX && cube.z() == columnZ && cube.y() > firstUnknown);
+            var clipped = missing.segment(lineStart, lineEnd);
+            ctx.assertTrue(clipped.terrain() == null && clipped.clipped() && Math.abs(clipped.end().y - ((firstUnknown + 1) * 16)) < .001,
+                    "an actually missing cube on the ray stops it at the exact frontier before the target");
+            var edge = new BlockPos(columnX * 16 + 15, wall.getY(), columnZ * 16 + 8);
+            var priorEdge = world.getBlockState(edge);
+            try {
+                var smooth = com.terminaldetector.drmd.world.geometry.OrganicMaterials.intact(Blocks.STONE.getDefaultState());
+                world.setBlockState(edge, smooth);
+                var edgeStart = Vec3d.ofCenter(edge).add(0, 4, 0);
+                var edgeEnd = Vec3d.ofCenter(edge).add(0, -2, 0);
+                var unknownShape = exact.segment(edgeStart, edgeEnd);
+                ctx.assertTrue(unknownShape.clipped() && unknownShape.terrain() == null
+                        && Math.abs(unknownShape.end().y - edge.getY() - 1) < .001,
+                        "hybrid material asking for missing adjacent geometry cannot be reported as a confirmed impact");
+            } finally { world.setBlockState(edge, priorEdge); }
             // The very first pass can address a coastal pilot before any native station entity exists.
             var catalogueOnly = new OrbitalStationState();
             var remote = java.util.UUID.randomUUID();

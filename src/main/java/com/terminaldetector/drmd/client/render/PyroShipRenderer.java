@@ -4,6 +4,9 @@ import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.flight.ShipAttitudeClient;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
+import com.terminaldetector.drmd.entity.ShipWeaponSlot;
+import com.terminaldetector.drmd.entity.SolHardpoints;
+import com.terminaldetector.drmd.physics.OrientationFrame;
 import com.terminaldetector.drmd.entity.model.PyroShipModel;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.OverlayTexture;
@@ -19,6 +22,7 @@ import net.minecraft.util.math.Vec3d;
 public class PyroShipRenderer extends EntityRenderer<PyroShipEntity> {
 	public static final EntityModelLayer LAYER = new EntityModelLayer(Identifier.of(DescentMod.MOD_ID, "pyro_ship"), "main");
 	public static final EntityModelLayer LOW_POLY_LAYER = new EntityModelLayer(Identifier.of(DescentMod.MOD_ID, "pyro_ship_low_poly"), "main");
+	private static final ShipWeaponSlot[] SLOTS = ShipWeaponSlot.values();
 	private static final Identifier TEXTURE = Identifier.of(DescentMod.MOD_ID, "textures/entity/pyro_ship.png");
 	private final PyroShipModel<PyroShipEntity> model;
 	private final PyroShipModel<PyroShipEntity> lowPolyModel;
@@ -76,12 +80,28 @@ public class PyroShipRenderer extends EntityRenderer<PyroShipEntity> {
 			var att = ShipAttitudeClient.get();
 			forward = att.forward();
 			up = att.up();
-		} else {
+		} else if (entity.isSolGlider()) {
+            var attitude = entity.solOrientation(tickDelta);
+            forward = OrientationFrame.toWorld(attitude, new Vec3d(0, 0, 1));
+            up = OrientationFrame.toWorld(attitude, new Vec3d(0, 1, 0));
+        } else {
 			forward = rotationVector(entity.getPitch(), yaw);
 			up = new Vec3d(0, 1, 0);
 		}
 		ModelOrientation.applyBasis(matrices, 180f, forward, up);
-		matrices.translate(0, -0.5, 0);
+		if (entity.isSolGlider()) {
+            matrices.translate(0, SolHardpoints.CENTRE_HEIGHT, 0);
+            matrices.scale(1, -1, 1);
+            boolean distant = entity.squaredDistanceTo(mc.gameRenderer.getCamera().getPos()) > 32 * 32;
+            SolGliderModel.draw(matrices, consumers, light, distant);
+            for (ShipWeaponSlot slot : SLOTS) {
+                SolGliderModel.drawModule(matrices, consumers, light, slot, entity.getWeaponSlot(slot));
+            }
+            matrices.pop();
+            super.render(entity, yaw, tickDelta, matrices, consumers, light);
+            return;
+        }
+        matrices.translate(0, -0.5, 0);
         // Both assets bake once. A world-only choice does not alter shared model geometry or physics.
         var selected=com.terminaldetector.drmd.client.config.DescentConfig.ps1Assets.eligible(
                 com.terminaldetector.drmd.client.config.DescentConfig.presentationProfile,

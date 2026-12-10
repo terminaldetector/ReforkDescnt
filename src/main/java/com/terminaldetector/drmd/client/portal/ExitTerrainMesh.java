@@ -19,6 +19,7 @@ import org.joml.Matrix4f;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 
 /** Model-backed snapshot of the actual 24³ loaded blocks around the exit. At most two 8³ tiles rebuilt per frame. */
@@ -26,22 +27,34 @@ final class ExitTerrainMesh implements AutoCloseable {
     private static final int EDGE = 8;
     private static final int TILE_BUDGET = 2;
     private final ClientWorld world;
-    private final BlockPos center;
+    private BlockPos center;
     private final List<Tile> tiles = new ArrayList<>(27);
     private long checkedAt = Long.MIN_VALUE;
 
     ExitTerrainMesh(ClientWorld world, BlockPos center) {
         this.world = world;
-        this.center = center;
-        for (int x=-1; x<=1; x++) for (int y=-1; y<=1; y++) for (int z=-1; z<=1; z++) {
-            // Each tile lies wholly in one Minecraft section, also when coordinates are negative.
-            tiles.add(new Tile(new BlockPos((center.getX() & -EDGE) + x*EDGE, (center.getY() & -EDGE) + y*EDGE,
-                (center.getZ() & -EDGE) + z*EDGE)));
-        }
-        tiles.sort(Comparator.comparingDouble(t -> t.min.add(4,4,4).getSquaredDistance(center)));
+        follow(center);
     }
 
-    boolean matches(ClientWorld current, BlockPos pos) { return current == world && center.equals(pos); }
+    boolean inWorld(ClientWorld current) { return current == world; }
+
+    /** Retain overlapping uploaded tiles when a moving camera crosses an eight-block boundary. */
+    void follow(BlockPos focus) {
+        BlockPos aligned = new BlockPos(focus.getX() & -EDGE, focus.getY() & -EDGE, focus.getZ() & -EDGE);
+        if (aligned.equals(center)) return;
+        center = aligned;
+        var old = new HashMap<BlockPos,Tile>();
+        for (var tile : tiles) old.put(tile.min, tile);
+        tiles.clear();
+        for (int x=-1; x<=1; x++) for (int y=-1; y<=1; y++) for (int z=-1; z<=1; z++) {
+            BlockPos min = aligned.add(x * EDGE, y * EDGE, z * EDGE);
+            var prior = old.remove(min);
+            tiles.add(prior == null ? new Tile(min) : prior);
+        }
+        for (var dropped : old.values()) dropped.close();
+        tiles.sort(Comparator.comparingDouble(t -> t.min.add(4,4,4).getSquaredDistance(focus)));
+        checkedAt = Long.MIN_VALUE;
+    }
 
     void blockChanged(BlockPos pos) {
         if (Math.abs((long)pos.getX()-center.getX()) > 18 || Math.abs((long)pos.getY()-center.getY()) > 18

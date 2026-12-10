@@ -64,14 +64,27 @@ public enum EngineeredLandscape implements StringIdentifiable {
         return Math.min(radius - 16, Math.min(lab, Math.min(loop, cross)));
     }
 
+    static final int ORBITAL_PITCH = 768;
+    static final int ORBITAL_BASE = 3584;
+    static final int ORBITAL_BAND_HEIGHT = 1024;
+    static final int ORBITAL_BANDS = 5;
+
+    static int orbitalHash(int cellX, int band, int cellZ) {
+        return cellHash(cellX ^ band, cellZ);
+    }
+
+    static int orbitalDockY(int band, int hash) {
+        return ORBITAL_BASE + band * ORBITAL_BAND_HEIGHT + 384 + (hash >>> 2 & 127);
+    }
+
     // Two hollow linked dock ruins and a separate natural asteroid occupy part of each orbital cell.
     private static int orbitalSolid(int x, int y, int z, boolean rock) {
-        int cx = Math.floorDiv(x, 768), cz = Math.floorDiv(z, 768);
-        int band = Math.floorDiv(y - 3584, 1024);
-        int hash = cellHash(cx ^ band, cz);
-        int dx = Math.floorMod(x, 768) - 384, dz = Math.floorMod(z, 768) - 384;
+        int cx = Math.floorDiv(x, ORBITAL_PITCH), cz = Math.floorDiv(z, ORBITAL_PITCH);
+        int band = Math.floorDiv(y - ORBITAL_BASE, ORBITAL_BAND_HEIGHT);
+        int hash = orbitalHash(cx,band,cz);
+        int dx = Math.floorMod(x, ORBITAL_PITCH) - 384, dz = Math.floorMod(z, ORBITAL_PITCH) - 384;
         if ((hash & 1) != 0) { int tmp = dx; dx = dz; dz = tmp; }
-        int dy = Math.floorMod(y - 3584, 1024) - 384 - (hash >>> 2 & 127);
+        int dy = y - orbitalDockY(band,hash);
         if (rock) {
             double ax = (dx - 164) / 57.0, ay = (dy - 48) / 39.0, az = (dz - 152) / 77.0;
             return (int) Math.floor((1.0 - ax * ax - ay * ay - az * az) * 22);
@@ -99,7 +112,7 @@ public enum EngineeredLandscape implements StringIdentifiable {
                 double blend = Math.min(1, ends / 12.0);
                 yield Math.max(original + (overlay - original) * blend, AbyssDrillBay.benchDensity(x, y, z));
             }
-            case ORBITAL_RUINS -> y < 3584 || y >= 8704 ? original
+            case ORBITAL_RUINS -> y < ORBITAL_BASE || y >= ORBITAL_BASE + ORBITAL_BANDS * ORBITAL_BAND_HEIGHT ? original
                     : Math.max(original, clamp(Math.max(orbitalSolid(x, y, z, false), orbitalSolid(x, y, z, true)) / 6.0));
         };
     }
@@ -112,7 +125,7 @@ public enum EngineeredLandscape implements StringIdentifiable {
                 int wall = abyssWall(x, y, z);
                 yield wall >= -3 && wall < 10;
             }
-            case ORBITAL_RUINS -> y >= 3584 && y < 8704 && orbitalSolid(x, y, z, false) >= -2;
+            case ORBITAL_RUINS -> y >= ORBITAL_BASE && y < ORBITAL_BASE + ORBITAL_BANDS * ORBITAL_BAND_HEIGHT && orbitalSolid(x, y, z, false) >= -2;
         };
     }
 

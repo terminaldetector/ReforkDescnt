@@ -98,4 +98,52 @@ public final class DroneInventoryGameTests implements FabricGameTest {
   c.assertTrue(!c.getWorld().getBlockState(target).isOf(net.minecraft.block.Blocks.STONE),"RMB uses the mining tool and changes real terrain");
  }c.complete();}
 
+ @GameTest(templateName=EMPTY_STRUCTURE,batchId="sol-glider")
+ public void solRetainsBankAndRedeploysActualRightWeaponAfterHullBreak(TestContext c) {
+  try (var f = fixture(c)) {
+   var ship = f.ship;
+   var pilot = f.p;
+   var world = c.getWorld();
+   ship.setWeaponSlot(ShipWeaponSlot.SIDE_RIGHT, new ItemStack(ModItems.LASER));
+   var data = DescentPlayerData.get(pilot);
+   c.assertTrue(DroneArsenal.weapon(pilot, 3).isEmpty(), "Legacy hull retains reserve semantics");
+   ship.setSolGlider(true);
+   data.setShipAttitude(0, 0, 1, 1, 0, 0);
+   ship.tick();
+   var saved = new NbtCompound();
+   ship.writeCustomDataToNbt(saved);
+   var restored = ModEntities.PYRO_SHIP.create(world);
+   restored.readCustomDataFromNbt(saved);
+   var up = com.terminaldetector.drmd.physics.OrientationFrame.toWorld(restored.solOrientation(1), new Vec3d(0, 1, 0));
+   c.assertTrue(restored.isSolGlider() && up.dotProduct(new Vec3d(1, 0, 0)) > .9999, "Parked Sol restores its full bank");
+   c.assertTrue(restored.getPickBlockStack().isOf(ModItems.SOL_GLIDER), "Pick returns the correct hull");
+   restored.readCustomDataFromNbt(new NbtCompound());
+   c.assertTrue(!restored.isSolGlider() && restored.asItem() == ModItems.PYRO_GX, "Legacy NBT defaults to Pyro");
+   restored.discard();
+   long before = shots(c, pilot);
+   DroneArsenal.receive(pilot, 8);
+   DroneArsenal.tick(pilot);
+   c.assertTrue(shots(c, pilot) > before, "The fourth trigger fires the actual right weapon");
+   var site = ship.getBoundingBox().expand(3);
+   ship.damage(world.getDamageSources().generic(), 9);
+   var drops = world.getEntitiesByClass(net.minecraft.entity.ItemEntity.class, site, e -> e.getStack().isOf(ModItems.SOL_GLIDER));
+   c.assertTrue(ship.isRemoved() && drops.size() == 1, "Broken hull yields precisely one Sol item");
+   var item = drops.getFirst();
+   pilot.setStackInHand(Hand.MAIN_HAND, item.getStack().copy());
+   item.discard();
+   pilot.getAbilities().creativeMode = false;
+   var at = pilot.getBlockPos().up();
+   var hit = new net.minecraft.util.hit.BlockHitResult(Vec3d.ofCenter(at), Direction.UP, at, false);
+   var place = new ItemUsageContext(pilot, Hand.MAIN_HAND, hit);
+   c.assertTrue(ModItems.SOL_GLIDER.useOnBlock(place).isAccepted() && pilot.getMainHandStack().isEmpty(), "Survival redeployment consumes the dropped item");
+   var deployed = world.getEntitiesByClass(PyroShipEntity.class, new Box(at).expand(4), PyroShipEntity::isSolGlider);
+   c.assertTrue(deployed.size() == 1 && deployed.getFirst().getWeaponSlot(ShipWeaponSlot.SIDE_RIGHT).isOf(ModItems.LASER),
+     "Real dropped equipment stays on the right hardpoint after deployment");
+   c.assertTrue(deployed.getFirst().canHit() && deployed.getFirst().interact(pilot, Hand.MAIN_HAND).isAccepted()
+     && pilot.getVehicle() == deployed.getFirst(), "The Survival hull is targetable and boardable");
+   pilot.stopRiding();
+   deployed.getFirst().discard();
+  }
+  c.complete();
+ }
 }

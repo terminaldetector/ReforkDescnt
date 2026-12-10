@@ -110,7 +110,8 @@ public final class PlanetSurfaceMesh {
         // eye, so cached vertices never retain an old camera-centred opacity circle.
 		// The sizing rule itself lives in HorizonGrid, where it is directly testable — see that class
 		// for why altitude now refines the grid instead of coarsening it.
-		short observed = PlanetClientState.INSTANCE.observedHeight(camX, camZ, 0);
+		var observations = PlanetClientState.INSTANCE.readForMesh();
+		short observed = observations.height(camX, camZ, 0);
 		double ground = observedOnly
 				? (observed == SurfaceSection.NO_HEIGHT ? PlanetMap.SEA_LEVEL : observed)
 				: PlanetMap.height(seed, camX, camZ);
@@ -128,7 +129,7 @@ public final class PlanetSurfaceMesh {
 			if (ring > 0) terrainQuads -= rings[ring - 1].cellsAtPitch(cell);
 		}
 		int initialBudget = observedOnly ? 4096 : MAX_QUADS;
-		Builder b = new Builder(seed, camX, camY, camZ, scarCells, Math.min(initialBudget, terrainQuads), observedOnly);
+		Builder b = new Builder(seed, camX, camY, camZ, scarCells, Math.min(initialBudget, terrainQuads), observedOnly, observations);
 
 		HorizonGrid.Bounds inner = null;
 		for (int ring = 0; ring < rings.length; ring++) {
@@ -164,9 +165,11 @@ public final class PlanetSurfaceMesh {
         private final LinkedHashMap<HorizonOrbitalHandoff.Key,Integer> orbitalKeys=new LinkedHashMap<>();
         private int currentMask=-1;
 		private final Long2DoubleOpenHashMap heights;
+		private final MeshSurfaceReader observations;
 
 		Builder(long seed, double camX, double camY, double camZ, Set<Long> scarCells,
-				int terrainQuads, boolean observedOnly) {
+				int terrainQuads, boolean observedOnly, MeshSurfaceReader observations) {
+			this.observations = observations;
 			this.seed = seed;
 			this.camX = camX;
 			this.camY = camY;
@@ -195,13 +198,13 @@ public final class PlanetSurfaceMesh {
 					if (last && outsideCoverage(x0, z0, cell, coverage)) continue;
 					double centreX = x0 + cell * 0.5;
 					double centreZ = z0 + cell * 0.5;
-					short measured = PlanetClientState.INSTANCE.observedHeight(centreX, centreZ, level);
+					short measured = observations.height(centreX, centreZ, level);
 					if (observedOnly && measured == SurfaceSection.NO_HEIGHT) continue;
 					int rgb;
 					if (scarred(centreX, centreZ)) {
 						rgb = PlanetMap.scarTint();
 					} else if (measured != SurfaceSection.NO_HEIGHT) {
-						rgb = PlanetClientState.INSTANCE.observedColour(centreX, centreZ, level);
+						rgb = observations.colour(centreX, centreZ, level);
 					} else {
 						rgb = PlanetMap.tint(seed, centreX, centreZ, PlanetMap.height(seed, centreX, centreZ));
 					}
@@ -218,11 +221,11 @@ public final class PlanetSurfaceMesh {
 		}
 
 		/** Native fallbacks meet at the average of neighbouring measured cells of this pitch. */
-		private static double observedCorner(int x, int z, int cell, int level) {
+		private double observedCorner(int x, int z, int cell, int level) {
 			int sum = 0, count = 0;
 			int half = cell / 2;
 			for (int dz = -half; dz <= half; dz += cell) for (int dx = -half; dx <= half; dx += cell) {
-				short height = PlanetClientState.INSTANCE.observedHeight(x + dx, z + dz, level);
+				short height = observations.height(x + dx, z + dz, level);
 				if (height == SurfaceSection.NO_HEIGHT) continue;
 				sum += height;
 				count++;
@@ -311,7 +314,7 @@ public final class PlanetSurfaceMesh {
 				if (d > HorizonProjection.MAX_TRUE_RADIUS) continue;
 
 
-				short observed = PlanetClientState.INSTANCE.observedHeight(mark.x(), mark.z(), 0);
+				short observed = observations.height(mark.x(), mark.z(), 0);
 				double base = observedOnly
 						? (observed == SurfaceSection.NO_HEIGHT ? Double.NaN : observed)
 						: Math.max(PlanetMap.height(seed, mark.x(), mark.z()), PlanetMap.SEA_LEVEL);
@@ -401,7 +404,7 @@ public final class PlanetSurfaceMesh {
 			double value = heights.get(key);
 			if (Double.isNaN(value)) {
 				value = Math.max(PlanetMap.SEA_LEVEL, SurfaceInterpolation.groundHeight(x, z,
-						HorizonGrid.MIN_CELL, PlanetClientState.INSTANCE::observedHeight,
+						HorizonGrid.MIN_CELL, observations::height,
 						(sx, sz) -> PlanetMap.height(seed, sx, sz)));
 				heights.put(key, value);
 			}

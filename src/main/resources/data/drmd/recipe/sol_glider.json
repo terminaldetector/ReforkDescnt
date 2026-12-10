@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [" A ", "TCT", " A "],
+  "key": {
+    "A": { "item": "drmd:alloy_plate" },
+    "T": { "item": "drmd:ship_thruster" },
+    "C": { "item": "drmd:ship_control_core" }
+  },
+  "result": { "id": "drmd:sol_glider" }
+}

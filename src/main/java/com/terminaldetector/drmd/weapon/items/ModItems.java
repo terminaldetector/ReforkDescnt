@@ -88,6 +88,7 @@ public final class ModItems {
 	public static Item WHIPLASH;
 
 	public static Item PYRO_GX;
+	public static Item SOL_GLIDER;
 	public static Item EGG_ASSAULT;
     public static Item EGG_ORB,EGG_ROCKET,EGG_JET;
 	public static Item EGG_INTERCEPTOR;
@@ -223,6 +224,7 @@ public final class ModItems {
 		ENERGY_ORB_PICKUP = register("energy_orb_pickup", new com.terminaldetector.drmd.pickup.EnergyOrbItem(new Item.Settings().maxCount(16)));
 
 		PYRO_GX = register("pyro_gx", new com.terminaldetector.drmd.entity.PyroShipItem(new Item.Settings().maxCount(1)));
+		SOL_GLIDER = register("sol_glider", new com.terminaldetector.drmd.entity.PyroShipItem(new Item.Settings().maxCount(1), true));
 
         EGG_ORB=register("spawn_egg_orb",new net.minecraft.item.SpawnEggItem(com.terminaldetector.drmd.entity.ModEntities.ORB,com.terminaldetector.drmd.entity.FlightEnemyKind.ORB.primaryColour,com.terminaldetector.drmd.entity.FlightEnemyKind.ORB.secondaryColour,new Item.Settings()));
         EGG_ROCKET=register("spawn_egg_rocket",new net.minecraft.item.SpawnEggItem(com.terminaldetector.drmd.entity.ModEntities.ROCKET,com.terminaldetector.drmd.entity.FlightEnemyKind.ROCKET.primaryColour,com.terminaldetector.drmd.entity.FlightEnemyKind.ROCKET.secondaryColour,new Item.Settings()));
@@ -297,6 +299,7 @@ public final class ModItems {
 				.displayName(Text.translatable("itemGroup.drmd.weapons"))
 				.entries((ctx, entries) -> {
 					entries.add(PYRO_GX);
+					entries.add(SOL_GLIDER);
 					entries.add(ALLOY_PLATE);
 					entries.add(ENERGY_CELL);
 					entries.add(TARGETING_CORE);
@@ -321,6 +324,7 @@ public final class ModItems {
 		});
 		ItemGroupEvents.modifyEntriesEvent(ItemGroups.COMBAT).register(entries -> {
 			entries.add(PYRO_GX);
+			entries.add(SOL_GLIDER);
 			for (Item w : ArsenalCatalog.creativeWeapons()) entries.add(w);
 		});
 

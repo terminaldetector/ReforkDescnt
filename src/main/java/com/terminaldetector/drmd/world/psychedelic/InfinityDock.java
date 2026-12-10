@@ -52,6 +52,7 @@ public final class InfinityDock {
         if (world.getEntity(id) instanceof PyroShipEntity) return true;
         var ship = ModEntities.PYRO_SHIP.create(world);
         if (ship == null) return false;
+        ship.setSolGlider(true);
         ship.setUuid(id);
         var position = Vec3d.ofBottomCenter(BERTH).add(0, .03, 0);
         ship.refreshPositionAndAngles(position.x, position.y, position.z, -90, 0);

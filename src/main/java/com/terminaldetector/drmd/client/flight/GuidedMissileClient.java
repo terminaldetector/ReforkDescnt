@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.client.flight;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
+import com.terminaldetector.drmd.client.portal.PortalShaderBridge;
 import com.terminaldetector.drmd.weapon.projectile.GuidedMissileControl;
 import com.terminaldetector.drmd.weapon.projectile.GuidedMissileControl.Input;
 import com.terminaldetector.drmd.weapon.projectile.GuidedMissileControl.Phase;
@@ -14,19 +15,21 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.client.rendering.v1.CoreShaderRegistrationCallback;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.Framebuffer;
+import net.minecraft.client.gl.ShaderProgram;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.render.BufferRenderer;
-import net.minecraft.client.render.GameRenderer;
 import net.minecraft.client.render.Tessellator;
 import net.minecraft.client.render.VertexFormat;
 import net.minecraft.client.render.VertexFormats;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.text.Text;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
@@ -54,12 +57,16 @@ public final class GuidedMissileClient {
     private static int cameraProjectileId = -1;
     private static long nextFrame;
     private static boolean hasFrame;
+    private static boolean terrainVideo;
+    private static ShaderProgram videoShader;
 
     private GuidedMissileClient() {}
 
     public static void register() {
         controlKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.guided_control",
                 InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_V, "key.category.drmd"));
+        CoreShaderRegistrationCallback.EVENT.register(registrar -> registrar.register(Identifier.of("drmd","guided_video"),
+                VertexFormats.POSITION_TEXTURE, shader -> videoShader = shader));
         ClientTickEvents.END_CLIENT_TICK.register(GuidedMissileClient::tick);
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> reset());
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> reset());
@@ -150,8 +157,10 @@ public final class GuidedMissileClient {
     }
 
     private static void clearLink() {
+        PortalShaderBridge.releaseGuided();
         link = null;
         hasFrame = false;
+        terrainVideo = false;
         nextFrame = 0;
         cameraProjectileId = -1;
     }
@@ -170,17 +179,14 @@ public final class GuidedMissileClient {
 
     public static boolean wantsVideo() { return link != null; }
 
-    public static void capture(OffscreenWorldView.Frame context) {
+    public static void capture(OffscreenWorldView.Frame context, boolean shaderPack) {
         if (link == null || OffscreenWorldView.busy()) return;
         var mc = MinecraftClient.getInstance();
         if (!link.isCurrent(mc) || mc.options.hudHidden || mc.isPaused() || mc.currentScreen != null) return;
-        if (com.terminaldetector.drmd.client.sky.SkyContinuum.shaderPackActive()) {
-            hasFrame=false;
-            return;
-        }
         long now = System.nanoTime();
         if (nextFrame != 0 && now - nextFrame < 0) return;
         long period = link.steering ? FRAME_NANOS : FRAME_NANOS * 2;
+        if (shaderPack) period *= 2;
         nextFrame = now + period;
 
         Pose pose = link.poseAt(now);
@@ -207,13 +213,16 @@ public final class GuidedMissileClient {
 
         cameraProjectileId = link.state.entityId();
         try {
-            if (video == null) {
-                video = new VideoTarget();
-                video.resize(VIDEO_WIDTH, VIDEO_HEIGHT, MinecraftClient.IS_SYSTEM_MAC);
-                videoWorld = link.world;
+            terrainVideo = shaderPack;
+            if (shaderPack) {
+                var view = new Matrix4f().rotation(new Quaternionf(rotation).conjugate());
+                hasFrame = PortalShaderBridge.captureGuided(context, GuidedMissileClient::target, nose,
+                        new Vec3d(look.x, look.y, look.z), view, projection);
+            } else {
+                Framebuffer output = target();
                 mc.getFramebuffer().beginWrite(true);
+                hasFrame = OffscreenWorldView.capture(context, output, nose, rotation, projection);
             }
-            hasFrame = OffscreenWorldView.capture(context, video, nose, rotation, projection);
             // Leave time for the primary world on slow renderers, including the first terrain upload.
             long finished = System.nanoTime();
             nextFrame = now + Math.max(period, (finished - now) * 3);
@@ -226,6 +235,15 @@ public final class GuidedMissileClient {
         } finally {
             cameraProjectileId = -1;
         }
+    }
+
+    private static Framebuffer target() {
+        if (video == null) {
+            video = new VideoTarget();
+            video.resize(VIDEO_WIDTH, VIDEO_HEIGHT, MinecraftClient.IS_SYSTEM_MAC);
+            videoWorld = MinecraftClient.getInstance().world;
+        }
+        return video;
     }
 
     private static void drawHud(DrawContext draw) {
@@ -241,8 +259,8 @@ public final class GuidedMissileClient {
         int signalColor = link.steering ? 0xFFB3D991 : 0xFFCED5C4;
         draw.fill(x - 2, y - 12, x + width + 2, y + height + 25, 0xE5111617);
         draw.fill(x - 2, y - 12, x + width + 2, y - 11, signalColor);
-        draw.drawTextWithShadow(mc.textRenderer, Text.translatable("hud.drmd.guided_camera"), x + 2, y - 10, signalColor);
-        if (hasFrame && video != null) {
+        draw.drawTextWithShadow(mc.textRenderer, Text.translatable(terrainVideo ? "hud.drmd.guided_terrain" : "hud.drmd.guided_camera"), x + 2, y - 10, signalColor);
+        if (hasFrame && video != null && videoShader != null) {
             draw.draw();
             drawVideo(draw, x, y, width, height);
             int centerX = x + width / 2;
@@ -251,7 +269,7 @@ public final class GuidedMissileClient {
             draw.fill(centerX, centerY - 4, centerX + 1, centerY + 5, signalColor);
         } else {
             draw.fill(x, y, x + width, y + height, 0xFF1A2121);
-            draw.drawTextWithShadow(mc.textRenderer, Text.translatable(com.terminaldetector.drmd.client.sky.SkyContinuum.shaderPackActive() ? "hud.drmd.guided_pack" : "hud.drmd.guided_wait"), x + 3, y + 4, signalColor);
+            draw.drawTextWithShadow(mc.textRenderer, Text.translatable("hud.drmd.guided_wait"), x + 3, y + 4, signalColor);
         }
 
         int distance = (int) Math.round(link.state.position().distanceTo(mc.player.getPos()));
@@ -274,7 +292,7 @@ public final class GuidedMissileClient {
             RenderSystem.disableDepthTest();
             // Iris can preserve zero alpha in the sky of a completed world frame. Video occupies an opaque window.
             RenderSystem.disableBlend();
-            RenderSystem.setShader(GameRenderer::getPositionTexProgram);
+            RenderSystem.setShader(() -> videoShader);
             RenderSystem.setShaderTexture(0, video.getColorAttachment());
             RenderSystem.setShaderColor(1, 1, 1, 1);
             var quad = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_TEXTURE);

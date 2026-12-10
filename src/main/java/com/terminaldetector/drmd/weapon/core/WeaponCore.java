@@ -297,6 +297,8 @@ public final class WeaponCore {
 	}
 
 	public static Vec3d muzzle(PlayerEntity player, float forward, float right, float up) {
+        Vec3d mounted = com.terminaldetector.drmd.entity.SolHardpoints.equippedMuzzle(player);
+        if (mounted != null) return mounted;
 		DescentPlayerData data = DescentPlayerData.get(player);
 		Vec3d look = data.shipForward(player);
 		Vec3d rr = data.shipRight(player);

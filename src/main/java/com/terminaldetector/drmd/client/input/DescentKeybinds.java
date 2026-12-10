@@ -31,6 +31,7 @@ public final class DescentKeybinds {
 	public static KeyBinding resetRoll;
 	public static KeyBinding settings;
     public static KeyBinding auxiliary;
+    public static KeyBinding solRightWeapon;
     public static KeyBinding turretLeft,turretRight;
 
 	private static boolean dashQueued;
@@ -77,6 +78,7 @@ public final class DescentKeybinds {
 	private DescentKeybinds() {}
 
 	public static void register() {
+		solRightWeapon=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.sol_right_weapon",InputUtil.Type.KEYSYM,GLFW.GLFW_KEY_UNKNOWN,"key.category.drmd"));
 		auxiliary=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.auxiliary",InputUtil.Type.KEYSYM,GLFW.GLFW_KEY_B,"key.category.drmd"));
         turretLeft=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.turret_left",InputUtil.Type.KEYSYM,GLFW.GLFW_KEY_LEFT,"key.category.drmd"));
         turretRight=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.turret_right",InputUtil.Type.KEYSYM,GLFW.GLFW_KEY_RIGHT,"key.category.drmd"));

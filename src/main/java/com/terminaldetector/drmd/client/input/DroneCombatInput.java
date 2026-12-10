@@ -16,8 +16,8 @@ public final class DroneCombatInput {
  }
  /** Same supported socket/fallback selection used by the server; no inventory mutation. */
  public static net.minecraft.item.ItemStack weapon(MinecraftClient c,int channel){
-  if(c.player==null||channel<0||channel>2)return net.minecraft.item.ItemStack.EMPTY;
-  if(DescentClientState.enabled && ownsMouse(c)){
+  if(c.player==null||channel<0||channel>3||(channel==3 && !com.terminaldetector.drmd.inventory.DroneArsenal.hasRightWeapon(c.player)))return net.minecraft.item.ItemStack.EMPTY;
+  if(DescentClientState.enabled && (channel>=2 || ownsMouse(c))){
    var s=com.terminaldetector.drmd.inventory.DroneLoadout.of(c.player).getStack(channel);
    if(com.terminaldetector.drmd.inventory.DroneArsenal.supported(s))return s;
   }
@@ -35,6 +35,8 @@ public final class DroneCombatInput {
   if(c.player==null){last=age=0;return;}
   int mask=ownsMouse(c)?(c.options.attackKey.isPressed()?1:0)|(c.options.useKey.isPressed()?2:0):0;
   if(c.currentScreen==null && DescentClientState.enabled && DescentKeybinds.auxiliary.isPressed())mask|=4;
+  if(c.currentScreen==null && DescentClientState.enabled && !c.player.isSpectator()
+    && com.terminaldetector.drmd.inventory.DroneArsenal.hasRightWeapon(c.player) && DescentKeybinds.solRightWeapon.isPressed())mask|=8;
   if(mask!=last||mask!=0 && ++age>=2){ClientPlayNetworking.send(new ModNetworking.DroneTriggerPayload(mask));last=mask;age=0;}
  }
 }

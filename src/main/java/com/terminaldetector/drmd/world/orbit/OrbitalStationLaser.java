@@ -20,14 +20,11 @@ import net.minecraft.particle.DustParticleEffect;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
-import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.GameMode;
-import net.minecraft.world.GameRules;
-import net.minecraft.world.RaycastContext;
 import org.joml.Vector3f;
 
 import java.util.Comparator;
@@ -173,15 +170,13 @@ final class OrbitalStationLaser {
         var direction = delta.normalize();
         double range = Math.min(MAX_RANGE, delta.length() + 16);
         var start = origin;
+        var path = new StationLaserPath(world);
         for (double offset = 0; offset < range; offset += 128) {
             var next = origin.add(direction.multiply(Math.min(range, offset + 128)));
-            var loaded = WorldEditSafety.loadedEnd(world, start, next);
-            boolean clipped = loaded.squaredDistanceTo(next) > 1e-10;
-            if (clipped && start.squaredDistanceTo(loaded) <= .0001) return new Shot(start, "UNOBSERVED");
-            var end = clipped ? loaded.subtract(direction.multiply(.005)) : next;
-            var terrain = world.raycast(new RaycastContext(start, end, RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, net.minecraft.block.ShapeContext.absent()));
-            boolean material = terrain.getType() == HitResult.Type.BLOCK;
-            var closest = material ? terrain.getPos() : end;
+            var segment = path.segment(start, next);
+            var terrain = segment.terrain();
+            var closest = segment.end();
+            if (segment.clipped() && start.squaredDistanceTo(closest) < 1e-10) return new Shot(start, "UNOBSERVED");
             var area = new Box(start, closest).expand(.01);
             BlockBodyEntity hull = null;
             LivingEntity actor = null;
@@ -207,12 +202,15 @@ final class OrbitalStationLaser {
                 return new Shot(closest, damaged ? "ENTITY_HIT" : "ENTITY_SHIELDED");
             }
             if (hull != null) {
-                if (world.getGameRules().getBoolean(GameRules.DO_MOB_GRIEFING)) hull.weaponHit(closest, direction, 24f);
+                var at = BlockPos.ofFloored(closest);
+                if (WorldEditSafety.permitsNaturalDebris(world, at) && WorldEditSafety.mayChange(world, at, player)) {
+                    hull.weaponHit(closest, direction, 24f);
+                }
                 return new Shot(closest, "HULL_CONTACT");
             }
-            if (material) {
+            if (terrain != null) {
                 var pos = terrain.getBlockPos();
-                if (world.getGameRules().getBoolean(GameRules.DO_MOB_GRIEFING) && WorldEditSafety.mayChange(world, pos, player)
+                if (WorldEditSafety.permitsNaturalDebris(world, pos) && WorldEditSafety.mayChange(world, pos, player)
                         && BlockDamage.carveSurfaceStroke(world, pos, closest, closest.add(direction.multiply(.32)), 24)) {
                     long revision = source.dock() == null ? 0 : source.dock().shapeRevision();
                     WorldEventState.get(world).recordImpact(world.getTime(), source.id(), source.id(), revision, List.of(pos));
@@ -222,8 +220,8 @@ final class OrbitalStationLaser {
                 }
                 return new Shot(closest, "TERRAIN_CONTACT");
             }
-            if (clipped) return new Shot(end, "UNOBSERVED");
-            start = end;
+            if (segment.clipped()) return new Shot(closest, "UNOBSERVED");
+            start = next;
         }
         return new Shot(start, "CLEAR");
     }

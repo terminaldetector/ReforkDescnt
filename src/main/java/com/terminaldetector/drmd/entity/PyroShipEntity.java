@@ -4,6 +4,11 @@ import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.flight.CrashDamage;
 import com.terminaldetector.drmd.flight.FlightSystem;
+import com.terminaldetector.drmd.flight.ShipAttitude;
+import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
+import com.terminaldetector.drmd.physics.OrientationFrame;
+import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
+import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.world.LocalOrientation;
 import com.terminaldetector.drmd.world.WorldRules;
@@ -12,9 +17,15 @@ import com.terminaldetector.drmd.world.build.ConstructionMode;
 import com.terminaldetector.drmd.world.contraption.boarding.FlightVolumeInterest;
 import com.terminaldetector.drmd.world.gravity.FootGravitySystem;
 import com.terminaldetector.drmd.world.gravity.GravityFields;
+import net.minecraft.component.DataComponentTypes;
+import net.minecraft.component.type.ContainerComponent;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.MovementType;
+import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.data.DataTracker;
+import net.minecraft.entity.data.TrackedData;
+import net.minecraft.entity.data.TrackedDataHandlerRegistry;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.vehicle.VehicleEntity;
 import net.minecraft.inventory.Inventories;
@@ -31,6 +42,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
+import net.minecraft.world.GameRules;
 
 import java.util.UUID;
 
@@ -43,11 +55,32 @@ import java.util.UUID;
  * .LaserBarrierCartEntity} is this codebase's existing precedent for a non-mob rideable vehicle.
  */
 public class PyroShipEntity extends VehicleEntity {
- private static final net.minecraft.entity.data.TrackedData<net.minecraft.nbt.NbtCompound> LOADOUT=net.minecraft.entity.data.DataTracker.registerData(PyroShipEntity.class,net.minecraft.entity.data.TrackedDataHandlerRegistry.NBT_COMPOUND);
- @Override protected void initDataTracker(net.minecraft.entity.data.DataTracker.Builder builder){super.initDataTracker(builder);builder.add(LOADOUT,new NbtCompound());}
+ private static final TrackedData<NbtCompound> LOADOUT=DataTracker.registerData(PyroShipEntity.class,TrackedDataHandlerRegistry.NBT_COMPOUND);
+ private static final TrackedData<Boolean> SOL = DataTracker.registerData(PyroShipEntity.class, TrackedDataHandlerRegistry.BOOLEAN);
+ private static final TrackedData<Long> SOL_FRAME = DataTracker.registerData(PyroShipEntity.class, TrackedDataHandlerRegistry.LONG);
+ private Quat previousSolFrame, currentSolFrame;
+ private int solFrameAge;
+ @Override protected void initDataTracker(DataTracker.Builder builder){
+     super.initDataTracker(builder);
+     builder.add(LOADOUT,new NbtCompound());
+     builder.add(SOL, false);
+     builder.add(SOL_FRAME, 0L);
+ }
  public void syncLoadout(){if(!getWorld().isClient){var n=new NbtCompound();writeLoadout(n);dataTracker.set(LOADOUT,n);}}
  private void writeLoadout(NbtCompound n){Inventories.writeNbt(n,weaponSlots,getWorld().getRegistryManager());if(!propulsionModule.isEmpty())n.put("Propulsion",propulsionModule.encode(getWorld().getRegistryManager()));}
- @Override public void onTrackedDataSet(net.minecraft.entity.data.TrackedData<?> key){super.onTrackedDataSet(key);if(key==LOADOUT && getWorld().isClient && weaponSlots!=null){
+ @Override public void onTrackedDataSet(TrackedData<?> key){super.onTrackedDataSet(key);
+  if (key == SOL_FRAME && getWorld().isClient) {
+      long packed = dataTracker.get(SOL_FRAME);
+      if (packed == 0) {
+          currentSolFrame = previousSolFrame = null;
+      } else {
+          Quat next = unpackFrame(packed);
+          previousSolFrame = currentSolFrame == null ? next : solOrientation(0);
+          currentSolFrame = next;
+          solFrameAge = age;
+      }
+  }
+  if(key==LOADOUT && getWorld().isClient && weaponSlots!=null){
   weaponSlots.clear();Inventories.readNbt(dataTracker.get(LOADOUT),weaponSlots,getWorld().getRegistryManager());
   propulsionModule=dataTracker.get(LOADOUT).contains("Propulsion")?ItemStack.fromNbt(getWorld().getRegistryManager(),dataTracker.get(LOADOUT).getCompound("Propulsion")).orElse(ItemStack.EMPTY):ItemStack.EMPTY;
  }}
@@ -111,13 +144,88 @@ public class PyroShipEntity extends VehicleEntity {
 		this.setNoGravity(true);
 	}
 
+    public boolean isSolGlider() { return dataTracker.get(SOL); }
+
+    public void setSolGlider(boolean sol) { dataTracker.set(SOL, sol); }
+
+    public Quat solOrientation(float tickDelta) {
+        if (getWorld().isClient && currentSolFrame != null) {
+            double elapsed = (age - solFrameAge + tickDelta) / 2.0;
+            if (elapsed < 1) return ImmPtlQuaternions.interpolate(previousSolFrame, currentSolFrame, Math.max(0, elapsed));
+            return currentSolFrame;
+        }
+        long packed = dataTracker.get(SOL_FRAME);
+        if (packed != 0) return unpackFrame(packed);
+        Vec3d forward = getRotationVec(1);
+        return OrientationFrame.decode(forward, ShipAttitude.levelUpOf(forward)).orElse(Quat.IDENTITY);
+    }
+
+    public void crossSolPortal(com.terminaldetector.drmd.d6.D6PortalTransform transform) {
+        dataTracker.set(SOL_FRAME, packFrame(transform.transformOrientation(solOrientation(1))));
+    }
+
+    public java.util.List<DataTracker.SerializedEntry<?>> portalTrackedPose() {
+        return java.util.List.of(DataTracker.SerializedEntry.of(SOL, isSolGlider()),
+                DataTracker.SerializedEntry.of(SOL_FRAME, dataTracker.get(SOL_FRAME)));
+    }
+
+    @Override public void handleStatus(byte status) {
+        if (isSolGlider() && status == DroneEntity.PORTAL_DISCONTINUITY_STATUS) {
+            previousSolFrame = currentSolFrame;
+            return;
+        }
+        super.handleStatus(status);
+    }
+
+    // Both signs encode the same rotation. Choose one so equivalent frames stay clean in the tracker.
+    private static long packFrame(Quat frame) {
+        double scale = frame.w() < 0 ? -32767.0 : 32767.0;
+        return (Math.round(frame.x() * scale) & 0xffffL) << 48
+                | (Math.round(frame.y() * scale) & 0xffffL) << 32
+                | (Math.round(frame.z() * scale) & 0xffffL) << 16
+                | (Math.round(frame.w() * scale) & 0xffffL);
+    }
+
+    private static Quat unpackFrame(long packed) {
+        return new Quat((short)(packed >>> 48), (short)(packed >>> 32),
+                (short)(packed >>> 16), (short)packed).normalized();
+    }
+
 	/** {@code VehicleEntity}'s own hook — the item this entity corresponds to for drop/give
 	 *  purposes. Same idiom as {@link LaserBarrierCartEntity#asItem()}: the real placeable item
 	 *  that spawns this entity, not a placeholder. */
 	@Override
 	public Item asItem() {
-		return com.terminaldetector.drmd.weapon.items.ModItems.PYRO_GX;
+		return isSolGlider() ? ModItems.SOL_GLIDER : ModItems.PYRO_GX;
 	}
+
+    @Override public ItemStack getPickBlockStack() { return new ItemStack(asItem()); }
+    @Override protected Text getDefaultName() { return isSolGlider() ? ModItems.SOL_GLIDER.getName() : super.getDefaultName(); }
+
+    @Override protected void killAndDropSelf(DamageSource source) {
+        if (!isSolGlider()) {
+            super.killAndDropSelf(source);
+            return;
+        }
+        kill();
+        if (!getWorld().getGameRules().getBoolean(GameRules.DO_ENTITY_DROPS)) return;
+        ItemStack hull = new ItemStack(asItem());
+        hull.set(DataComponentTypes.CUSTOM_NAME, getCustomName());
+        if (!propulsionModule.isEmpty() || weaponSlots.stream().anyMatch(stack -> !stack.isEmpty())) {
+            var equipment = new java.util.ArrayList<>(weaponSlots);
+            equipment.add(propulsionModule);
+            hull.set(DataComponentTypes.CONTAINER, ContainerComponent.fromStacks(equipment));
+        }
+        dropStack(hull);
+    }
+
+    void restoreEquipment(ContainerComponent container) {
+        var equipment = DefaultedList.ofSize(weaponSlots.size() + 1, ItemStack.EMPTY);
+        container.copyTo(equipment);
+        for (int i = 0; i < weaponSlots.size(); i++) weaponSlots.set(i, equipment.get(i));
+        propulsionModule = equipment.get(weaponSlots.size());
+        syncLoadout();
+    }
 
 	/** End dimension or near-space / end-space altitude bands. */
 	public boolean isZeroGZone() {
@@ -165,6 +273,7 @@ public class PyroShipEntity extends VehicleEntity {
 			this.velocityModified = true;
 			this.setYaw(pilot.getYaw());
 			this.setPitch(pilot.getPitch());
+            if (isSolGlider() && data.hasShipAttitude()) dataTracker.set(SOL_FRAME, packFrame(data.shipOrientation()));
 		} else if (isZeroGZone()) {
 			this.setVelocity(getVelocity().multiply(0.997));
 			this.velocityModified = true;
@@ -215,7 +324,7 @@ public class PyroShipEntity extends VehicleEntity {
 				LocalOrientation.setUp(sp.getUuid(), new Vec3d(0, 1, 0));
 				FootGravitySystem.clear(sp.getUuid());
 				ConstructionMode.set(sp, false);
-				sp.sendMessage(Text.literal("§bPyro GX §7hangs in zero-g — board again anytime."), false);
+				sp.sendMessage(Text.translatable("message.drmd.ship.parked", getName()), false);
 				ModNetworking.syncPlayer(sp, data);
 				return;
 			}
@@ -265,7 +374,7 @@ public class PyroShipEntity extends VehicleEntity {
 			// vehicle link, so plain enable() would auto-mount this same hull straight back under the
 			// pilot and make stepping out in open air impossible.
 			FlightSystem.enableWithoutMount(sp, data);
-			sp.sendMessage(Text.literal("§b6DoF §7— free flight after Pyro exit."), false);
+			sp.sendMessage(Text.translatable("message.drmd.ship.exit", getName()), false);
 		}
 	}
 
@@ -287,7 +396,7 @@ public class PyroShipEntity extends VehicleEntity {
 				com.terminaldetector.drmd.flight.FlightSystem.enable(sp, data);
 				ConstructionMode.set(sp, false);
 				LocalOrientation.setUp(sp.getUuid(), new Vec3d(0, 1, 0));
-				sp.sendMessage(Text.literal("§bPyro GX §7— thrusters online (gravity torches ignored)"), false);
+				sp.sendMessage(Text.translatable("message.drmd.ship.boarded", getName()), false);
 			}
 			return ActionResult.SUCCESS;
 		}
@@ -309,6 +418,8 @@ public class PyroShipEntity extends VehicleEntity {
 		return false;
 	}
 
+    @Override public boolean canHit() { return !isRemoved(); }
+
 	@Override
 	public boolean collidesWith(Entity other) {
 		return true;
@@ -322,7 +433,9 @@ public class PyroShipEntity extends VehicleEntity {
 	// whole NBT contract now, not a super-augmented one.
 	@Override
 	public void writeCustomDataToNbt(NbtCompound nbt) {
-		nbt.putString("hull", "pyro");
+		nbt.putString("hull", isSolGlider() ? "sol" : "pyro");
+        long frame = dataTracker.get(SOL_FRAME);
+        if (isSolGlider() && frame != 0) nbt.putLong("solFrame", frame);
 		if (ownerUuid != null) nbt.putUuid("owner", ownerUuid);
 		nbt.putFloat("accel", accel);
 		nbt.putFloat("drag", drag);
@@ -340,6 +453,8 @@ public class PyroShipEntity extends VehicleEntity {
 
 	@Override
 	public void readCustomDataFromNbt(NbtCompound nbt) {
+        setSolGlider("sol".equals(nbt.getString("hull")));
+        dataTracker.set(SOL_FRAME, isSolGlider() ? nbt.getLong("solFrame") : 0L);
 		ownerUuid = nbt.containsUuid("owner") ? nbt.getUuid("owner") : null;
 		if (nbt.contains("accel")) accel = nbt.getFloat("accel");
 		if (nbt.contains("drag")) drag = nbt.getFloat("drag");

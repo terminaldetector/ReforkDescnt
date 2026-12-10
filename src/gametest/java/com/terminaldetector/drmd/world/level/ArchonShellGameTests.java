@@ -26,14 +26,15 @@ public final class ArchonShellGameTests implements FabricGameTest {
         var site = new ArchonShellFragments.Site(Direction.DOWN, face, 3);
         c.assertTrue(world.isAir(site.at(-3, 0, 0)), "escape face must be above the vanilla GameTest barrier roof");
         var source = new ArrayList<BlockPos>();
-        for (int d = 0; d <= 3; d++) for (int u = -1; u <= 1; u++) for (int v = -1; v <= 1; v++) {
-            if (Math.abs(u) + Math.abs(v) > 1) continue;
+        var formation = new ArrayList<BlockPos>();
+        for (int d = 0; d <= 3; d++) for (int u = -3; u <= 3; u++) for (int v = -3; v <= 3; v++) {
             var at = site.at(d, u, v);
             world.setBlockState(at, (d == 2 ? Blocks.BASALT : Blocks.TUFF).getDefaultState());
-            source.add(at);
+            formation.add(at);
+            if (Math.abs(u) + Math.abs(v) <= (d < 2 ? 3 : 2)) source.add(at);
         }
         BlockBodyEntity body = null;
-        var plate = face.down();
+        var plate = face.down(2);
         var identity = ArchonShellFragments.identity(world.getSeed(), "shell/0");
         var moon = ArchonShellFragments.identity(world.getSeed(), "source");
         try {
@@ -53,6 +54,10 @@ public final class ArchonShellGameTests implements FabricGameTest {
             c.assertTrue(reloaded.getUuid().equals(identity) && reloaded.orbitalConstructionId().equals(moon)
                     && reloaded.getLocalBlock(sample.pos()).isOf(Blocks.STONE) && saved.getBoolean("naturalOrbitalDebris"),
                     "restored identity, edited rock and autonomous provenance");
+            double originalY = body.getY();
+            body.tick();
+            c.assertTrue(body.getY() < originalY - .3 && !world.isAir(site.at(0, 3, 3)),
+                    "the slab slides out of the solid donor rock under its own momentum");
             world.setBlockState(plate, Blocks.STONE.getDefaultState());
             body.tick();
             c.assertTrue(world.getBlockEntity(plate) instanceof CarvedBlockEntity
@@ -65,7 +70,7 @@ public final class ArchonShellGameTests implements FabricGameTest {
         } finally {
             if (body != null) body.discard();
             profile.set(before);
-            for (var pos : source) world.setBlockState(pos, Blocks.AIR.getDefaultState());
+            for (var pos : formation) world.setBlockState(pos, Blocks.AIR.getDefaultState());
             world.setBlockState(plate, Blocks.AIR.getDefaultState());
         }
         c.complete();

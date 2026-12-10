@@ -6,6 +6,8 @@
     "PlayerEntityMixin",
     "CubicChunkMixin",
     "NativeCubicCubeLoadMixin",
+    "NativeCubeFeatureOwner",
+    "OrbitalRuinDecorationMixin",
     "NativeCubicScheduleBudgetMixin",
     "CubicDhVerticalAdjacencyMixin",
     "MicroExplosionMixin",

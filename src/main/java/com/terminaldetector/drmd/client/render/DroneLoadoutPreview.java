@@ -2,6 +2,9 @@ package com.terminaldetector.drmd.client.render;
 
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.entity.model.PyroShipModel;
+import com.terminaldetector.drmd.inventory.DroneArsenal;
+import com.terminaldetector.drmd.inventory.DroneInventory;
+import com.terminaldetector.drmd.inventory.DroneInventoryHandler;
 import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
 import com.terminaldetector.drmd.workshop.ClusterModule;
 import com.terminaldetector.drmd.workshop.ConstructionRegistry;
@@ -32,13 +35,25 @@ public final class DroneLoadoutPreview {
     private record Mesh(List<Face> faces, DronePreviewProjection.Bounds bounds) {}
 
     private final List<Face> bareHull;
+    private final DroneInventoryHandler solEquipment;
+    private final ItemStack[] capturedMounts = new ItemStack[DroneInventory.ORDER.length];
     private ItemStack previous = ItemStack.EMPTY;
     private int previousBank = -1;
     private long previousLayout;
     private Mesh mesh;
     private boolean itemInspection;
 
-    public DroneLoadoutPreview() {
+    public DroneLoadoutPreview() { this(null); }
+
+    /** Mounted Sol reads the synchronized slots. Free flight and the original Pyro keep their own model. */
+    public DroneLoadoutPreview(DroneInventoryHandler solEquipment) {
+        this.solEquipment = solEquipment;
+        if (solEquipment != null) {
+            var collector = new Collector(false, true);
+            SolGliderModel.draw(new MatrixStack(), layer -> collector, LIGHT);
+            bareHull = collector.finish();
+            return;
+        }
         // This is private model data, never the renderer-owned parts or an actual world hull.
         ModelPart hull = PyroShipModel.getTexturedModelData().createModel();
         for (String wing : List.of("wing_l", "wing_r")) {
@@ -48,7 +63,7 @@ public final class DroneLoadoutPreview {
         }
         for (String part : List.of("top_pod", "top_pod_tubes", "bottom_rig", "bottom_rig_emitter"))
             hull.getChild(part).visible = false;
-        Collector collector = new Collector(true);
+        Collector collector = new Collector(true, true);
         hull.render(new MatrixStack(), collector, LIGHT, OverlayTexture.DEFAULT_UV, 0xffffffff);
         bareHull = collector.finish();
     }
@@ -56,11 +71,11 @@ public final class DroneLoadoutPreview {
     public void draw(DrawContext context, ItemStack selected, int bank, int x, int y, int width, int height) {
         if (width <= 8 || height <= 8) return;
         // Vanilla ScreenHandler owns these stacks; no code here sets/removes/uses an inventory item.
-        List<ClusterModule> modules = selected.getItem() instanceof DescentWeaponItem weapon && bank >= 0 && bank < 3
+        List<ClusterModule> modules = solEquipment == null && selected.getItem() instanceof DescentWeaponItem weapon && bank >= 0 && bank < 3
                 ? ConstructionRegistry.getModules(weapon.getDef().id) : List.of();
         if (!ConstructionValidation.valid(modules)) modules = List.of();
         long stamp = fingerprint(modules);
-        if (mesh == null || previousBank != bank || previousLayout != stamp
+        if (mesh == null || previousBank != bank || previousLayout != stamp || mountsChanged()
                 || !ItemStack.areItemsAndComponentsEqual(previous, selected)) {
             previous = selected.copy(); previousBank = bank; previousLayout = stamp;
             rebuild(selected, bank, modules);
@@ -110,8 +125,18 @@ public final class DroneLoadoutPreview {
         boolean supported = !selected.isEmpty() && bank >= 0 && bank < 3 && !modules.isEmpty()
                 && modules.stream().allMatch(module -> HybridWeaponModels.contains(module.model));
         itemInspection = !selected.isEmpty() && !supported;
-        if (supported) {
-            Collector collector = new Collector(false);
+        if (solEquipment != null) {
+            var collector = new Collector(false, true);
+            var matrices = new MatrixStack();
+            for (int i = 0; i < capturedMounts.length; i++) {
+                ItemStack stack = solEquipment.getSlot(i).getStack();
+                capturedMounts[i] = stack.copy();
+                SolGliderModel.drawModule(matrices, layer -> collector, LIGHT, DroneInventory.ORDER[i], stack);
+            }
+            faces.addAll(collector.finish());
+            itemInspection = !selected.isEmpty() && (bank >= capturedMounts.length || !DroneArsenal.supported(selected));
+        } else if (supported) {
+            Collector collector = new Collector(false, false);
             MatrixStack matrices = new MatrixStack();
             try {
                 for (ClusterModule module : modules) {
@@ -152,6 +177,14 @@ public final class DroneLoadoutPreview {
         mesh = new Mesh(List.copyOf(projected), new DronePreviewProjection.Bounds(minX, minY, maxX, maxY));
     }
 
+    private boolean mountsChanged() {
+        if (solEquipment == null) return false;
+        for (int i = 0; i < capturedMounts.length; i++) {
+            if (!ItemStack.areItemsAndComponentsEqual(capturedMounts[i], solEquipment.getSlot(i).getStack())) return true;
+        }
+        return false;
+    }
+
     /** Rebuild when geometry/tint changes even if the selected item's ID/components stay the same. */
     private static long fingerprint(List<ClusterModule> modules) {
         long stamp = 1;
@@ -168,18 +201,21 @@ public final class DroneLoadoutPreview {
 
     /** Capture real private hull/shared weapon vertices without invoking a world/entity renderer. */
     private static final class Collector implements VertexConsumer {
-        private final boolean textured;
+        private final boolean textured, modelSpace;
         private final List<Face> faces = new ArrayList<>();
         private final List<Vertex> quad = new ArrayList<>(4);
         private boolean pending;
         private DronePreviewProjection.Point point;
         private float u, v;
         private int colour = 0xffffffff;
-        Collector(boolean textured) { this.textured = textured; }
+        Collector(boolean textured, boolean modelSpace) {
+            this.textured = textured;
+            this.modelSpace = modelSpace;
+        }
 
         @Override public VertexConsumer vertex(float x, float y, float z) {
             flushVertex();
-            point = textured ? DronePreviewProjection.hullPoint(x, y, z)
+            point = modelSpace ? DronePreviewProjection.hullPoint(x, y, z)
                     : new DronePreviewProjection.Point(x, y, z);
             pending = true; return this;
         }

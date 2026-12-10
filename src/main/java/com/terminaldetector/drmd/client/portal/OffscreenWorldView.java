@@ -35,7 +35,9 @@ public final class OffscreenWorldView {
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(mc->{
             if(mc.world!=lastWorld || !DescentConfig.mirrorReflection && !DescentConfig.portalSeeThrough) {
                 if(!busy()) {
-                    MirrorFramebuffer.release();PortalShaderBridge.release();frameProjection=null;framePosition=null;lastWorld=mc.world;
+                    MirrorFramebuffer.release();
+                    if (mc.world != lastWorld) PortalShaderBridge.release(); else PortalShaderBridge.releaseSurface();
+                    frameProjection=null;framePosition=null;lastWorld=mc.world;
                     failedView=false;
                 }
             }
@@ -86,10 +88,10 @@ public final class OffscreenWorldView {
         var frame = new Frame(renderer, tickCounter, camera, gameRenderer, lightmap,
                 new Matrix4f(framePosition == null ? position : framePosition),
                 new Matrix4f(frameProjection == null ? projection : frameProjection));
-        if (GuidedMissileClient.wantsVideo()) GuidedMissileClient.capture(frame);
-        if (!surfaces) return;
         packView = SkyContinuum.shaderPackActive();
         PortalShaderBridge.beginFrame(packView);
+        if (GuidedMissileClient.wantsVideo()) GuidedMissileClient.capture(frame, packView);
+        if (!surfaces) return;
         try {
             // Reserve the one live pack-aware view for a linked portal when both surfaces are visible.
             if (packView) {
