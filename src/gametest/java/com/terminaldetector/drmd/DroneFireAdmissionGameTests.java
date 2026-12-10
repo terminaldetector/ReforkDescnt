@@ -2,6 +2,7 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
+import com.terminaldetector.drmd.world.smoke.SmokeSystem;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.*;
@@ -55,6 +56,31 @@ public final class DroneFireAdmissionGameTests implements FabricGameTest {
     private static void refused(TestContext c,DroneEntity d,LivingEntity target,String reason){
         float e=d.getModEnergy(),cd=cooldown(d);c.assertTrue(!d.tryFireAt(target)&&d.getModEnergy()==e&&cooldown(d)==cd,reason+" refuses before energy/cooldown");
     }
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "drone-fire-smoke", tickLimit = 180)
+    public void denseSmokeInterruptsFireUntilItDisperses(TestContext c) {
+        var rig = new Rig(c);
+        c.runAtEveryTick(() -> {
+            if (rig.closed) return;
+            try {
+                rig.w.resetIdleTimeout();
+                if (!rig.admit()) return;
+                var drone = rig.shooters.getFirst();
+                var target = rig.targets.getFirst();
+                if (rig.ticks++ == 0) {
+                    var midpoint = drone.getBoundingBox().getCenter().lerp(target.getBoundingBox().getCenter(), .5);
+                    SmokeSystem.emit(rig.w, midpoint, SmokeSystem.Source.TNT, 4, .8f, 30, Vec3d.ZERO);
+                    refused(c, drone, target, "dense smoke in the firing lane");
+                }
+                if (rig.ticks < 40) return;
+                c.assertTrue(drone.tryFireAt(target), "the same drone can fire once the server plume disperses");
+                rig.done();
+            } catch (Throwable failure) {
+                rig.close();
+                throw failure;
+            }
+        });
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="drone-fire-invalid",tickLimit=180)
     public void realRoleWeaponsRejectAlliesDeadTargetsForeignWorldsAndIneligiblePlayers(TestContext c){
         var r=new Rig(c);c.runAtEveryTick(()->{if(r.closed)return;try{
