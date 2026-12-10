@@ -1,0 +1,7 @@
+{
+  "parent": "drmd:item/mining_laser",
+  "textures": {
+    "accent": "minecraft:block/light_blue_concrete",
+    "energy": "minecraft:block/sea_lantern"
+  }
+}

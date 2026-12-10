@@ -12,6 +12,7 @@ import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
+import com.terminaldetector.drmd.world.micro.TunnelCarving;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
@@ -150,12 +151,33 @@ public final class EngineerTools {
 		}
 	}
 
-	/**
-	 * Drill laser — hold RMB to melt / carve a wide face along look.
-	 * Sneak extends range and widens the cut (5³).
-	 */
+	/** Hand drills cut one circular capsule at the first material hit. */
 	public static class MiningLaserItem extends Item {
-		public MiningLaserItem(Settings settings) { super(settings.maxCount(1)); }
+		public enum Profile {
+			MINING(26, 40, 1.75, 2.35, .75, .75),
+			PILOT(34, 42, .85, .85, 2.8, 3.5);
+
+			private final double range, extendedRange, radius, wideRadius, depth, extendedDepth;
+
+			Profile(double range, double extendedRange, double radius, double wideRadius,
+					double depth, double extendedDepth) {
+				this.range = range;
+				this.extendedRange = extendedRange;
+				this.radius = radius;
+				this.wideRadius = wideRadius;
+				this.depth = depth;
+				this.extendedDepth = extendedDepth;
+			}
+		}
+
+		private final Profile profile;
+
+		public MiningLaserItem(Settings settings) { this(settings, Profile.MINING); }
+
+		public MiningLaserItem(Settings settings, Profile profile) {
+			super(settings.maxCount(1));
+			this.profile = profile;
+		}
 
 		@Override
 		public TypedActionResult<ItemStack> use(World world, PlayerEntity user, Hand hand) {
@@ -164,55 +186,51 @@ public final class EngineerTools {
 		}
 
 		@Override
-		public UseAction getUseAction(ItemStack stack) {
-			return UseAction.BOW;
-		}
+		public UseAction getUseAction(ItemStack stack) { return UseAction.BOW; }
 
 		@Override
-		public int getMaxUseTime(ItemStack stack, LivingEntity user) {
-			return 72000;
-		}
+		public int getMaxUseTime(ItemStack stack, LivingEntity user) { return 72000; }
 
 		@Override
 		public void usageTick(World world, LivingEntity user, ItemStack stack, int remainingUseTicks) {
-			if (world.isClient || !(user instanceof PlayerEntity player)) return;
-			if (remainingUseTicks % 2 != 0) return;
-			if (!(world instanceof ServerWorld sw)) return;
-
-			double range = player.isSneaking() ? 40 : 26;
-			BlockHitResult hit = ray(world, player, range);
+			if (!(world instanceof ServerWorld sw) || !(user instanceof PlayerEntity player)
+					|| remainingUseTicks % 4 != 0 || !player.isAlive() || player.isSpectator()
+					|| !player.getAbilities().allowModifyWorld) return;
+			boolean extended = player.isSneaking();
+			double range = extended ? profile.extendedRange : profile.range;
 			Vec3d eye = player.getEyePos();
-			if (hit.getType() != HitResult.Type.BLOCK) {
-				Vec3d end = eye.add(WeaponCore.aimDir(player).multiply(range));
-				WeaponFx.beamDrill(sw, eye, end, false);
-				return;
-			}
-			BlockPos pos = hit.getBlockPos();
-			WeaponFx.beamDrill(sw, eye, hit.getPos(), false);
-			int intensity = player.isSneaking() ? 3 : 2;
-			boolean carved = WeaponFx.melt(sw, pos, intensity, player);
-			if (!carved) {
-				BlockState st = world.getBlockState(pos);
-				if (!st.isAir() && st.getHardness(world, pos) >= 0 && st.getHardness(world, pos) < 50) {
-					sw.breakBlock(pos, true, player);
-				}
-			}
-			// Wider work face every pulse (sneak → 5³ mining head)
-			if (remainingUseTicks % 4 == 0) {
-				WeaponFx.drillCarve(sw, pos, player, player.isSneaking() ? 2 : 1);
-			}
-			world.playSound(null, pos, SoundEvents.BLOCK_BEACON_DEACTIVATE, SoundCategory.BLOCKS,
-					0.25f, 1.6f + world.getRandom().nextFloat() * 0.4f);
+			Vec3d direction = WeaponCore.aimDir(player);
+			if (!Double.isFinite(direction.lengthSquared()) || direction.lengthSquared() < 1e-12) return;
+			direction = direction.normalize();
+			Vec3d end = WorldEditSafety.loadedEnd(world, eye, eye.add(direction.multiply(range)));
+			if (eye.squaredDistanceTo(end) < 1e-12) return;
+			var hit = world.raycast(new RaycastContext(eye, end, RaycastContext.ShapeType.OUTLINE,
+					RaycastContext.FluidHandling.NONE, player));
+			int changed = hit.getType() == HitResult.Type.BLOCK
+					? cut(sw, player, hit.getBlockPos(), direction, extended) : 0;
+			WeaponFx.beamColdDrill(sw, eye, hit.getPos(), profile == Profile.PILOT, changed > 0);
+		}
+
+		private int cut(ServerWorld world, PlayerEntity player, BlockPos origin, Vec3d direction, boolean extended) {
+			if (!TunnelCarving.canBore(world, origin, player)) return 0;
+			var start = Vec3d.ofCenter(origin);
+			double radius = extended ? profile.wideRadius : profile.radius;
+			double depth = extended ? profile.extendedDepth : profile.depth;
+			return TunnelCarving.carveCapsule(world, start, start.add(direction.multiply(depth)), radius, player, true);
 		}
 
 		@Override
 		public ActionResult useOnBlock(ItemUsageContext context) {
 			PlayerEntity user = context.getPlayer();
-			if (user != null) {
-				user.setCurrentHand(context.getHand());
-				return ActionResult.CONSUME;
-			}
-			return ActionResult.PASS;
+			if (user == null) return ActionResult.PASS;
+			user.setCurrentHand(context.getHand());
+			return ActionResult.CONSUME;
+		}
+
+		@Override
+		public void appendTooltip(ItemStack stack, TooltipContext context, java.util.List<Text> tooltip,
+				net.minecraft.item.tooltip.TooltipType type) {
+			tooltip.add(Text.translatable(profile == Profile.PILOT ? "tooltip.drmd.pilot_drill" : "tooltip.drmd.mining_drill"));
 		}
 	}
 

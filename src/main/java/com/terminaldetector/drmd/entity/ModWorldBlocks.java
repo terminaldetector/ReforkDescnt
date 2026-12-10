@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.entity;
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.build.BuildToolItem;
+import com.terminaldetector.drmd.world.engineer.EngineerTools;
 import com.terminaldetector.drmd.world.soil.SixDSoilBlock;
 import com.terminaldetector.drmd.world.trap.DefenseTurrets;
 import com.terminaldetector.drmd.world.trap.TrapBlocks;
@@ -137,6 +138,7 @@ public final class ModWorldBlocks {
 	public static Item CONSTRUCTION_LASER_PURPLE;
 	public static Item REPAIR_LASER;
 	public static Item MINING_LASER;
+	public static Item PILOT_DRILL_LASER;
 	public static Item TUNNEL_LASER;
 	public static Item GRAVITY_SCANNER;
 	public static Item CYCLIC_LASER_KIT;
@@ -201,6 +203,9 @@ public final class ModWorldBlocks {
 		MINING_LASER = Registry.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "mining_laser"),
 				new com.terminaldetector.drmd.world.engineer.EngineerTools.MiningLaserItem(new Item.Settings()));
+		PILOT_DRILL_LASER = Registry.register(Registries.ITEM,
+				Identifier.of(DescentMod.MOD_ID, "pilot_drill_laser"),
+				new EngineerTools.MiningLaserItem(new Item.Settings(), EngineerTools.MiningLaserItem.Profile.PILOT));
 		TUNNEL_LASER = Registry.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "tunnel_laser"),
 				new com.terminaldetector.drmd.world.engineer.EngineerTools.TunnelLaserItem(new Item.Settings()));
@@ -269,6 +274,7 @@ public final class ModWorldBlocks {
 			entries.add(CONSTRUCTION_LASER);
 			entries.add(REPAIR_LASER);
 			entries.add(MINING_LASER);
+			entries.add(PILOT_DRILL_LASER);
 			entries.add(TUNNEL_LASER);
 			entries.add(GRAVITY_SCANNER);
 			entries.add(CYCLIC_LASER_KIT);

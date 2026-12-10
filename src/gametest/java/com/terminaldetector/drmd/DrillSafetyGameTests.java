@@ -1,22 +1,29 @@
 package com.terminaldetector.drmd;
 
 import com.mojang.authlib.GameProfile;
+import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.physics.PhysicsProfile;
 import com.terminaldetector.drmd.physics.PhysicsProfileState;
 import com.terminaldetector.drmd.pickup.LootField;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
 import com.terminaldetector.drmd.weapon.fx.WeaponFx;
 import com.terminaldetector.drmd.world.engineer.HeavyDrillDrops;
+import com.terminaldetector.drmd.world.micro.CarvedBlock;
+import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
+import com.terminaldetector.drmd.world.micro.MicroGrid;
 import com.terminaldetector.drmd.world.micro.TunnelCarving;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.ItemEntity;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.server.network.ConnectedClientData;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
+import net.minecraft.util.Hand;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
@@ -204,6 +211,75 @@ public final class DrillSafetyGameTests implements FabricGameTest {
         context.assertTrue(WeaponFx.melt(world,at,2,null) && world.getBlockState(at).isAir(),"container guard does not make an already carved wall unmineable");
         context.complete();
     }
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="registered-hand-drill-profiles")
+    public void actualHandDrillsCutDifferentBoreProfilesWithoutOpeningProtectedMaterial(TestContext c) {
+        var world = c.getWorld();
+        var origin = new BlockPos(62088, 120, 97000);
+        for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++)
+            world.getChunk((origin.getX() >> 4) + x, (origin.getZ() >> 4) + z);
+        var player = c.createMockCreativeServerPlayerInWorld();
+        var stone = Blocks.STONE.getDefaultState();
+        try {
+            DescentPlayerData.get(player).setEnabled(false);
+            player.setSneaking(false);
+            player.setYaw(0);
+            player.setHeadYaw(0);
+            player.setPitch(0);
+            player.setPosition(origin.getX() + .5, origin.getY() + .5 - player.getEyeHeight(player.getPose()), origin.getZ() - 3.5);
+            for (var pos : BlockPos.iterate(origin.add(-4, -2, 0), origin.add(4, 2, 5))) world.setBlockState(pos, stone, 2);
+            var side = origin.east(2);
+            var depth = origin.south(3);
+            var protection = origin.west();
+            world.setBlockState(protection, Blocks.CHEST.getDefaultState(), 2);
+
+            pulse(world, player, ModWorldBlocks.MINING_LASER);
+            c.assertTrue(world.getBlockState(origin).isAir(), "registered first tier opens the contact block in one mechanical pulse");
+            c.assertTrue(world.getBlockEntity(side) instanceof CarvedBlockEntity edge && edge.mask() != MicroGrid.FULL,
+                    "the regular first tier now reaches into the second neighboring block with a partial Hybrid boundary");
+            c.assertTrue(world.getBlockState(origin.east(3)).equals(stone) && world.getBlockState(depth).equals(stone),
+                    "the wider tool still has finite width and stops short of the test's deep cell");
+            c.assertTrue(world.getBlockState(protection).isOf(Blocks.CHEST) && world.getBlockEntity(protection) != null,
+                    "the cut leaves the adjacent inventory intact");
+
+            for (var pos : BlockPos.iterate(origin.add(-4, -2, 0), origin.add(4, 2, 5))) world.setBlockState(pos, stone, 2);
+            pulse(world, player, ModWorldBlocks.PILOT_DRILL_LASER);
+            c.assertTrue(world.getBlockState(side).equals(stone) && !world.getBlockState(depth).equals(stone),
+                    "registered pilot drill trades side expansion for a genuinely deeper cut");
+
+            world.setBlockState(origin, Blocks.CHEST.getDefaultState(), 2);
+            world.setBlockState(origin.south(), stone, 2);
+            pulse(world, player, ModWorldBlocks.MINING_LASER);
+            c.assertTrue(world.getBlockState(origin).isOf(Blocks.CHEST) && world.getBlockEntity(origin) != null
+                    && world.getBlockState(origin.south()).equals(stone), "a protected direct hit cannot trigger fallback excavation behind it");
+
+            world.setBlockState(origin, stone, 2);
+            world.setBlockState(origin.east(), stone, 2);
+            var opaque = CarvedBlock.replace(world, origin.east(), stone, MicroGrid.FULL);
+            c.assertTrue(opaque != null, "a real persisted carved neighbor is present");
+            var tag = opaque.createNbt(world.getRegistryManager());
+            var future = new net.minecraft.nbt.NbtCompound();
+            future.putInt("schema", 37);
+            tag.put("thermalDrill", future);
+            opaque.read(tag, world.getRegistryManager());
+            pulse(world, player, ModWorldBlocks.MINING_LASER);
+            c.assertTrue(world.getBlockEntity(origin.east()) == opaque && opaque.thermalReadOnly()
+                    && tag.equals(opaque.createNbt(world.getRegistryManager())), "a fully intersected future thermal cell remains byte-exact");
+        } finally {
+            player.stopUsingItem();
+            DescentPlayerData.remove(player.getUuid());
+            player.discard();
+        }
+        c.complete();
+    }
+
+    private static void pulse(ServerWorld world, ServerPlayerEntity player, Item item) {
+        var stack = new ItemStack(item);
+        player.setStackInHand(Hand.MAIN_HAND, stack);
+        item.use(world, player, Hand.MAIN_HAND);
+        item.usageTick(world, player, stack, 72000);
+        player.stopUsingItem();
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE)
     public void remoteMiningCannotPullAnUnloadedChunkIntoMemory(TestContext context) {
         var world=context.getWorld();var far=new BlockPos(500000,80,500000);

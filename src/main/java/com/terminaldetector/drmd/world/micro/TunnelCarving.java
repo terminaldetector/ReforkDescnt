@@ -136,7 +136,7 @@ public final class TunnelCarving {
 					if (centerDist > radius + HALF_DIAGONAL) continue; // no corner can reach the capsule
 
 					pos.set(x, y, z);
-					if (!com.terminaldetector.drmd.world.edit.WorldEditSafety.mayChange(world,pos,breaker) || !isBoreable(world, pos)) continue;
+					if (!canBore(world, pos, breaker)) continue;
 
 					if (centerDist < radius - HALF_DIAGONAL) {
 						if (drops==null?world.breakBlock(pos.toImmutable(),true,breaker):drops.breakBlock(pos.toImmutable())) carved++;
@@ -158,7 +158,10 @@ public final class TunnelCarving {
                             continue;
                         }
                     }
-					if (CarvedBlock.replace(world, pos, state, mask) != null) carved++;
+					if (CarvedBlock.replace(world, pos, state, mask) != null) {
+						carved++;
+						com.terminaldetector.drmd.world.store.SurfaceIngest.onGroundChanged(world, pos);
+					}
 				}
 			}
 		}
@@ -166,15 +169,18 @@ public final class TunnelCarving {
 	}
     }
 
-	/** Mirrors the hardness/bedrock gate {@code WeaponFx.drillTunnel} already applied. */
-	private static boolean isBoreable(ServerWorld world, BlockPos pos) {
-		if (!com.terminaldetector.drmd.world.edit.WorldEditSafety.mayChange(world,pos,null)) return false;
-        var entity=world.getBlockEntity(pos);
-        if(entity!=null && !(entity instanceof CarvedBlockEntity))return false;
+	/** A loaded, editable solid that can participate in the same capsule as the initial hit. */
+	public static boolean canBore(ServerWorld world, BlockPos pos, LivingEntity breaker) {
+		if (!com.terminaldetector.drmd.world.edit.WorldEditSafety.mayChange(world, pos, breaker)) return false;
 		BlockState state = com.terminaldetector.drmd.world.access.WorldAccess.of(world).readIfLoaded(pos).orElse(null);
-		if (state==null || state.isAir() || !state.getFluidState().isEmpty()) return false;
+		if (state == null || state.isAir() || !state.getFluidState().isEmpty()) return false;
+		var entity = world.getBlockEntity(pos);
+		if (entity != null) {
+			if (!(entity instanceof CarvedBlockEntity carved) || carved.thermalReadOnly()) return false;
+			state = carved.source();
+		}
 		float hardness = state.getHardness(world, pos);
-		return hardness >= 0 && hardness < 50 && !state.isOf(Blocks.BEDROCK);
+		return Float.isFinite(hardness) && hardness >= 0 && hardness < 50 && !state.isOf(Blocks.BEDROCK);
 	}
 
 	private static long capsuleMask(int blockX, int blockY, int blockZ, Vec3d segStart, Vec3d segEnd, double r2) {

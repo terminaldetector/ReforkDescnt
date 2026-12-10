@@ -30,13 +30,18 @@ public final class WeaponFx {
 
 	/** Particle beam along a segment (engineer laser look). */
 	public static void beam(ServerWorld world, Vec3d from, Vec3d to, Vector3f color, float size) {
+		beam(world, from, to, color, size, 96);
+	}
+
+	private static void beam(ServerWorld world, Vec3d from, Vec3d to, Vector3f color, float size, int segmentLimit) {
 		Vec3d delta = to.subtract(from);
 		double len = delta.length();
 		if (len < 1e-4) return;
-		int n = MathHelper.clamp((int) (len * 3.5), 6, 96);
+		int n = MathHelper.clamp((int) (len * 3.5), 6, segmentLimit);
+		var dust = new DustParticleEffect(color, size);
 		for (int i = 0; i <= n; i++) {
 			Vec3d p = from.add(delta.multiply(i / (double) n));
-			world.spawnParticles(new DustParticleEffect(color, size), p.x, p.y, p.z, 1, 0, 0, 0, 0);
+			world.spawnParticles(dust, p.x, p.y, p.z, 1, 0, 0, 0, 0);
 		}
 		world.spawnParticles(ParticleTypes.END_ROD, to.x, to.y, to.z, 2, 0.05, 0.05, 0.05, 0.01);
 	}
@@ -55,13 +60,23 @@ public final class WeaponFx {
 		Vector3f color = heavy
 				? new Vector3f(1f, 0.28f, 0.05f)
 				: new Vector3f(1f, 0.55f, 0.12f);
-		beam(world, from, to, color, size);
+		beam(world, from, to, color, size, 24);
 		int lava = heavy ? 8 : 2;
 		int flame = heavy ? 12 : 4;
 		world.spawnParticles(ParticleTypes.LAVA, to.x, to.y, to.z, lava, 0.25, 0.25, 0.25, 0.03);
 		world.spawnParticles(ParticleTypes.FLAME, to.x, to.y, to.z, flame, 0.18, 0.18, 0.18, 0.02);
 		SmokeSystem.emit(world, to, heavy ? SmokeSystem.Source.INDUSTRIAL : SmokeSystem.Source.DAMAGE,
 				heavy ? 1.6f : 0.7f, heavy ? 0.55f : 0.3f, heavy ? 80 : 40);
+	}
+
+	/** Hard cutting makes sparks and dust only when actual material changes. */
+	public static void beamColdDrill(ServerWorld world, Vec3d from, Vec3d to, boolean pilot, boolean cut) {
+		var color = pilot ? new Vector3f(.28f, .82f, 1f) : new Vector3f(1f, .62f, .18f);
+		beam(world, from, to, color, pilot ? .68f : 1.08f, 24);
+		if (!cut) return;
+		double spread = pilot ? .18 : .4;
+		world.spawnParticles(ParticleTypes.CRIT, to.x, to.y, to.z, pilot ? 3 : 6, spread, spread, spread, .02);
+		SmokeSystem.emit(world, to, SmokeSystem.Source.INDUSTRIAL, pilot ? .55f : 1.1f, .28f, 22);
 	}
 
 	public static void beamExotic(ServerWorld world, Vec3d from, Vec3d to) {

@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    " S ",
+    "AMA",
+    " C "
+  ],
+  "key": {
+    "S": { "item": "minecraft:spyglass" },
+    "A": { "item": "drmd:alloy_plate" },
+    "M": { "item": "drmd:mining_laser" },
+    "C": { "item": "minecraft:copper_ingot" }
+  },
+  "result": { "id": "drmd:pilot_drill_laser", "count": 1 }
+}
