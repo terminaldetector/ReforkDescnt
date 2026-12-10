@@ -45,8 +45,9 @@ public final class SmokeSystem {
     private static final class Cloud {
         final long id;
         final Source source;
-        Vec3d position;
-        Vec3d drift;
+        double x, y, z;
+        double driftX, driftY, driftZ;
+        Sample snapshot;
         float radius;
         final float density;
         int life;
@@ -54,8 +55,12 @@ public final class SmokeSystem {
         Cloud(long id, Source source, Vec3d position, Vec3d drift, float radius, float density, int life) {
             this.id = id;
             this.source = source;
-            this.position = position;
-            this.drift = drift;
+            x = position.x;
+            y = position.y;
+            z = position.z;
+            driftX = drift.x;
+            driftY = drift.y;
+            driftZ = drift.z;
             this.radius = radius;
             this.density = density;
             this.life = life;
@@ -63,20 +68,32 @@ public final class SmokeSystem {
 
         boolean tick() {
             if (--life <= 0) return true;
-            var band = AtmosphereBand.at(position.y);
-            position = position.add(drift);
+            var band = AtmosphereBand.at(y);
+            x += driftX;
+            y += driftY;
+            z += driftZ;
+            double drag, lift;
             if (band == AtmosphereBand.NEAR_SPACE) {
                 radius = Math.min(24f, radius + .04f);
-                drift = drift.multiply(.98);
+                drag = .98;
+                lift = 0;
             } else {
                 radius = Math.min(24f, radius + .02f * (1.2f - band.airDrag));
-                drift = drift.multiply(.96f * band.airDrag + .02).add(0, .01 * (1.1 - band.airDrag), 0);
+                drag = .96f * band.airDrag + .02;
+                lift = .01 * (1.1 - band.airDrag);
             }
+            driftX *= drag;
+            driftY = driftY * drag + lift;
+            driftZ *= drag;
+            snapshot = null;
             return false;
         }
 
         Sample sample() {
-            return new Sample(id, position, radius, effectiveDensity(), source.color, source.conceals);
+            if (snapshot == null) {
+                snapshot = new Sample(id, new Vec3d(x, y, z), radius, effectiveDensity(), source.color, source.conceals);
+            }
+            return snapshot;
         }
 
         float effectiveDensity() {
@@ -116,8 +133,8 @@ public final class SmokeSystem {
                 for (int i = decorationCount - 1; i >= 0; i--) {
                     Cloud other = freshDecorations[i];
                     if (other.source == source && other.radius == boundedRadius && other.density == density
-                            && other.life == life && other.position.squaredDistanceTo(position) <= .25
-                            && other.drift.squaredDistanceTo(initialDrift) <= .0025) return;
+                            && other.life == life && position.squaredDistanceTo(other.x, other.y, other.z) <= .25
+                            && initialDrift.squaredDistanceTo(other.driftX, other.driftY, other.driftZ) <= .0025) return;
                 }
             }
             if (plume) plumeBirths++;
@@ -157,9 +174,9 @@ public final class SmokeSystem {
             for (Cloud cloud : clouds) {
                 double radius = cloud.radius;
                 if (!cloud.source.conceals || radius <= 0) continue;
-                double x = cloud.position.x - from.x;
-                double y = cloud.position.y - from.y;
-                double z = cloud.position.z - from.z;
+                double x = cloud.x - from.x;
+                double y = cloud.y - from.y;
+                double z = cloud.z - from.z;
                 double along = x * ux + y * uy + z * uz;
                 if (along <= -radius || along >= length + radius) continue;
                 double lateralX = x - along * ux;
@@ -182,7 +199,7 @@ public final class SmokeSystem {
             collectNearby(plumes, viewer, nearby);
             collectNearby(puffs, viewer, nearby);
             if (nearby.isEmpty()) return List.of();
-            nearby.sort(Comparator.comparingDouble(cloud -> cloud.position.squaredDistanceTo(viewer)));
+            nearby.sort(Comparator.comparingDouble(cloud -> viewer.squaredDistanceTo(cloud.x, cloud.y, cloud.z)));
             int size = Math.min(MAX_VISIBLE, nearby.size());
             var samples = new ArrayList<Sample>(size);
             for (int i = 0; i < size; i++) samples.add(nearby.get(i).sample());
@@ -192,7 +209,7 @@ public final class SmokeSystem {
         private static void collectNearby(ArrayDeque<Cloud> clouds, Vec3d viewer, List<Cloud> nearby) {
             for (Cloud cloud : clouds) {
                 double range = viewDistance(cloud.radius);
-                if (cloud.position.squaredDistanceTo(viewer) <= range * range) nearby.add(cloud);
+                if (viewer.squaredDistanceTo(cloud.x, cloud.y, cloud.z) <= range * range) nearby.add(cloud);
             }
         }
     }

@@ -125,10 +125,12 @@ public final class SmokeRenderer {
         PUFFS.clear();
 
         for (Cloud cloud : clouds.values()) {
-            var position = cloud.position(blend);
-            float x = (float) (position.x - cameraPos.x);
-            float y = (float) (position.y - cameraPos.y);
-            float z = (float) (position.z - cameraPos.z);
+            double worldX = MathHelper.lerp(blend, cloud.from().x, cloud.to().x);
+            double worldY = MathHelper.lerp(blend, cloud.from().y, cloud.to().y);
+            double worldZ = MathHelper.lerp(blend, cloud.from().z, cloud.to().z);
+            float x = (float) (worldX - cameraPos.x);
+            float y = (float) (worldY - cameraPos.y);
+            float z = (float) (worldZ - cameraPos.z);
             double depth = x * forward.x + y * forward.y + z * forward.z;
             if (depth <= .15) continue;
             double range = SmokeSystem.viewDistance(cloud.radius());
@@ -141,8 +143,8 @@ public final class SmokeRenderer {
             if (alpha < .01f) continue;
             double extent = radius * Math.sqrt(2);
             if (frustum != null && !frustum.isVisible(new Box(
-                    position.x - extent, position.y - extent, position.z - extent,
-                    position.x + extent, position.y + extent, position.z + extent))) continue;
+                    worldX - extent, worldY - extent, worldZ - extent,
+                    worldX + extent, worldY + extent, worldZ + extent))) continue;
 
             double angularRadius = radius / depth;
             double area = angularRadius * angularRadius;
