@@ -73,7 +73,7 @@ public final class AltitudeCloudRenderer {
         try{
             if(!AltitudeCloudPolicy.acceptsTarget(main.textureWidth,main.textureHeight,RenderSystem.maxSupportedTextureSize())){fallback("semantic target exceeds96MiB or GPU limit",null);return;}
             if(target==null||target.width!=main.textureWidth||target.height!=main.textureHeight){var old=target;target=null;if(old!=null)old.close();target=new FarFieldOcclusionTarget(main.textureWidth,main.textureHeight);}
-            try(var saved=new FarFieldOcclusionTarget.State()){target.begin();}valid=true;
+            valid=true;
         }catch(RuntimeException failure){fallback("semantic target unavailable: "+failure,failure);}
     }
     /** Called only after the existing colour draw prepared and used this exact cached VBO. */
@@ -110,7 +110,19 @@ public final class AltitudeCloudRenderer {
         var policy=DescentConfig.cloudPolicy;float weight=policy.weight(viewerAltitude),extendedFar=policy.expandedFar(far,weight);var extended=new Matrix4f(projection).m22(-(extendedFar+near)/(extendedFar-near)).m32(-2*extendedFar*near/(extendedFar-near));
         delegated=true;
         try(var saved=new FarFieldOcclusionTarget.State()){
-            saved.plainSampler(CloudRenderCompatibility.farSurfaceUnit(layout));var shader=layout==CloudRenderCompatibility.Layout.VANILLA_TEXTURED?AltitudeCloudShaders.cloudsVanilla:AltitudeCloudShaders.clouds;RenderSystem.setShader(()->shader);shader.addSampler("FarSurface",target.texture);shader.getUniform("HasFarSurface").set(1);shader.getUniform("OriginalProjection").set(projection);shader.getUniform("WorldFromView").set(new Matrix4f(worldView).invert());shader.getUniform("AltitudeWeight").set(weight);shader.getUniform("CloudRange").set(policy.range());shader.getUniform("StockCloudMode").set(scopes[scopeDepth-1]?1:0);selectedDepthCeiling=AltitudeCloudPolicy.farDepthCeiling(saved.depthFunc==GL11.GL_LESS);shader.getUniform("DepthCeiling").set(selectedDepthCeiling);
+            var shader=layout==CloudRenderCompatibility.Layout.VANILLA_TEXTURED?AltitudeCloudShaders.cloudsVanilla:AltitudeCloudShaders.clouds;
+            RenderSystem.setShader(()->shader);
+            // Only a successful horizon draw in this frame can authorize sampling the target.
+            if(hasFarSource) saved.plainSampler(CloudRenderCompatibility.farSurfaceUnit(layout));
+            shader.addSampler("FarSurface",hasFarSource?target.texture:0);
+            shader.getUniform("HasFarSurface").set(hasFarSource?1:0);
+            shader.getUniform("OriginalProjection").set(projection);
+            shader.getUniform("WorldFromView").set(new Matrix4f(worldView).invert());
+            shader.getUniform("AltitudeWeight").set(weight);
+            shader.getUniform("CloudRange").set(policy.range());
+            shader.getUniform("StockCloudMode").set(scopes[scopeDepth-1]?1:0);
+            selectedDepthCeiling=AltitudeCloudPolicy.farDepthCeiling(saved.depthFunc==GL11.GL_LESS);
+            shader.getUniform("DepthCeiling").set(selectedDepthCeiling);
             com.terminaldetector.drmd.client.presentation.Ps1WorldFog.cloudUniforms(shader);
             buffer.draw(view,extended,shader);replacements++;return true;
         }finally{delegated=false;}
