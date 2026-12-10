@@ -30,9 +30,11 @@ public record FlightEnvironment(float accelerationMultiplier,float dragCoefficie
     }
 
     public static FlightEnvironment resolve(World world, double y, float accelerator, float speed, float drag) {
-        if (AtmosphereColumn.applies(world)) {
-            // Both sides use generator sea level for predicted physics. Local terrain changes
-            // the optical reference on the client without altering the flight input contract.
+        if (ContinuumAltitudeProfile.applies(world)) {
+            var air = AtmosphereColumn.sampleContinuum(y, world.getTopY());
+            return resolve(accelerator, speed, drag, air.thrustScale(), air.airDrag());
+        }
+        if (WorldLevels.isLunarColumn(world)) {
             var air = AtmosphereColumn.sample(y, world.getSeaLevel(), world.getTopY());
             return resolve(accelerator, speed, drag, air.thrustScale(), air.airDrag());
         }

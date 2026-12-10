@@ -6,6 +6,7 @@ import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.planet.PlanetClientState;
 import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
 import com.terminaldetector.drmd.world.atmosphere.AtmosphereColumn;
+import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.store.SurfaceSection;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.fabricmc.loader.api.FabricLoader;
@@ -30,7 +31,10 @@ public final class SkyContinuum {
     }
 
     public static AtmosphereColumn.Sample sample(ClientWorld world, Vec3d position) {
-        return AtmosphereColumn.sample(position.y, surfaceReference(world, position.x, position.z), world.getTopY());
+        if (ContinuumAltitudeProfile.applies(world)) {
+            return AtmosphereColumn.sampleContinuum(position.y, world.getTopY());
+        }
+        return AtmosphereColumn.sample(position.y, observedGroundHeight(world, position.x, position.z), world.getTopY());
     }
 
     public static Vec3d tint(ClientWorld world, Vec3d vanilla, Vec3d position) {
@@ -42,7 +46,7 @@ public final class SkyContinuum {
     }
 
     /** Samples the received ground field. Unknown ground has the generator sea level as a fallback. */
-    static double surfaceReference(ClientWorld world, double x, double z) {
+    private static double observedGroundHeight(ClientWorld world, double x, double z) {
         double base = world.getSeaLevel();
         int x0 = (int) Math.floor((x - 8) / 16) * 16 + 8;
         int z0 = (int) Math.floor((z - 8) / 16) * 16 + 8;

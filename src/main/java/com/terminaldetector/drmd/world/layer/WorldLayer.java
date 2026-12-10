@@ -61,52 +61,56 @@ public enum WorldLayer {
 		return at(y);
 	}
 
-    public record Display(String label,int color,boolean insideWorld) {}
+    public record Display(String label, int color, boolean insideWorld, boolean hasTerrainBiome) {}
+
+    private static final Display MOON = new Display("Moon", 0xffc7cddd, true, true);
+    private static final Display TRANSIT = new Display("Earth-Moon transit", 0xffa0ace0, true, false);
+    private static final Display END_ORBIT = new Display("End orbit", PlanetaryZones.Zone.ORBIT.color, true, false);
+    private static final Display UPPER_ATMOSPHERE =
+            new Display("Upper atmosphere", PlanetaryZones.Zone.UPPER_ATMOSPHERE.color, true, false);
 
     private record DisplayLayout(int bottom, int top, int surface, Optional<PlanetaryZones.Layout> layout) {}
     private static volatile DisplayLayout lastDisplayLayout;
 
     public static Display display(World world,double y) {
         if (world.getRegistryKey().equals(World.OVERWORLD)) {
-            if (ContinuumAltitudeProfile.applies(world)
-                    && VerticalBounds.contains(y, world.getBottomY(), world.getTopY())) {
-                var location = continuumDisplay(y - ContinuumAltitudeProfile.EARTH_REFERENCE_Y);
-                if (location != null) return location;
-            }
-            return displayOverworld(world.getBottomY(),world.getTopY(),world.getSeaLevel(),y);
+            return ContinuumAltitudeProfile.applies(world)
+                    ? displayContinuum(world.getBottomY(), world.getTopY(), y)
+                    : displayOverworld(world.getBottomY(), world.getTopY(), world.getSeaLevel(), y);
         }
         WorldLayer layer=at(world,y);
-        return new Display(layer.label,layer.hudColor,true);
+        return new Display(layer.label, layer.hudColor, true, true);
     }
 
-    public static Display display(World world, Vec3d pos, double earthRelativeHeight) {
-        if (ContinuumAltitudeProfile.applies(world)
-                && VerticalBounds.contains(pos.y, world.getBottomY(), world.getTopY())) {
-            var moon = ContinuumAltitudeProfile.moonBounds(world);
-            if (pos.y >= moon.minY() && pos.y < moon.maxY() && moon.containsColumn(pos.x, pos.z))
-                return new Display("Moon", 0xffc7cddd, true);
-            var location = continuumDisplay(earthRelativeHeight);
-            if (location != null) return location;
-            int earthY = MathHelper.floor(pos.y - earthRelativeHeight);
-            return displayOverworld(world.getBottomY(), world.getTopY(), earthY, pos.y);
+    public static Display display(World world, Vec3d pos) {
+        if (ContinuumAltitudeProfile.applies(world)) {
+            return displayContinuum(world.getBottomY(), world.getTopY(), ContinuumAltitudeProfile.moonBounds(world), pos);
         }
         return display(world, pos.y);
     }
 
-    private static Display continuumDisplay(double earthRelativeHeight) {
-        if (earthRelativeHeight >= ContinuumAltitudeProfile.MOON_FAR_START)
-            return new Display("Earth-Moon transit", 0xffa0ace0, true);
-        if (earthRelativeHeight >= ContinuumAltitudeProfile.END_START)
-            return new Display("End orbit", PlanetaryZones.Zone.ORBIT.color, true);
-        if (earthRelativeHeight >= 256)
-            return new Display("Upper atmosphere", PlanetaryZones.Zone.UPPER_ATMOSPHERE.color, true);
-        return null;
+    static Display displayContinuum(int bottom, int top, ContinuumAltitudeProfile.MoonBounds moon, Vec3d pos) {
+        if (VerticalBounds.contains(pos.y, bottom, top)
+                && pos.y >= moon.minY() && pos.y < moon.maxY() && moon.containsColumn(pos.x, pos.z)) {
+            return MOON;
+        }
+        return displayContinuum(bottom, top, pos.y);
+    }
+
+    private static Display displayContinuum(int bottom, int top, double y) {
+        if (VerticalBounds.contains(y, bottom, top)) {
+            double height = ContinuumAltitudeProfile.earthRelativeHeight(y);
+            if (height >= ContinuumAltitudeProfile.MOON_FAR_START) return TRANSIT;
+            if (height >= ContinuumAltitudeProfile.END_START) return END_ORBIT;
+            if (height >= 256) return UPPER_ATMOSPHERE;
+        }
+        return displayOverworld(bottom, top, ContinuumAltitudeProfile.EARTH_REFERENCE_Y, y);
     }
 
     /** Shared with the actual HUD path; this never changes spawn/flight/layer-seam rules. */
     public static Display displayOverworld(int bottom,int top,int surfaceReference,double y) {
         if(!VerticalBounds.contains(y,bottom,top))
-            return new Display("Outside world",0xffffaa44,false);
+            return new Display("Outside world", 0xffffaa44, false, false);
         // The HUD reads this every frame. Cache immutable bands by their complete input.
         var cached = lastDisplayLayout;
         if (cached == null || cached.bottom() != bottom || cached.top() != top
@@ -115,9 +119,9 @@ public enum WorldLayer {
             lastDisplayLayout = cached;
         }
         var layout = cached.layout();
-        if(layout.isEmpty())return new Display("Unmapped world",0xffffaa44,true);
+        if (layout.isEmpty()) return new Display("Unmapped world", 0xffffaa44, true, true);
         var zone=layout.get().at(y).orElseThrow();
-        return new Display(zone.label,zone.color,true);
+        return new Display(zone.label, zone.color, true, true);
     }
 
 	public WorldLayer below() {

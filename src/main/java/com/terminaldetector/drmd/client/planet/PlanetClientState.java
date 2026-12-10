@@ -130,6 +130,11 @@ public final class PlanetClientState {
 		return observed.colourAt((int) Math.floor(worldX), (int) Math.floor(worldZ), level);
 	}
 
+	/** Bracket an asynchronous read of multiple cells to catch concurrent observation updates. */
+	public synchronized int observationRevision() {
+		return generation.get();
+	}
+
 	/** Which stored level has cells closest to the size the horizon is drawing. */
 	public static int levelForCell(int cellBlocks) {
 		int level = 0;

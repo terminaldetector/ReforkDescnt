@@ -102,14 +102,17 @@ final class EarthSurfaceProxy {
 
     private static void requestSamples(long tick) {
         if (sampledAt != Long.MIN_VALUE && tick - sampledAt < REFRESH_TICKS) return;
+        var observations = PlanetClientState.INSTANCE;
+        var latest = ready;
+        long epoch = worldEpoch;
+        int revision = observations.observationRevision();
+        if (latest != null && latest.epoch() == epoch && latest.observationRevision() == revision) return;
         if (!BUILDING.compareAndSet(false, true)) return;
         sampledAt = tick;
-        long epoch = worldEpoch;
         WORKER.execute(() -> {
             try {
                 var heights = new short[GRID * GRID];
                 var colours = new int[GRID * GRID];
-                var observations = PlanetClientState.INSTANCE;
                 for (int z = 0; z < GRID; z++) {
                     for (int x = 0; x < GRID; x++) {
                         int index = z * GRID + x;
@@ -123,7 +126,9 @@ final class EarthSurfaceProxy {
                         if (observed != SurfaceSection.NO_HEIGHT) colours[index] = observations.observedColour(wx, wz, LEVEL);
                     }
                 }
-                if (epoch == worldEpoch) ready = new SurfaceTiles(epoch, heights, colours);
+                if (epoch == worldEpoch && revision == observations.observationRevision()) {
+                    ready = new SurfaceTiles(epoch, revision, heights, colours);
+                }
             } catch (RuntimeException failure) {
                 DiagProblems.record("sky", "Earth surface samples unavailable: " + failure);
             } finally {
@@ -205,5 +210,5 @@ final class EarthSurfaceProxy {
         buffer = null;
     }
 
-    private record SurfaceTiles(long epoch, short[] heights, int[] colours) {}
+    private record SurfaceTiles(long epoch, int observationRevision, short[] heights, int[] colours) {}
 }

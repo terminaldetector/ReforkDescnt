@@ -9,6 +9,7 @@ import com.terminaldetector.drmd.world.LocalOrientation;
 import com.terminaldetector.drmd.world.WorldRules;
 import com.terminaldetector.drmd.world.atmosphere.AtmosphereBand;
 import com.terminaldetector.drmd.world.build.ConstructionMode;
+import com.terminaldetector.drmd.world.contraption.boarding.FlightVolumeInterest;
 import com.terminaldetector.drmd.world.gravity.FootGravitySystem;
 import com.terminaldetector.drmd.world.gravity.GravityFields;
 import net.minecraft.entity.Entity;
@@ -21,6 +22,7 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
 import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
@@ -129,7 +131,7 @@ public class PyroShipEntity extends VehicleEntity {
 	public void tick() {
 		super.tick();
 		this.setNoGravity(true);
-		if (getWorld().isClient) return;
+		if (!(getWorld() instanceof ServerWorld world)) return;
 
 		// VehicleEntity (unlike the old PathAwareEntity/LivingEntity ancestry) has no built-in
 		// velocity-to-position step of its own — super.tick() above does NOT sweep the hull.
@@ -138,13 +140,16 @@ public class PyroShipEntity extends VehicleEntity {
 		// FootGravitySystem.tick, ServerPlayerFlightTravelMixin) — this hull needs the same,
 		// swept here with *last* tick's velocity, before this tick's target velocity overwrites
 		// it below, so the collision check right after reflects a real impact at real speed.
-		this.move(MovementType.SELF, this.getVelocity());
+		Vec3d step = getVelocity();
+		boolean moveReady = !(getFirstPassenger() instanceof ServerPlayerEntity)
+				|| FlightVolumeInterest.permitsShipMove(world, getBoundingBox(), step);
+		if (moveReady) this.move(MovementType.SELF, step);
 
 		if (getFirstPassenger() instanceof ServerPlayerEntity pilot) {
 			wasPiloted = true;
 			landTicks = 0;
 			DescentPlayerData data = DescentPlayerData.get(pilot);
-			if (this.horizontalCollision || this.verticalCollision) {
+			if (moveReady && (this.horizontalCollision || this.verticalCollision)) {
 				float crashDmg = CrashDamage.damageFor(data.getFlightVelocity().length());
 				if (crashDmg > 0f) {
 					pilot.damage(getWorld().getDamageSources().flyIntoWall(), crashDmg);

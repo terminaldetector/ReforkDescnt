@@ -2,6 +2,7 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.world.contraption.boarding.FlightVolumeInterest;
 import com.terminaldetector.drmd.world.contraption.BodyVolumePlan;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 import org.junit.jupiter.api.Test;
 
@@ -37,6 +38,18 @@ class FlightVolumeInterestTest {
         assertEquals(warm.getFirst().minY(), cold.getFirst().minY());
         assertTrue(cold.getFirst().maxY() >= warm.getFirst().maxY() + 2);
         assertTrue(cold.getFirst().maxY() > (8000 + 32) / 16);
+    }
+
+    @Test void mountedHullKeepsItsWiderNearVolumeAndLooksAheadInThreeAxes() {
+        var position = new Vec3d(13.25, 5261.5, 13.25);
+        var hull = new Box(12.15, position.y, 12.15, 14.35, 5262.7, 14.35);
+        var suit = FlightVolumeInterest.plan(position, Vec3d.ZERO, .6, 1.8, -16384, 16384);
+        var forecast = FlightVolumeInterest.plan(hull, new Vec3d(10, 48, 10), Vec3d.ZERO,
+                -16384, 16384, 9);
+
+        assertFalse(contains(suit, 1, 328, 1));
+        assertTrue(contains(forecast, 1, 328, 1));
+        assertTrue(contains(forecast, 1, 330, 1));
     }
 
     @Test void farDiagonalOverflowKeepsNearHullAndContiguousPrefix() {

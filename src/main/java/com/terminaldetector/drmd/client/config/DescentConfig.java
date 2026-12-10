@@ -4,8 +4,11 @@ import com.terminaldetector.drmd.DescentMod;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Properties;
 
 /**
@@ -48,7 +51,7 @@ public final class DescentConfig {
 	 * <p>Off means the band looks down on empty sky, as it did before the floor existed.
 	 */
 	public static boolean planetFloor = true;
-	/** Opt-in diagnostic fallback when DH is installed but its terrain renderer is disabled. */
+	/** Opt in to drawing the extra voxel horizon alongside active DH in a stock Overworld. */
 	public static boolean planetFloorWithDistantHorizons = false;
 	/**
 	 * Draw the Sky UFO hull as an interpolated virtual mesh instead of leaving it invisible while its
@@ -124,12 +127,14 @@ public final class DescentConfig {
 	/** Always re-read {@code drmd.properties} into the static fields. */
 	public static void reload() {
 		loaded = true;
-		Path p = path();
-		if (!Files.exists(p)) {hybridRender=true;cloudPolicy=com.terminaldetector.drmd.client.cloud.AltitudeCloudPolicy.read(new Properties());return;}
-		Properties props = new Properties();
-		try (var in = Files.newInputStream(p)) {
-			props.load(in);
-		} catch (IOException e) {
+		Properties props;
+		try {
+			props = readProperties(path());
+		} catch (NoSuchFileException e) {
+			hybridRender = true;
+			cloudPolicy = com.terminaldetector.drmd.client.cloud.AltitudeCloudPolicy.read(new Properties());
+			return;
+		} catch (IOException | IllegalArgumentException e) {
 			DescentMod.LOGGER.warn("Could not read {}: {}", FILE, e.toString());
 			return;
 		}
@@ -163,7 +168,19 @@ public final class DescentConfig {
 	}
 
 	public static void save() {
-		Properties props = new Properties();
+		save(path());
+	}
+
+	static void save(Path configFile) {
+		Properties props;
+		try {
+			props = readProperties(configFile);
+		} catch (NoSuchFileException e) {
+			props = new Properties();
+		} catch (IOException | IllegalArgumentException e) {
+			DescentMod.LOGGER.warn("Could not update {}: {}", configFile, e.toString());
+			return;
+		}
 		props.setProperty("hybridRender",Boolean.toString(hybridRender));
         new com.terminaldetector.drmd.client.presentation.PresentationOptions(presentationProfile, ps1SceneHeight).write(props);
         new com.terminaldetector.drmd.client.presentation.Ps1ColorOptions(ps1ColorLevels, ps1DitherStrength).write(props);
@@ -188,13 +205,35 @@ public final class DescentConfig {
 		props.setProperty("mirrorReflection", Boolean.toString(mirrorReflection));
 		props.setProperty("portalSeeThrough", Boolean.toString(portalSeeThrough));
 		try {
-			Files.createDirectories(path().getParent());
-			try (var out = Files.newOutputStream(path())) {
-				props.store(out, "DRMD 6DOF client options");
-			}
+			writeProperties(configFile, props);
 		} catch (IOException e) {
 			DescentMod.LOGGER.warn("Could not write {}: {}", FILE, e.toString());
 		}
+	}
+
+	private static void writeProperties(Path configFile, Properties props) throws IOException {
+		Path directory = Files.createDirectories(configFile.toAbsolutePath().getParent());
+		Path staged = Files.createTempFile(directory, "drmd-", ".tmp");
+		try {
+			try (var out = Files.newOutputStream(staged)) {
+				props.store(out, "DRMD 6DOF client options");
+			}
+			try {
+				Files.move(staged, configFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			} catch (AtomicMoveNotSupportedException e) {
+				Files.move(staged, configFile, StandardCopyOption.REPLACE_EXISTING);
+			}
+		} finally {
+			Files.deleteIfExists(staged);
+		}
+	}
+
+	private static Properties readProperties(Path configFile) throws IOException {
+		Properties props = new Properties();
+		try (var in = Files.newInputStream(configFile)) {
+			props.load(in);
+		}
+		return props;
 	}
 
 	private static boolean bool(Properties p, String key, boolean def) {

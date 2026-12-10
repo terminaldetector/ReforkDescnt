@@ -4,6 +4,7 @@ import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
+import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.physics.collision.BodyBounds;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.contraption.*;
@@ -11,9 +12,10 @@ import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.*;
 import net.minecraft.util.math.*;
 import java.util.*;
+import java.util.function.Predicate;
 
-/** Bounded ordinary asynchronous native interest ahead of actual suit velocity. A lease is
- * never permission to move: BoardingWorldMotion still checks current FULL on both endpoints. */
+/** Bounded asynchronous native interest ahead of the simulated suit or mounted hull.
+ * The movement path still requires current FULL cubes independently of the lease. */
 public final class FlightVolumeInterest {
     public static final int MAX_PILOTS=32,MAX_COLUMNS=16,MAX_CUBES=64,REQUESTS_PER_TICK=16;
     private static final double DEFAULT_LOAD_TICKS = 9;
@@ -27,6 +29,7 @@ public final class FlightVolumeInterest {
     private record Probe(long column, D6ChunkPos cube, long since) {}
     private static final class Lease {
         final UUID player;final Map<Long,BodyVolumePlan.Column> held=new HashMap<>();List<BodyVolumePlan.Column> wanted=List.of();
+        UUID source;
         Vec3d velocity = Vec3d.ZERO;
         long velocityTick = Long.MIN_VALUE;
         Probe probe;
@@ -37,25 +40,76 @@ public final class FlightVolumeInterest {
     private static final class State {final Map<UUID,Lease> leases=new LinkedHashMap<>();int cursor;long tick=Long.MIN_VALUE;}
     private static final Map<ServerWorld,State> WORLDS=new WeakHashMap<>();
     private FlightVolumeInterest(){}
-    static void tick(ServerWorld world,List<ServerPlayerEntity> pilots){
+
+    private static PyroShipEntity pilotedShip(ServerPlayerEntity player) {
+        return player.getVehicle() instanceof PyroShipEntity ship
+                && ship.getFirstPassenger() == player && !ship.isRemoved()
+                && player.isAlive() && !player.isSpectator() && !player.isSleeping()
+                && DescentPlayerData.get(player).isEnabled() ? ship : null;
+    }
+
+    /** Loaded metadata only. An unavailable envelope holds translation for this tick. */
+    public static boolean permitsShipMove(ServerWorld world, Box hull, Vec3d step) {
+        var backend = CubicAvailability.backend(world);
+        if (backend == CubicAvailability.Backend.STOCK) return true;
+        double distanceSquared = step.lengthSquared();
+        if (backend != CubicAvailability.Backend.NATIVE_CUBIC || !Double.isFinite(distanceSquared)
+                || distanceSquared > MAX_LOOKAHEAD_DISTANCE * MAX_LOOKAHEAD_DISTANCE) return false;
+        var hullSweep = hull.stretch(step);
+        int bottom = world.getBottomY();
+        int top = world.getTopY();
+        if (hullSweep.minY < bottom || hullSweep.maxY > top) return false;
+        List<BodyVolumePlan.Column> swept;
+        try {
+            swept = columns(hullSweep, bottom, top);
+        } catch (IllegalArgumentException invalidPosition) {
+            return false;
+        }
+        if (swept.isEmpty() || swept.size() > MAX_COLUMNS) return false;
+        int cubes = 0;
+        for (var column : swept) {
+            cubes += cubeCount(column);
+            if (cubes > MAX_CUBES) return false;
+            for (int y = column.minY(); y <= column.maxY(); y++) {
+                if (!CubicAvailability.available(world, new D6ChunkPos(column.x(), y, column.z()))) return false;
+            }
+        }
+        return true;
+    }
+
+    static void tick(ServerWorld world, List<ServerPlayerEntity> players, Predicate<ServerPlayerEntity> suitPilot){
         if(!world.getServer().isOnThread())throw new IllegalStateException("flight interest requires owner thread");
         if(CubicAvailability.backend(world)!=CubicAvailability.Backend.NATIVE_CUBIC){close(world);return;}
         var state=WORLDS.computeIfAbsent(world,ignored->new State());
         long now=world.getServer().getTicks();if(state.tick==now)return;state.tick=now;
         var present=new HashSet<UUID>();
-        for(var player:pilots){
+        for(var player:players){
             if(present.size()>=MAX_PILOTS)break;
             if(player.getWorld()!=world||player.isRemoved())continue;
+            var ship = pilotedShip(player);
+            if (ship == null && !suitPilot.test(player)) continue;
             var id=player.getUuid();present.add(id);
             var lease=state.leases.computeIfAbsent(id,Lease::new);
+            UUID source = ship == null ? id : ship.getUuid();
+            if (!source.equals(lease.source)) {
+                lease.source = source;
+                lease.velocityTick = Long.MIN_VALUE;
+                lease.probe = null;
+                lease.nextProbeTick = Long.MIN_VALUE;
+                lease.loadTicks = DEFAULT_LOAD_TICKS;
+            }
             pollReadiness(world, lease, now);
-            Vec3d velocity = DescentPlayerData.get(player).getFlightVelocity();
+            Vec3d velocity = ship == null ? DescentPlayerData.get(player).getFlightVelocity()
+                    : ship.getVelocity().multiply(DescentMod.TICKS_PER_SECOND);
             Vec3d acceleration = lease.velocityTick == now - 1
                     ? velocity.subtract(lease.velocity).multiply(DescentMod.TICKS_PER_SECOND) : Vec3d.ZERO;
             lease.velocity = velocity;
             lease.velocityTick = now;
-            var wanted=plan(player.getPos(),velocity,acceleration,player.getWidth(),player.getHeight(),
-                    world.getBottomY(),world.getTopY(),lease.loadTicks);
+            var wanted = ship == null
+                    ? plan(player.getPos(), velocity, acceleration, player.getWidth(), player.getHeight(),
+                            world.getBottomY(), world.getTopY(), lease.loadTicks)
+                    : plan(ship.getBoundingBox(), velocity, acceleration, world.getBottomY(), world.getTopY(),
+                            lease.loadTicks);
             if(wanted.isEmpty()){release(world,id);continue;}
             lease.wanted=wanted;
             var desired=new HashSet<Long>();for(var column:wanted)desired.add(column.key());
@@ -109,13 +163,18 @@ public final class FlightVolumeInterest {
     public static List<BodyVolumePlan.Column> plan(Vec3d position, Vec3d velocity, Vec3d acceleration,
                                                  double width, double height, int bottom, int top,
                                                  double loadTicks) {
-        if (!Double.isFinite(position.lengthSquared()) || !Double.isFinite(velocity.lengthSquared())
-                || !Double.isFinite(acceleration.lengthSquared()) || !Double.isFinite(loadTicks)
-                || !Double.isFinite(width) || !Double.isFinite(height) || width <= 0 || height <= 0
-                || bottom >= top) return List.of();
+        if (!Double.isFinite(position.lengthSquared()) || !Double.isFinite(width) || !Double.isFinite(height)
+                || width <= 0 || height <= 0) return List.of();
 
         var near = new Box(position.x - width / 2, position.y, position.z - width / 2,
                 position.x + width / 2, position.y + height, position.z + width / 2);
+        return plan(near, velocity, acceleration, bottom, top, loadTicks);
+    }
+
+    public static List<BodyVolumePlan.Column> plan(Box near, Vec3d velocity, Vec3d acceleration,
+                                                 int bottom, int top, double loadTicks) {
+        if (!Double.isFinite(velocity.lengthSquared()) || !Double.isFinite(acceleration.lengthSquared())
+                || !Double.isFinite(loadTicks) || bottom >= top) return List.of();
         var wanted = new LinkedHashMap<Long, BodyVolumePlan.Column>();
         int cubes;
         try {

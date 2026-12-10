@@ -39,6 +39,10 @@ public final class ContinuumAltitudeProfile {
 
 	private ContinuumAltitudeProfile() {}
 
+	public static double earthRelativeHeight(double worldY) {
+		return worldY - EARTH_REFERENCE_Y;
+	}
+
 	public static boolean applies(World world) {
 		return world.getRegistryKey().equals(World.OVERWORLD)
 				&& (hasCubicMoon(world) || (world.getTopY() >= MOON_MAX_Y

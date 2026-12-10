@@ -21,6 +21,10 @@ public final class AtmosphereColumn {
                 || WorldLevels.isLunarColumn(world));
     }
 
+    public static Sample sampleContinuum(double y, int topY) {
+        return sample(y, ContinuumAltitudeProfile.EARTH_REFERENCE_Y, topY);
+    }
+
     public static Sample sample(double y, double surface, int topY) {
         double relative = y - surface;
         // Fit the optical column inside the saved world's vertical range.

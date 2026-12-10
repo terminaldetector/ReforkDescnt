@@ -7,8 +7,13 @@ import com.terminaldetector.drmd.flight.ShipAttitude;
 import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.weapon.registry.ArsenalCatalog;
+import com.terminaldetector.drmd.world.atmosphere.AtmosphereColumn;
+import com.terminaldetector.drmd.d6.D6ChunkPos;
+import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.bombardment.BombardmentItems;
 import com.terminaldetector.drmd.world.bombardment.OrdnanceType;
+import com.terminaldetector.drmd.world.layer.WorldLayer;
+import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.entity.Entity;
@@ -90,6 +95,7 @@ public final class DescentHud {
 			lastTargetId = -1;
 			shieldCritical = false;
 			afterburnerEngaged = false;
+			mapAnchored = false;
 			contactStamp = targetStamp = Long.MIN_VALUE;
 			contactCache = List.of();
 			targetCache = null;
@@ -115,18 +121,21 @@ public final class DescentHud {
 		maybeCombatLog();
 		List<Entity> contacts = scanContacts(mc);
 		TargetInfo target = resolveTarget(mc);
+		var layer = WorldLayer.display(mc.world, mc.player.getPos());
+		var air = ContinuumAltitudeProfile.applies(mc.world)
+				? AtmosphereColumn.sampleContinuum(mc.player.getY(), mc.world.getTopY()) : null;
 
 		// ---- left column, stacked from the top -------------------------------------------------
 		int lx = SIDE_MARGIN;
 		int ly = top;
-		ly = drawFlightStatus(ctx, mc, lx, ly) + 4;
-		ly = drawCoords(ctx, mc, lx, ly) + 4;
+		ly = drawFlightStatus(ctx, mc, lx, ly, layer) + 4;
+		ly = drawCoords(ctx, mc, lx, ly, air) + 4;
 		int leftTop = drawTargetPanel(ctx, mc, lx, ly, target) + 4;
 
 		// ---- left column, stacked from the bottom; each panel yields when space runs out --------
 		int leftBottom = sh - 4;
 		if (leftBottom - ENV_H > leftTop) {
-			leftBottom = drawEnvironment(ctx, mc, lx, leftBottom - ENV_H) - 4;
+			leftBottom = drawEnvironment(ctx, mc, lx, leftBottom - ENV_H, layer, air) - 4;
 		}
 		if (leftBottom - MAP_H > leftTop) {
 			leftBottom = drawMinimap(ctx, mc, lx, leftBottom - MAP_H, contacts) - 4;
@@ -149,7 +158,7 @@ public final class DescentHud {
 
 		int rightBottom = sh - 4;
 		if (rightBottom - PROJ_H > rightTop) {
-			rightBottom = drawProjection(ctx, mc, wx, rightBottom - PROJ_H, weaponsW) - 4;
+			rightBottom = drawProjection(ctx, mc, wx, rightBottom - PROJ_H, weaponsW, layer, air) - 4;
 		}
 		if (rightBottom - ORD_H > rightTop) {
 			drawOrdnanceCard(ctx, mc, wx, rightBottom - ORD_H, weaponsW);
@@ -207,16 +216,11 @@ public final class DescentHud {
 		ctx.drawTextWithShadow(mc.textRenderer, Text.literal("6DoF"), x0 + 6, y0 + 4, GREEN_DIM);
 	}
 
-	private static int drawFlightStatus(DrawContext ctx, MinecraftClient mc, int x, int y) {
+	private static int drawFlightStatus(DrawContext ctx, MinecraftClient mc, int x, int y, WorldLayer.Display layer) {
 		int w = 116, h = 74;
 		panel(ctx, x, y, w, h);
 		int tx = x + 4, ty = y + 4;
 		float thrust = MathHelper.clamp(DescentClientState.speed / 2.5f, 0f, 1f);
-		var position = mc.player.getPos();
-		var layer = com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile.applies(mc.world)
-				? com.terminaldetector.drmd.world.layer.WorldLayer.display(mc.world, position,
-						com.terminaldetector.drmd.client.sky.SkyContinuum.sample(mc.world, position).relativeHeight())
-				: com.terminaldetector.drmd.world.layer.WorldLayer.display(mc.world, position.y);
 		line(ctx, mc, tx, ty, "6DOF MODE: " + (DescentClientState.enabled ? "ON" : "OFF"),
 				DescentClientState.enabled ? GREEN : AMBER);
 		line(ctx, mc, tx, ty + 11, String.format(Locale.ROOT, "THRUST: %d%%", Math.round(thrust * 100)), GREEN);
@@ -235,8 +239,8 @@ public final class DescentHud {
 		return y + h;
 	}
 
-	private static int drawCoords(DrawContext ctx, MinecraftClient mc, int x, int y) {
-		int w = 116, h = 46;
+	private static int drawCoords(DrawContext ctx, MinecraftClient mc, int x, int y, AtmosphereColumn.Sample air) {
+		int w = 116, h = air == null ? 46 : 56;
 		panel(ctx, x, y, w, h);
 		var p = mc.player;
 		int tx = x + 4, ty = y + 3;
@@ -244,6 +248,9 @@ public final class DescentHud {
 		line(ctx, mc, tx, ty + 10, String.format(Locale.ROOT, "X: %.1f", p.getX()), GREEN);
 		line(ctx, mc, tx, ty + 20, String.format(Locale.ROOT, "Y: %.1f", p.getY()), GREEN);
 		line(ctx, mc, tx, ty + 30, String.format(Locale.ROOT, "Z: %.1f", p.getZ()), GREEN);
+		if (air != null) {
+			line(ctx, mc, tx, ty + 40, String.format(Locale.ROOT, "EARTH ALT: %.1f", air.relativeHeight()), GREEN);
+		}
 		return y + h;
 	}
 
@@ -314,7 +321,8 @@ public final class DescentHud {
 		}
 	}
 
-	private static int drawEnvironment(DrawContext ctx, MinecraftClient mc, int x, int y) {
+	private static int drawEnvironment(DrawContext ctx, MinecraftClient mc, int x, int y, WorldLayer.Display layer,
+									   AtmosphereColumn.Sample air) {
 		int w = 116, h = 34;
 		panel(ctx, x, y, w, h);
 		int tx = x + 4;
@@ -323,7 +331,15 @@ public final class DescentHud {
 		int minutes = (int) (dayTime % 1000L * 60L / 1000L);
 		boolean day = hours >= 6 && hours < 18;
 		boolean dusk = hours == 18 || hours == 5;
-		line(ctx, mc, tx, y + 3, clip(mc, "BIOME: " + biomeName(mc), w - 8), GREEN);
+		String environment;
+		if (layer.hasTerrainBiome()) {
+			environment = "BIOME: " + biomeName(mc);
+		} else if (layer.insideWorld() && air != null) {
+			environment = "ENV: " + airName(air);
+		} else {
+			environment = layer.label().toUpperCase(Locale.ROOT);
+		}
+		line(ctx, mc, tx, y + 3, clip(mc, environment, w - 8), GREEN);
 		line(ctx, mc, tx, y + 13, String.format(Locale.ROOT, "TIME: %02d:%02d", hours, minutes), GREEN);
 		line(ctx, mc, tx, y + 23, "LIGHT: " + (day ? "DAY" : dusk ? "DUSK" : "NIGHT"), day ? GREEN : AMBER);
 		return y;
@@ -335,6 +351,11 @@ public final class DescentHud {
 				.orElse("UNKNOWN");
 	}
 
+	private static String airName(AtmosphereColumn.Sample air) {
+		if (air.vacuum() >= 1f) return "VACUUM";
+		return air.thinning() >= .5f ? "THIN AIR" : "AIR";
+	}
+
 	// =============================================================== minimap
 
 	private static final int MAP_CELLS = 36;
@@ -342,7 +363,7 @@ public final class DescentHud {
 	private static final int MAP_H = MAP_CELLS * 2 + 8 + 18; // terrain + armament strip
 	/** North-up height/color cache — rotated on blit by live ship yaw (no full rescan per turn). */
 	private static final int[] mapColors = new int[MAP_CELLS * MAP_CELLS];
-	private static final short[] mapHeights = new short[MAP_CELLS * MAP_CELLS];
+	private static final int[] mapHeights = new int[MAP_CELLS * MAP_CELLS];
 	private static final boolean[] mapReady = new boolean[MAP_CELLS * MAP_CELLS];
 	private static int mapCursor;
 	private static double mapOx, mapOz;
@@ -448,7 +469,7 @@ public final class DescentHud {
 			int top = mc.world.getTopY(Heightmap.Type.WORLD_SURFACE, bx, bz);
 			probe.set(bx, Math.max(mc.world.getBottomY(), top - 1), bz);
 			var state = mc.world.getBlockState(probe);
-			mapHeights[idx] = (short) top;
+			mapHeights[idx] = top;
 			if (state.isAir()) {
 				mapColors[idx] = 0xFF061018;
 			} else {
@@ -621,13 +642,31 @@ public final class DescentHud {
 		lineTo(ctx, px[1], py[1], px[5], py[5], GREEN_DIM);
 	}
 
-	private static int drawProjection(DrawContext ctx, MinecraftClient mc, int x, int y, int w) {
+	private static int drawProjection(DrawContext ctx, MinecraftClient mc, int x, int y, int w,
+									  WorldLayer.Display layer, AtmosphereColumn.Sample air) {
 		int h = 34;
 		panel(ctx, x, y, w, h);
+		line(ctx, mc, x + 4, y + 3, "PROJECTION: 6DOF", GREEN);
+		if (air != null) {
+			line(ctx, mc, x + 4, y + 13, "ATM: " + airName(air), GREEN);
+			// A top-of-column height is useful here only when it describes nearby ground.
+			if (layer.hasTerrainBiome()) {
+				int bx = mc.player.getBlockX(), bz = mc.player.getBlockZ();
+				if (mc.world.isChunkLoaded(bx >> 4, bz >> 4)) {
+					int surface = mc.world.getTopY(Heightmap.Type.WORLD_SURFACE, bx, bz);
+					double clearance = mc.player.getY() - surface;
+					if (surface > mc.world.getBottomY() && clearance >= 0 && clearance <= 64
+							&& CubicAvailability.available(mc.world, D6ChunkPos.ofBlock(bx, surface - 1, bz))) {
+						line(ctx, mc, x + 4, y + 23, String.format(Locale.ROOT, "AGL: %.0fm", clearance),
+								clearance < 8 ? AMBER : GREEN);
+					}
+				}
+			}
+			return y;
+		}
 		int top = mc.world.getTopY(Heightmap.Type.WORLD_SURFACE, mc.player.getBlockX(), mc.player.getBlockZ());
 		int alt = (int) Math.round(mc.player.getY() - top);
 		var band = com.terminaldetector.drmd.world.atmosphere.AtmosphereBand.at(mc.player.getY());
-		line(ctx, mc, x + 4, y + 3, "PROJECTION: 6DOF", GREEN);
 		line(ctx, mc, x + 4, y + 13, "ATM: " + band.label.toUpperCase(Locale.ROOT), GREEN);
 		line(ctx, mc, x + 4, y + 23, String.format(Locale.ROOT, "ALT: %dm", alt), alt < 8 ? AMBER : GREEN);
 		return y;

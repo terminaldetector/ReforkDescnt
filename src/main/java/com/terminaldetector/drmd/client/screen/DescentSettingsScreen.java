@@ -2,16 +2,21 @@ package com.terminaldetector.drmd.client.screen;
 
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.config.DescentConfig;
+import com.terminaldetector.drmd.client.sky.SkyContinuum;
 import com.terminaldetector.drmd.network.ModNetworking;
+import com.terminaldetector.drmd.world.access.CubicAvailability;
+import com.terminaldetector.drmd.world.compat.DistantHorizonsCompat;
 import com.terminaldetector.drmd.world.level.WorldModeAuthority;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.tooltip.Tooltip;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.ClickableWidget;
 import net.minecraft.client.gui.widget.SliderWidget;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.MathHelper;
+import net.minecraft.world.World;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -30,10 +35,13 @@ public class DescentSettingsScreen extends Screen {
     private List<net.minecraft.text.OrderedText> hintLines=List.of();
 	private static final int SECTION = 14;
 	private static final int CONTENT_HEIGHT = 5 * SECTION + 19 * ROW + 3 * 6;
+	private static final String STOCK_HORIZON_WITH_DH = "options.drmd.planet_floor_with_dh";
 	private final Screen parent;
 	private final List<Heading> headings = new ArrayList<>();
 	private int scroll;
     private ButtonWidget physicsButton;
+	private ButtonWidget stockHorizonButton;
+	private String stockHorizonTooltip;
 	private int viewBottom;
 
 	private record Heading(int y, Text text) {}
@@ -100,7 +108,7 @@ public class DescentSettingsScreen extends Screen {
         }).dimensions(right,y,150,20).build();
         refreshPhysicsButton();
         y=addRow(y,viewBottom,toggle(left,y,"options.drmd.hybrid_render",DescentConfig.hybridRender,v->{
-            DescentConfig.hybridRender=v;DescentConfig.save();
+            DescentConfig.hybridRender=v;DescentConfig.save();refreshStockHorizonButton();
         }),physicsButton);
         y=addRow(y,viewBottom,
                 ButtonWidget.builder(presentationLabel(),b->{
@@ -152,15 +160,19 @@ public class DescentSettingsScreen extends Screen {
 					DescentConfig.save();
 				}),
                 null);
+		stockHorizonButton = toggle(right, y, STOCK_HORIZON_WITH_DH, DescentConfig.planetFloorWithDistantHorizons, v -> {
+			DescentConfig.planetFloorWithDistantHorizons = v;
+			DescentConfig.save();
+		});
+		stockHorizonTooltip = null;
+		refreshStockHorizonButton();
 		y = addRow(y, viewBottom,
 				toggle(left, y, "options.drmd.planet_floor", DescentConfig.planetFloor, v -> {
 					DescentConfig.planetFloor = v;
 					DescentConfig.save();
+					refreshStockHorizonButton();
 				}),
-				toggle(right, y, "options.drmd.planet_floor_with_dh", DescentConfig.planetFloorWithDistantHorizons, v -> {
-					DescentConfig.planetFloorWithDistantHorizons = v;
-					DescentConfig.save();
-				}));
+				stockHorizonButton);
 		y = section(y, "options.drmd.settings.section.portals");
 		y = addRow(y, viewBottom,
 				toggle(left, y, "options.drmd.mirror_reflection", DescentConfig.mirrorReflection, v -> {
@@ -314,7 +326,35 @@ public class DescentSettingsScreen extends Screen {
         physicsButton.setTooltip(net.minecraft.client.gui.tooltip.Tooltip.of(Text.translatable(
             DescentClientState.physicsCanChange?"options.drmd.physics.tip":"options.drmd.physics.locked")));
     }
-    @Override public void tick() {super.tick();refreshPhysicsButton();}
+	@Override
+	public void tick() {
+		super.tick();
+		refreshPhysicsButton();
+		refreshStockHorizonButton();
+	}
+
+	private void refreshStockHorizonButton() {
+		if (stockHorizonButton == null) return;
+		String tooltip = stockHorizonTooltipKey();
+		if (tooltip.equals(stockHorizonTooltip)) return;
+		stockHorizonTooltip = tooltip;
+		stockHorizonButton.active = tooltip.equals(STOCK_HORIZON_WITH_DH + ".tip");
+		stockHorizonButton.setTooltip(Tooltip.of(Text.translatable(tooltip)));
+	}
+
+	private String stockHorizonTooltipKey() {
+		var world = client == null ? null : client.world;
+		if (world == null || world.getRegistryKey() != World.OVERWORLD) return STOCK_HORIZON_WITH_DH + ".overworld";
+		if (SkyContinuum.shaderPackActive()) return STOCK_HORIZON_WITH_DH + ".shaderpack";
+		switch (CubicAvailability.backend(world)) {
+			case NATIVE_CUBIC -> { return STOCK_HORIZON_WITH_DH + ".cubic"; }
+			case UNSUPPORTED -> { return STOCK_HORIZON_WITH_DH + ".unsupported"; }
+			case STOCK -> {}
+		}
+		if (!DescentConfig.hybridRender || !DescentConfig.planetFloor) return STOCK_HORIZON_WITH_DH + ".disabled";
+		if (DistantHorizonsCompat.coverage(world) == DistantHorizonsCompat.Coverage.NONE) return STOCK_HORIZON_WITH_DH + ".no_dh";
+		return STOCK_HORIZON_WITH_DH + ".tip";
+	}
 
 	private int section(int y, String key) {
 		headings.add(new Heading(y, Text.translatable(key)));

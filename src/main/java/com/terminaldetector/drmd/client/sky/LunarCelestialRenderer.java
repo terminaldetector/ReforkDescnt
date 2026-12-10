@@ -36,6 +36,9 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
+import java.util.EnumMap;
+import java.util.List;
+
 /** Far silhouette of the physical lunar volume. Native terrain and cubic LOD draw over it. */
 public final class LunarCelestialRenderer {
     private static final Identifier MATERIAL_ID = Identifier.of("drmd", "celestial/lunar_material.json");
@@ -47,7 +50,11 @@ public final class LunarCelestialRenderer {
             ContinuumAltitudeProfile.MOON_MAX_Z);
     private static final Box CUBIC_MOON_BOUNDS = box(ContinuumAltitudeProfile.moonBounds(true));
     private static final Material DEFAULT_MATERIAL = new Material(0xa6a8b1, 0x858995, 0x757883);
+    private static final long COVERAGE_REFRESH_NANOS = 100_000_000L;
+    private static final double MAX_HANDOFF_DISTANCE = 96;
+    private static final EnumMap<Face, Coverage> COVERAGE = new EnumMap<>(Face.class);
     private static Material material = DEFAULT_MATERIAL;
+    private static ClientWorld coverageWorld;
     private static VertexBuffer buffer;
     private static boolean failed;
 
@@ -104,7 +111,7 @@ public final class LunarCelestialRenderer {
 
         Vec3d eye = camera.getPos();
         boolean continuum = bounds != LEGACY_BOUNDS;
-        double heightAboveEarth = continuum ? eye.y - SkyContinuum.surfaceReference(world, eye.x, eye.z) : 0;
+        double heightAboveEarth = continuum ? ContinuumAltitudeProfile.earthRelativeHeight(eye.y) : 0;
         if (continuum) EarthSurfaceProxy.draw(world, view, projection, shader, tickDelta, eye, heightAboveEarth, exposure);
         if (failed) return;
         Vec3d closest = closestPoint(bounds, eye);
@@ -115,12 +122,13 @@ public final class LunarCelestialRenderer {
         if (continuum) atmosphere *= (float) smoothstep(ContinuumAltitudeProfile.MOON_FAR_START - 400.0,
                 ContinuumAltitudeProfile.MOON_FAR_START + 800.0, heightAboveEarth);
         else atmosphere *= 1 - 0.8f * world.getRainGradient(tickDelta);
-        double viewDistance = (double) client.options.getClampedViewDistance() * 16;
-        if (distance < viewDistance && nativeSurfacePresent(world, bounds, closest)) {
-            atmosphere *= (float) smoothstep(8, viewDistance, distance);
-        }
         float alpha = atmosphere * (float) (1 - smoothstep(196_608, 262_144, distance));
         if (alpha < 1 / 255f) return;
+        double handoffDistance = Math.min(MAX_HANDOFF_DISTANCE, client.options.getClampedViewDistance() * 16.0);
+        if (coverageWorld != world) {
+            COVERAGE.clear();
+            coverageWorld = world;
+        }
 
         // Vanilla's sun begins in +Y, then rotates by sky angle around X and -90 degrees around Y.
         double angle = world.getSkyAngle(tickDelta) * Math.PI * 2;
@@ -135,10 +143,12 @@ public final class LunarCelestialRenderer {
             RenderSystem.defaultBlendFunc();
             RenderSystem.setShaderColor(1, 1, 1, 1);
             var vertices = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
-            emitVisibleFaces(vertices, bounds, eye, sunX, sunY, alpha);
+            emitVisibleFaces(vertices, client, world, bounds, eye, sunX, sunY, alpha, handoffDistance);
+            var geometry = vertices.endNullable();
+            if (geometry == null) return;
             if (buffer == null) buffer = new VertexBuffer(VertexBuffer.Usage.DYNAMIC);
             buffer.bind();
-            buffer.upload(vertices.end());
+            buffer.upload(geometry);
             buffer.draw(view, projection, shader);
         } catch (RuntimeException | LinkageError failure) {
             failed = true;
@@ -153,35 +163,109 @@ public final class LunarCelestialRenderer {
                 MathHelper.clamp(eye.z, bounds.minZ, bounds.maxZ));
     }
 
-    private static boolean nativeSurfacePresent(ClientWorld world, Box bounds, Vec3d closest) {
-        // Query inside the generator's half-open box. Never request a cube to test the handoff.
-        var block = BlockPos.ofFloored(Math.min(closest.x, bounds.maxX - 1),
-                Math.min(closest.y, bounds.maxY - 1), Math.min(closest.z, bounds.maxZ - 1));
-        return CubicAvailability.available(world, D6ChunkPos.ofBlock(block.getX(), block.getY(), block.getZ()));
-    }
-
     static double smoothstep(double start, double end, double value) {
         double t = MathHelper.clamp((value - start) / (end - start), 0, 1);
         return t * t * (3 - 2 * t);
     }
 
-    private static void emitVisibleFaces(BufferBuilder out, Box bounds, Vec3d eye, float sunX, float sunY, float alpha) {
-        float west = (float) (bounds.minX - eye.x), east = (float) (bounds.maxX - eye.x);
-        float floor = (float) (bounds.minY - eye.y), top = (float) (bounds.maxY - eye.y);
-        float north = (float) (bounds.minZ - eye.z), south = (float) (bounds.maxZ - eye.z);
-        // The visible outside faces of a convex box do not overlap in projection.
-        if (west > 0) quad(out, material.stone(), -sunX, alpha,
-                west, floor, north, west, floor, south, west, top, south, west, top, north);
-        if (east < 0) quad(out, material.stone(), sunX, alpha,
-                east, floor, south, east, floor, north, east, top, north, east, top, south);
-        if (floor > 0) quad(out, material.underside(), -sunY, alpha,
-                west, floor, south, west, floor, north, east, floor, north, east, floor, south);
-        if (top < 0) quad(out, material.regolith(), sunY, alpha,
-                west, top, north, west, top, south, east, top, south, east, top, north);
-        if (north > 0) quad(out, material.stone(), 0, alpha,
-                east, floor, north, west, floor, north, west, top, north, east, top, north);
-        if (south < 0) quad(out, material.stone(), 0, alpha,
-                west, floor, south, east, floor, south, east, top, south, west, top, south);
+    private static void emitVisibleFaces(BufferBuilder out, MinecraftClient client, ClientWorld world,
+                                         Box bounds, Vec3d eye, float sunX, float sunY, float alpha, double range) {
+        long now = System.nanoTime();
+        var yz = new LunarFaceHandoff.Rect((int) bounds.minY, (int) bounds.minZ, (int) bounds.maxY, (int) bounds.maxZ);
+        var xz = new LunarFaceHandoff.Rect((int) bounds.minX, (int) bounds.minZ, (int) bounds.maxX, (int) bounds.maxZ);
+        var xy = new LunarFaceHandoff.Rect((int) bounds.minX, (int) bounds.minY, (int) bounds.maxX, (int) bounds.maxY);
+        for (Face face : Face.ALL) {
+            switch (face) {
+                case WEST -> emitFace(out, client, world, face, (int) bounds.minX, eye.x, yz, eye.y, eye.z,
+                        range, now, material.stone(), -sunX, alpha);
+                case EAST -> emitFace(out, client, world, face, (int) bounds.maxX, eye.x, yz, eye.y, eye.z,
+                        range, now, material.stone(), sunX, alpha);
+                case BOTTOM -> emitFace(out, client, world, face, (int) bounds.minY, eye.y, xz, eye.x, eye.z,
+                        range, now, material.underside(), -sunY, alpha);
+                case TOP -> emitFace(out, client, world, face, (int) bounds.maxY, eye.y, xz, eye.x, eye.z,
+                        range, now, material.regolith(), sunY, alpha);
+                case NORTH -> emitFace(out, client, world, face, (int) bounds.minZ, eye.z, xy, eye.x, eye.y,
+                        range, now, material.stone(), 0, alpha);
+                case SOUTH -> emitFace(out, client, world, face, (int) bounds.maxZ, eye.z, xy, eye.x, eye.y,
+                        range, now, material.stone(), 0, alpha);
+            }
+        }
+    }
+
+    private static void emitFace(BufferBuilder out, MinecraftClient client, ClientWorld world, Face face, int plane,
+                                 double eyeNormal, LunarFaceHandoff.Rect rect, double eyeU, double eyeV, double range,
+                                 long now, int rgb, float sunlight, float alpha) {
+        double normal = plane - eyeNormal;
+        if (normal * face.outward >= 0) return;
+        var window = LunarFaceHandoff.near(rect, eyeU, eyeV, normal, range);
+        if (window == null) {
+            emitPatch(out, face, rect, (float) normal, eyeU, eyeV, rgb, sunlight, alpha);
+            return;
+        }
+        var coverage = COVERAGE.get(face);
+        if (coverage == null || now - coverage.sampledAt() >= COVERAGE_REFRESH_NANOS) {
+            BlockPos.Mutable probe = new BlockPos.Mutable();
+            var patches = LunarFaceHandoff.fallback(rect, window,
+                    (u, v) -> patchReady(client, world, face, plane, u, v, probe));
+            coverage = new Coverage(now, patches);
+            COVERAGE.put(face, coverage);
+        }
+        for (var patch : coverage.patches()) {
+            emitPatch(out, face, patch, (float) normal, eyeU, eyeV, rgb, sunlight, alpha);
+        }
+    }
+
+    private static boolean patchReady(MinecraftClient client, ClientWorld world, Face face, int plane,
+                                      int u, int v, BlockPos.Mutable probe) {
+        int inward = D6ChunkPos.blockToChunk(plane - (face.outward > 0 ? 1 : 0));
+        return switch (face) {
+            case WEST, EAST -> sectionReady(client, world, inward, u, v, probe);
+            case NORTH, SOUTH -> sectionReady(client, world, u, v, inward, probe);
+            case BOTTOM -> sectionReady(client, world, u, inward, v, probe);
+            case TOP -> topPatchReady(client, world, plane, u, v, probe);
+        };
+    }
+
+    private static boolean topPatchReady(MinecraftClient client, ClientWorld world, int plane,
+                                         int x, int z, BlockPos.Mutable probe) {
+        // The envelope can sit above craters or below raised ground in the older presets.
+        // Empty sections have no mesh. Require their loaded data and every nonempty mesh across the relief.
+        int reference = plane == (int) CUBIC_MOON_BOUNDS.maxY ? ContinuumAltitudeProfile.MOON_CUBE_SURFACE_Y : plane;
+        int first = D6ChunkPos.blockToChunk(Math.max(reference - 80, world.getBottomY()));
+        int last = D6ChunkPos.blockToChunk(Math.min(reference + 31, world.getTopY() - 1));
+        if (first > last) return false;
+        for (int y = first; y <= last; y++) {
+            if (!sectionReady(client, world, x, y, z, probe)) return false;
+        }
+        return true;
+    }
+
+    private static boolean sectionReady(MinecraftClient client, ClientWorld world, int x, int y, int z,
+                                        BlockPos.Mutable probe) {
+        // FULL data alone cannot replace a visible patch. No loads or render builds are started here.
+        var cube = new D6ChunkPos(x, y, z);
+        if (!CubicAvailability.available(world, cube)) return false;
+        probe.set(cube.minBlockX(), cube.minBlockY(), cube.minBlockZ());
+        if (client.worldRenderer.isRenderingReady(probe)) return true;
+        var column = CubicAvailability.loadedColumn(world, x, z);
+        if (column == null) return false;
+        var section = column.getSection(world.getSectionIndex(probe.getY()));
+        return section != null && section.isEmpty();
+    }
+
+    private static void emitPatch(BufferBuilder out, Face face, LunarFaceHandoff.Rect patch, float normal,
+                                  double eyeU, double eyeV, int rgb, float sunlight, float alpha) {
+        float u0 = (float) (patch.minU() - eyeU), u1 = (float) (patch.maxU() - eyeU);
+        float v0 = (float) (patch.minV() - eyeV), v1 = (float) (patch.maxV() - eyeV);
+        // Both sides use the same winding because the sky pass disables culling.
+        switch (face) {
+            case WEST, EAST -> quad(out, rgb, sunlight, alpha,
+                    normal, u0, v0, normal, u0, v1, normal, u1, v1, normal, u1, v0);
+            case TOP, BOTTOM -> quad(out, rgb, sunlight, alpha,
+                    u0, normal, v0, u0, normal, v1, u1, normal, v1, u1, normal, v0);
+            case NORTH, SOUTH -> quad(out, rgb, sunlight, alpha,
+                    u0, v0, normal, u0, v1, normal, u1, v1, normal, u1, v0, normal);
+        }
     }
 
     private static void quad(BufferBuilder out, int rgb, float sunlight, float alpha,
@@ -219,12 +303,27 @@ public final class LunarCelestialRenderer {
     }
 
     private static void release() {
+        COVERAGE.clear();
+        coverageWorld = null;
         if (buffer == null) return;
         buffer.close();
         buffer = null;
     }
 
     private record Material(int regolith, int stone, int underside) {}
+
+    private record Coverage(long sampledAt, List<LunarFaceHandoff.Rect> patches) {}
+
+    private enum Face {
+        WEST(-1), EAST(1), BOTTOM(-1), TOP(1), NORTH(-1), SOUTH(1);
+
+        private static final Face[] ALL = values();
+        private final int outward;
+
+        Face(int outward) {
+            this.outward = outward;
+        }
+    }
 
     /** The sky stage may be owned by a portal, PS1 target or shaderpack on the next draw. */
     static final class DrawState implements AutoCloseable {
