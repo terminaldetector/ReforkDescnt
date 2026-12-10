@@ -1,15 +1,20 @@
 package com.terminaldetector.drmd.world.geometry;
 
+import com.terminaldetector.drmd.world.level.WorldModeAuthority;
 import net.minecraft.block.*;
 import net.minecraft.registry.*;
 import net.minecraft.util.Identifier;
+import net.minecraft.world.World;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.Set;
 
 /** Explicit material identity separates terrain from player-built blocks of the same material. */
 public final class OrganicMaterials {
     private static final Map<Block,OrganicBlock> MATERIALS=new HashMap<>();
     private static final Map<Block,RigidTerrainBlock> RIGID=new HashMap<>();
+    private static final Set<Block> MASONRY = Set.of(Blocks.STONE, Blocks.GRANITE, Blocks.DIORITE,
+            Blocks.ANDESITE, Blocks.DEEPSLATE, Blocks.TUFF, Blocks.CALCITE);
     private OrganicMaterials() {}
     public static void register() {
         for(Block source:new Block[]{Blocks.STONE,Blocks.GRANITE,Blocks.DIORITE,Blocks.ANDESITE,
@@ -33,6 +38,13 @@ public final class OrganicMaterials {
     public static BlockState rigid(BlockState source) {
         var block=RIGID.get(source.getBlock());
         return block==null ? null : block.fromMaterial(source);
+    }
+
+    /** Player placement of inert masonry establishes the authored geometry in the chunk palette. */
+    public static BlockState forConstruction(World world, BlockState state) {
+        if (state == null || !MASONRY.contains(state.getBlock()) || WorldModeAuthority.isVanilla(world)) return state;
+        var authored = rigid(state);
+        return authored != null ? authored : state;
     }
 
     public static BlockState materialSource(BlockState state) {

@@ -2,14 +2,62 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.world.geometry.*;
 import com.terminaldetector.drmd.world.micro.*;
+import com.terminaldetector.drmd.world.build.AdaptivePlacement;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.ItemUsageContext;
+import net.minecraft.item.Items;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.util.Hand;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.world.GameMode;
 
 public class HybridTerrainGameTests implements FabricGameTest {
+    @GameTest(templateName = EMPTY_STRUCTURE)
+    public void normalAndToolPlacementSaveRigidMasonry(TestContext ctx) {
+        var world = ctx.getWorld();
+        var support = ctx.getAbsolutePos(new BlockPos(2, 4, 2));
+        var placed = support.up();
+        var second = placed.east(2);
+        var natural = placed.east(5);
+        var masonry = Blocks.DEEPSLATE.getDefaultState();
+        world.setBlockState(support, Blocks.IRON_BLOCK.getDefaultState());
+        world.setBlockState(natural, masonry);
+        var player = ctx.createMockCreativeServerPlayerInWorld();
+        player.changeGameMode(GameMode.SURVIVAL);
+        player.setPosition(Vec3d.ofCenter(support.add(0, 1, 3)));
+        player.setStackInHand(Hand.MAIN_HAND, new ItemStack(Items.DEEPSLATE, 2));
+        var ctxUse = new ItemUsageContext(player, Hand.MAIN_HAND,
+                new BlockHitResult(Vec3d.ofCenter(support).add(0, .5, 0), Direction.UP, support, false));
+        ctx.assertTrue(player.getMainHandStack().useOnBlock(ctxUse).isAccepted(), "held item placement succeeds");
+        var built = world.getBlockState(placed);
+        ctx.assertTrue(built.getBlock() instanceof RigidTerrainBlock && OrganicMaterials.materialSource(built).equals(masonry),
+                "ordinary placement persists authored material in the block state");
+        ctx.assertTrue(player.getMainHandStack().getCount() == 1, "held placement consumes one normal material");
+        player.setStackInHand(Hand.OFF_HAND, new ItemStack(Items.DEEPSLATE));
+        var rotated = masonry.with(net.minecraft.state.property.Properties.AXIS, Direction.Axis.X);
+        var plan = AdaptivePlacement.plan(world, player, second, rotated, true);
+        ctx.assertTrue(plan.ready(), "tool preview accepts masonry");
+        ctx.assertTrue(AdaptivePlacement.placeState(world, player, second, plan.cells().getFirst().after(), true),
+                "the planned state can be placed with its original material");
+        var toolState = world.getBlockState(second);
+        ctx.assertTrue(toolState.equals(plan.cells().getFirst().after())
+                && OrganicMaterials.materialSource(toolState).equals(rotated) && player.getOffHandStack().isEmpty(),
+                "tool placement retains orientation and consumes once");
+        ctx.assertTrue(world.getBlockState(natural).equals(masonry) && NaturalGeometry.applies(masonry)
+                && !NaturalGeometry.applies(built) && !NaturalGeometry.applies(toolState),
+                "the same source has separate natural and authored geometry");
+        ctx.assertTrue(world.getBlockEntity(placed) == null && world.getBlockEntity(second) == null,
+                "placement provenance uses the chunk palette without block entities");
+        player.discard();
+        ctx.complete();
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE)
     public void authoringRejectsUnknownAndWorkerAccessBeforeAnyConversion(TestContext ctx) {
         var world=ctx.getWorld();var p=ctx.getAbsolutePos(new BlockPos(4,4,4));

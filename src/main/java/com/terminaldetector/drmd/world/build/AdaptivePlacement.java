@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.build;
 
 import com.terminaldetector.drmd.world.LocalOrientation;
+import com.terminaldetector.drmd.world.geometry.OrganicMaterials;
 import com.terminaldetector.drmd.world.gravity.FootGravitySystem;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
@@ -66,12 +67,12 @@ public final class AdaptivePlacement {
         if(player.getEyePos().squaredDistanceTo(Vec3d.ofCenter(at))>MAX_REACH*MAX_REACH)return PlacementPlan.rejected(PlacementPlan.Reason.OUTSIDE_WORLD);
         ItemStack material=materialStack(player,leftHandOnly);
         Block selected=resolveMaterial(player,leftHandOnly);
-        if(selected==null || state.getBlock()!=selected)return PlacementPlan.rejected(PlacementPlan.Reason.NO_MATERIAL);
+        if (!matchesMaterial(world, selected, state)) return PlacementPlan.rejected(PlacementPlan.Reason.NO_MATERIAL);
         boolean operator=state.isOf(Blocks.COMMAND_BLOCK) || state.isOf(Blocks.CHAIN_COMMAND_BLOCK)
             || state.isOf(Blocks.REPEATING_COMMAND_BLOCK) || state.isOf(Blocks.STRUCTURE_BLOCK) || state.isOf(Blocks.JIGSAW);
         if(operator && !(player.getAbilities().creativeMode && player.hasPermissionLevel(2)))return PlacementPlan.rejected(PlacementPlan.Reason.NO_PERMISSION);
         if(material.contains(DataComponentTypes.BLOCK_ENTITY_DATA) || material.contains(DataComponentTypes.CONTAINER))return PlacementPlan.rejected(PlacementPlan.Reason.ITEM_DATA);
-        return PlacementPlan.resolve(world,player,at,state);
+        return PlacementPlan.resolve(world,player,at,OrganicMaterials.forConstruction(world,state));
     }
 
     public static boolean placeState(World world,PlayerEntity player,BlockPos at,BlockState state,boolean leftHandOnly) {
@@ -83,7 +84,8 @@ public final class AdaptivePlacement {
         if(world.isClient || !plan.ready())return 0;
         ItemStack material=materialStack(player,leftHandOnly),placedStack=material.copy();
         int available=material.getCount();Block selected=resolveMaterial(player,leftHandOnly);
-        if(selected!=plan.cells().getFirst().after().getBlock())return 0;
+        var placedState = plan.cells().getFirst().after();
+        if (!matchesMaterial(world, selected, placedState)) return 0;
         if(!plan.handlesPair()) {
             var cell=plan.cells().getFirst();
             if(plan.cells().size()!=1 || !world.getBlockState(cell.position()).equals(cell.before()))return 0;
@@ -91,7 +93,8 @@ public final class AdaptivePlacement {
             // Preserve that path and charge the successful insertion even if it becomes an entity.
             if(!world.setBlockState(cell.position(),cell.after(),Block.NOTIFY_ALL))return 0;
             if(!player.getAbilities().creativeMode)material.decrement(1);
-            if(world.getBlockState(cell.position()).isOf(selected))selected.onPlaced(world,cell.position(),cell.after(),player,placedStack);
+            if(world.getBlockState(cell.position()).isOf(placedState.getBlock()))
+                placedState.getBlock().onPlaced(world,cell.position(),cell.after(),player,placedStack);
             return 1;
         }
         var changes=plan.cells().stream().map(cell->new PlacementTransaction.Change<>(cell.position(),cell.before(),cell.after())).toList();
@@ -115,6 +118,11 @@ public final class AdaptivePlacement {
             world.updateNeighbors(cell.position(),cell.after().getBlock());
         }
         return plan.cells().size();
+    }
+
+    private static boolean matchesMaterial(World world, Block selected, BlockState placed) {
+        return selected != null && (placed.isOf(selected)
+                || placed.isOf(OrganicMaterials.forConstruction(world, selected.getDefaultState()).getBlock()));
     }
 
     /** The caller's ray and the actual placement share full ship-forward / local-gravity eyes. */

@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.world.build.AdaptivePlacement;
+import com.terminaldetector.drmd.world.geometry.OrganicMaterials;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
 import net.minecraft.item.ItemStack;
@@ -51,8 +52,9 @@ public final class ConstructionPlacementGameTests implements FabricGameTest {
             player.setStackInHand(Hand.MAIN_HAND, new ItemStack(purple));
             com.terminaldetector.drmd.world.build.ConstructScaffold.setDraft(player, purpleTier, line, List.of(at));
             context.assertTrue(purple.use(world, player, Hand.MAIN_HAND).getResult().isAccepted()
-                            && world.getBlockState(at).isOf(Blocks.STONE) && player.getOffHandStack().getCount() == 1,
-                    "a matching draft still confirms, places and spends one item");
+                            && world.getBlockState(at).equals(OrganicMaterials.rigid(Blocks.STONE.getDefaultState()))
+                            && player.getOffHandStack().getCount() == 1,
+                    "a matching draft places authored stone and spends one item");
         } finally {
             com.terminaldetector.drmd.world.build.ConstructionMode.clear(player.getUuid());
             player.discard();

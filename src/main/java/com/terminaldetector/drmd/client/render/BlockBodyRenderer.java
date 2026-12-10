@@ -27,7 +27,8 @@ public class BlockBodyRenderer extends EntityRenderer<BlockBodyEntity> {
         matrices.translate(-centre.x(), -centre.y(), -centre.z());
         for (var cell : body.visibleCells()) {
             matrices.push(); matrices.translate(cell.pos().getX(), cell.pos().getY(), cell.pos().getZ());
-            if(body.surface(cell)!=null) SmoothBodySurface.render(body,cell,matrices,consumers,light);
+            var surface = body.renderSurface(cell);
+            if(!surface.isEmpty()) SmoothBodySurface.render(body,cell,surface,matrices,consumers,light);
             else renderFaces(body,cell,matrices,consumers,light);
             matrices.pop();
         }

@@ -1,0 +1,57 @@
+package com.terminaldetector.drmd.client.sky;
+
+import com.terminaldetector.drmd.world.store.SurfaceSection;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class EarthObservationMeshTest {
+    @Test
+    void preservesTheMeasuredFootprintAcrossZero() {
+        var mesh = EarthObservationMesh.sample(-128, -128, 16, -64, 320,
+                (x, z) -> x >= -32 && x < 48 && z >= -32 && z < 48 ? (short) 70 : SurfaceSection.NO_HEIGHT,
+                (x, z) -> 0x4c7638);
+        var patches = patches(mesh);
+
+        assertEquals(25, patches.size());
+        assertEquals(80 * 80, patches.size() * EarthObservationMesh.CELL_SIZE * EarthObservationMesh.CELL_SIZE);
+        assertTrue(patches.stream().allMatch(patch -> patch.x() >= -32 && patch.x() < 48
+                && patch.z() >= -32 && patch.z() < 48));
+    }
+
+    @Test
+    void smoothsSharedEdgesWithoutCoveringMissingAndOrbitalCells() {
+        var mesh = EarthObservationMesh.sample(0, 0, 2, -64, 320, (x, z) -> {
+            if (z == 0) return x == 0 ? (short) 64 : (short) 72;
+            return x == 0 ? (short) 2100 : SurfaceSection.NO_HEIGHT;
+        }, (x, z) -> x == 0 ? 0x4c7638 : 0x535f3c);
+
+        assertEquals(List.of(
+                new Patch(0, 0, 0x4c7638, 64, 64, 68, 68),
+                new Patch(16, 0, 0x535f3c, 68, 68, 72, 72)), patches(mesh));
+    }
+
+    @Test
+    void editsAndRevokedObservationsChangeTheMesh() {
+        var original = EarthObservationMesh.sample(0, 0, 1, -64, 320, (x, z) -> (short) 96, (x, z) -> 0x555555);
+        var edited = EarthObservationMesh.sample(0, 0, 1, -64, 320, (x, z) -> (short) 70, (x, z) -> 0x4c7638);
+        var revoked = EarthObservationMesh.sample(0, 0, 1, -64, 320, (x, z) -> SurfaceSection.NO_HEIGHT, (x, z) -> 0);
+
+        assertFalse(original.sameSurface(edited));
+        assertFalse(edited.sameSurface(revoked));
+        assertTrue(patches(revoked).isEmpty());
+    }
+
+    private static List<Patch> patches(EarthObservationMesh mesh) {
+        List<Patch> output = new ArrayList<>();
+        mesh.forEachPatch((x, z, colour, nw, sw, se, ne) -> output.add(new Patch(x, z, colour, nw, sw, se, ne)));
+        return output;
+    }
+
+    private record Patch(int x, int z, int colour, float northwest, float southwest, float southeast, float northeast) {}
+}

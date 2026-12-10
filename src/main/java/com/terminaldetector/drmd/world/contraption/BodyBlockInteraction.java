@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.world.contraption;
 
+import com.terminaldetector.drmd.world.geometry.OrganicMaterials;
 import net.fabricmc.fabric.api.event.lifecycle.v1.*;
 import net.fabricmc.fabric.api.networking.v1.*;
 import net.minecraft.block.Block;
@@ -109,7 +110,8 @@ public final class BodyBlockInteraction {
         if(p.getServer().getTicks()-mine.lastPulse>4||p.getWorld().getRegistryKey()!=mine.dimension
             ||!ItemStack.areItemsAndComponentsEqual(mine.tool,p.getMainHandStack())){MINING.remove(p.getUuid());return;}
         var target=validated(p,mine.edit);if(target.isEmpty()){MINING.remove(p.getUuid());return;}
-        var state=target.get().body().getLocalBlock(mine.edit.local);float hardness=state.getHardness(p.getWorld(),BlockPos.ofFloored(p.getPos()));
+        var state=OrganicMaterials.materialSource(target.get().body().getLocalBlock(mine.edit.local));
+        float hardness=state.getHardness(p.getWorld(),BlockPos.ofFloored(p.getPos()));
         if(hardness<0){MINING.remove(p.getUuid());return;}
         mine.progress+=hardness==0?1:p.getBlockBreakingSpeed(state)/hardness/(p.canHarvest(state)?30:100);
         if(mine.progress>=1){breakBlock(p,target.get());MINING.remove(p.getUuid());}
@@ -121,6 +123,7 @@ public final class BodyBlockInteraction {
             if(pair.isPresent()&&!BodyLocalDoors.canModify(p,t.body(),List.of(pair.get().lower(),pair.get().upper())))return false;
             state=BodyLocalDoors.dropState(t.body(),t.hit().localBlock());
         }
+        state=OrganicMaterials.materialSource(state);
         var at=new Vec3d(t.hit().worldPoint().x(),t.hit().worldPoint().y(),t.hit().worldPoint().z());
         var drops=!creative(p)&&p.canHarvest(state)&&p.getWorld().getGameRules().getBoolean(GameRules.DO_TILE_DROPS)
             ?Block.getDroppedStacks(state,p.getServerWorld(),BlockPos.ofFloored(at),null,p,tool):List.<ItemStack>of();
@@ -135,6 +138,7 @@ public final class BodyBlockInteraction {
         var state=item.getBlock().getDefaultState();
         // Orient existing vanilla pillar states in the local grid; world UP cannot orient a ship log.
         if(state.contains(net.minecraft.state.property.Properties.AXIS))state=state.with(net.minecraft.state.property.Properties.AXIS,t.hit().localFace().getAxis());
+        state=OrganicMaterials.forConstruction(p.getServerWorld(),state);
         if(state.getBlock() instanceof com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingBlock||state.getBlock() instanceof com.terminaldetector.drmd.world.contraption.mechanism.MountedWeaponBlock)state=state.with(net.minecraft.state.property.Properties.FACING,t.hit().localFace());
         if(state.isOf(net.minecraft.block.Blocks.LEVER)){
             var face=t.hit().localFace();

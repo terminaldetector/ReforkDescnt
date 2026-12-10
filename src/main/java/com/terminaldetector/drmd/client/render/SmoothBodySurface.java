@@ -1,27 +1,33 @@
 package com.terminaldetector.drmd.client.render;
 
+import com.terminaldetector.drmd.client.presentation.Ps1BodyGeometryLayer;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
+import com.terminaldetector.drmd.world.geometry.HybridMesh;
+import com.terminaldetector.drmd.world.geometry.OrganicMaterials;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.*;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.random.Random;
 
+import java.util.List;
+
 /** Reuses the detached body's cached surface; a falling tree keeps its smoothed silhouette. */
 final class SmoothBodySurface {
     private static final int[][] TRIANGLES={{0,1,2,2},{0,2,3,3}};
-    static void render(BlockBodyEntity body,BlockBodyEntity.Cell cell,MatrixStack matrices,
+    static void render(BlockBodyEntity body,BlockBodyEntity.Cell cell,List<HybridMesh.Face> surface,MatrixStack matrices,
             VertexConsumerProvider consumers,int light) {
         var client=MinecraftClient.getInstance();
-        var model=client.getBlockRenderManager().getModel(cell.state());
-        var out=consumers.getBuffer(RenderLayers.getEntityBlockLayer(cell.state(),false));
+        var source=OrganicMaterials.materialSource(cell.state());
+        var model=client.getBlockRenderManager().getModel(source);
+        var out=consumers.getBuffer(Ps1BodyGeometryLayer.select(RenderLayers.getEntityBlockLayer(source,false)));
         var entry=matrices.peek();
-        for(var face:body.surface(cell).faces()) {
+        for(var face:surface) {
             var direction=Direction.values()[face.direction()];
-            var templates=model.getQuads(cell.state(),direction,Random.create(0));
+            var templates=model.getQuads(source,direction,Random.create(0));
             var template=templates.isEmpty()?null:templates.getFirst();
             int colour=template!=null && template.hasColor()
-                ? client.getBlockColors().getColor(cell.state(),client.world,body.getBlockPos(),template.getColorIndex()):0xffffff;
+                ? client.getBlockColors().getColor(source,client.world,body.getBlockPos(),template.getColorIndex()):0xffffff;
             for(var order:TRIANGLES) {
                 var a=face.vertices().get(order[0]).position();var b=face.vertices().get(order[1]).position();var c=face.vertices().get(order[2]).position();
                 var normal=new org.joml.Vector3f((float)(b.x()-a.x()),(float)(b.y()-a.y()),(float)(b.z()-a.z()))
@@ -41,11 +47,14 @@ final class SmoothBodySurface {
                         }
                     } else {
                         var sprite=model.getParticleSprite();u=sprite.getMinU()+s*(sprite.getMaxU()-sprite.getMinU());
-                        w=sprite.getMinV()+tv*(sprite.getMaxV()-sprite.getMinV());
+                        w=sprite.getMinV()+(face.direction()<2?tv:1-tv)*(sprite.getMaxV()-sprite.getMinV());
                     }
+                    var smooth=v.normal();
+                    boolean useSmooth=smooth.x()*normal.x+smooth.y()*normal.y+smooth.z()*normal.z>.15;
                     out.vertex(entry,(float)p.x(),(float)p.y(),(float)p.z()).color(0xff000000|colour)
                         .texture((float)u,(float)w).overlay(OverlayTexture.DEFAULT_UV).light(light)
-                        .normal(entry,normal.x,normal.y,normal.z);
+                        .normal(entry,useSmooth?(float)smooth.x():normal.x,
+                            useSmooth?(float)smooth.y():normal.y,useSmooth?(float)smooth.z():normal.z);
                 }
             }
         }

@@ -3,14 +3,20 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.entity.ModEntities;
+import com.terminaldetector.drmd.world.geometry.HybridMesh;
+import com.terminaldetector.drmd.world.geometry.HybridTerrain;
+import com.terminaldetector.drmd.world.geometry.OrganicMaterials;
+import com.terminaldetector.drmd.world.micro.MicroGrid;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.block.Blocks;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
 
+import java.util.Map;
 import java.util.UUID;
 
 public class BlockBodyGameTests implements FabricGameTest {
@@ -60,6 +66,49 @@ public class BlockBodyGameTests implements FabricGameTest {
         ctx.assertTrue(world.getBlockState(p.east()).isOf(Blocks.GLASS),"glass restored at original position");
         ctx.complete();
     }
+
+    @GameTest(templateName = EMPTY_STRUCTURE)
+    public void detachOrganicGeometryBesidePartialAndRigidBlocks(TestContext ctx) {
+        var world = ctx.getWorld();
+        var origin = ctx.getAbsolutePos(new BlockPos(2, 3, 2));
+        var stone = Blocks.STONE.getDefaultState();
+        var organic = OrganicMaterials.intact(stone);
+        var rigid = OrganicMaterials.rigid(Blocks.GRANITE.getDefaultState());
+        var slab = Blocks.OAK_SLAB.getDefaultState();
+        var selection = Map.of(origin, organic, origin.east(), slab, origin.south(), rigid);
+        selection.forEach(world::setBlockState);
+
+        var original = new HybridMesh(HybridTerrain.snapshot(world, origin,
+            new HybridTerrain.Data(stone, MicroGrid.FULL, true)));
+        ctx.assertTrue(original.faces().stream().anyMatch(face -> face.direction() == Direction.EAST.getId()),
+            "partial slab must leave the neighbouring organic face visible");
+
+        var body = BlockBodyEntity.assembleSelection(world, selection);
+        var organicCell = new BlockBodyEntity.Cell(BlockPos.ORIGIN, organic);
+        var rigidCell = new BlockBodyEntity.Cell(BlockPos.ORIGIN.south(), rigid);
+        try {
+            ctx.assertTrue(body.surface(organicCell).faces().equals(original.faces()),
+                "the detached mesh must match the terrain mesh for an unchanged neighbour layout");
+            ctx.assertTrue(body.surface(rigidCell) == null, "engineered material retains full cube geometry");
+            ctx.assertTrue(Math.abs(body.physics().mass() - 3) < 1e-9, "shape adaptation retains body mass");
+
+            var restored = new BlockBodyEntity(ModEntities.BLOCK_BODY, world);
+            try {
+                restored.readNbt(body.writeNbt(new NbtCompound()));
+                ctx.assertTrue(restored.getLocalBlock(organicCell.pos()).equals(organic)
+                        && restored.getLocalBlock(rigidCell.pos()).equals(rigid),
+                    "both explicit material palettes survive NBT");
+                ctx.assertTrue(restored.surface(organicCell).faces().equals(original.faces()),
+                    "load rebuilds the same faces");
+            } finally {
+                restored.discard();
+            }
+        } finally {
+            body.discard();
+        }
+        ctx.complete();
+    }
+
     @GameTest(templateName = EMPTY_STRUCTURE)
     public void rejectInventoryBeforeRemovingAnyBlocks(TestContext ctx) {
         var world=ctx.getWorld();BlockPos p=ctx.getAbsolutePos(new BlockPos(2,3,2));

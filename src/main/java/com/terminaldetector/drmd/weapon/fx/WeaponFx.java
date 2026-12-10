@@ -56,11 +56,16 @@ public final class WeaponFx {
 
 	/** Drill / tunnel cutter beam — denser when {@code heavy}. */
 	public static void beamDrill(ServerWorld world, Vec3d from, Vec3d to, boolean heavy) {
+		beamDrill(world, from, to, heavy, true);
+	}
+
+	public static void beamDrill(ServerWorld world, Vec3d from, Vec3d to, boolean heavy, boolean materialContact) {
 		float size = heavy ? 1.55f : 1.15f;
 		Vector3f color = heavy
 				? new Vector3f(1f, 0.28f, 0.05f)
 				: new Vector3f(1f, 0.55f, 0.12f);
 		beam(world, from, to, color, size, 24);
+		if (!materialContact) return;
 		int lava = heavy ? 8 : 2;
 		int flame = heavy ? 12 : 4;
 		world.spawnParticles(ParticleTypes.LAVA, to.x, to.y, to.z, lava, 0.25, 0.25, 0.25, 0.03);

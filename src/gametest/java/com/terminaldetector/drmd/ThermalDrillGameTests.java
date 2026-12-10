@@ -75,6 +75,48 @@ public final class ThermalDrillGameTests implements FabricGameTest {
             }
         });
     }
+
+    @GameTest(templateName=EMPTY_STRUCTURE, batchId="thermal-held-contact", tickLimit=260)
+    public void heldStrongItemRequiresContactAndRetargetsWithoutBridgingSeparateWalls(TestContext c) {
+        var r = new Rig(c, true);
+        var besideMiss = r.at.east().north(4);
+        var oldRim = r.at.east();
+        var between = r.at.east().south(3);
+        var secondWall = r.at.south(7);
+        drive(r, tick -> {
+            if (tick % 3 != 0) return;
+            r.p.setYaw(0);
+            r.p.setHeadYaw(0);
+            r.p.setPitch(0);
+            if (tick == 0) {
+                r.w.setBlockState(besideMiss, Blocks.STONE.getDefaultState(), 2);
+                r.item(tick);
+                c.assertTrue(r.w.getBlockState(besideMiss).isOf(Blocks.STONE),
+                        "holding the drill through empty air does not start an off-ray cut");
+            } else if (tick == 3) {
+                r.w.setBlockState(r.at, Blocks.STONE.getDefaultState(), 2);
+                r.w.setBlockState(oldRim, Blocks.STONE.getDefaultState(), 2);
+                r.item(tick);
+                c.assertTrue(r.w.getBlockEntity(oldRim) instanceof CarvedBlockEntity rim && rim.thermal() != null,
+                        "real first contact heats the local cross-section");
+            } else if (tick == 6) {
+                var previous = ((CarvedBlockEntity) r.w.getBlockEntity(oldRim)).thermal();
+                r.w.setBlockState(r.at, Blocks.AIR.getDefaultState(), 2);
+                r.w.setBlockState(between, Blocks.STONE.getDefaultState(), 2);
+                r.w.setBlockState(secondWall, Blocks.STONE.getDefaultState(), 2);
+                r.item(tick);
+                c.assertTrue(r.w.getBlockEntity(secondWall) instanceof CarvedBlockEntity front
+                                && front.thermal() != null && front.thermal().dose() == 1,
+                        "independent second contact starts its own heat on the first pulse");
+                c.assertTrue(previous.equals(((CarvedBlockEntity) r.w.getBlockEntity(oldRim)).thermal())
+                                && r.w.getBlockState(between).isOf(Blocks.STONE),
+                        "retargeting neither reheats the old front nor cuts a bridge through the gap");
+                r.close();
+                c.complete();
+            }
+        });
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="thermal-material-time",tickLimit=260)
     public void actualSourceHardnessChangesTheHeatTimeWithoutInventingMaterialDrops(TestContext c){
         var r=new Rig(c,true);var iron=r.at.east(4);r.w.setBlockState(r.at,Blocks.STONE.getDefaultState(),2);r.w.setBlockState(iron,Blocks.IRON_BLOCK.getDefaultState(),2);int[] opened={-1,-1};

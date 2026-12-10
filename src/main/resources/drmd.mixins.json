@@ -9,6 +9,7 @@
     "NativeCubicScheduleBudgetMixin",
     "MicroExplosionMixin",
     "NaturalGeometryMixin",
+    "ConstructionBlockItemMixin",
     "ServerPlayerFlightTravelMixin",
     "LivingEntityMixin",
     "EnderDragonFightMixin",

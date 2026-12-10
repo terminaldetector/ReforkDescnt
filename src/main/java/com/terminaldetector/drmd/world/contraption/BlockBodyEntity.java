@@ -9,13 +9,22 @@ import com.terminaldetector.drmd.physics.PhysicsTarget;
 import com.terminaldetector.drmd.physics.collision.*;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlAARotation;
 import com.terminaldetector.drmd.world.cubic.CubicBlockCodec;
+import com.terminaldetector.drmd.world.geometry.HybridMesh;
+import com.terminaldetector.drmd.world.geometry.HybridTerrain;
+import com.terminaldetector.drmd.world.geometry.NaturalGeometry;
+import com.terminaldetector.drmd.world.geometry.OrganicBlock;
+import com.terminaldetector.drmd.world.geometry.RigidTerrainBlock;
 import com.terminaldetector.drmd.world.gravity.GravityFields;
+import com.terminaldetector.drmd.world.micro.MicroGrid;
 import net.minecraft.block.*;
+import net.minecraft.block.entity.BlockEntity;
 import net.minecraft.entity.*;
 import net.minecraft.entity.data.*;
+import net.minecraft.fluid.FluidState;
 import net.minecraft.nbt.*;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.*;
+import net.minecraft.world.BlockView;
 import net.minecraft.world.World;
 import net.minecraft.registry.tag.BlockTags;
 import java.util.*;
@@ -42,6 +51,14 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     private static final double MAX_LINEAR_SPEED = BodyStepBudget.MAX_LINEAR_SPEED;
     private static final double MAX_ANGULAR_SPEED = 2;
     private D6Volume<BlockState> volume = new D6Volume<>(Blocks.AIR.getDefaultState());
+    /** Shape reads are restricted to the body grid and never sample live world terrain. */
+    private final BlockView localTerrain = new BlockView() {
+        @Override public BlockState getBlockState(BlockPos pos) { return getLocalBlock(pos); }
+        @Override public FluidState getFluidState(BlockPos pos) { return getLocalBlock(pos).getFluidState(); }
+        @Override public BlockEntity getBlockEntity(BlockPos pos) { return null; }
+        @Override public int getHeight() { return MAX_LOCAL - MIN_LOCAL; }
+        @Override public int getBottomY() { return MIN_LOCAL; }
+    };
     private List<Cell> cells = List.of();
     private final BodyControlCore controlCore = new BodyControlCore();
     public BodyControlCore controlCore() { return controlCore; }
@@ -51,8 +68,16 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     private Map<BlockPos,Integer> faceMasks=Map.of();
     public List<Cell> visibleCells(){return visibleCells;}
     public boolean visibleFace(BlockPos pos,Direction face){return (faceMasks.getOrDefault(pos,63)&(1<<face.getId()))!=0;}
-    private Map<BlockPos,com.terminaldetector.drmd.world.geometry.HybridMesh> surfaces=Map.of();
-    public com.terminaldetector.drmd.world.geometry.HybridMesh surface(Cell cell) {return surfaces.get(cell.pos());}
+    private record Surface(HybridMesh mesh, boolean visible, List<HybridMesh.Face> clientFaces) {}
+    private Map<BlockPos,Surface> surfaces=Map.of();
+    public HybridMesh surface(Cell cell) {
+        var surface = surfaces.get(cell.pos());
+        return surface == null ? null : surface.mesh();
+    }
+    public List<HybridMesh.Face> renderSurface(Cell cell) {
+        var surface = surfaces.get(cell.pos());
+        return surface == null ? List.of() : surface.clientFaces();
+    }
     private Map<BlockPos,BodyBounds> cellBounds=Map.of();
     private CompoundCollider collider=new CompoundCollider(List.of());
     private Map<Long,CompoundCollider> colliderSections=Map.of();
@@ -95,7 +120,10 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     }
     public void setPhysicsGravity(boolean value) {gravity=value;dataTracker.set(POSE,pose());}
     public boolean physicsGravity() {return gravity;}
-    public static boolean supports(BlockState state) {return state.isOf(Blocks.LEVER) || BodyLocalHatches.supports(state) || BodyLocalDoors.supports(state) || state.getBlock() instanceof com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingBlock || SUPPORTED.contains(state.getBlock()) || BlastStructuralCollapse.buildingMaterial(state) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.UNSTABLE_REACTOR) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_CONTROL_CORE) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_THRUSTER) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_LASER) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_ROCKET) || state.isIn(BlockTags.LOGS) || state.isIn(BlockTags.LEAVES) || state.isIn(BlockTags.PLANKS);}
+    public static boolean supports(BlockState state) {
+        if (state.getBlock() instanceof OrganicBlock || state.getBlock() instanceof RigidTerrainBlock) return true;
+        return state.isOf(Blocks.LEVER) || BodyLocalHatches.supports(state) || BodyLocalDoors.supports(state) || state.getBlock() instanceof com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingBlock || SUPPORTED.contains(state.getBlock()) || BlastStructuralCollapse.buildingMaterial(state) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.UNSTABLE_REACTOR) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_CONTROL_CORE) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_THRUSTER) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_LASER) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_ROCKET) || state.isIn(BlockTags.LOGS) || state.isIn(BlockTags.LEAVES) || state.isIn(BlockTags.PLANKS);
+    }
 
     public BlockBodyEntity(EntityType<? extends BlockBodyEntity> type, World world) {
         super(type, world); setNoGravity(true);
@@ -251,23 +279,21 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     }
     /** Preserve unaffected surface meshes; rebuild only changed blocks and their 26 neighbours. */
     private void rebuildGeometry(Set<BlockPos> dirty) {
-        var meshes=new HashMap<BlockPos,com.terminaldetector.drmd.world.geometry.HybridMesh>(surfaces);
+        var meshes=new HashMap<>(surfaces);
         var occupied=new HashSet<BlockPos>();for(var cell:cells)occupied.add(cell.pos());
         meshes.keySet().removeIf(p->!occupied.contains(p));
         for(var cell:cells) {
             if(dirty!=null&&!dirty.contains(cell.pos()))continue;
-            if(!com.terminaldetector.drmd.world.geometry.NaturalGeometry.applies(cell.state())){meshes.remove(cell.pos());continue;}
-            var neighbours=new ArrayList<com.terminaldetector.drmd.world.geometry.HybridMesh.Block>(27);
-            for(int y=-1;y<=1;y++)for(int z=-1;z<=1;z++)for(int x=-1;x<=1;x++) {
-                var state=volume.get(cell.pos().getX()+x,cell.pos().getY()+y,cell.pos().getZ()+z);
-                boolean natural=com.terminaldetector.drmd.world.geometry.NaturalGeometry.applies(state);
-                neighbours.add(state.isAir()?com.terminaldetector.drmd.world.geometry.HybridMesh.Block.AIR:
-                    new com.terminaldetector.drmd.world.geometry.HybridMesh.Block(-1L,natural,!natural,
-                        state.isOpaque() || state.equals(cell.state()),List.of(),
-                        com.terminaldetector.drmd.world.geometry.NaturalGeometry.logAxis(state)));
+            BlockState source = cell.state();
+            if (source.getBlock() instanceof OrganicBlock organic) source = organic.source();
+            else if (!NaturalGeometry.applies(source)) {
+                meshes.remove(cell.pos());
+                continue;
             }
-            meshes.put(cell.pos(),new com.terminaldetector.drmd.world.geometry.HybridMesh(
-                new com.terminaldetector.drmd.world.geometry.HybridMesh.Neighbourhood(neighbours)));
+            var geometry = new HybridTerrain.Data(source, MicroGrid.FULL, true);
+            var mesh = new HybridMesh(HybridTerrain.snapshot(localTerrain, cell.pos(), geometry));
+            var faces = mesh.faces();
+            meshes.put(cell.pos(), new Surface(mesh, !faces.isEmpty(), getWorld().isClient ? faces : List.of()));
         }
         // Map.copyOf uses a compact open-addressed table. Regular BlockPos grids have many
         // equal/adjacent hashes and make that table pathological at ship scale. These maps
@@ -280,12 +306,15 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             for(var direction:Direction.values()) {
                 var neighbour=cell.pos().offset(direction);var state=getLocalBlock(neighbour);
                 // Smoothed neighbours do not necessarily cover the whole shared face.
-                if(surfaces.containsKey(neighbour)||!state.isOpaque()&&!(cell.state().isOf(Blocks.GLASS)&&state.isOf(Blocks.GLASS)))mask|=1<<direction.getId();
+                if(surfaces.containsKey(neighbour)||!state.isOpaqueFullCube(localTerrain,neighbour)&&!(cell.state().isOf(Blocks.GLASS)&&state.isOf(Blocks.GLASS)))mask|=1<<direction.getId();
             }
             masks.put(cell.pos(),mask);
         }
         faceMasks=Collections.unmodifiableMap(masks);
-        visibleCells=cells.stream().filter(c->surface(c)!=null?!surface(c).faces().isEmpty():faceMasks.getOrDefault(c.pos(),63)!=0).toList();
+        visibleCells = cells.stream().filter(cell -> {
+            var surface = surfaces.get(cell.pos());
+            return surface != null ? surface.visible() : faceMasks.getOrDefault(cell.pos(), 63) != 0;
+        }).toList();
         var perCell=new HashMap<BlockPos,BodyBounds>(cellBounds);
         for(var old:cellBounds.keySet())if(!occupied.contains(old))blockIndex.remove(old);
         perCell.keySet().removeIf(p->!occupied.contains(p));
@@ -331,7 +360,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                 var state=cube.get(x,y,z);
                 if(state.isAir())continue;
                 var pos=new BlockPos(section.minBlockX()+x,section.minBlockY()+y,section.minBlockZ()+z);
-                var mesh=surfaces.get(pos);
+                var surface=surfaces.get(pos);
+                var mesh=surface == null ? null : surface.mesh();
                 if(mesh!=null&&mesh.axisAware())for(var shape:mesh.collisionBounds())
                     shaped.add(new BodyBounds(new Vec3(pos.getX()+shape.minX(),pos.getY()+shape.minY(),pos.getZ()+shape.minZ()),
                         new Vec3(pos.getX()+shape.maxX(),pos.getY()+shape.maxY(),pos.getZ()+shape.maxZ())));
@@ -847,7 +877,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         var result=new ArrayList<Vec3>(8);
         var mesh=surface(cell);
         for(int x=0;x<=1;x++)for(int y=0;y<=1;y++)for(int z=0;z<=1;z++) {
-            var p=mesh==null?new com.terminaldetector.drmd.world.geometry.HybridMesh.Point(x,y,z):mesh.vertex(x*4,y*4,z*4);
+            var p=mesh==null?new HybridMesh.Point(x,y,z):mesh.vertex(x*4,y*4,z*4);
             result.add(rotation.rotate(new Vec3(cell.pos.getX()+p.x(),cell.pos.getY()+p.y(),cell.pos.getZ()+p.z()).minus(centre)).plus(position));
         }
         return result;

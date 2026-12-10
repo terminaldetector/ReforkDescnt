@@ -12,6 +12,7 @@ import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
+import com.terminaldetector.drmd.world.micro.ThermalDrillCut;
 import com.terminaldetector.drmd.world.micro.TunnelCarving;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
@@ -207,13 +208,13 @@ public final class EngineerTools {
 			var hit = world.raycast(new RaycastContext(eye, end, RaycastContext.ShapeType.OUTLINE,
 					RaycastContext.FluidHandling.NONE, player));
 			int changed = hit.getType() == HitResult.Type.BLOCK
-					? cut(sw, player, hit.getBlockPos(), direction, extended) : 0;
+					? cut(sw, player, hit, direction, extended) : 0;
 			WeaponFx.beamColdDrill(sw, eye, hit.getPos(), profile == Profile.PILOT, changed > 0);
 		}
 
-		private int cut(ServerWorld world, PlayerEntity player, BlockPos origin, Vec3d direction, boolean extended) {
-			if (!TunnelCarving.canBore(world, origin, player)) return 0;
-			var start = Vec3d.ofCenter(origin);
+		private int cut(ServerWorld world, PlayerEntity player, BlockHitResult hit, Vec3d direction, boolean extended) {
+			if (!TunnelCarving.canBore(world, hit.getBlockPos(), player)) return 0;
+			var start = hit.getPos().add(direction.multiply(.5));
 			double radius = extended ? profile.wideRadius : profile.radius;
 			double depth = extended ? profile.extendedDepth : profile.depth;
 			return TunnelCarving.carveCapsule(world, start, start.add(direction.multiply(depth)), radius, player, true);
@@ -243,6 +244,7 @@ public final class EngineerTools {
 
 		@Override
 		public TypedActionResult<ItemStack> use(World world, PlayerEntity user, Hand hand) {
+			if (world instanceof ServerWorld server) ThermalDrillCut.stop(server, user);
 			user.setCurrentHand(hand);
 			return TypedActionResult.consume(user.getStackInHand(hand));
 		}
@@ -259,36 +261,48 @@ public final class EngineerTools {
 
 		@Override
 		public void usageTick(World world, LivingEntity user, ItemStack stack, int remainingUseTicks) {
-			if (world.isClient || !(user instanceof PlayerEntity player)) return;
-			if (remainingUseTicks % 3 != 0) return;
-			if (!(world instanceof ServerWorld sw)) return;
-
-			double range = 48;
+			if (!(world instanceof ServerWorld sw) || !(user instanceof PlayerEntity player)
+					|| remainingUseTicks % 3 != 0) return;
+			if (!player.isAlive() || player.isSpectator() || !player.getAbilities().allowModifyWorld) {
+				ThermalDrillCut.stop(sw, player);
+				return;
+			}
 			Vec3d eye = player.getEyePos();
 			Vec3d dir = WeaponCore.aimDir(player);
-			BlockHitResult hit = ray(world, player, range);
-			Vec3d aimEnd = hit.getType() == HitResult.Type.BLOCK
-					? hit.getPos()
-					: eye.add(dir.multiply(range));
-			WeaponFx.beamDrill(sw, eye, aimEnd, true);
-
-			BlockPos origin = hit.getType() == HitResult.Type.BLOCK
-					? hit.getBlockPos()
-					: BlockPos.ofFloored(eye.add(dir.multiply(2.5)));
-			int radius = player.isSneaking() ? 3 : 2;
-			int length = player.isSneaking() ? 5 : 3;
-			int carved = com.terminaldetector.drmd.world.micro.ThermalDrillCut.pulse(sw, origin, dir, player, radius, length);
-			if (carved > 0) {
-				player.sendMessage(Text.literal("§6Tunnel bore §f" + carved + " §7blocks"), true);
+			if (!Double.isFinite(dir.lengthSquared()) || dir.lengthSquared() < 1e-12) {
+				ThermalDrillCut.stop(sw, player);
+				return;
 			}
-			world.playSound(null, origin, SoundEvents.BLOCK_BEACON_AMBIENT, SoundCategory.BLOCKS,
-					0.45f, 0.55f + world.getRandom().nextFloat() * 0.25f);
+			dir = dir.normalize();
+			Vec3d end = WorldEditSafety.loadedEnd(world, eye, eye.add(dir.multiply(48)));
+			if (eye.squaredDistanceTo(end) < 1e-12) {
+				ThermalDrillCut.stop(sw, player);
+				return;
+			}
+			BlockHitResult hit = world.raycast(new RaycastContext(eye, end, RaycastContext.ShapeType.OUTLINE,
+					RaycastContext.FluidHandling.NONE, player));
+			boolean wide = player.isSneaking();
+			var pulse = ThermalDrillCut.pulseHeld(sw, hit, eye, dir, player, wide ? 3 : 2, wide ? 5 : 3);
+			WeaponFx.beamDrill(sw, eye, pulse.beamEnd(), true, pulse.materialContact());
+			if (pulse.changes() > 0) {
+				player.sendMessage(Text.literal("§6Tunnel bore §f" + pulse.changes() + " §7blocks"), true);
+			}
+			if (pulse.materialContact()) {
+				world.playSound(null, BlockPos.ofFloored(pulse.beamEnd()), SoundEvents.BLOCK_BEACON_AMBIENT,
+						SoundCategory.BLOCKS, 0.45f, 0.55f + world.getRandom().nextFloat() * 0.25f);
+			}
+		}
+
+		@Override
+		public void onStoppedUsing(ItemStack stack, World world, LivingEntity user, int remainingUseTicks) {
+			if (world instanceof ServerWorld server) ThermalDrillCut.stop(server, user);
 		}
 
 		@Override
 		public ActionResult useOnBlock(ItemUsageContext context) {
 			PlayerEntity user = context.getPlayer();
 			if (user != null) {
+				if (context.getWorld() instanceof ServerWorld server) ThermalDrillCut.stop(server, user);
 				user.setCurrentHand(context.getHand());
 				return ActionResult.CONSUME;
 			}
@@ -325,14 +339,6 @@ public final class EngineerTools {
 			}
 			return TypedActionResult.success(stack);
 		}
-	}
-
-	private static BlockHitResult ray(World world, PlayerEntity user, double range) {
-		Vec3d eye = user.getEyePos();
-		Vec3d end = eye.add(WeaponCore.aimDir(user).multiply(range));
-        end=com.terminaldetector.drmd.world.edit.WorldEditSafety.loadedEnd(world,eye,end);
-		return world.raycast(new RaycastContext(eye, end,
-				RaycastContext.ShapeType.OUTLINE, RaycastContext.FluidHandling.NONE, user));
 	}
 
 	private static void beam(World world, PlayerEntity user, Vec3d target, Vector3f color) {
