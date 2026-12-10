@@ -23,8 +23,7 @@ public abstract class CreateWorldScreenMixin extends Screen {
 
 	@Inject(method = "init", at = @At("RETURN"))
 	private void drmd$addWorldGenButton(CallbackInfo ci) {
-		// Top-right, same corner GameMenuScreenMixin uses — clear of vanilla's centred column of
-		// world-creation buttons and of the same launcher overlays that motivated that placement.
+		// The tab bar handles pointer events before the screen widgets. Place the button below it.
 		this.addDrawableChild(ButtonWidget.builder(
 						Text.translatable("menu.drmd.worldgen"),
 						b -> {
@@ -32,7 +31,7 @@ public abstract class CreateWorldScreenMixin extends Screen {
 								this.client.setScreen(new DrmdWorldGenScreen((CreateWorldScreen) (Object) this));
 							}
 						})
-				.dimensions(this.width - 128, 8, 120, 20)
+				.dimensions(this.width - 128, 26, 120, 20)
 				.build());
 	}
 }
