@@ -21,6 +21,9 @@ public record WorldGenerationProfile(Preset preset, long seed, CubicAvailability
         VANILLA("vanilla_survival", "vanilla_overworld", Mode.VANILLA),
         UNGRAVITY_CUBIC_MOON("ungravity_cubic_moon", "ungravity_cubic_moon_overworld", Mode.UNGRAVITY),
         UNGRAVITY_CONTINUUM("ungravity_continuum", "ungravity_continuum_overworld", Mode.UNGRAVITY),
+        VERTICAL_MEGACITY("vertical_megacity", "vertical_megacity_overworld", Mode.UNGRAVITY),
+        ABYSS_COMPLEX("abyss_complex", "abyss_complex_overworld", Mode.UNGRAVITY),
+        ORBITAL_RUINS("orbital_ruins", "orbital_ruins_overworld", Mode.UNGRAVITY),
         INFINITY_PSYCHEDELIC("infinity_psychedelic", "infinity_psychedelic_overworld", Mode.UNGRAVITY);
 
         private final RegistryKey<WorldPreset> key;
@@ -36,6 +39,9 @@ public record WorldGenerationProfile(Preset preset, long seed, CubicAvailability
         public RegistryKey<WorldPreset> key() { return key; }
         public RegistryKey<DimensionType> dimensionType() { return dimensionType; }
         public Mode mode() { return mode; }
+        public boolean usesEngineeredTerrain() {
+            return this == VERTICAL_MEGACITY || this == ABYSS_COMPLEX || this == ORBITAL_RUINS;
+        }
     }
 
     public Mode mode() { return preset.mode(); }
@@ -62,8 +68,9 @@ public record WorldGenerationProfile(Preset preset, long seed, CubicAvailability
         nbt.putInt("TopY", topY);
         nbt.putString("GeometryProfile", mode() == Mode.VANILLA ? "vanilla" : "hybrid");
         nbt.putString("PlanetaryLayout", preset.key().getValue().toString());
-        boolean cube = preset == Preset.UNGRAVITY_CUBIC_MOON;
-        boolean continuum = preset == Preset.UNGRAVITY_CONTINUUM || cube;
+        boolean cube = preset == Preset.UNGRAVITY_CUBIC_MOON || (preset.usesEngineeredTerrain()
+                && topY >= ContinuumAltitudeProfile.MOON_CUBE_MAX_Y);
+        boolean continuum = preset == Preset.UNGRAVITY_CONTINUUM || preset.usesEngineeredTerrain() || cube;
         nbt.putInt("WorldgenVersion", cube ? 4 : continuum ? 2 : 1);
         if (continuum) {
             var moon = ContinuumAltitudeProfile.moonBounds(cube);

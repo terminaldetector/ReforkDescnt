@@ -3,5 +3,12 @@
     "generation_min_y": 48,
     "generation_height": 96,
     "lava_floor_height": 0
+  },
+  "drmd:infinity_psychedelic_v2": {
+    "generation_min_y": 48,
+    "generation_height": 96,
+    "lava_floor_height": 0,
+    "lod_sky_min_y": -16384,
+    "lod_sky_max_y": 16384
   }
 }

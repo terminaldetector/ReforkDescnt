@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.world;
 
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.world.level.ContinuumTerrain;
+import com.terminaldetector.drmd.world.level.EngineeredTerrain;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.level.LunarTerrain;
 import com.terminaldetector.drmd.world.psychedelic.InfinityPsychedelicTerrain;
@@ -35,9 +36,12 @@ public final class DrmdBuiltinPacks {
 		}
 		if (FabricLoader.getInstance().isModLoaded("bettercubicchunks")) {
 			ContinuumTerrain.register();
+			EngineeredTerrain.register();
 			InfinityPsychedelicTerrain.register();
 			registerProfilePack(mod, "ungravity_continuum");
-			if (ContinuumAltitudeProfile.canAddressCubicMoon()) registerProfilePack(mod, "ungravity_cubic_moon");
+			boolean huge = ContinuumAltitudeProfile.canAddressCubicMoon();
+            if (huge) registerProfilePack(mod, "ungravity_cubic_moon");
+            registerProfilePack(mod, huge ? "engineered_huge" : "engineered_tall");
 			registerProfilePack(mod, "infinity_psychedelic");
 			LunarTerrain.register();
 			if (!ResourceManagerHelper.registerBuiltinResourcePack(

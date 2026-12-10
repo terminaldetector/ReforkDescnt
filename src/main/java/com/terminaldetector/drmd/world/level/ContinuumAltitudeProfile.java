@@ -46,15 +46,24 @@ public final class ContinuumAltitudeProfile {
 
 	public static boolean applies(World world) {
 		return world.getRegistryKey().equals(World.OVERWORLD)
-				&& (hasCubicMoon(world) || (world.getTopY() >= MOON_MAX_Y
-				&& world.getDimensionEntry().matchesKey(WorldGenerationProfile.Preset.UNGRAVITY_CONTINUUM.dimensionType())));
+				&& world.getTopY() >= MOON_MAX_Y
+                && (world.getDimensionEntry().matchesKey(WorldGenerationProfile.Preset.UNGRAVITY_CONTINUUM.dimensionType())
+                || hasCubicMoon(world) || engineered(world));
 	}
 
 	public static boolean hasCubicMoon(World world) {
 		return world.getRegistryKey().equals(World.OVERWORLD)
 				&& world.getTopY() >= MOON_CUBE_MAX_Y
-				&& world.getDimensionEntry().matchesKey(WorldGenerationProfile.Preset.UNGRAVITY_CUBIC_MOON.dimensionType());
+				&& (world.getDimensionEntry().matchesKey(WorldGenerationProfile.Preset.UNGRAVITY_CUBIC_MOON.dimensionType())
+                || engineered(world));
 	}
+
+    private static boolean engineered(World world) {
+        var type = world.getDimensionEntry();
+        return type.matchesKey(WorldGenerationProfile.Preset.VERTICAL_MEGACITY.dimensionType())
+                || type.matchesKey(WorldGenerationProfile.Preset.ABYSS_COMPLEX.dimensionType())
+                || type.matchesKey(WorldGenerationProfile.Preset.ORBITAL_RUINS.dimensionType());
+    }
 
 	/** Probe the installed BlockPos packing, including headroom above the full body. */
 	public static boolean canAddressCubicMoon() {

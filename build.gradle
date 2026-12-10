@@ -43,7 +43,61 @@ test {
 	}
 }
 
+// Use the same geological, lunar and native BCC settings as the backend available at launch.
+// The two alternatives have identical player-facing preset IDs; only the matching pack is registered.
+def engineeredPacks = tasks.register('generateEngineeredPacks') {
+    def packs = layout.projectDirectory.dir('src/main/resources/resourcepacks')
+    def target = layout.buildDirectory.dir('generated/engineeredPacks')
+    inputs.dir(packs.dir('ungravity_cubic_moon'))
+    inputs.dir(packs.dir('ungravity_continuum'))
+    outputs.dir(target)
+    doLast {
+        def variants = ['vertical_megacity', 'abyss_complex', 'orbital_ruins']
+        [engineered_huge: 'ungravity_cubic_moon', engineered_tall: 'ungravity_continuum'].each { name, base ->
+            File template = packs.dir(base).asFile
+            File output = new File(target.get().asFile, "resourcepacks/${name}")
+            def read = { path -> new groovy.json.JsonSlurper().parse(new File(template, path)) }
+            def write = { path, json ->
+                def file = new File(output, path)
+                file.parentFile.mkdirs()
+                file.text = groovy.json.JsonOutput.toJson(json) + '\n'
+            }
+            def meta = read('pack.mcmeta')
+            meta.pack.description = [translate: 'pack.drmd.engineered_landscapes']
+            write('pack.mcmeta', meta)
+            def bands = [:]
+            variants.each { profile ->
+                def id = "drmd:${profile}".toString()
+                def dimension = "${id}_overworld".toString()
+                def world = read("data/drmd/worldgen/world_preset/${base}.json")
+                def overworld = world.dimensions['minecraft:overworld']
+                overworld.type = dimension
+                overworld.generator.settings = id
+                write("data/drmd/worldgen/world_preset/${profile}.json", world)
+                write("data/drmd/dimension_type/${profile}_overworld.json",
+                        read("data/drmd/dimension_type/${base}_overworld.json"))
+                def settings = read("data/drmd/worldgen/noise_settings/${base}.json")
+                settings.noise_router.initial_density_without_jaggedness.argument1 = id
+                settings.noise_router.final_density.argument = id
+                settings.surface_rule.sequence.add(0, [type: 'drmd:engineered_landscape', profile: profile])
+                write("data/drmd/worldgen/noise_settings/${profile}.json", settings)
+                write("data/drmd/worldgen/density_function/${profile}.json",
+                        [type: 'drmd:engineered_landscape', profile: profile, terrain: "drmd:${base}"])
+                def limits = read('data/drmd/bettercubicchunks/bands.json')["drmd:${base}"]
+                if (profile == 'vertical_megacity') limits.lod_sky_min_y = 320
+                bands[id] = limits
+            }
+            write('data/drmd/bettercubicchunks/bands.json', bands)
+            write('data/bettercubicchunks/tags/dimension_type/cubic.json',
+                    [replace: false, values: variants.collect { "drmd:${it}_overworld" }])
+            write('data/minecraft/tags/worldgen/world_preset/normal.json',
+                    [replace: false, values: variants.collect { "drmd:${it}" }])
+        }
+    }
+}
+
 processResources {
+	from(engineeredPacks)
 	inputs.property "version", project.version
 	filesMatching("fabric.mod.json") {
 		expand "version": project.version

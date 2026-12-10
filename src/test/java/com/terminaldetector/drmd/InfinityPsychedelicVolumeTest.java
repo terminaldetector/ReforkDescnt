@@ -62,6 +62,32 @@ class InfinityPsychedelicVolumeTest {
 		}
 	}
 
+    @Test
+    void newOuterProvincesKeepTheTransitGalleryAndChangeThePlayableVolume() {
+        var original = new InfinityPsychedelicVolume(18123L);
+        var expanded = new InfinityPsychedelicVolume(18123L, true);
+        int passage = InfinityPsychedelicVolume.PASSAGE_Y;
+        for (int x = 0; x < 15_000; x += 8) {
+            assertTrue(expanded.density(x, passage + 6, 8) < -.5, "blocked corridor at " + x);
+            if (x < 6100) org.junit.jupiter.api.Assertions.assertEquals(
+                    original.density(x, passage + 118, 108), expanded.density(x, passage + 118, 108));
+        }
+        for (int center : new int[]{7680, 11520}) {
+            int solid = 0, voids = 0, changed = 0;
+            for (int x = center - 350; x <= center + 350; x += 20) {
+                for (int y = -300; y <= 300; y += 20) {
+                    for (int z = -300; z <= 300; z += 20) {
+                        double sample = expanded.density(x, passage + y, z);
+                        if (sample > 0) solid++;
+                        else voids++;
+                        if (Math.signum(sample) != Math.signum(original.density(x, passage+y, z))) changed++;
+                    }
+                }
+            }
+            assertTrue(solid > 200 && voids > 200 && changed > 200, "geometry at " + center);
+        }
+    }
+
 	private static double[] cube(InfinityPsychedelicVolume volume, int x, int y, int z) {
 		double[] densities = new double[4096];
 		for (int at = 0; at < densities.length; at++) {

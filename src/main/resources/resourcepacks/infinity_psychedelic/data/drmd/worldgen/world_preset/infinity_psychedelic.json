@@ -8,7 +8,7 @@
           "type": "minecraft:fixed",
           "biome": "drmd:infinity_fractal"
         },
-        "settings": "drmd:infinity_psychedelic"
+        "settings": "drmd:infinity_psychedelic_v2"
       }
     }
   }

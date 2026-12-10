@@ -13,14 +13,24 @@ public final class InfinityPsychedelicVolume {
 	private static final double GYROID_SCALE = Math.PI / 96.0;
 	private static final double BLEND_LIMIT = 36.0;
 
-	private final double cubeOffset;
+	private static final int FOLDED_DEPTHS = 6144;
+    private static final int ABSTRACT_EXPANSE = 10_240;
+    private final boolean outerProvinces;
+    private final long layoutSeed;
+    private final double cubeOffset;
 	private final double mengerX;
 	private final double gyroidX;
 	private final double gyroidY;
 	private final double gyroidZ;
 
 	public InfinityPsychedelicVolume(long seed) {
-		long bits = mix(seed);
+		this(seed, false);
+    }
+
+    public InfinityPsychedelicVolume(long seed, boolean outerProvinces) {
+        this.outerProvinces = outerProvinces;
+        this.layoutSeed = seed;
+        long bits = mix(seed);
 		cubeOffset = (bits & 15) - 7;
 		mengerX = (bits >>> 4 & 127) - 64;
 		gyroidX = (bits >>> 11 & 255) * (Math.PI / 128.0);
@@ -41,9 +51,26 @@ public final class InfinityPsychedelicVolume {
 			rock = menger(x, relativeY, z);
 		} else if (radius < GYROID_START + CELL) {
 			rock = morph(menger(x, relativeY, z), gyroid(x, relativeY, z), (radius - GYROID_START) / CELL);
-		} else {
-			rock = gyroid(x, relativeY, z);
-		}
+        } else if (!outerProvinces || radius < FOLDED_DEPTHS) {
+            rock = gyroid(x, relativeY, z);
+        } else {
+            // Keep the main 6DoF transit gallery open through each successive formation.
+            double clearance = Math.max(Math.abs(relativeY), Math.abs(z)) - 44;
+            if (clearance <= -12) return -1;
+            double outer;
+            if (radius < FOLDED_DEPTHS + CELL) {
+                outer = morph(gyroid(x, relativeY, z), foldedDepths(x, relativeY, z),
+                        (radius - FOLDED_DEPTHS) / CELL);
+            } else if (radius < ABSTRACT_EXPANSE) {
+                outer = foldedDepths(x, relativeY, z);
+            } else if (radius < ABSTRACT_EXPANSE + CELL) {
+                outer = morph(foldedDepths(x, relativeY, z), abstractExpanse(x, relativeY, z),
+                        (radius - ABSTRACT_EXPANSE) / CELL);
+            } else {
+                outer = abstractExpanse(x, relativeY, z);
+            }
+            rock = Math.min(clearance, outer);
+        }
 
 		if (radius < FRACTURE_START) {
 			// The deck supports the native startup fallback at Y=64 before nearby cubes are ready.
@@ -91,6 +118,67 @@ public final class InfinityPsychedelicVolume {
 		double implicit = Math.sin(x) * Math.cos(y) + Math.sin(y) * Math.cos(z) + Math.sin(z) * Math.cos(x);
 		return Math.min((0.28 - Math.abs(implicit)) * 32.0, -gallery);
 	}
+
+    /** Bounded 3D distance estimates in alternating cells. The outer envelope leaves a
+     * connected flight passage across cell boundaries and skips iteration in open space. */
+    private double foldedDepths(double x, double y, double z) {
+        long cx = (long)Math.floor(x / CELL + .5);
+        long cy = (long)Math.floor(y / CELL + .5);
+        long cz = (long)Math.floor(z / CELL + .5);
+        double px = x - cx * CELL, py = y - cy * CELL, pz = z - cz * CELL;
+        double envelope = 304 - Math.max(Math.abs(px), Math.max(Math.abs(py), Math.abs(pz)));
+        if (envelope <= -BLEND_LIMIT) return -BLEND_LIMIT;
+        long region = mix(layoutSeed ^ cx * 73856093L ^ cy * 19349663L ^ cz * 83492791L);
+        double unit = 160 + (region >>> 8 & 31);
+        double distance = (region & 1) == 0 ? mandelbox(px / unit, py / unit, pz / unit)
+                : juliaSlice(px / unit, py / unit, pz / unit);
+        double surface = Math.min(envelope, 9.0 - distance * unit);
+        // Keep through-holes in the solid cores on three perpendicular axes.
+        double opening = axialOpenings(22 - Math.abs(px), 22 - Math.abs(py), 22 - Math.abs(pz));
+        return Math.min(surface, -opening);
+    }
+
+    private static double mandelbox(double ox, double oy, double oz) {
+        double x = ox, y = oy, z = oz, derivative = 1;
+        for (int step = 0; step < 5; step++) {
+            x = 2 * Math.clamp(x, -1, 1) - x;
+            y = 2 * Math.clamp(y, -1, 1) - y;
+            z = 2 * Math.clamp(z, -1, 1) - z;
+            double r2 = x * x + y * y + z * z;
+            double scale = -1.65 / Math.clamp(r2, .25, 1);
+            x = scale * x + ox;
+            y = scale * y + oy;
+            z = scale * z + oz;
+            derivative = Math.abs(scale) * derivative + 1;
+        }
+        return Math.sqrt(x * x + y * y + z * z) / derivative;
+    }
+
+    private double juliaSlice(double x, double y, double z) {
+        double w = .18 * Math.sin(gyroidY);
+        double derivative = 1, r2 = w * w + x * x + y * y + z * z;
+        for (int step = 0; step < 6 && r2 < 16; step++) {
+            derivative *= 2 * Math.sqrt(r2);
+            double real = w * w - x * x - y * y - z * z - .35;
+            x = 2 * w * x + .64;
+            y = 2 * w * y + .08;
+            z = 2 * w * z - .11;
+            w = real;
+            r2 = w * w + x * x + y * y + z * z;
+        }
+        if (r2 < 4) return 0;
+        return .25 * Math.sqrt(r2) * Math.log(r2) / Math.max(derivative, .01);
+    }
+
+    private double abstractExpanse(double x, double y, double z) {
+        double px = centered(x - mengerX, CELL), py = centered(y, CELL), pz = centered(z, CELL);
+        double ringXZ = Math.hypot(px, pz) - 242, ringXY = Math.hypot(px, py) - 242;
+        double rings = Math.min(Math.hypot(ringXZ, py), Math.hypot(ringXY, pz));
+        // Octahedral nodes at the crossings and faceted beams between adjoining rings.
+        double node = 78 - Math.abs(Math.abs(px) - 242) - Math.abs(py) - Math.abs(pz);
+        double beam = Math.min(20 - Math.abs(py) - Math.abs(pz), Math.abs(px) - 242);
+        return Math.max(Math.max(node, beam), 26 - rings);
+    }
 
 	private static double axialOpenings(double a, double b, double c) {
 		return Math.max(Math.min(a, b), Math.max(Math.min(a, c), Math.min(b, c)));
