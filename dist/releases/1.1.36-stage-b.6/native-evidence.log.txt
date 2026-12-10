@@ -1,0 +1,19 @@
+[native-create]
+[19:42:35] [Server thread/INFO]: [Not Secure] [Server] UNG_end_island
+[19:42:35] [Server thread/INFO]: [Not Secure] [Server] UNG_end_roof
+[19:42:49] [Server thread/INFO]: [Not Secure] [Server] UNG_moon_mid
+[19:43:06] [Server thread/INFO]: [Not Secure] [Server] UNG_moon_far_side
+[19:43:10] [Server thread/INFO]: Changed the block at 8, 523287, 8
+[19:43:10] [Server thread/INFO]: Changed the block at 2048, 79968, 0
+
+[native-reload]
+[19:43:57] [Server thread/INFO]: [Not Secure] [Server] UNG_persisted_lunar_edit
+[19:43:57] [Server thread/INFO]: [Not Secure] [Server] UNG_persisted_high_edit
+[19:43:57] [Server thread/INFO]:   y=523280..523295  FULL      M-G  airx4095 gold_blockx1
+[19:43:57] [Server thread/INFO]:   y= 79968.. 79983  FULL      M-G  stonex4095 diamond_blockx1
+
+[native-client]
+[19:40:15] [Server thread/INFO]: Lunar laser sentry 0 deployed at (2024.0, 10064.0, -4.0) (three physical modules)
+[19:40:59] [Server thread/INFO]: Lunar laser sentry 1 deployed at (2072.0, 80022.0, 4.0) (three physical modules)
+[19:40:30] [Server thread/INFO]: [STDOUT]: D6_COMBAT_PASS|combat-lower
+[19:41:04] [Server thread/INFO]: [STDOUT]: D6_COMBAT_PASS|combat-upper

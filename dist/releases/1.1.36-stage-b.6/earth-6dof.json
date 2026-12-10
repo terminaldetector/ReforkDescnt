@@ -1,0 +1,24 @@
+{
+  "actualGeneratedFloorY": 68,
+  "contactFeetY": 69.00000000032263,
+  "contactVY": 0.0,
+  "groundContactAcknowledgments": 27,
+  "ascendingTravel": 8.055572726486275,
+  "lateralTravel": 7.7588096691185555,
+  "maximumRollDegrees": 17.431640138149763,
+  "authorityInputCounts": {
+    "ascend": 8,
+    "strafe": 8,
+    "roll": 14
+  },
+  "matchedClientServerCommands": 172,
+  "medianPredictedError": 0.0,
+  "p95PredictedError": 3.963957143069564,
+  "last15MedianPredictedError": 0.0,
+  "checks": {
+    "ground": true,
+    "lift": true,
+    "strafe": true,
+    "roll": true
+  }
+}
