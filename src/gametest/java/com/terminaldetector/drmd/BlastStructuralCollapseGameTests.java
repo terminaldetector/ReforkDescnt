@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd;
 
+import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.entity.ProjectileEntity;
 import com.terminaldetector.drmd.physics.PhysicsProfileState;
@@ -18,6 +19,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.state.property.Properties;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.text.Text;
@@ -43,7 +45,11 @@ public final class BlastStructuralCollapseGameTests implements FabricGameTest {
     public void remainingGroundSupportAndASeparateChestComponentRefuseDetachmentWithoutDataLoss(TestContext c) {
         drive(c,new Fixture(c,512,Mode.ANCHORED),new Fixture(c,768,Mode.CHEST));
     }
-    enum Mode {TNT,ROCKETS,ANCHORED,CHEST}
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="building-real-glazed-tnt",tickLimit=240)
+    public void actualTntDropsASeveredGlazedRoofWithItsWindowCollision(TestContext c) {
+        drive(c,new Fixture(c,1024,Mode.GLAZED));
+    }
+    enum Mode {TNT,ROCKETS,ANCHORED,CHEST,GLAZED}
     private static void drive(TestContext c,Fixture... fixtures) {
         c.runAtEveryTick(()->{
             try {
@@ -67,6 +73,7 @@ public final class BlastStructuralCollapseGameTests implements FabricGameTest {
         final AiFixtureChunks chunks;
         final Map<BlockPos,BlockState> originals=new LinkedHashMap<>();
         final List<BlockPos> supports=new ArrayList<>(),roof=new ArrayList<>(),obsidian=new ArrayList<>(),secondPillar=new ArrayList<>();
+        final Map<BlockPos,BlockState> windowPanes=new LinkedHashMap<>();
         final List<Entity> ordnance=new ArrayList<>();
         final List<Vec3d> actualHits=new ArrayList<>();
         BlockBodyEntity body;
@@ -113,10 +120,19 @@ public final class BlastStructuralCollapseGameTests implements FabricGameTest {
             for(int y=SUPPORT_HEIGHT;y<ROOF_HEIGHT;y++) {
                 var p=base.add(1,y,0);obsidian.add(p);put(p,Blocks.OBSIDIAN.getDefaultState());
             }
-            if(mode==Mode.ANCHORED||mode==Mode.CHEST) {
+            if(mode==Mode.ANCHORED||mode==Mode.CHEST||mode==Mode.GLAZED) {
                 for(int x=2;x<=9;x++){var p=base.add(x,ROOF_HEIGHT,0);obsidian.add(p);put(p,Blocks.OBSIDIAN.getDefaultState());}
                 if(mode==Mode.ANCHORED)for(int y=1;y<ROOF_HEIGHT;y++) {
                     var p=base.add(9,y,0);secondPillar.add(p);put(p,Blocks.BRICKS.getDefaultState());
+                }
+                else if(mode==Mode.GLAZED) {
+                    // Vanilla villages use narrow connected glass panes over solid masonry.
+                    // The glazing is out of TNT range and must move with the severed roof.
+                    var plain=Blocks.GLASS_PANE.getDefaultState();
+                    var tinted=Blocks.CYAN_STAINED_GLASS_PANE.getDefaultState();
+                    windowPanes.put(base.add(8,ROOF_HEIGHT+1,0),plain.with(Properties.EAST,true));
+                    windowPanes.put(base.add(9,ROOF_HEIGHT+1,0),tinted.with(Properties.WEST,true));
+                    windowPanes.forEach(this::put);
                 }
                 else {
                     chestPos=base.add(9,ROOF_HEIGHT+1,0);put(chestPos,Blocks.CHEST.getDefaultState());
@@ -180,6 +196,7 @@ public final class BlastStructuralCollapseGameTests implements FabricGameTest {
                     body=found.getFirst();bodyCaptureAge=body.age;bodyCapturePosition=body.physicsCentre();capturedAt=world.getTime();
                     c.assertTrue(body.cells().stream().filter(cell->cell.state().isOf(Blocks.OBSIDIAN)).count()==obsidian.size()
                         &&obsidian.stream().allMatch(p->world.getBlockState(p).isAir()),"all surviving resistant roof cells transfer once with no static duplicates: "+state());
+                    if(mode==Mode.GLAZED) assertWindowTransferred();
                     System.out.println("BUILDING_BLAST_ROOF_CAPTURED "+state());return false;
                 }
                 c.assertTrue(body.isAlive()&&found.size()==1&&found.getFirst()==body,"same live physical roof identity remains owned");
@@ -191,6 +208,21 @@ public final class BlastStructuralCollapseGameTests implements FabricGameTest {
                 c.assertTrue(world.getTime()-capturedAt>=8&&body.physicsGravity()&&peakBodies==1,"normal world and entity ages prove actual gravitational movement");
             }
             done=true;System.out.println("BUILDING_BLAST_PASS "+state());return true;
+        }
+        private void assertWindowTransferred() {
+            var panes=body.cells().stream().filter(cell->windowPanes.containsValue(cell.state())).toList();
+            c.assertTrue(panes.size()==windowPanes.size()
+                && windowPanes.values().stream().allMatch(wanted->panes.stream().anyMatch(cell->cell.state().equals(wanted)))
+                && windowPanes.keySet().stream().allMatch(p->world.getBlockState(p).isAir()),
+                "the two original dry pane states transfer without duplicate static glazing");
+            for(var pane:panes) {
+                var p=pane.pos();
+                var hit=body.collider().raycast(new Vec3(p.getX()+.5,p.getY()+.5,p.getZ()),
+                    new Vec3(p.getX()+.5,p.getY()+.5,p.getZ()+1));
+                double front=pane.state().getCollisionShape(net.minecraft.world.EmptyBlockView.INSTANCE,BlockPos.ORIGIN).getBoundingBox().minZ;
+                c.assertTrue(front>.25 && hit.isPresent() && Math.abs(hit.orElseThrow().point().z()-(p.getZ()+front))<1e-8,
+                    "moving glazing keeps its thin local collision instead of a full voxel");
+            }
         }
         String state() {
             return "mode="+mode+" base="+base+" launched="+launchedAt+" now="+world.getTime()+" hits="+actualHits

@@ -47,8 +47,8 @@ public final class BlastStructuralCollapse {
             &&state.isFullCube(empty,BlockPos.ORIGIN);
     }
     static boolean partialMaterial(BlockState state){
-        return state.isIn(BlockTags.SLABS)||state.isIn(BlockTags.STAIRS)||state.isIn(BlockTags.WALLS)
-            ||state.isIn(BlockTags.FENCES)||state.isIn(BlockTags.FENCE_GATES);
+        return state.getBlock() instanceof PaneBlock || state.isIn(BlockTags.SLABS)||state.isIn(BlockTags.STAIRS)
+            ||state.isIn(BlockTags.WALLS)||state.isIn(BlockTags.FENCES)||state.isIn(BlockTags.FENCE_GATES);
     }
     private static boolean inert(BlockState state){
         return buildingMaterial(state) || state.isIn(BlockTags.LOGS) && state.getFluidState().isEmpty();
