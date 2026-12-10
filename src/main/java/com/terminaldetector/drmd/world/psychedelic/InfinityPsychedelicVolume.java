@@ -2,7 +2,7 @@ package com.terminaldetector.drmd.world.psychedelic;
 
 /** Signed solid density in absolute world coordinates, independent of cube load order. */
 public final class InfinityPsychedelicVolume {
-	public static final int DOCK_FLOOR_Y = 80;
+	public static final int DOCK_FLOOR_Y = 63;
 	public static final int PASSAGE_Y = 104;
 	public static final int FRACTURE_START = 640;
 	public static final int MENGER_START = 1536;
@@ -46,8 +46,8 @@ public final class InfinityPsychedelicVolume {
 		}
 
 		if (radius < FRACTURE_START) {
-			// This ledge occupies the bottom of a natural crossing of the seed's three axial galleries.
-			double dock = Math.min(Math.min(y - (DOCK_FLOOR_Y - 5), DOCK_FLOOR_Y + 0.5 - y),
+			// The deck supports the native startup fallback at Y=64 before nearby cubes are ready.
+			double dock = Math.min(Math.min(y - 47.0, DOCK_FLOOR_Y + 0.5 - y),
 					Math.min(48.0 - Math.abs(x), 32.0 - Math.abs(z)));
 			rock = Math.max(rock, dock);
 		}

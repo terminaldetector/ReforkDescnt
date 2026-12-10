@@ -14,8 +14,10 @@ class InfinityPsychedelicVolumeTest {
 			int floor = InfinityPsychedelicVolume.DOCK_FLOOR_Y;
 			int passage = InfinityPsychedelicVolume.PASSAGE_Y;
 			assertTrue(volume.density(0, floor, 0) > 0);
+			assertTrue(volume.density(8, 63, 8) > 0, "deck under the native startup fallback");
+			assertTrue(volume.density(8, 56, 8) > 0.390625, "preliminary surface probe recognizes the deck");
 			for (int y = floor + 1; y <= passage + 8; y++) {
-				assertTrue(volume.density(0, y, 0) < 0, "dock obstructed at Y=" + y);
+				assertTrue(volume.density(8, y, 8) < 0, "dock shaft obstructed at Y=" + y);
 			}
 			for (int x = -5500; x <= 5500; x += 4) {
 				for (int y = passage - 8; y <= passage + 8; y += 8) {
