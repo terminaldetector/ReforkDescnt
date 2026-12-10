@@ -6,7 +6,7 @@ import net.minecraft.block.BarrelBlock;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.LeverBlock;
-import net.minecraft.block.enums.WallMountLocation;
+import net.minecraft.block.enums.BlockFace;
 import net.minecraft.util.math.Direction;
 
 /** A dry mining bench in one of the side labs. Positions repeat every four decks and two laboratory bays. */
@@ -42,7 +42,7 @@ final class AbyssDrillBay {
             if (h == 1) return Blocks.BARREL.getDefaultState().with(BarrelBlock.FACING, Direction.SOUTH);
         }
         if (dx == 1 && dz == 6 && h == 0) return Blocks.LEVER.getDefaultState()
-                .with(LeverBlock.FACE, WallMountLocation.WALL).with(LeverBlock.FACING, Direction.SOUTH);
+                .with(LeverBlock.FACE, BlockFace.WALL).with(LeverBlock.FACING, Direction.SOUTH);
         if (dx == -1 && dz == 6 && h == 0) return Blocks.BLAST_FURNACE.getDefaultState()
                 .with(AbstractFurnaceBlock.FACING, Direction.SOUTH);
         // An open notch exposes the switch and both hatches in the same compartment.
