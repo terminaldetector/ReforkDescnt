@@ -1,3 +1,13 @@
+# Ungravity Sol B.12.3 · Предварительная сборка
+
+Minecraft 1.21.1, Fabric, Java 21. Исходный коммит `cb89ce4b184c2958e73509d3be679c97a4c50c66`.
+
+[Скачать JAR](releases/1.1.36-stage-b.12.3/drmd-6dof-1.1.36-stage-b.12.3-fabric-1.21.1.jar) · [Установка и зависимости](releases/1.1.36-stage-b.12.3/INSTALL_RU.md) · [Что проверено](releases/1.1.36-stage-b.12.3/VERIFICATION_RU.md) · [SHA-256](releases/1.1.36-stage-b.12.3/SHA256SUMS)
+
+Глайдер Sol с двумя кормовыми двигателями и четырьмя оружейными креплениями. Собран пакет и проверена загрузка модели. Игровая приёмка B.12.3 остаётся впереди.
+
+---
+
 # Ungravity 1.1.36-stage-b.6
 
 Minecraft 1.21.1, Fabric, Java 21. Исходный коммит `b261893121af24cc5798bf5b61a13743972e6e76`.
