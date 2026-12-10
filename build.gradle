@@ -109,6 +109,25 @@ Jar: ${outName}
 }
 build.finalizedBy(packageTlauncher)
 
+// Explicit private jar-in-jar editions. The normal build never downloads or bundles these providers.
+['packageCubicStack': 'cubic-stack', 'packageCubicRenderStack': 'cubic-render-stack'].each { taskName, profile ->
+    tasks.register(taskName, Exec) {
+        group = 'distribution'
+        description = "Assemble the private Ungravity ${profile} edition"
+        dependsOn remapJar
+        doFirst {
+            def cubicDir = layout.buildDirectory.dir('cubic-stack').get().asFile
+            def output = new File(cubicDir, "${project.archives_base_name}-${project.version}-${profile}-local.jar")
+            def cache = new File(cubicDir, 'upstream')
+            def args = ['python3', file('scripts/package_cubic_stack.py'), remapJar.archiveFile.get().asFile,
+                        output, '--cache-dir', cache]
+            if (profile == 'cubic-render-stack') args.add('--include-renderers')
+            if (gradle.startParameter.offline) args.add('--offline')
+            commandLine args
+        }
+    }
+}
+
 publishing {
 	publications {
 		create("mavenJava", MavenPublication) {
