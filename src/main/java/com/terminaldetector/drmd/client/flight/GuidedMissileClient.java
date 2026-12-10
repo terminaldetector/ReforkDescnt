@@ -268,9 +268,12 @@ public final class GuidedMissileClient {
         var shader = RenderSystem.getShader();
         int texture = RenderSystem.getShaderTexture(0);
         boolean depth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+        boolean blend = GL11.glIsEnabled(GL11.GL_BLEND);
         float[] color = RenderSystem.getShaderColor().clone();
         try {
             RenderSystem.disableDepthTest();
+            // Iris can preserve zero alpha in the sky of a completed world frame. Video occupies an opaque window.
+            RenderSystem.disableBlend();
             RenderSystem.setShader(GameRenderer::getPositionTexProgram);
             RenderSystem.setShaderTexture(0, video.getColorAttachment());
             RenderSystem.setShaderColor(1, 1, 1, 1);
@@ -282,6 +285,7 @@ public final class GuidedMissileClient {
             BufferRenderer.drawWithGlobalProgram(quad.end());
         } finally {
             if (depth) RenderSystem.enableDepthTest();
+            if (blend) RenderSystem.enableBlend();
             RenderSystem.setShader(() -> shader);
             RenderSystem.setShaderTexture(0, texture);
             RenderSystem.setShaderColor(color[0], color[1], color[2], color[3]);

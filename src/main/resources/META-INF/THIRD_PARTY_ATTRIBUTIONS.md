@@ -42,3 +42,7 @@ instead, the file moves into the table above with its notices.
 
 Projects read under licences that forbid copying into an MIT project — NoCubes and LittleTiles
 (LGPL-3.0), bobby and Immersive Aircraft (GPL-3.0) — are, and stay, description only.
+
+## Modern Industrialization steel casing
+
+The base of the laser drill rig uses the 16×16 steel machine casing texture by Modern Industrialization, distributed under CC0. The distributed PNG is byte-identical to the asset at revision `2743abdc5b7b6b9f255936186acacf8ca5815e5c`. [Source texture](https://github.com/AztechMC/Modern-Industrialization/blob/2743abdc5b7b6b9f255936186acacf8ca5815e5c/src/generated/resources/assets/modern_industrialization/textures/block/steel_machine_casing.png) · [Upstream asset licence](https://github.com/AztechMC/Modern-Industrialization/blob/2743abdc5b7b6b9f255936186acacf8ca5815e5c/README.md#license)
