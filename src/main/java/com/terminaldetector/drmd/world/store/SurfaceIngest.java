@@ -7,6 +7,7 @@ import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.fixture.city.CityBlueprint;
 import com.terminaldetector.drmd.world.fixture.city.CityManifest;
 import com.terminaldetector.drmd.world.fixture.city.OrbitalFieldBlueprint.ObjectSpec;
+import com.terminaldetector.drmd.world.level.LunarTerrain;
 import com.terminaldetector.drmd.world.level.WorldLevels;
 import com.terminaldetector.drmd.world.planet.AuthoredOrbitalCatalogue;
 import com.terminaldetector.drmd.world.planet.OrbitalObjectGeometry;
@@ -31,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.IntFunction;
 
 /**
  * Turns chunks the server loads into the observed surface the horizon draws.
@@ -149,6 +151,7 @@ public final class SurfaceIngest {
 		int bestY = Integer.MIN_VALUE;
 		int bestX = baseX;
 		int bestZ = baseZ;
+		boolean lunar = WorldLevels.isLunarColumn(world);
 		var orbital = orbitalColumns.get(chunk.getPos().toLong());
 		int[] orbitalPeaks = orbital == null ? null : new int[256];
 		if (orbitalPeaks != null) Arrays.fill(orbitalPeaks, Integer.MIN_VALUE);
@@ -158,6 +161,10 @@ public final class SurfaceIngest {
 				int x = baseX + sx;
 				int z = baseZ + sz;
 				int y = chunk.sampleHeightmap(Heightmap.Type.WORLD_SURFACE, x, z);
+				if (lunar && y >= LunarTerrain.BASE_Y) {
+					ingestLunarGround(world, chunk, live);
+					return;
+				}
 				if (orbital != null && orbital.contains(x, y, z)) {
 					orbitalPeaks[sx * 16 + sz] = y;
 					continue;
@@ -200,6 +207,63 @@ public final class SurfaceIngest {
 		if (live.set(baseX, baseZ, storedSurfaceHeight(bestY, world.getBottomY()), rgb))
 			SurfaceStreamer.invalidate(SectionKey.of(0,SectionKey.sectionOf(baseX,0),SectionKey.sectionOf(baseZ,0)));
 		if (world == storeWorld) nativePending.acknowledge(chunk.getPos().toLong());
+	}
+
+	record GroundSample(boolean available, BlockPos top) {
+		static final GroundSample UNKNOWN = new GroundSample(false, null);
+		static final GroundSample EMPTY = new GroundSample(true, null);
+	}
+
+	/** A missing cube above a lower solid peak makes the highest ground unknown. */
+	static GroundSample highestLunarGround(IntFunction<GroundSample> sampleCube) {
+		for (int cubeY = (LunarTerrain.GROUND_MAX_Y - 1) >> 4; cubeY >= LunarTerrain.GROUND_MIN_Y >> 4; cubeY--) {
+			var sample = sampleCube.apply(cubeY);
+			if (!sample.available() || sample.top() != null) return sample;
+		}
+		return GroundSample.EMPTY;
+	}
+
+	private static void ingestLunarGround(ServerWorld world, WorldChunk chunk, SurfaceStore live) {
+		var pos = chunk.getPos();
+		var sample = highestLunarGround(cubeY -> {
+			if (!CubicAvailability.available(world, new D6ChunkPos(pos.x, cubeY, pos.z))) {
+				return GroundSample.UNKNOWN;
+			}
+			var section = chunk.getSection(world.getSectionIndex(cubeY << 4));
+			if (section == null) return GroundSample.UNKNOWN;
+			if (section.isEmpty()) return GroundSample.EMPTY;
+			// Descend within the first nonempty ground section. Native FULL was checked
+			// once for the whole section, so the inner loop needs only palette reads.
+			for (int y = 15; y >= 0; y--) {
+				for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) {
+					if (!section.getBlockState(x, y, z).isAir()) {
+						return new GroundSample(true,
+								new BlockPos(pos.getStartX() + x, (cubeY << 4) + y, pos.getStartZ() + z));
+					}
+				}
+			}
+			return GroundSample.EMPTY;
+		});
+		if (!sample.available()) {
+			if (world == storeWorld) nativePending.offer(pos.toLong());
+			return;
+		}
+		int x = pos.getStartX(), z = pos.getStartZ();
+		BlockPos top = sample.top();
+		boolean changed = top == null ? live.forget(x, z)
+				: live.set(x, z, storedSurfaceHeight(top.getY(), world.getBottomY()), residentColourAt(chunk, top));
+		if (changed) SurfaceStreamer.invalidate(SectionKey.of(0, SectionKey.sectionOf(x, 0), SectionKey.sectionOf(z, 0)));
+		if (world == storeWorld) nativePending.acknowledge(pos.toLong());
+	}
+
+	private static int residentColourAt(WorldChunk chunk, BlockPos pos) {
+		var state = chunk.getBlockState(pos);
+		// The normal getBlockEntity accessor may hydrate pending NBT even in CHECK mode.
+		if (chunk.getBlockEntities().get(pos) instanceof com.terminaldetector.drmd.world.micro.CarvedBlockEntity carved) {
+			state = carved.source();
+		}
+		var colour = state.getMapColor(EmptyBlockView.INSTANCE, pos);
+		return colour == null ? 0x4C7638 : colour.color;
 	}
 
 	private static int belowOrbitalPeak(ServerWorld world, WorldChunk chunk, OrbitalGroundColumns orbital,
