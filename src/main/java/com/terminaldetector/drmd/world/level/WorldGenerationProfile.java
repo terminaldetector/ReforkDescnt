@@ -46,15 +46,23 @@ public record WorldGenerationProfile(Preset preset, long seed, CubicAvailability
 
     public Mode mode() { return preset.mode(); }
 
-    static WorldGenerationProfile readActual(ServerWorld overworld) {
-        if (overworld == null) return null;
+    private static Preset presetOf(ServerWorld world) {
         for (Preset preset : Preset.values()) {
-            if (overworld.getDimensionEntry().matchesKey(preset.dimensionType())) {
-                return new WorldGenerationProfile(preset, overworld.getSeed(), CubicAvailability.backend(overworld),
-                        overworld.getBottomY(), overworld.getTopY());
-            }
+            if (world.getDimensionEntry().matchesKey(preset.dimensionType())) return preset;
         }
         return null;
+    }
+
+    public static boolean usesUngravityContent(ServerWorld world) {
+        Preset preset = presetOf(world);
+        return preset != null && preset.mode() == Mode.UNGRAVITY;
+    }
+
+    static WorldGenerationProfile readActual(ServerWorld overworld) {
+        Preset preset = overworld == null ? null : presetOf(overworld);
+        if (preset == null) return null;
+        return new WorldGenerationProfile(preset, overworld.getSeed(), CubicAvailability.backend(overworld),
+                overworld.getBottomY(), overworld.getTopY());
     }
 
     NbtCompound encode() {

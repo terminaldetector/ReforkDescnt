@@ -50,6 +50,7 @@
     "BodySpatialRemovalMixin",
     "LooseItemBodyMixin",
     "BlastBlockDropsMixin",
+    "ContainerSuppliesMixin",
     "LivingBodyContactMixin",
     "VanillaChunkUnloadBudgetMixin"
   ],
