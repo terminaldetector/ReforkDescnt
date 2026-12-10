@@ -14,7 +14,7 @@ import org.joml.Matrix4f;
 final class BeltStrikeRenderer {
     private static final int SIDES = 8;
     private static final int[] SEGMENT = {0, 1, 3, 0, 3, 2, 4, 1, 0, 5, 2, 3};
-    private static VertexBuffer cylinder;
+    private static VertexBuffer cylinder, flash;
 
     private BeltStrikeRenderer() {}
 
@@ -22,24 +22,45 @@ final class BeltStrikeRenderer {
         var start = strike.event().origin();
         var axis = strike.event().end().subtract(start);
         double length = axis.length();
-        if (!(length > 0) || !Double.isFinite(length)) return;
-        if (cylinder == null) create();
+        if (!Double.isFinite(length)) return;
+        shader.getUniform("NearObject").set(0);
+        RenderSystem.depthMask(false);
+        RenderSystem.disableCull();
+        var origin = new Matrix4f().translation((float)(start.x-eye.x), (float)(start.y-eye.y), (float)(start.z-eye.z));
+        // A cold/unobserved cube may terminate the trace at the muzzle. Only this verified source flashes.
+        if (flash == null) createFlash();
+        shader.getUniform("BodyTransform").set(new Matrix4f(origin).scale(6f * light));
+        flash.bind();
+        flash.draw(view, projection, shader);
+        if (!(length > 0)) return;
+        if (cylinder == null) createCylinder();
         float radius = 2.5f * (0.25f + 0.75f * light);
         Vec3d dir = axis.multiply(1 / length);
         // Both common near-vertical shots and oblique strikes have a stable cross-section.
         boolean vertical = Math.abs(dir.y) > 0.9;
-        var model = new Matrix4f().translation((float)(start.x-eye.x), (float)(start.y-eye.y), (float)(start.z-eye.z))
-                .rotateTowards((float)dir.x, (float)dir.y, (float)dir.z, 0, vertical ? 0 : 1, vertical ? 1 : 0)
+        var model = origin.rotateTowards((float)dir.x, (float)dir.y, (float)dir.z, 0, vertical ? 0 : 1, vertical ? 1 : 0)
                 .scale(radius, radius, (float)length);
         shader.getUniform("BodyTransform").set(model);
-        shader.getUniform("NearObject").set(0);
-        RenderSystem.depthMask(false);
-        RenderSystem.disableCull();
         cylinder.bind();
         cylinder.draw(view, projection, shader);
     }
 
-    private static void create() {
+    private static void createFlash() {
+        var out = Tessellator.getInstance().begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
+        for (int i = 0; i < SIDES; i++) {
+            double angle = i * 2 * Math.PI / SIDES, next = (i + 1) * 2 * Math.PI / SIDES;
+            for (float pole : new float[]{-1f, 1f}) {
+                out.vertex((float)Math.cos(angle), 0, (float)Math.sin(angle)).color(208, 93, 255, 255);
+                out.vertex((float)Math.cos(next), 0, (float)Math.sin(next)).color(208, 93, 255, 255);
+                out.vertex(0, pole, 0).color(255, 228, 255, 255);
+            }
+        }
+        flash = new VertexBuffer(VertexBuffer.Usage.STATIC);
+        flash.bind();
+        flash.upload(out.end());
+    }
+
+    private static void createCylinder() {
         var out = Tessellator.getInstance().begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
         for (int i=0; i<SIDES; i++) {
             double angle = i * 2 * Math.PI / SIDES, next = (i+1) * 2 * Math.PI / SIDES;
@@ -61,6 +82,8 @@ final class BeltStrikeRenderer {
 
     static void release() {
         if (cylinder != null) cylinder.close();
+        if (flash != null) flash.close();
         cylinder = null;
+        flash = null;
     }
 }

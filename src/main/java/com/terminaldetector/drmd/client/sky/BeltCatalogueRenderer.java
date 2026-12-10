@@ -103,7 +103,7 @@ public final class BeltCatalogueRenderer {
         if (track.member() == 0) return track.sector().ordinal();
         if (track.member() <= BeltArcMember.COUNT) return SECTORS + BeltArcMember.geometryVariant(track.sector(), track.member());
         // Additional members of the intact dock are individual sections of its physical tower.
-        return SECTORS + track.member() - 1;
+        return SECTORS + track.sector().geometryPrototype(track.member()) - 1;
     }
 
     private static void clear() {
@@ -182,16 +182,20 @@ public final class BeltCatalogueRenderer {
                 MODELS[pending.slot()] = pending.data().join().upload();
                 pending = null;
             }
+            if (pending == null) {
+                // The painter's order is far-to-near. Prepare the closest missing design first.
+                for (int i = visible.size() - 1; i >= 0; i--) {
+                    var item = visible.get(i);
+                    if (MODELS[item.mesh()] != null) continue;
+                    var track = item.track();
+                    pending = new PendingModel(item.mesh(), CompletableFuture.supplyAsync(
+                            () -> BeltBodyMesh.prepare(track.sector().orbitalGeometry(track.member())), WORKER));
+                    break;
+                }
+            }
             for (var item : visible) {
                 var buffer = MODELS[item.mesh()];
-                if (buffer == null) {
-                    if (pending == null) {
-                        var track = item.track();
-                        pending = new PendingModel(item.mesh(), CompletableFuture.supplyAsync(
-                                () -> BeltBodyMesh.prepare(track.sector().orbitalGeometry(track.member())), WORKER));
-                    }
-                    continue;
-                }
+                if (buffer == null) continue;
                 var pose = item.pose();
                 var q = pose.rotation();
                 var p = pose.centre();
