@@ -20,8 +20,25 @@ import java.util.*;
 public final class FlightBodySystem {
     private record Deferred(WeakReference<ServerPlayerEntity> player,long tick,ServerWorld world) {}
     private record Command(int sequence, FlightSystem.Steering steering) {}
+    static final class IdleFlightSync {
+        private static final long HEARTBEAT_TICKS = 20;
+        private FlightBodyNetworking.State lastFreeState;
+        private long lastSentTick;
+
+        boolean needsUpdate(FlightBodyNetworking.State state, boolean idle, long tick) {
+            return !idle || !state.equals(lastFreeState) || tick < lastSentTick
+                    || tick - lastSentTick >= HEARTBEAT_TICKS;
+        }
+
+        void sent(FlightBodyNetworking.State state, long tick) {
+            lastFreeState = state.active() && state.geometry().isEmpty() ? state : null;
+            lastSentTick = tick;
+        }
+    }
+
     private static final class Lease {
         final WeakReference<ServerPlayerEntity> player;final ServerWorld world;final int epoch;
+        final IdleFlightSync idleSync = new IdleFlightSync();
         final ArrayDeque<Command> pending=new ArrayDeque<>();int accepted=-1,ack=-1;long lastNear;
         Lease(ServerPlayerEntity p,int e){player=new WeakReference<>(p);world=p.getServerWorld();epoch=e;lastNear=world.getTime();}
     }
@@ -108,7 +125,7 @@ public final class FlightBodySystem {
                 // and unloads its current volume. Hold translation, not model momentum.
                 p.setVelocity(data.getFlightVelocity().multiply(.05));p.setOnGround(false);p.fallDistance=0;
                 if(p.networkHandler instanceof BoardingConnection c)c.drmd$bodyMovementOwned();
-                sync(p,l,true);continue;
+                sync(p,l,true,candidates);continue;
             }
             var bodies=new ArrayList<BodyMotion>();for(var b:candidates){bodies.add(motions.computeIfAbsent(b.getId(),id->b.boardingMotion()));touched.add(b);}
             var state=new DynamicBodyAttachment.State(BoardingSystem.pure(p.getPos()),BoardingSystem.pure(data.getFlightVelocity()),false,-1);
@@ -120,7 +137,7 @@ public final class FlightBodySystem {
             p.setVelocity(BoardingSystem.mc(after.velocity().scaled(.05)));data.setFlightVelocity(BoardingSystem.mc(after.velocity()));
             p.setOnGround(false);p.fallDistance=0;
             if(p.networkHandler instanceof BoardingConnection c)c.drmd$bodyMovementOwned();
-            boolean active=world.getTime()-l.lastNear<=4;sync(p,l,active);
+            boolean active=world.getTime()-l.lastNear<=4;sync(p,l,active,null);
             if(!active)LEASES.remove(p.getUuid());
         }
         PENDING.values().removeIf(d->d.world==world);
@@ -128,15 +145,25 @@ public final class FlightBodySystem {
         for(var entry:List.copyOf(LEASES.entrySet())) {
             var l=entry.getValue();if(l.world!=world)continue;var p=l.player.get();
             if(p==null||p.isRemoved()||p.getWorld()!=world||!eligible(p)) {
-                if(p!=null&&!p.isRemoved()&&p.getWorld()==world)sync(p,l,false);
+                if(p!=null&&!p.isRemoved()&&p.getWorld()==world)sync(p,l,false,null);
                 LEASES.remove(entry.getKey());
             }
         }
     }
-    private static void sync(ServerPlayerEntity p,Lease l,boolean active) {
+    private static void sync(ServerPlayerEntity p,Lease l,boolean active,List<BlockBodyEntity> stationaryNeighbours) {
         if(!ServerPlayNetworking.canSend(p,FlightBodyNetworking.State.ID))return;
         var v=DescentPlayerData.get(p).getFlightVelocity();
-        var geometry=nearby(p,v).stream().map(b->new FlightBodyNetworking.Geometry(b.getId(),b.shapeRevision())).toList();
-        ServerPlayNetworking.send(p,new FlightBodyNetworking.State(l.epoch,l.ack,active,p.getX(),p.getY(),p.getZ(),v.x,v.y,v.z,p.getWorld().getRegistryKey().getValue(),geometry));
+        // After a real move the end of the sweep may see a different hull. The idle branch has
+        // already queried this exact pose and velocity without advancing either body.
+        var bodies=stationaryNeighbours!=null?stationaryNeighbours:nearby(p,v);
+        List<FlightBodyNetworking.Geometry> geometry=bodies.isEmpty()?List.of():bodies.stream()
+                .map(b->new FlightBodyNetworking.Geometry(b.getId(),b.shapeRevision())).toList();
+        var state=new FlightBodyNetworking.State(l.epoch,l.ack,active,p.getX(),p.getY(),p.getZ(),v.x,v.y,v.z,
+                p.getWorld().getRegistryKey().getValue(),geometry);
+        long tick=l.world.getTime();
+        boolean idle=active && stationaryNeighbours!=null && bodies.isEmpty();
+        if(!l.idleSync.needsUpdate(state,idle,tick))return;
+        ServerPlayNetworking.send(p,state);
+        l.idleSync.sent(state,tick);
     }
 }
