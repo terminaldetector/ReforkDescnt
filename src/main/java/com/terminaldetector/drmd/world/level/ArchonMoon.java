@@ -27,6 +27,12 @@ public final class ArchonMoon {
 
     private ArchonMoon() {}
 
+    /** The polar landing sites are level. Outside their 64-block radius the maximum cut rises to 24. */
+    public static double reliefLimit(double horizontalDistanceSquared) {
+        double weight = (horizontalDistanceSquared - 64 * 64) / (128.0 * 128 - 64 * 64);
+        return MAX_RELIEF * Math.clamp(weight, 0.0, 1.0);
+    }
+
     public static double surfaceDepth(double x, double y, double z) {
         double dx = x - CENTER_X, dy = y - CENTER_Y, dz = z - CENTER_Z;
         return RADIUS - Math.sqrt(dx * dx + dy * dy + dz * dz);

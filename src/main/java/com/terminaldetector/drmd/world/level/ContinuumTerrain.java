@@ -119,9 +119,8 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 		double surface = 1.0;
 		if (depth < ArchonMoon.MAX_RELIEF + 8) {
 			double dx = x - ArchonMoon.CENTER_X, dz = z - ArchonMoon.CENTER_Z;
-			// The landing mounts at each pole sit on a naturally level patch.
-			double roughnessWeight = MathHelper.clamp((dx * dx + dz * dz - 64 * 64) / (128.0 * 128 - 64 * 64), 0, 1);
-			double cut = roughnessWeight == 0 ? 0 : roughnessWeight * ArchonMoon.MAX_RELIEF
+			double relief = ArchonMoon.reliefLimit(dx * dx + dz * dz);
+			double cut = relief == 0 ? 0 : relief
 					* MathHelper.clamp(.5 + .5 * lunarRoughness.orElseThrow().sample(pos), 0, 1);
 			surface = (depth - cut) / 8;
 		}

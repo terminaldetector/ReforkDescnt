@@ -17,10 +17,12 @@ class LunarShellHandoffTest {
         assertEquals(1, window.axis());
         assertEquals(-1, window.sign());
         int x = ArchonMoon.CENTER_X >> 4, z = ArchonMoon.CENTER_Z >> 4;
-        int crust = (ArchonMoon.CENTER_Y - ArchonMoon.RADIUS + ArchonMoon.MAX_RELIEF) >> 4;
+        int crust = (ArchonMoon.CENTER_Y - ArchonMoon.RADIUS) >> 4;
         var incomplete = window.sample((sx, sy, sz) -> sx != x || sy != crust || sz != z);
         assertEquals(0b1110111, incomplete[3]);
         assertEquals(0b1111111, incomplete[2]);
+        // Sodium can leave solid sections behind the lip unmeshed. These should never seal the open shaft.
+        assertEquals(0b1111111, window.sample((sx, sy, sz) -> sy <= crust)[3]);
         assertEquals(0b1111111, window.sample((sx, sy, sz) -> true)[3]);
         assertEquals(0, window.sample((sx, sy, sz) -> false)[3]);
     }

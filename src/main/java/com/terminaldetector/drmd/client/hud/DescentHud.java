@@ -13,6 +13,7 @@ import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.bombardment.BombardmentItems;
 import com.terminaldetector.drmd.world.bombardment.OrdnanceType;
 import com.terminaldetector.drmd.world.layer.WorldLayer;
+import com.terminaldetector.drmd.world.level.ArchonMoon;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
@@ -333,7 +334,11 @@ public final class DescentHud {
 		boolean day = hours >= 6 && hours < 18;
 		boolean dusk = hours == 18 || hours == 5;
 		String environment;
-		if (layer.hasTerrainBiome()) {
+		if (layer.hasTerrainBiome() && mc.player.getY() >= ContinuumAltitudeProfile.MOON_BASE_Y
+				&& ContinuumAltitudeProfile.hasCubicMoon(mc.world)) {
+			long depth = Math.round(ArchonMoon.surfaceDepth(mc.player.getX(), mc.player.getY(), mc.player.getZ()));
+			environment = Text.translatable("hud.drmd.archon.depth", depth).getString();
+		} else if (layer.hasTerrainBiome()) {
 			environment = "BIOME: " + biomeName(mc);
 		} else if (layer.insideWorld() && air != null) {
 			environment = "ENV: " + airName(air);

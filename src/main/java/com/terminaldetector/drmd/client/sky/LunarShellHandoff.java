@@ -45,7 +45,14 @@ final class LunarShellHandoff {
                     int u0 = (firstU + u) * 16 - uCenter;
                     // The closest/farthest corners bound the entire physical surface band in this 16x16 tile.
                     double far = radialNormal(RADIUS + MARGIN, nearest(u0), nearest(v0));
-                    double near = radialNormal(RADIUS - ArchonMoon.MAX_RELIEF - MARGIN, farthest(u0), farthest(v0));
+                    int maxU = farthest(u0), maxV = farthest(v0);
+                    double relief = ArchonMoon.MAX_RELIEF;
+                    if (axis == 1) {
+                        // This chart uses world X/Z. Include the interpolation halo around the entire tile.
+                        double dx = maxU + MARGIN, dz = maxV + MARGIN;
+                        relief = ArchonMoon.reliefLimit(dx * dx + dz * dz);
+                    }
+                    double near = radialNormal(RADIUS - relief - MARGIN, maxU, maxV);
                     int first = section(normalCenter + (sign < 0 ? -far : near));
                     int last = section(normalCenter + (sign < 0 ? -near : far));
                     if (columnReady(firstU + u, firstV + v, first, last, readiness)) rows[v] |= 1 << u;
@@ -68,8 +75,8 @@ final class LunarShellHandoff {
         double eyeV(Vec3d eye) { return axis == 2 ? eye.y : eye.z; }
     }
 
-    private static double radialNormal(int radius, int u, int v) {
-        return Math.sqrt((double) radius * radius - (double) u * u - (double) v * v);
+    private static double radialNormal(double radius, int u, int v) {
+        return Math.sqrt(radius * radius - (double) u * u - (double) v * v);
     }
 
     private static int nearest(int min) { return Math.max(0, Math.max(min, -min - 16)); }
