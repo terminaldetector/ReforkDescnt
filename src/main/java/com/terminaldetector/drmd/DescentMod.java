@@ -194,7 +194,7 @@ public class DescentMod implements ModInitializer {
 			// different things — loaded chunks and entities on one side, player count on the other — so a
 			// single figure for "the mod" could not say which to look at. See DiagServerTick.
 			long worldStart = com.terminaldetector.drmd.diag.DiagServerTick.begin();
-			com.terminaldetector.drmd.world.smoke.SmokeSystem.tick();
+			com.terminaldetector.drmd.world.smoke.SmokeSystem.tick(server);
 			com.terminaldetector.drmd.world.gravity.TransientGravityFields.tick(server);
 			com.terminaldetector.drmd.world.gravity.EntityGravitySystem.tick(server);
 			com.terminaldetector.drmd.world.trap.MagneticAnomalySystem.tick(server);

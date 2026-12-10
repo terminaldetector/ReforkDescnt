@@ -157,7 +157,7 @@ public class EndReactorBossEntity extends HostileEntity {
 	private void pulse(ServerWorld sw) {
 		WeaponFx.explode(this, sw, getPos(), 40f, 6f, DamageClass.EXPLOSIVE, false);
 		FireSystem.igniteBlast(sw, getBlockPos(), 6, 4);
-		SmokeSystem.emit(getPos(), SmokeSystem.Source.REACTOR, 3f, 0.7f, 80);
+		SmokeSystem.emit(sw, getPos(), SmokeSystem.Source.REACTOR, 3f, 0.7f, 80);
 		sw.playSound(null, getX(), getY(), getZ(), SoundEvents.ENTITY_GENERIC_EXPLODE, SoundCategory.HOSTILE, 1.5f, 0.5f);
 		scarPlanetFromOrbit(sw, getTarget() != null ? getTarget() : this, 2);
 	}
@@ -207,7 +207,7 @@ public class EndReactorBossEntity extends HostileEntity {
 		EndReactorState state = EndReactorState.get(sw);
 		state.setPhase(EndReactorState.Phase.DEFEATED);
 		WeaponFx.explode(this, sw, getPos(), 120f, 10f, DamageClass.EXPLOSIVE, true);
-		SmokeSystem.emitExplosion(getPos(), 6f);
+		SmokeSystem.emitExplosion(sw, getPos(), 6f);
 		Vec3d core = anchor.equals(Vec3d.ZERO) ? getPos() : anchor;
 		BlockPos pad = BlockPos.ofFloored(core.x, core.y - 12.0, core.z);
 		EndReactorSession.placeExitGateways(sw, pad);

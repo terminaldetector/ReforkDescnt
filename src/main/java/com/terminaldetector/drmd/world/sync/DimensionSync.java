@@ -18,38 +18,35 @@ import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 
 import java.util.ArrayList;
-import java.util.List;
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * Full column · orbit · End synchronization hub.
  *
  * <ul>
  *   <li>Persist facility breaches + meteor falls on Overworld {@link DimensionSyncState}</li>
- *   <li>Broadcast smoke clouds to every client (dedicated MP)</li>
+ *   <li>Send nearby smoke to clients in its own world</li>
  *   <li>Broadcast reactor/aftermath HUD snapshot to OW / End / high orbit pilots</li>
  * </ul>
  */
 public final class DimensionSync {
 	private static boolean loaded;
-	private static int smokeSeq;
-	private static volatile boolean smokeDirty = true;
+	private static final Set<ServerPlayerEntity> VIEWERS_WITH_SMOKE = Collections.newSetFromMap(new WeakHashMap<>());
 
 	private DimensionSync() {}
-
-	public static void markSmokeDirty() {
-		smokeDirty = true;
-	}
 
 	/** Load persistent fight/fall state after server start clears in-memory maps. */
 	public static void load(MinecraftServer server) {
 		loaded = false;
+		VIEWERS_WITH_SMOKE.clear();
 		ServerWorld ow = server.getOverworld();
 		if (ow == null) return;
 		DimensionSyncState state = DimensionSyncState.get(ow);
 		FacilityReactorFight.loadFrom(state, server);
 		ReactorAftermath.loadFrom(state);
 		loaded = true;
-		smokeDirty = true;
 		DescentMod.LOGGER.info("Dimension sync loaded — facilities={} falls={} lastDet={}",
 				state.facilities().size(), state.falls().size(), state.lastDetonationGameTime());
 	}
@@ -64,10 +61,8 @@ public final class DimensionSync {
 		if (tick % 20 == 0) {
 			persist(server, ow);
 		}
-		// Smoke sync ~5 Hz when dirty / always light refresh
-		if (smokeDirty || tick % 8 == 0) {
-			broadcastSmoke(server);
-			smokeDirty = false;
+		if (tick % SmokeSystem.SNAPSHOT_INTERVAL == 0) {
+			for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) sendSmoke(player);
 		}
 		// Reactor HUD snapshot ~2 Hz
 		if (tick % 10 == 0) {
@@ -86,33 +81,26 @@ public final class DimensionSync {
 		if (ow == null) return;
 		DimensionSyncState state = DimensionSyncState.get(ow);
 		state.recordDetonation(ow.getTime(), at, orbital);
-		markSmokeDirty();
 		// Immediate reactor push so End pilots see the stamp
 		broadcastReactor(server);
 	}
 
-	private static ModNetworking.SmokePayload buildSmokePayload() {
-		List<SmokeSystem.Cloud> all = SmokeSystem.all();
-		// Cap wire size — densest/longest-lived 48
-		all.sort((a, b) -> Float.compare(b.density * b.life, a.density * a.life));
-		int n = Math.min(48, all.size());
-		ArrayList<ModNetworking.SmokePayload.Cloud> wire = new ArrayList<>(n);
-		for (int i = 0; i < n; i++) {
-			SmokeSystem.Cloud c = all.get(i);
-			wire.add(new ModNetworking.SmokePayload.Cloud(
-					c.id.getMostSignificantBits(), c.id.getLeastSignificantBits(),
-					(float) c.pos.x, (float) c.pos.y, (float) c.pos.z,
-					c.radius, c.density, c.life, c.source.ordinal(), c.colorRgb));
+	private static void sendSmoke(ServerPlayerEntity player) {
+		if (player.isRemoved() || !ServerPlayNetworking.canSend(player, ModNetworking.SmokePayload.ID)) return;
+		var world = player.getServerWorld();
+		var nearby = SmokeSystem.visible(world, player.getEyePos());
+		if (nearby.isEmpty()) {
+			if (!VIEWERS_WITH_SMOKE.remove(player)) return;
+		} else {
+			VIEWERS_WITH_SMOKE.add(player);
 		}
-		smokeSeq++;
-		return new ModNetworking.SmokePayload(smokeSeq, wire);
-	}
-
-	private static void broadcastSmoke(MinecraftServer server) {
-		ModNetworking.SmokePayload payload = buildSmokePayload();
-		for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
-			ServerPlayNetworking.send(p, payload);
+		var wire = new ArrayList<ModNetworking.SmokePayload.Cloud>(nearby.size());
+		for (var cloud : nearby) {
+			var pos = cloud.position();
+			wire.add(new ModNetworking.SmokePayload.Cloud(cloud.id(), pos.x, pos.y, pos.z,
+					cloud.radius(), cloud.density(), cloud.color()));
 		}
+		ServerPlayNetworking.send(player, new ModNetworking.SmokePayload(world.getRegistryKey().getValue(), wire));
 	}
 
 	private static ModNetworking.ReactorSyncPayload buildReactorPayload(MinecraftServer server) {
@@ -178,7 +166,7 @@ public final class DimensionSync {
 		if (!loaded) return;
 		MinecraftServer server = player.getServer();
 		if (server == null || server.getOverworld() == null) return;
-		ServerPlayNetworking.send(player, buildSmokePayload());
+		sendSmoke(player);
 		if (needsReactorHud(player)) {
 			ServerPlayNetworking.send(player, buildReactorPayload(server));
 		}

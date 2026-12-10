@@ -131,7 +131,7 @@ public final class BombardVillageGoal extends Goal {
 		bomb.configure(type, drone, villageAim);
 		sw.spawnEntity(bomb);
 		com.terminaldetector.drmd.world.smoke.SmokeSystem.emit(
-				drop, com.terminaldetector.drmd.world.smoke.SmokeSystem.Source.BOMB_TRAIL, 0.7f, 0.4f, 40,
+				sw, drop, com.terminaldetector.drmd.world.smoke.SmokeSystem.Source.BOMB_TRAIL, 0.7f, 0.4f, 40,
 				down.multiply(0.03));
 	}
 

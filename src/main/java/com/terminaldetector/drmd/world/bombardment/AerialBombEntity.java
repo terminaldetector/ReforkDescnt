@@ -177,17 +177,10 @@ public class AerialBombEntity extends Entity {
 			Vec3d trail = aft.multiply(0.12);
 			getWorld().addParticle(new DustParticleEffect(new Vector3f(r * 0.7f, g * 0.7f, b * 0.7f), size * 0.75f),
 					getX() + trail.x, getY() + trail.y, getZ() + trail.z, 0, 0, 0);
-			getWorld().addParticle(ParticleTypes.LARGE_SMOKE,
-					getX() + aft.x * 0.25, getY() + aft.y * 0.25, getZ() + aft.z * 0.25,
-					aft.x * 0.02, aft.y * 0.02, aft.z * 0.02);
 			if (rocketFx) {
 				getWorld().addParticle(ParticleTypes.FLAME,
 						getX() + aft.x * 0.15, getY() + aft.y * 0.15, getZ() + aft.z * 0.15,
 						aft.x * 0.04, aft.y * 0.04, aft.z * 0.04);
-			}
-			if (ageTicks % 2 == 0) {
-				SmokeSystem.emit(getPos(), SmokeSystem.Source.BOMB_TRAIL, 0.6f, 0.45f, 50,
-						aft.multiply(0.03));
 			}
 			return;
 		}
@@ -252,11 +245,11 @@ public class AerialBombEntity extends Entity {
 				? next.add(vel.normalize().multiply(0.5))
 				: next.add(gDir.multiply(0.5));
 
-		if (ageTicks % 2 == 0) {
+		if (!submunition && ageTicks % 5 == 0) {
 			Vec3d trailVel = vel.lengthSquared() > 1e-6
 					? vel.normalize().multiply(-0.03)
 					: gDir.multiply(-0.02);
-			SmokeSystem.emit(from, SmokeSystem.Source.BOMB_TRAIL, 0.6f, 0.45f, 50, trailVel);
+			SmokeSystem.emit((ServerWorld) getWorld(), from, SmokeSystem.Source.BOMB_TRAIL, .6f, .4f, 25, trailVel);
 		}
 
         if(!com.terminaldetector.drmd.world.edit.WorldEditSafety.loadedSegment(getWorld(),from,lookAhead))return;
@@ -364,7 +357,7 @@ public class AerialBombEntity extends Entity {
 
 		float opener = AtmosphereRules.scaleBlast(getY(), 2.4f * type.blastPower);
 		sw.createExplosion(this, getX(), getY(), getZ(), opener * 0.55f, true, World.ExplosionSourceType.TNT);
-		SmokeSystem.emitExplosion(getPos(), opener);
+		SmokeSystem.emitExplosion(sw, getPos(), opener);
 
 		for (int i = 0; i < count; i++) {
 			Vec3d dir;
@@ -431,7 +424,7 @@ public class AerialBombEntity extends Entity {
 		}
 		if(structured()){var owner=principal(sw);if(owner==null)return;sw.createExplosion(this,sw.getDamageSources().explosion(this,owner),ClusterOrdnanceSafety.behavior(sw,owner),getPos(),power,false,World.ExplosionSourceType.TNT);}
         else sw.createExplosion(this, getX(), getY(), getZ(), power, true, World.ExplosionSourceType.TNT);
-		SmokeSystem.emitExplosion(getPos(), power);
+		SmokeSystem.emitExplosion(sw, getPos(), power);
 		BlockPos at = getBlockPos();
 		com.terminaldetector.drmd.world.mega.SkyUfoEntity.notifyBombDetonation(sw, at, power);
 
@@ -441,7 +434,7 @@ public class AerialBombEntity extends Entity {
 					type.incendiary ? 7 : (type.rocket ? 5 : 3));
 		}
 		if (AtmosphereBand.at(getY()).highPressure) {
-			SmokeSystem.emit(getPos(), SmokeSystem.Source.TNT, 4f, 0.9f, 120);
+			SmokeSystem.emit(sw, getPos(), SmokeSystem.Source.TNT, 4f, 0.9f, 120);
 		}
 	}
 
@@ -449,7 +442,7 @@ public class AerialBombEntity extends Entity {
 	private void detonateVirusNether(ServerWorld sw) {
 		float power = AtmosphereRules.scaleBlast(getY(), 2.6f * type.blastPower * blastMul);
 		sw.createExplosion(this, getX(), getY(), getZ(), power, true, World.ExplosionSourceType.TNT);
-		SmokeSystem.emitExplosion(getPos(), power);
+		SmokeSystem.emitExplosion(sw, getPos(), power);
 		BlockPos ground = groundBelow(sw, getBlockPos());
 		corruptNether(sw, ground, 3 + (int) (power * 0.6f), sw.getRandom());
 		FireSystem.igniteBlast(sw, ground, 10, 5);
@@ -459,7 +452,7 @@ public class AerialBombEntity extends Entity {
 	private void detonateVirusSculk(ServerWorld sw) {
 		float power = AtmosphereRules.scaleBlast(getY(), 2.2f * type.blastPower * blastMul);
 		sw.createExplosion(this, getX(), getY(), getZ(), power, true, World.ExplosionSourceType.TNT);
-		SmokeSystem.emitExplosion(getPos(), power);
+		SmokeSystem.emitExplosion(sw, getPos(), power);
 		BlockPos ground = groundBelow(sw, getBlockPos());
 		corruptSculk(sw, ground, 3 + (int) (power * 0.6f), sw.getRandom());
 		darkenNearby(sw, ground, 5 + power);

@@ -108,9 +108,8 @@ public class TunnelDrillRigBlock extends Block {
 		WeaponFx.drillTunnel(world, cut, Vec3d.of(face.getVector()), null, TUNNEL_RADIUS, 2);
 
 		world.playSound(null, pos, SoundEvents.BLOCK_BEACON_AMBIENT, SoundCategory.BLOCKS, 0.5f, 0.45f);
-		SmokeSystem.emit(to, SmokeSystem.Source.INDUSTRIAL, 2.0f, 0.6f, 100);
-		SmokeSystem.emit(from, SmokeSystem.Source.ENGINE, 0.8f, 0.3f, 40);
-		world.spawnParticles(ParticleTypes.LARGE_SMOKE, to.x, to.y, to.z, 8, 0.6, 0.5, 0.6, 0.02);
+		SmokeSystem.emit(world, to, SmokeSystem.Source.INDUSTRIAL, 2.0f, 0.6f, 100);
+		SmokeSystem.emit(world, from, SmokeSystem.Source.ENGINE, 0.8f, 0.3f, 40);
 	}
 
 	@Override

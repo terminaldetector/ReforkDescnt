@@ -60,11 +60,7 @@ public final class WeaponFx {
 		int flame = heavy ? 12 : 4;
 		world.spawnParticles(ParticleTypes.LAVA, to.x, to.y, to.z, lava, 0.25, 0.25, 0.25, 0.03);
 		world.spawnParticles(ParticleTypes.FLAME, to.x, to.y, to.z, flame, 0.18, 0.18, 0.18, 0.02);
-		world.spawnParticles(ParticleTypes.SMOKE, to.x, to.y, to.z, heavy ? 10 : 3, 0.2, 0.25, 0.2, 0.02);
-		if (heavy) {
-			world.spawnParticles(ParticleTypes.LARGE_SMOKE, to.x, to.y, to.z, 4, 0.3, 0.3, 0.3, 0.01);
-		}
-		SmokeSystem.emit(to, heavy ? SmokeSystem.Source.INDUSTRIAL : SmokeSystem.Source.DAMAGE,
+		SmokeSystem.emit(world, to, heavy ? SmokeSystem.Source.INDUSTRIAL : SmokeSystem.Source.DAMAGE,
 				heavy ? 1.6f : 0.7f, heavy ? 0.55f : 0.3f, heavy ? 80 : 40);
 	}
 
@@ -93,7 +89,7 @@ public final class WeaponFx {
 		}
 		world.spawnParticles(ParticleTypes.FLASH, to.x, to.y, to.z, 1, 0, 0, 0, 0);
 		world.spawnParticles(ParticleTypes.CRIT, to.x, to.y, to.z, 10, 0.35, 0.35, 0.35, 0.08);
-		SmokeSystem.emit(to, SmokeSystem.Source.DAMAGE, 1.1f, 0.4f, 50);
+		SmokeSystem.emit(world, to, SmokeSystem.Source.DAMAGE, 1.1f, 0.4f, 50);
 		world.playSound(null, to.x, to.y, to.z, SoundEvents.BLOCK_BEACON_ACTIVATE,
 				SoundCategory.PLAYERS, 0.35f, 1.85f);
 	}
@@ -113,9 +109,6 @@ public final class WeaponFx {
 		world.spawnParticles(ParticleTypes.FLAME,
 				pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5,
 				4 + intensity * 2, 0.25, 0.25, 0.25, 0.01);
-		world.spawnParticles(ParticleTypes.SMOKE,
-				pos.getX() + 0.5, pos.getY() + 0.6, pos.getZ() + 0.5,
-				3, 0.2, 0.2, 0.2, 0.01);
 		world.playSound(null, pos, SoundEvents.BLOCK_FIRE_EXTINGUISH, SoundCategory.BLOCKS,
 				0.25f + intensity * 0.1f, 1.4f + world.getRandom().nextFloat() * 0.3f);
 
@@ -187,7 +180,7 @@ public final class WeaponFx {
 		if(structuralImpact!=null)structuralImpact.run();
 		float power = AtmosphereRules.scaleBlast(pos.y,
 				MathHelper.clamp(splashRadiusBlocks * 0.55f, 1.15f, 7.5f));
-		SmokeSystem.emitExplosion(pos, power);
+		SmokeSystem.emitExplosion(world, pos, power);
 		world.spawnParticles(ParticleTypes.EXPLOSION, pos.x, pos.y, pos.z, 1, 0, 0, 0, 0);
 		if (power > 2.8f) {
 			world.spawnParticles(ParticleTypes.EXPLOSION_EMITTER, pos.x, pos.y, pos.z, 1, 0, 0, 0, 0);
@@ -254,11 +247,8 @@ public final class WeaponFx {
 		world.spawnParticles(ParticleTypes.LAVA,
 				center.getX() + 0.5, center.getY() + 0.5, center.getZ() + 0.5,
 				6 + r * 4, 0.35 * r, 0.35 * r, 0.35 * r, 0.02);
-		world.spawnParticles(ParticleTypes.LARGE_SMOKE,
-				center.getX() + 0.5, center.getY() + 0.5, center.getZ() + 0.5,
-				3 + r * 2, 0.4 * r, 0.35 * r, 0.4 * r, 0.01);
 		if (melted > 0) {
-			SmokeSystem.emit(Vec3d.ofCenter(center), SmokeSystem.Source.INDUSTRIAL,
+			SmokeSystem.emit(world, Vec3d.ofCenter(center), SmokeSystem.Source.INDUSTRIAL,
 					0.8f + r * 0.35f, 0.35f + r * 0.1f, 50 + r * 20);
 		}
 	}
@@ -293,7 +283,7 @@ public final class WeaponFx {
 		for (int step = 0; step < len; step++) {
 			if (step % 2 != 0) continue;
 			Vec3d at = segStart.add(n.multiply(step));
-			SmokeSystem.emit(at, SmokeSystem.Source.INDUSTRIAL, 1.4f, 0.5f, 70);
+			SmokeSystem.emit(world, at, SmokeSystem.Source.INDUSTRIAL, 1.4f, 0.5f, 70);
 			world.spawnParticles(ParticleTypes.FLAME, at.x, at.y, at.z, 6, 0.4, 0.4, 0.4, 0.02);
 		}
 		if (carved > 0) {

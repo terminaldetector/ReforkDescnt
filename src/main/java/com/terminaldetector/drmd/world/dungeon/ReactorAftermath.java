@@ -40,14 +40,11 @@ public final class ReactorAftermath {
 	private ReactorAftermath() {}
 
 	public static void onFacilityDetonation(ServerWorld host, BlockPos core, boolean orbital) {
-		SmokeSystem.emitExplosion(Vec3d.ofCenter(core), orbital ? 14f : 8f);
+		SmokeSystem.emitExplosion(host, Vec3d.ofCenter(core), orbital ? 14f : 8f);
 		FireSystem.igniteBlast(host, core, orbital ? 16 : 10, orbital ? 10 : 6);
 		host.spawnParticles(ParticleTypes.ASH,
 				core.getX() + 0.5, core.getY() + 2, core.getZ() + 0.5,
 				80, 6, 4, 6, 0.02);
-		host.spawnParticles(ParticleTypes.CAMPFIRE_SIGNAL_SMOKE,
-				core.getX() + 0.5, core.getY() + 3, core.getZ() + 0.5,
-				40, 5, 3, 5, 0.01);
 
 		ServerWorld ow = host.getServer().getOverworld();
 		if (ow == null) return;
@@ -96,13 +93,13 @@ public final class ReactorAftermath {
 			FallEvent e = FALLS.get(i);
 			e.ticksLeft--;
 			if (e.ticksLeft > 0) continue;
-			SmokeSystem.emit(new Vec3d(e.blockX + 0.5, 120, e.blockZ + 0.5),
+			SmokeSystem.emit(ow, new Vec3d(e.blockX + 0.5, 120, e.blockZ + 0.5),
 					SmokeSystem.Source.REACTOR, 5f, 0.7f, 120);
 			if (ow.isChunkLoaded(e.blockX >> 4, e.blockZ >> 4)) {
 				BlockPos at = ow.getTopPosition(Heightmap.Type.MOTION_BLOCKING,
 						new BlockPos(e.blockX, 0, e.blockZ));
 				FireSystem.igniteBlast(ow, at, 5, 3);
-				SmokeSystem.emitExplosion(Vec3d.ofCenter(at), 4f);
+				SmokeSystem.emitExplosion(ow, Vec3d.ofCenter(at), 4f);
 				ow.spawnParticles(ParticleTypes.ASH,
 						at.getX() + 0.5, at.getY() + 2, at.getZ() + 0.5,
 						40, 3, 2, 3, 0.02);

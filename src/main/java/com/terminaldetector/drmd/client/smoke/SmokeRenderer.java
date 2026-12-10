@@ -1,99 +1,182 @@
 package com.terminaldetector.drmd.client.smoke;
 
-import com.mojang.blaze3d.systems.RenderSystem;
+import com.terminaldetector.drmd.client.DescentClientState;
+import com.terminaldetector.drmd.network.ModNetworking.SmokePayload;
 import com.terminaldetector.drmd.world.smoke.SmokeSystem;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
-import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.BufferBuilder;
-import net.minecraft.client.render.BufferRenderer;
 import net.minecraft.client.render.GameRenderer;
+import net.minecraft.client.render.RenderLayer;
+import net.minecraft.client.render.RenderPhase;
 import net.minecraft.client.render.Tessellator;
 import net.minecraft.client.render.VertexFormat;
 import net.minecraft.client.render.VertexFormats;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 
-/**
- * Smoke by distance band: far columns → large puffs → local blobs.
- */
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 public final class SmokeRenderer {
-	private SmokeRenderer() {}
+    private static final int SNAPSHOT_TIMEOUT = 20;
+    private static final float MAX_ANGULAR_RADIUS = .35f;
+    private static final double FRAME_COVERAGE = .65;
+    private static final Map<Long, Cloud> CLOUDS = new LinkedHashMap<>();
+    private static final ArrayList<Puff> PUFFS = new ArrayList<>(SmokeSystem.MAX_VISIBLE);
+    private static final Comparator<Puff> BACK_TO_FRONT = Comparator.comparingDouble(Puff::depth).reversed();
+    private static ClientWorld world;
+    private static int snapshotAge;
 
-	public static void register() {
-		WorldRenderEvents.AFTER_TRANSLUCENT.register(SmokeRenderer::render);
-	}
+    private record Cloud(Vec3d from, Vec3d to, float radius, float density, int color, boolean arriving) {
+        Vec3d position(float blend) { return from.equals(to) ? to : from.lerp(to, blend); }
+    }
 
-	private static void render(WorldRenderContext ctx) {
-		MinecraftClient mc = MinecraftClient.getInstance();
-		if (mc.player == null || mc.world == null) return;
-		var clouds = SmokeSystem.visibleNear(mc.player.getPos(), 64);
-		if (clouds.isEmpty()) return;
+    private record Puff(double depth, float x, float y, float z, float radius, float alpha, int color) {}
 
-		Vec3d cam = ctx.camera().getPos();
-		Matrix4f mat = ctx.matrixStack().peek().getPositionMatrix();
-		RenderSystem.enableBlend();
-		RenderSystem.defaultBlendFunc();
-		RenderSystem.disableCull();
-		RenderSystem.setShader(GameRenderer::getPositionColorProgram);
-		RenderSystem.depthMask(false);
+    private SmokeRenderer() {}
 
-		BufferBuilder buf = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
-		int drawn = 0;
-		for (SmokeSystem.Cloud c : clouds) {
-			SmokeSystem.Band band = SmokeSystem.drawBand(c, cam);
-			float a = switch (band) {
-				case FAR -> 0.12f * c.density;
-				case MID -> 0.18f * c.density;
-				case NEAR -> 0.28f * c.density;
-				case LOCAL -> 0.35f * c.density;
-			};
-			float r = ((c.colorRgb >> 16) & 0xFF) / 255f;
-			float g = ((c.colorRgb >> 8) & 0xFF) / 255f;
-			float b = (c.colorRgb & 0xFF) / 255f;
-			float rad = c.radius * switch (band) {
-				case FAR -> 2.2f;
-				case MID -> 1.4f;
-				default -> 1.0f;
-			};
-			int puffs = band == SmokeSystem.Band.FAR ? 1 : band == SmokeSystem.Band.MID ? 3 : 5;
-			for (int i = 0; i < puffs; i++) {
-				float ox = (i - puffs / 2f) * rad * 0.35f;
-				box(buf, mat,
-						(float) (c.pos.x + ox - cam.x),
-						(float) (c.pos.y - cam.y),
-						(float) (c.pos.z - cam.z),
-						rad * (band == SmokeSystem.Band.FAR ? 1.5f : 0.7f),
-						r, g, b, a);
-				if (++drawn > 400) break;
-			}
-			if (drawn > 400) break;
-		}
-		var built = buf.endNullable();
-		if (built != null) BufferRenderer.drawWithGlobalProgram(built);
-		RenderSystem.depthMask(true);
-		RenderSystem.enableCull();
-		RenderSystem.disableBlend();
-	}
+    public static void register() {
+        ClientPlayNetworking.registerGlobalReceiver(SmokePayload.ID, (payload, context) ->
+                context.client().execute(() -> accept(context.client().world, payload)));
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> clear());
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if (world != client.world || ++snapshotAge >= SNAPSHOT_TIMEOUT) clear();
+            DescentClientState.smokeObscurity = client.player == null ? 0f : obscurity(client.player.getEyePos());
+        });
+        WorldRenderEvents.AFTER_TRANSLUCENT.register(SmokeRenderer::render);
+    }
 
-	private static void box(BufferBuilder buf, Matrix4f mat, float cx, float cy, float cz,
-							float r, float red, float g, float b, float a) {
-		float x0 = cx - r, x1 = cx + r, y0 = cy - r * 0.6f, y1 = cy + r * 1.2f, z0 = cz - r, z1 = cz + r;
-		quad(buf, mat, x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, red, g, b, a);
-		quad(buf, mat, x0, y0, z1, x0, y1, z1, x1, y1, z1, x1, y0, z1, red, g, b, a);
-		quad(buf, mat, x0, y0, z0, x0, y0, z1, x1, y0, z1, x1, y0, z0, red, g, b, a);
-		quad(buf, mat, x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1, red, g, b, a);
-		quad(buf, mat, x0, y0, z0, x0, y1, z0, x0, y1, z1, x0, y0, z1, red, g, b, a);
-		quad(buf, mat, x1, y0, z0, x1, y0, z1, x1, y1, z1, x1, y1, z0, red, g, b, a);
-	}
+    private static void clear() {
+        world = null;
+        snapshotAge = 0;
+        CLOUDS.clear();
+        PUFFS.clear();
+    }
 
-	private static void quad(BufferBuilder buf, Matrix4f mat,
-							 float x0, float y0, float z0, float x1, float y1, float z1,
-							 float x2, float y2, float z2, float x3, float y3, float z3,
-							 float r, float g, float b, float a) {
-		buf.vertex(mat, x0, y0, z0).color(r, g, b, a);
-		buf.vertex(mat, x1, y1, z1).color(r, g, b, a);
-		buf.vertex(mat, x2, y2, z2).color(r, g, b, a);
-		buf.vertex(mat, x3, y3, z3).color(r, g, b, a);
-	}
+    private static void accept(ClientWorld current, SmokePayload payload) {
+        if (current == null || !current.getRegistryKey().getValue().equals(payload.dimension())) return;
+        if (world != current) clear();
+        world = current;
+        var next = new LinkedHashMap<Long, Cloud>();
+        float blend = blend(snapshotAge);
+        for (var sample : payload.clouds()) {
+            var position = new Vec3d(sample.x(), sample.y(), sample.z());
+            if (!Double.isFinite(position.lengthSquared()) || !Float.isFinite(sample.radius()) ||
+                    !Float.isFinite(sample.density()) || sample.radius() <= 0 || sample.density() <= 0) continue;
+            var previous = CLOUDS.get(sample.id());
+            next.put(sample.id(), new Cloud(previous == null ? position : previous.position(blend), position,
+                    Math.min(24f, sample.radius()), Math.min(1f, sample.density()), sample.colorRgb(), previous == null));
+        }
+        CLOUDS.clear();
+        CLOUDS.putAll(next);
+        snapshotAge = 0;
+    }
+
+    private static float blend(float age) {
+        return MathHelper.clamp(age / SmokeSystem.SNAPSHOT_INTERVAL, 0f, 1f);
+    }
+
+    private static float obscurity(Vec3d eye) {
+        float sum = 0;
+        float blend = blend(snapshotAge);
+        for (Cloud cloud : CLOUDS.values()) {
+            double radius = cloud.radius() * 2;
+            double distanceSq = cloud.position(blend).squaredDistanceTo(eye);
+            if (distanceSq >= radius * radius) continue;
+            sum += cloud.density() * (1f - (float) (Math.sqrt(distanceSq) / radius));
+            if (sum >= .85f) return .85f;
+        }
+        return sum;
+    }
+
+    private static void render(WorldRenderContext context) {
+        if (world == null || world != context.world() || CLOUDS.isEmpty() || context.matrixStack() == null) return;
+        var camera = context.camera();
+        var cameraPos = camera.getPos();
+        var rotation = camera.getRotation();
+        var forward = new Vector3f(0, 0, -1).rotate(rotation);
+        var frustum = context.frustum();
+        float blend = blend(snapshotAge + context.tickCounter().getTickDelta(false));
+        double coverage = 0;
+        PUFFS.clear();
+
+        for (Cloud cloud : CLOUDS.values()) {
+            var position = cloud.position(blend);
+            float x = (float) (position.x - cameraPos.x);
+            float y = (float) (position.y - cameraPos.y);
+            float z = (float) (position.z - cameraPos.z);
+            double depth = x * forward.x + y * forward.y + z * forward.z;
+            if (depth <= .15) continue;
+            double range = SmokeSystem.viewDistance(cloud.radius());
+            double distanceSq = x * x + y * y + z * z;
+            if (distanceSq >= range * range) continue;
+            float radius = Math.min(cloud.radius(), (float) depth * MAX_ANGULAR_RADIUS);
+            float alpha = .65f * cloud.density() * Math.min(1f, radius / cloud.radius());
+            alpha *= MathHelper.clamp((float) ((1 - distanceSq / (range * range)) * 4), 0f, 1f);
+            if (cloud.arriving()) alpha *= blend;
+            if (alpha < .01f) continue;
+            double extent = radius * Math.sqrt(2);
+            if (frustum != null && !frustum.isVisible(new Box(
+                    position.x - extent, position.y - extent, position.z - extent,
+                    position.x + extent, position.y + extent, position.z + extent))) continue;
+
+            double angularRadius = radius / depth;
+            double area = angularRadius * angularRadius;
+            if (coverage + area > FRAME_COVERAGE) continue;
+            coverage += area;
+            PUFFS.add(new Puff(depth, x, y, z, radius, alpha, cloud.color()));
+        }
+
+        if (PUFFS.isEmpty()) return;
+        PUFFS.sort(BACK_TO_FRONT);
+        var buffer = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_TEXTURE_COLOR);
+        var matrix = context.matrixStack().peek().getPositionMatrix();
+        var right = new Vector3f(1, 0, 0).rotate(rotation);
+        var up = new Vector3f(0, 1, 0).rotate(rotation);
+        for (Puff puff : PUFFS) {
+            float size = puff.radius();
+            float r = (puff.color() >> 16 & 255) / 255f;
+            float g = (puff.color() >> 8 & 255) / 255f;
+            float b = (puff.color() & 255) / 255f;
+            float rx = right.x * size, ry = right.y * size, rz = right.z * size;
+            float ux = up.x * size, uy = up.y * size, uz = up.z * size;
+            vertex(buffer, matrix, puff, -rx - ux, -ry - uy, -rz - uz, 0, 1, r, g, b);
+            vertex(buffer, matrix, puff, rx - ux, ry - uy, rz - uz, 1, 1, r, g, b);
+            vertex(buffer, matrix, puff, rx + ux, ry + uy, rz + uz, 1, 0, r, g, b);
+            vertex(buffer, matrix, puff, -rx + ux, -ry + uy, -rz + uz, 0, 0, r, g, b);
+        }
+        var built = buffer.endNullable();
+        if (built != null) SmokeLayer.LAYER.draw(built);
+    }
+
+    private static void vertex(BufferBuilder buffer, Matrix4f matrix, Puff puff,
+                               float x, float y, float z, float u, float v, float r, float g, float b) {
+        buffer.vertex(matrix, puff.x() + x, puff.y() + y, puff.z() + z)
+                .texture(u, v).color(r, g, b, puff.alpha());
+    }
+
+    private static final class SmokeLayer extends RenderLayer {
+        private static final RenderLayer LAYER = of("drmd_smoke", VertexFormats.POSITION_TEXTURE_COLOR,
+                VertexFormat.DrawMode.QUADS, 4096, false, false, MultiPhaseParameters.builder()
+                        .program(new RenderPhase.ShaderProgram(GameRenderer::getPositionTexColorProgram))
+                        .texture(new RenderPhase.Texture(Identifier.of("drmd", "textures/misc/smoke.png"), true, false))
+                        .transparency(TRANSLUCENT_TRANSPARENCY).cull(DISABLE_CULLING).writeMaskState(COLOR_MASK)
+                        .build(false));
+
+        private SmokeLayer() {
+            super("drmd_smoke_phases", VertexFormats.POSITION_TEXTURE_COLOR, VertexFormat.DrawMode.QUADS,
+                    4096, false, false, () -> {}, () -> {});
+        }
+    }
 }

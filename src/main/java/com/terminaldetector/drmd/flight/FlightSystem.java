@@ -170,7 +170,7 @@ public final class FlightSystem {
 
 		boolean thrusting = Math.abs(forward) > 0.01f || Math.abs(strafe) > 0.01f || Math.abs(vertical) > 0.01f;
 		if (thrusting && player.getServer().getTicks() % 4 == 0) {
-			com.terminaldetector.drmd.world.smoke.SmokeSystem.emit(
+			com.terminaldetector.drmd.world.smoke.SmokeSystem.emit(player.getServerWorld(),
 					player.getPos().subtract(look.multiply(0.8)),
 					com.terminaldetector.drmd.world.smoke.SmokeSystem.Source.ENGINE,
 					afterburner ? 0.7f : 0.4f, afterburner ? 0.4f : 0.25f, afterburner ? 28 : 18);

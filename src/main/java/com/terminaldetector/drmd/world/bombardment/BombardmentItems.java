@@ -76,7 +76,7 @@ public final class BombardmentItems {
             if(!ClusterOrdnanceSafety.volumeLoaded(sw,drop,.5)||!com.terminaldetector.drmd.world.edit.WorldEditSafety.loadedSegment(world,user.getEyePos(),drop)||!com.terminaldetector.drmd.world.edit.WorldEditSafety.mayChange(sw,BlockPos.ofFloored(drop),user))return TypedActionResult.fail(stack);
             var bomb=com.terminaldetector.drmd.entity.ModEntities.AERIAL_BOMB.create(sw);if(bomb==null)return TypedActionResult.fail(stack);bomb.setPosition(drop);if(!sw.isSpaceEmpty(bomb,bomb.getBoundingBox()))return TypedActionResult.fail(stack);
             bomb.setVelocity(velocity);bomb.configure(ordnance,user,null);bomb.program(program,forward?f:down,forward?up:f,down);
-            if(!sw.spawnEntity(bomb))return TypedActionResult.fail(stack);player.getItemCooldownManager().set(this,10);if(!user.getAbilities().creativeMode)stack.decrement(1);SmokeSystemTrail(drop);return TypedActionResult.success(stack);
+            if(!sw.spawnEntity(bomb))return TypedActionResult.fail(stack);player.getItemCooldownManager().set(this,10);if(!user.getAbilities().creativeMode)stack.decrement(1);smokeTrail(sw, drop);return TypedActionResult.success(stack);
         }
 
 		@Override
@@ -110,16 +110,16 @@ public final class BombardmentItems {
 			bomb.setVelocity(eject);
 			bomb.configure(ordnance, user, LASER_MARKS.get(user.getUuid()));
 			sw.spawnEntity(bomb);
-			SmokeSystemTrail(drop);
+			smokeTrail(sw, drop);
 			if (!user.getAbilities().creativeMode) stack.decrement(1);
 			user.sendMessage(Text.translatable(ordnance.rocket?"message.drmd.rocket_launched":"message.drmd.ordnance_launched"),true);
             com.terminaldetector.drmd.DescentMod.LOGGER.debug("Ordnance {} launched by {} at {}",ordnance,user.getUuid(),user.getPos());
 			return TypedActionResult.success(stack);
 		}
 
-		private static void SmokeSystemTrail(Vec3d at) {
+		private static void smokeTrail(ServerWorld world, Vec3d at) {
 			com.terminaldetector.drmd.world.smoke.SmokeSystem.emit(
-					at, com.terminaldetector.drmd.world.smoke.SmokeSystem.Source.ENGINE, 0.5f, 0.3f, 20);
+					world, at, com.terminaldetector.drmd.world.smoke.SmokeSystem.Source.ENGINE, 0.5f, 0.3f, 20);
 		}
 	}
 

@@ -186,7 +186,7 @@ public final class ProjectileFramework {
 						WeaponCore.fireProjectile(frag);
 					}
 				}
-				com.terminaldetector.drmd.world.smoke.SmokeSystem.emitExplosion(at, 1.4f);
+				com.terminaldetector.drmd.world.smoke.SmokeSystem.emitExplosion(sw, at, 1.4f);
 			}
 			case PROXIMITY_MINE -> {
 				LivingEntity own = ctx.projectile().getOwnerLiving();

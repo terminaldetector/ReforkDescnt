@@ -252,48 +252,42 @@ public final class ModNetworking {
 	}
 
 	public static final Identifier SCAFFOLD_ID = Identifier.of(DescentMod.MOD_ID, "scaffold");
-	public static final Identifier SMOKE_ID = Identifier.of(DescentMod.MOD_ID, "smoke");
 	public static final Identifier REACTOR_SYNC_ID = Identifier.of(DescentMod.MOD_ID, "reactor_sync");
 	public static final Identifier FATE_ID = Identifier.of(DescentMod.MOD_ID, "fate");
 	public static final Identifier UFO_MOTION_ID = Identifier.of(DescentMod.MOD_ID, "ufo_motion");
 
-	/** Server → client volumetric smoke snapshot (dedicated MP). */
-	public record SmokePayload(int seq, java.util.List<Cloud> clouds) implements CustomPayload {
-		public record Cloud(long idMsb, long idLsb, float x, float y, float z,
-							float radius, float density, int life, int sourceOrdinal, int colorRgb) {}
+	/** Local visual smoke snapshot, with double precision for the cubic world. */
+	public record SmokePayload(Identifier dimension, java.util.List<Cloud> clouds) implements CustomPayload {
+		public record Cloud(long id, double x, double y, double z, float radius, float density, int colorRgb) {}
 
-		public static final Id<SmokePayload> ID = new Id<>(SMOKE_ID);
+		public static final Id<SmokePayload> ID = new Id<>(Identifier.of(DescentMod.MOD_ID, "smoke_v2"));
 		public static final PacketCodec<RegistryByteBuf, SmokePayload> CODEC = PacketCodec.of(
 				(payload, buf) -> {
-					buf.writeVarInt(payload.seq);
-					buf.writeVarInt(payload.clouds.size());
-					for (Cloud c : payload.clouds) {
-						buf.writeLong(c.idMsb);
-						buf.writeLong(c.idLsb);
-						buf.writeFloat(c.x);
-						buf.writeFloat(c.y);
-						buf.writeFloat(c.z);
-						buf.writeFloat(c.radius);
-						buf.writeFloat(c.density);
-						buf.writeVarInt(c.life);
-						buf.writeVarInt(c.sourceOrdinal);
-						buf.writeInt(c.colorRgb);
+					buf.writeIdentifier(payload.dimension());
+					buf.writeVarInt(payload.clouds().size());
+					for (Cloud cloud : payload.clouds()) {
+						buf.writeVarLong(cloud.id());
+						buf.writeDouble(cloud.x());
+						buf.writeDouble(cloud.y());
+						buf.writeDouble(cloud.z());
+						buf.writeFloat(cloud.radius());
+						buf.writeFloat(cloud.density());
+						buf.writeInt(cloud.colorRgb());
 					}
 				},
 				buf -> {
-					int seq = buf.readVarInt();
-					int n = buf.readVarInt();
-					java.util.ArrayList<Cloud> list = new java.util.ArrayList<>(n);
-					for (int i = 0; i < n; i++) {
-						list.add(new Cloud(
-								buf.readLong(), buf.readLong(),
-								buf.readFloat(), buf.readFloat(), buf.readFloat(),
-								buf.readFloat(), buf.readFloat(),
-								buf.readVarInt(), buf.readVarInt(), buf.readInt()));
+					var dimension = buf.readIdentifier();
+					int count = buf.readVarInt();
+					if (count < 0 || count > com.terminaldetector.drmd.world.smoke.SmokeSystem.MAX_VISIBLE) {
+						throw new io.netty.handler.codec.DecoderException("Invalid smoke cloud count: " + count);
 					}
-					return new SmokePayload(seq, list);
-				}
-		);
+					var clouds = new java.util.ArrayList<Cloud>(count);
+					for (int i = 0; i < count; i++) {
+						clouds.add(new Cloud(buf.readVarLong(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
+								buf.readFloat(), buf.readFloat(), buf.readInt()));
+					}
+					return new SmokePayload(dimension, clouds);
+				});
 		@Override public Id<? extends CustomPayload> getId() { return ID; }
 	}
 

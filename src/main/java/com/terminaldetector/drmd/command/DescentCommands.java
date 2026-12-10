@@ -820,7 +820,7 @@ public final class DescentCommands {
 												+ " | drag=" + band.airDrag
 												+ " thrust×" + band.thrustScale
 												+ " blast×" + band.blastScale
-												+ " | smoke=" + com.terminaldetector.drmd.world.smoke.SmokeSystem.all().size()
+												+ " | smoke=" + com.terminaldetector.drmd.world.smoke.SmokeSystem.count(ctx.getSource().getWorld())
 												+ " fire=" + com.terminaldetector.drmd.world.fire.FireSystem.focusCount()), false);
 								return 1;
 							}))

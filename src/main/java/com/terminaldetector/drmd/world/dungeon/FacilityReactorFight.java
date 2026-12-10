@@ -9,7 +9,6 @@ import com.terminaldetector.drmd.world.sync.DimensionSync;
 import com.terminaldetector.drmd.world.sync.DimensionSyncState;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
-import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.registry.RegistryKeys;
 import net.minecraft.server.MinecraftServer;
@@ -104,7 +103,7 @@ public final class FacilityReactorFight {
 		f.ticksLeft = ESCAPE_TICKS;
 		f.exit = exit;
 
-		SmokeSystem.emitExplosion(Vec3d.ofCenter(f.core), 4f);
+		SmokeSystem.emitExplosion(world, Vec3d.ofCenter(f.core), 4f);
 		FireSystem.igniteBlast(world, f.core, 6, 4);
 		world.playSound(null, f.core.getX() + 0.5, f.core.getY() + 0.5, f.core.getZ() + 0.5,
 				SoundEvents.ENTITY_GENERIC_EXPLODE, SoundCategory.BLOCKS, 1.2f, 0.6f);
@@ -140,10 +139,7 @@ public final class FacilityReactorFight {
 			}
 
 			if (f.ticksLeft % 40 == 0) {
-				SmokeSystem.emit(Vec3d.ofCenter(f.core), SmokeSystem.Source.REACTOR, 3.5f, 0.9f, 80);
-				host.spawnParticles(ParticleTypes.LARGE_SMOKE,
-						f.core.getX() + 0.5, f.core.getY() + 1, f.core.getZ() + 0.5,
-						24, 2, 1.5, 2, 0.02);
+				SmokeSystem.emit(host, Vec3d.ofCenter(f.core).add(0, 1, 0), SmokeSystem.Source.REACTOR, 3.5f, 0.9f, 80);
 				for (ServerPlayerEntity p : host.getPlayers()) {
 					if (p.squaredDistanceTo(Vec3d.ofCenter(f.core)) > 96 * 96) continue;
 					p.sendMessage(Text.literal("§cReactor critical §f" + (f.ticksLeft / 20) + "s"), true);
@@ -167,7 +163,6 @@ public final class FacilityReactorFight {
 
 	private static void detonate(ServerWorld world, Facility f) {
 		BlockPos core = f.core;
-		SmokeSystem.emitExplosion(Vec3d.ofCenter(core), 10f);
 		FireSystem.igniteBlast(world, core, 12, 8);
 		BlockPos.Mutable m = new BlockPos.Mutable();
 		for (int x = -18; x <= 18; x++) {

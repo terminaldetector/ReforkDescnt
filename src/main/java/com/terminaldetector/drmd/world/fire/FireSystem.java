@@ -55,7 +55,7 @@ public final class FireSystem {
 		if (state.isAir() || state.isReplaceable()) {
 			world.setBlockState(pos, Blocks.FIRE.getDefaultState(), Block.NOTIFY_ALL);
 		}
-		SmokeSystem.emit(Vec3d.ofCenter(pos), SmokeSystem.Source.FIRE, 1.2f, 0.7f, 80);
+		SmokeSystem.emit(world, Vec3d.ofCenter(pos), SmokeSystem.Source.FIRE, 1.2f, 0.7f, 80);
 	}
 
 	/** Bombardment / explosion aftermath — multiple foci. */
@@ -85,8 +85,8 @@ public final class FireSystem {
 			}
 			var access = WorldAccess.of(world);
 			if (access.readIfLoaded(f.pos).isEmpty()) continue;
-			if (world.getTime() % 10 == 0) {
-				SmokeSystem.emit(Vec3d.ofCenter(f.pos).add(0, 0.5, 0),
+			if ((world.getTime() + f.pos.hashCode()) % 10 == 0) {
+				SmokeSystem.emit(world, Vec3d.ofCenter(f.pos).add(0, 0.5, 0),
 						SmokeSystem.Source.FIRE, 0.8f + f.intensity * 0.3f, 0.5f, 40);
 			}
 			// 3D spread: all 6 directions including ceilings

@@ -45,7 +45,7 @@ public final class StructureShockwave {
 			WeaponFx.explode(culprit, world, center, 180f, attributedExplosionPower, DamageClass.EXPLOSIVE, true);
 		} else {
 			world.createExplosion(source, center.x, center.y, center.z, unattributedExplosionPower, true, World.ExplosionSourceType.TNT);
-			SmokeSystem.emitExplosion(center, smokeRadius);
+			SmokeSystem.emitExplosion(world, center, smokeRadius);
 		}
 		FireSystem.igniteBlast(world, BlockPos.ofFloored(center.x, center.y, center.z), igniteRadius, igniteChance);
 		world.playSound(null, center.x, center.y, center.z,

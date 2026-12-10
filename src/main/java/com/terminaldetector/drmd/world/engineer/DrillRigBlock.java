@@ -109,9 +109,8 @@ public class DrillRigBlock extends Block {
 		}
 
 		world.playSound(null, pos, SoundEvents.BLOCK_BEACON_AMBIENT, SoundCategory.BLOCKS, 0.45f, 0.55f);
-		SmokeSystem.emit(to, SmokeSystem.Source.INDUSTRIAL, 1.8f, 0.55f, 90);
-		SmokeSystem.emit(from, SmokeSystem.Source.ENGINE, 0.6f, 0.25f, 35);
-		world.spawnParticles(ParticleTypes.LARGE_SMOKE, to.x, to.y, to.z, 6, 0.5, 0.2, 0.5, 0.02);
+		SmokeSystem.emit(world, to, SmokeSystem.Source.INDUSTRIAL, 1.8f, 0.55f, 90);
+		SmokeSystem.emit(world, from, SmokeSystem.Source.ENGINE, 0.6f, 0.25f, 35);
 		world.spawnParticles(ParticleTypes.LAVA, to.x, to.y, to.z, 5, 0.4, 0.15, 0.4, 0.02);
 
 		int depth = Math.min(15, pos.getY() - target.getY());

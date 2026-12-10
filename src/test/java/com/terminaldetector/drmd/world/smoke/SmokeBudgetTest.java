@@ -1,0 +1,43 @@
+package com.terminaldetector.drmd.world.smoke;
+
+import net.minecraft.util.math.Vec3d;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class SmokeBudgetTest {
+    private static final Vec3d ORIGIN = new Vec3d(0, 80, 0);
+
+    @Test
+    void sustainedTrailsAreBoundedAndCannotEvictAnExplosion() {
+        var clouds = new SmokeSystem.Clouds();
+        clouds.emit(0, ORIGIN, SmokeSystem.Source.TNT, 6, .8f, 120, Vec3d.ZERO);
+        for (int tick = 0; tick < 20; tick++) {
+            for (int i = 0; i < 2000; i++) {
+                clouds.emit(tick, ORIGIN.add(4, 0, 0), SmokeSystem.Source.BOMB_TRAIL, .6f, .4f, 40, Vec3d.ZERO);
+            }
+            if (tick == 0) assertEquals(1 + SmokeSystem.Clouds.PUFFS_PER_TICK, clouds.size());
+            clouds.tick();
+        }
+        assertEquals(1 + SmokeSystem.Clouds.MAX_PUFFS, clouds.size());
+        assertEquals(SmokeSystem.MAX_VISIBLE, clouds.visible(ORIGIN).size());
+        assertEquals(1, clouds.visible(ORIGIN).getFirst().id());
+    }
+
+    @Test
+    void onlyVisibleLocalSmokeIsSentAndExpiredSmokeDisappears() {
+        var clouds = new SmokeSystem.Clouds();
+        var anotherWorld = new SmokeSystem.Clouds();
+        clouds.emit(0, ORIGIN, SmokeSystem.Source.ENGINE, .4f, .4f, 2, Vec3d.ZERO);
+        clouds.emit(0, ORIGIN.add(0, 250, 0), SmokeSystem.Source.INDUSTRIAL, .7f, .6f, 40, Vec3d.ZERO);
+        assertEquals(1, clouds.visible(ORIGIN).size());
+        assertTrue(anotherWorld.visible(ORIGIN).isEmpty());
+        clouds.tick();
+        assertEquals(1, clouds.visible(ORIGIN).size());
+        clouds.tick();
+        assertTrue(clouds.visible(ORIGIN).isEmpty());
+        assertEquals(1, clouds.size());
+        clouds.emit(3, ORIGIN, SmokeSystem.Source.ENGINE, .4f, .4f, 30, Vec3d.ZERO);
+        assertEquals(3, clouds.visible(ORIGIN).getFirst().id());
+    }
+}
