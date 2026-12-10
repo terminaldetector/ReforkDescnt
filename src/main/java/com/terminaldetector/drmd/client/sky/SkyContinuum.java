@@ -62,6 +62,12 @@ public final class SkyContinuum {
         return observed == SurfaceSection.NO_HEIGHT || observed > base + 256 ? base : observed;
     }
 
+    public static float nativeAirColorScale(ClientWorld world, Camera camera) {
+        if (!active(world) || !ContinuumAltitudeProfile.applies(world) || OffscreenWorldView.busy()
+                || shaderPackActive() || Ps1SkyBackground.protectedView(camera, false)) return 1f;
+        return AtmosphereColumn.sampleContinuum(camera.getPos().y, world.getTopY()).density();
+    }
+
     /** Only the main, clear-air vanilla fog is extended. Shader packs retain their render state. */
     public static void applyNativeFog(ClientWorld world, Camera camera, boolean protectedView, float viewDistance) {
         if (!active(world) || protectedView || OffscreenWorldView.busy() || shaderPackActive()) return;
