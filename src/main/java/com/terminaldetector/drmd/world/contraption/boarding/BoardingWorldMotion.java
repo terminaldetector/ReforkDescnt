@@ -8,11 +8,26 @@ import net.minecraft.block.ShapeContext;
 import net.minecraft.entity.MovementType;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.math.*;
+import net.minecraft.world.chunk.WorldChunk;
 import java.util.*;
 
 /** One bounded collision snapshot per motor tick. Unknown XYZ volumes are solid, never generated. */
 public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
     private record CaptureBounds(int x0,int x1,int y0,int y1,int z0,int z1) {}
+    private record ResidentCubes(int minX,int minY,int minZ,int sizeY,int sizeZ,
+                                 boolean[] known,WorldChunk[] columns) {
+        int index(int x,int y,int z) {
+            return ((x-minX)*sizeY+y-minY)*sizeZ+z-minZ;
+        }
+
+        boolean hasShapeHalo(int x,int y,int z) {
+            for(int cx=(x-1)>>4;cx<=(x+1)>>4;cx++)
+                for(int cy=(y-1)>>4;cy<=(y+1)>>4;cy++)
+                    for(int cz=(z-1)>>4;cz<=(z+1)>>4;cz++)
+                        if(!known[index(cx,cy,cz)])return false;
+            return true;
+        }
+    }
     private final PlayerEntity player;
     private final OrientedCharacterClip clip;
     private final boolean replay;
@@ -57,30 +72,39 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
         var access=WorldAccess.of(world);var shapes=new ArrayList<BodyBounds>();
         boolean nativeFlight=flight&&access.backend()!=CubicAvailability.Backend.STOCK;
         var unknown=new ArrayList<BodyBounds>();
-        var available=new HashMap<D6ChunkPos,Boolean>();
-        for(int x=(x0-1)>>4;x<=(x1+1)>>4;x++)for(int y=(y0-1)>>4;y<=(y1+1)>>4;y++)for(int z=(z0-1)>>4;z<=(z1+1)>>4;z++) {
+        int minX=(x0-1)>>4,minY=(y0-1)>>4,minZ=(z0-1)>>4;
+        int maxX=(x1+1)>>4,maxY=(y1+1)>>4,maxZ=(z1+1)>>4;
+        int sizeY=maxY-minY+1,sizeZ=maxZ-minZ+1,capacity=(maxX-minX+1)*sizeY*sizeZ;
+        var available=new ResidentCubes(minX,minY,minZ,sizeY,sizeZ,new boolean[capacity],new WorldChunk[capacity]);
+        for(int x=minX;x<=maxX;x++)for(int y=minY;y<=maxY;y++)for(int z=minZ;z<=maxZ;z++) {
             var cube=new D6ChunkPos(x,y,z);
             boolean within=CubicAvailability.withinHeight(world,cube);
-            boolean full=within?access.isVolumeAvailable(cube):!nativeFlight;available.put(cube,full);
+            int index=available.index(x,y,z);
+            // Only reuse these columns during this owner-thread capture. Replaying a saved
+            // snapshot retains the resulting shapes, never the mutable chunk references.
+            if(within&&access.isVolumeAvailable(cube))available.columns()[index]=CubicAvailability.loadedColumn(world,x,z);
+            boolean full=within?available.columns()[index]!=null:!nativeFlight;
+            available.known()[index]=full;
             // One-block halo protects collision-shape neighbour reads. This is a temporary
             // loading fence, not terrain: it must not consume the suit integrator momentum.
             if(nativeFlight&&!full)unknown.add(new BodyBounds(new Vec3(x*16.0-1,y*16.0-1,z*16.0-1),new Vec3(x*16.0+17,y*16.0+17,z*16.0+17)));
         }
         boolean overflow=false;
+        var pos=new BlockPos.Mutable();
+        var context=ShapeContext.of(player);
         outer:for(int x=x0;x<=x1;x++)for(int y=y0;y<=y1;y++)for(int z=z0;z<=z1;z++) {
-            var pos=new BlockPos(x,y,z);if(world.isOutOfHeightLimit(pos))continue;
-            boolean known=true;
+            pos.set(x,y,z);if(world.isOutOfHeightLimit(pos))continue;
             // Shape providers can read neighbours. Prove the whole one-block halo before asking.
-            for(int dx=-1;dx<=1&&known;dx+=2)for(int dy=-1;dy<=1&&known;dy+=2)for(int dz=-1;dz<=1;dz+=2)
-                if(!available.getOrDefault(D6ChunkPos.ofBlock(x+dx,y+dy,z+dz),false)){known=false;break;}
+            boolean known=available.hasShapeHalo(x,y,z);
             if(!known&&nativeFlight)continue;
             if(!known||!world.getWorldBorder().contains(pos)) {
                 shapes.add(new BodyBounds(new Vec3(x,y,z),new Vec3(x+1,y+1,z+1)));continue;
             }
-            var stateAt=access.readIfLoaded(pos);
-            if(stateAt.isEmpty()){(nativeFlight?unknown:shapes).add(new BodyBounds(new Vec3(x,y,z),new Vec3(x+1,y+1,z+1)));continue;}
-            if(stateAt.get().isAir())continue;
-            var shape=stateAt.get().getCollisionShape(world,pos,ShapeContext.of(player));
+            var chunk=available.columns()[available.index(x>>4,y>>4,z>>4)];
+            if(chunk==null){(nativeFlight?unknown:shapes).add(new BodyBounds(new Vec3(x,y,z),new Vec3(x+1,y+1,z+1)));continue;}
+            var stateAt=chunk.getBlockState(pos);
+            if(stateAt.isAir())continue;
+            var shape=stateAt.getCollisionShape(world,pos,context);
             for(var b:shape.getBoundingBoxes())if(b.getLengthX()>1e-10&&b.getLengthY()>1e-10&&b.getLengthZ()>1e-10)
                 shapes.add(new BodyBounds(new Vec3(x+b.minX,y+b.minY,z+b.minZ),new Vec3(x+b.maxX,y+b.maxY,z+b.maxZ)));
             if(shapes.size()>16000){overflow=true;break outer;}

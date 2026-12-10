@@ -90,6 +90,12 @@ def package(base_jar, output, cache, offline, include_renderers):
         nested = metadata.setdefault("jars", [])
         metadata["depends"]["fabricloader"] = ">=0.19.5"
         metadata["depends"]["fabric-api"] = ">=0.116.15"
+        # A newer standalone DH can otherwise replace the nested fork and fail BCC's mixins.
+        dh_version = next(version for mod_id, version, *_ in specs if mod_id == "distanthorizons")
+        metadata["depends"]["distanthorizons"] = f"={dh_version}"
+        metadata.setdefault("custom", {})["drmd:cubic_dh"] = dh_version
+        metadata["entrypoints"].setdefault("preLaunch", []).append(
+            "com.terminaldetector.drmd.world.compat.CubicStackPreLaunch")
         metadata["description"] += " Private Cubic Stack edition with the native cubic LOD providers."
         if include_renderers:
             metadata["description"] += " Includes Sodium and Iris on the client."

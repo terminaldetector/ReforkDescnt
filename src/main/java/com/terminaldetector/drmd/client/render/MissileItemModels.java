@@ -5,13 +5,17 @@ import net.fabricmc.fabric.api.client.model.loading.v1.ModelLoadingPlugin;
 import net.fabricmc.fabric.api.client.rendering.v1.ColorProviderRegistry;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.model.BakedModel;
+import net.minecraft.client.render.model.BakedQuad;
 import net.minecraft.client.render.model.BasicBakedModel;
 import net.minecraft.client.render.model.json.ModelTransformationMode;
 import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.math.Direction;
 
+import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Keeps the baked inventory image and the shared physical missile mesh in separate render contexts. */
@@ -36,7 +40,10 @@ public final class MissileItemModels {
                 var appearance = APPEARANCES.get(context.resourceId());
                 if (model == null || appearance == null) return model;
                 var sprite = model.getParticleSprite();
-                return new BasicBakedModel(MissileMesh.bakeItem(sprite, appearance), Map.of(), false, true, true,
+                // The missile has only unculled faces. BasicBakedModel still expects a list per direction.
+                var culled = new EnumMap<Direction, List<BakedQuad>>(Direction.class);
+                for (Direction side : Direction.values()) culled.put(side, List.of());
+                return new BasicBakedModel(MissileMesh.bakeItem(sprite, appearance), culled, false, true, true,
                         sprite, model.getTransformation(), model.getOverrides());
             });
         });

@@ -36,18 +36,31 @@ public final class FlightVolumeInterest {
             var wanted=plan(player.getPos(),DescentPlayerData.get(player).getFlightVelocity(),player.getWidth(),player.getHeight(),world.getBottomY(),world.getTopY());
             if(wanted.isEmpty()){release(world,id);continue;}
             var lease=state.leases.computeIfAbsent(id,Lease::new);lease.wanted=wanted;
-            var desired=new HashMap<Long,BodyVolumePlan.Column>();for(var column:wanted)desired.put(column.key(),column);
-            for(var held:List.copyOf(lease.held.values()))if(!held.equals(desired.get(held.key())))drop(world,lease,held);
+            var desired=new HashSet<Long>();for(var column:wanted)desired.add(column.key());
+            for(var held:List.copyOf(lease.held.values()))if(!desired.contains(held.key()))drop(world,lease,held);
         }
         for(var id:List.copyOf(state.leases.keySet()))if(!present.contains(id))release(world,id);
         var leases=new ArrayList<>(state.leases.values());int budget=REQUESTS_PER_TICK;
         int start=leases.isEmpty()?0:Math.floorMod(state.cursor++,leases.size());
         for(int i=0;i<leases.size()&&budget>0;i++){
             var lease=leases.get((start+i)%leases.size());
+            int cubes=lease.held.values().stream().mapToInt(FlightVolumeInterest::cubeCount).sum();
             for(var column:lease.wanted){
-                if(column.equals(lease.held.get(column.key())))continue;
+                var previous=lease.held.get(column.key());
+                if(column.equals(previous))continue;
+                int previousCubes=previous==null?0:cubeCount(previous);
+                int change=cubeCount(column)-previousCubes;
+                if(cubes+change>MAX_CUBES)continue;
                 if(budget==0)break;budget--;
-                if(hold(world,lease.player,column))lease.held.put(column.key(),column);
+                // BCC diffs updates by owner. Keep its overlapping cubes and the
+                // column's vanilla ticket when the pilot moves the vertical range.
+                if(hold(world,lease.player,column,previous==null)){
+                    lease.held.put(column.key(),column);
+                    cubes+=change;
+                }else if(previous!=null){
+                    drop(world,lease,previous);
+                    cubes-=previousCubes;
+                }
             }
         }
         if(state.leases.isEmpty())WORLDS.remove(world);
@@ -63,11 +76,13 @@ public final class FlightVolumeInterest {
         long count=0;for(var c:columns)count+=(long)c.maxY()-c.minY()+1;
         return columns.size()>MAX_COLUMNS||count>MAX_CUBES?List.of():columns;
     }
-    private static boolean hold(ServerWorld world,UUID player,BodyVolumePlan.Column c){
+    private static int cubeCount(BodyVolumePlan.Column column){return column.maxY()-column.minY()+1;}
+    private static boolean hold(ServerWorld world,UUID player,BodyVolumePlan.Column c,boolean addTicket){
         var min=new BlockPos(c.x()*16,c.minY()*16,c.z()*16);var max=new BlockPos(c.x()*16+15,c.maxY()*16+15,c.z()*16+15);
         if(!world.getWorldBorder().contains(min)||!world.getWorldBorder().contains(max)||!min.equals(BlockPos.fromLong(min.asLong()))||!max.equals(BlockPos.fromLong(max.asLong())))return false;
         if(!BodyVolumeLeases.requestNativeInterest(world,new Owner(player,c.key()),c))return false;
-        world.getChunkManager().addTicket(TICKET,new ChunkPos(c.x(),c.z()),2,player);return true;
+        if(addTicket)world.getChunkManager().addTicket(TICKET,new ChunkPos(c.x(),c.z()),2,player);
+        return true;
     }
     private static void drop(ServerWorld world,Lease lease,BodyVolumePlan.Column c){
         world.getChunkManager().removeTicket(TICKET,new ChunkPos(c.x(),c.z()),2,lease.player);
