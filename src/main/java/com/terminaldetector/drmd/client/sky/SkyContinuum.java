@@ -42,7 +42,7 @@ public final class SkyContinuum {
     }
 
     /** Samples the received ground field. Unknown ground has the generator sea level as a fallback. */
-    private static double surfaceReference(ClientWorld world, double x, double z) {
+    static double surfaceReference(ClientWorld world, double x, double z) {
         double base = world.getSeaLevel();
         int x0 = (int) Math.floor((x - 8) / 16) * 16 + 8;
         int z0 = (int) Math.floor((z - 8) / 16) * 16 + 8;

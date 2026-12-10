@@ -212,7 +212,11 @@ public final class DescentHud {
 		panel(ctx, x, y, w, h);
 		int tx = x + 4, ty = y + 4;
 		float thrust = MathHelper.clamp(DescentClientState.speed / 2.5f, 0f, 1f);
-		var layer = com.terminaldetector.drmd.world.layer.WorldLayer.display(mc.world, mc.player.getY());
+		var position = mc.player.getPos();
+		var layer = com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile.applies(mc.world)
+				? com.terminaldetector.drmd.world.layer.WorldLayer.display(mc.world, position,
+						com.terminaldetector.drmd.client.sky.SkyContinuum.sample(mc.world, position).relativeHeight())
+				: com.terminaldetector.drmd.world.layer.WorldLayer.display(mc.world, position.y);
 		line(ctx, mc, tx, ty, "6DOF MODE: " + (DescentClientState.enabled ? "ON" : "OFF"),
 				DescentClientState.enabled ? GREEN : AMBER);
 		line(ctx, mc, tx, ty + 11, String.format(Locale.ROOT, "THRUST: %d%%", Math.round(thrust * 100)), GREEN);

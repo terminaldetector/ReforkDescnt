@@ -3,8 +3,6 @@ package com.terminaldetector.drmd.client.portal;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.mixin.client.CameraAccessor;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.Camera;
 import net.minecraft.util.hit.BlockHitResult;
@@ -44,7 +42,6 @@ public final class MirrorReflectionRenderer {
 
 	public static void register() {
 		ClientTickEvents.END_CLIENT_TICK.register(MirrorReflectionRenderer::onClientTick);
-		WorldRenderEvents.AFTER_TRANSLUCENT.register(MirrorReflectionRenderer::onAfterTranslucent);
 	}
 
 	/** Mirrors are static placed blocks — a five-tick rescan is imperceptible lag between placing
@@ -61,7 +58,7 @@ public final class MirrorReflectionRenderer {
 		cachedMirrors = MirrorSurface.join(MirrorScanner.findNearby(mc.world, mc.player.getBlockPos(), SCAN_CHUNK_RADIUS));
 	}
 
-	private static void onAfterTranslucent(WorldRenderContext context) {
+	static void renderFrame(OffscreenWorldView.Frame frame) {
 		if (!DescentConfig.mirrorReflection) return;
 		// Depth 0 only, and a correctness stop rather than a budget one — see OffscreenWorldView, which
 		// owns the counter because the portal view shares the same single target. MirrorRenderGate still
@@ -69,17 +66,13 @@ public final class MirrorReflectionRenderer {
 		// different gate.
 		if (OffscreenWorldView.busy()) return;
 
-		Camera camera = context.camera();
+		Camera camera = frame.camera();
 		// Unconditional cast, same idiom as CameraMixin's own use of this accessor: CameraAccessor is a
 		// hard (non-require=0) mixin DRMD's whole camera system already depends on, so if it hadn't
 		// applied, CameraMixin itself would already have failed long before this code ever runs.
 		CameraAccessor accessor = (CameraAccessor) camera;
-		// Taken from the frame's own capture, not from the context. Both views listen on the same event
-		// and the listeners run in order, so by the time the second one reads the context, the first
-		// one's nested render has already replaced it — see OffscreenWorldView.register.
-		Matrix4f outerProjection = OffscreenWorldView.frameProjection();
-		Matrix4f outerPosition = OffscreenWorldView.framePosition();
-		if (outerProjection == null || outerPosition == null) return;
+		Matrix4f outerProjection = frame.projection();
+		Matrix4f outerPosition = frame.position();
 
 		// Several mirrors can now be on screen at once — each composite is masked by its depth-tested apertures, so
 		// they no longer overwrite each other the way full-screen draws did. Nearest first, capped:
@@ -104,7 +97,7 @@ public final class MirrorReflectionRenderer {
 			if (drawn >= MAX_MIRRORS_PER_FRAME) break;
 			// Counts only mirrors that actually rendered: one whose box is off-screen costs nothing and
 			// must not use up a slot a visible one behind it could have had.
-			if (renderReflection(context, accessor, camera, outerProjection, outerPosition, mirror)) drawn++;
+			if (renderReflection(frame, accessor, camera, outerProjection, outerPosition, mirror)) drawn++;
 		}
 
 		// A mirror is seen from either side, so the facing stage does not apply here and is reported as
@@ -116,7 +109,7 @@ public final class MirrorReflectionRenderer {
 	}
 
 	/** @return true when the reflection actually reached the screen, false when it was skipped. */
-	private static boolean renderReflection(WorldRenderContext context, CameraAccessor accessor, Camera camera,
+	private static boolean renderReflection(OffscreenWorldView.Frame frame, CameraAccessor accessor, Camera camera,
 			Matrix4f outerProjection, Matrix4f outerPosition,
 			MirrorSurface surface) {
         var mirror=surface.anchor();
@@ -142,7 +135,7 @@ public final class MirrorReflectionRenderer {
 		// The mirror's own plane is also the clip plane: the reflected camera stands behind it, so
 		// without this the reflection is a picture of the wall the mirror is mounted on. Keeping the
 		// side the normal points at keeps the room and discards the mirror block and everything behind.
-		return OffscreenWorldView.render(context, accessor, camera, outerProjection, fromPure(reflectedPos),
+		return OffscreenWorldView.render(frame, accessor, fromPure(reflectedPos),
 				(float) reflectedAngles.yawDegrees(), (float) reflectedAngles.pitchDegrees(),
 				mirror.planePoint(), mirror.normal(), box, PortalViewMatrix.reflected(outerPosition, normal), true, surface.apertures());
 	}

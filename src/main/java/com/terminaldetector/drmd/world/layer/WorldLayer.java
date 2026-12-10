@@ -1,9 +1,11 @@
 package com.terminaldetector.drmd.world.layer;
 
+import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.level.WorldLevels;
 import com.terminaldetector.drmd.world.level.VerticalBounds;
 import com.terminaldetector.drmd.world.planet.PlanetaryZones;
 import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import java.util.Optional;
 
@@ -65,10 +67,40 @@ public enum WorldLayer {
     private static volatile DisplayLayout lastDisplayLayout;
 
     public static Display display(World world,double y) {
-        if(world.getRegistryKey()==World.OVERWORLD)
+        if (world.getRegistryKey().equals(World.OVERWORLD)) {
+            if (ContinuumAltitudeProfile.applies(world)
+                    && VerticalBounds.contains(y, world.getBottomY(), world.getTopY())) {
+                var location = continuumDisplay(y - ContinuumAltitudeProfile.EARTH_REFERENCE_Y);
+                if (location != null) return location;
+            }
             return displayOverworld(world.getBottomY(),world.getTopY(),world.getSeaLevel(),y);
+        }
         WorldLayer layer=at(world,y);
         return new Display(layer.label,layer.hudColor,true);
+    }
+
+    public static Display display(World world, Vec3d pos, double earthRelativeHeight) {
+        if (ContinuumAltitudeProfile.applies(world)
+                && VerticalBounds.contains(pos.y, world.getBottomY(), world.getTopY())) {
+            if (pos.y >= ContinuumAltitudeProfile.MOON_BASE_Y && pos.y < ContinuumAltitudeProfile.MOON_MAX_Y
+                    && ContinuumAltitudeProfile.containsMoonColumn(pos.x, pos.z))
+                return new Display("Moon", 0xffc7cddd, true);
+            var location = continuumDisplay(earthRelativeHeight);
+            if (location != null) return location;
+            int earthY = MathHelper.floor(pos.y - earthRelativeHeight);
+            return displayOverworld(world.getBottomY(), world.getTopY(), earthY, pos.y);
+        }
+        return display(world, pos.y);
+    }
+
+    private static Display continuumDisplay(double earthRelativeHeight) {
+        if (earthRelativeHeight >= ContinuumAltitudeProfile.MOON_FAR_START)
+            return new Display("Earth-Moon transit", 0xffa0ace0, true);
+        if (earthRelativeHeight >= ContinuumAltitudeProfile.END_START)
+            return new Display("End orbit", PlanetaryZones.Zone.ORBIT.color, true);
+        if (earthRelativeHeight >= 256)
+            return new Display("Upper atmosphere", PlanetaryZones.Zone.UPPER_ATMOSPHERE.color, true);
+        return null;
     }
 
     /** Shared with the actual HUD path; this never changes spawn/flight/layer-seam rules. */

@@ -61,7 +61,14 @@ public record WorldGenerationProfile(Preset preset, long seed, CubicAvailability
         nbt.putInt("TopY", topY);
         nbt.putString("GeometryProfile", mode() == Mode.VANILLA ? "vanilla" : "hybrid");
         nbt.putString("PlanetaryLayout", preset.key().getValue().toString());
-        nbt.putInt("WorldgenVersion", 1);
+        nbt.putInt("WorldgenVersion", preset == Preset.UNGRAVITY_CONTINUUM ? 2 : 1);
+        if (preset == Preset.UNGRAVITY_CONTINUUM) {
+            nbt.putInt("EarthReferenceY", ContinuumAltitudeProfile.EARTH_REFERENCE_Y);
+            nbt.putInt("MoonAnchorX", ContinuumAltitudeProfile.MOON_LANDING_X);
+            nbt.putInt("MoonAnchorZ", ContinuumAltitudeProfile.MOON_LANDING_Z);
+            nbt.putInt("MoonBaseY", ContinuumAltitudeProfile.MOON_BASE_Y);
+            nbt.putInt("MoonReferenceSurfaceY", ContinuumAltitudeProfile.MOON_SURFACE_Y);
+        }
         return nbt;
     }
 }

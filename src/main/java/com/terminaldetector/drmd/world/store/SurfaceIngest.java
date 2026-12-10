@@ -7,6 +7,8 @@ import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.fixture.city.CityBlueprint;
 import com.terminaldetector.drmd.world.fixture.city.CityManifest;
 import com.terminaldetector.drmd.world.fixture.city.OrbitalFieldBlueprint.ObjectSpec;
+import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
+import com.terminaldetector.drmd.world.level.ContinuumTerrain;
 import com.terminaldetector.drmd.world.level.LunarTerrain;
 import com.terminaldetector.drmd.world.level.WorldLevels;
 import com.terminaldetector.drmd.world.planet.AuthoredOrbitalCatalogue;
@@ -152,6 +154,7 @@ public final class SurfaceIngest {
 		int bestX = baseX;
 		int bestZ = baseZ;
 		boolean lunar = WorldLevels.isLunarColumn(world);
+		boolean continuum = ContinuumAltitudeProfile.applies(world);
 		var orbital = orbitalColumns.get(chunk.getPos().toLong());
 		int[] orbitalPeaks = orbital == null ? null : new int[256];
 		if (orbitalPeaks != null) Arrays.fill(orbitalPeaks, Integer.MIN_VALUE);
@@ -162,7 +165,11 @@ public final class SurfaceIngest {
 				int z = baseZ + sz;
 				int y = chunk.sampleHeightmap(Heightmap.Type.WORLD_SURFACE, x, z);
 				if (lunar && y >= LunarTerrain.BASE_Y) {
-					ingestLunarGround(world, chunk, live);
+					ingestEarthGround(world, chunk, live, LunarTerrain.GROUND_MAX_Y);
+					return;
+				}
+				if (continuum && y >= ContinuumAltitudeProfile.END_START_Y) {
+					ingestEarthGround(world, chunk, live, ContinuumTerrain.SURFACE_LIMIT_Y);
 					return;
 				}
 				if (orbital != null && orbital.contains(x, y, z)) {
@@ -216,16 +223,20 @@ public final class SurfaceIngest {
 
 	/** A missing cube above a lower solid peak makes the highest ground unknown. */
 	static GroundSample highestLunarGround(IntFunction<GroundSample> sampleCube) {
-		for (int cubeY = (LunarTerrain.GROUND_MAX_Y - 1) >> 4; cubeY >= LunarTerrain.GROUND_MIN_Y >> 4; cubeY--) {
+		return highestEarthGround(LunarTerrain.GROUND_MAX_Y, sampleCube);
+	}
+
+	static GroundSample highestEarthGround(int top, IntFunction<GroundSample> sampleCube) {
+		for (int cubeY = (top - 1) >> 4; cubeY >= LunarTerrain.GROUND_MIN_Y >> 4; cubeY--) {
 			var sample = sampleCube.apply(cubeY);
 			if (!sample.available() || sample.top() != null) return sample;
 		}
 		return GroundSample.EMPTY;
 	}
 
-	private static void ingestLunarGround(ServerWorld world, WorldChunk chunk, SurfaceStore live) {
+	private static void ingestEarthGround(ServerWorld world, WorldChunk chunk, SurfaceStore live, int topY) {
 		var pos = chunk.getPos();
-		var sample = highestLunarGround(cubeY -> {
+		var sample = highestEarthGround(topY, cubeY -> {
 			if (!CubicAvailability.available(world, new D6ChunkPos(pos.x, cubeY, pos.z))) {
 				return GroundSample.UNKNOWN;
 			}

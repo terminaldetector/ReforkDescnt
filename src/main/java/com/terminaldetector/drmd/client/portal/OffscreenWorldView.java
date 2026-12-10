@@ -1,14 +1,19 @@
 package com.terminaldetector.drmd.client.portal;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.terminaldetector.drmd.client.config.DescentConfig;
+import com.terminaldetector.drmd.client.sky.SkyContinuum;
 import com.terminaldetector.drmd.diag.DiagProblems;
 import com.terminaldetector.drmd.diag.DiagTrace;
 import com.terminaldetector.drmd.mixin.client.CameraAccessor;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.Framebuffer;
 import net.minecraft.client.render.Camera;
+import net.minecraft.client.render.GameRenderer;
+import net.minecraft.client.render.LightmapTextureManager;
+import net.minecraft.client.render.RenderTickCounter;
+import net.minecraft.client.render.WorldRenderer;
 import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -23,27 +28,13 @@ public final class OffscreenWorldView {
 	private static Matrix4f frameProjection;
 	private static Matrix4f framePosition;
 
-	/**
-	 * Capture the frame's own matrices before anything can overwrite them.
-	 *
-	 * <p>The second live report caught why one snapshot per listener is not enough. Both views listen on
-	 * {@code AFTER_TRANSLUCENT}, and the listeners run in order: the mirror's runs first, renders a
-	 * nested world, and that nested render re-enters Fabric's own mixin, which re-prepares the single
-	 * shared {@code WorldRenderContext}. The portal's listener then runs in the same frame and reads
-	 * back the mirror's matrices — which is how a clip plane was handed something with
-	 * {@code m22 = 1.47} where a projection has −1.0001.
-	 *
-	 * <p>{@code START} fires immediately after that prepare, at the head of the world render, so this is
-	 * the one moment in a frame when the context is guaranteed to describe the frame. Guarded on
-	 * {@link #busy()} because a nested render fires {@code START} too, and its matrices are exactly the
-	 * ones that must not be captured.
-	 */
+	/** Keep diagnostic access to the primary camera even while a secondary view is drawn. */
 	public static void register() {
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(mc->{
-            if(mc.world!=lastWorld || !com.terminaldetector.drmd.client.config.DescentConfig.mirrorReflection
-                    && !com.terminaldetector.drmd.client.config.DescentConfig.portalSeeThrough) {
+            if(mc.world!=lastWorld || !DescentConfig.mirrorReflection && !DescentConfig.portalSeeThrough) {
                 if(!busy()) {
                     MirrorFramebuffer.release();frameProjection=null;framePosition=null;lastWorld=mc.world;
+                    failedView=false;
                 }
             }
         });
@@ -56,6 +47,7 @@ public final class OffscreenWorldView {
 
     private static net.minecraft.client.world.ClientWorld lastWorld;
     private static boolean reportedPackView;
+    private static boolean failedView;
 
 	/** The frame's projection, or null before the first world render of a session. */
 	public static Matrix4f frameProjection() {
@@ -77,38 +69,44 @@ public final class OffscreenWorldView {
 		return depth > 0;
 	}
 
-	/**
-	 * Draw the transformed world, then composite the aperture polygons. The box is an early visibility gate.
-	 *
-	 * @param outerProjection the frame's own projection, captured by the caller <b>before</b> any nested
-	 *                        render. It cannot be read from the context here: calling
-	 *                        {@code WorldRenderer.render} re-enters Fabric's own mixin on that method,
-	 *                        which re-prepares the single shared {@code WorldRenderContext} with
-	 *                        whatever this call passes. After the first nested view, the context's
-	 *                        matrices describe that view rather than the frame — which is exactly how
-	 *                        the second mirror in a frame ended up being handed a rotation matrix where
-	 *                        it expected a projection.
-	 * @param clipPoint  a point on the surface being seen through, in world space, or null for no
-	 *                   clipping. Everything on the camera's own side of it is cut away — see
-	 *                   {@link ObliqueNearPlane} for why that is what makes this a picture of somewhere
-	 *                   else rather than of the wall the surface is mounted on.
-	 * @param clipNormal that surface's outward normal, pointing at the side worth seeing.
-	 * @return true when something actually reached the screen, false when it was skipped — the caller
-	 *         should not spend one of its per-frame slots on a view that never drew.
-	 */
-	public static boolean render(WorldRenderContext context, CameraAccessor accessor, Camera camera,
-			Matrix4f outerProjection, Vec3d viewPos, float viewYaw, float viewPitch,
-			Vec3d clipPoint, Vec3d clipNormal, MirrorScreenBounds.Box box, Matrix4f viewMatrix, boolean reflected,
-            java.util.List<PortalTransform.Vec3[]> apertures) {
-		if (!box.valid() || apertures.isEmpty()) return false;
-        if (com.terminaldetector.drmd.client.sky.SkyContinuum.shaderPackActive()) {
+    record Frame(WorldRenderer renderer, RenderTickCounter tickCounter, Camera camera, GameRenderer gameRenderer,
+                 LightmapTextureManager lightmap, Matrix4f position, Matrix4f projection) {}
+
+    /** A secondary view must start after the primary WorldRenderer has returned.
+     * Iris clears its pipeline at the end of each call, even with no shader pack. */
+    public static void renderCompletedFrame(WorldRenderer renderer, RenderTickCounter tickCounter, Camera camera,
+                                            GameRenderer gameRenderer, LightmapTextureManager lightmap,
+                                            Matrix4f position, Matrix4f projection) {
+        if (busy() || failedView || gameRenderer.isRenderingPanorama()
+                || (!DescentConfig.portalSeeThrough && !DescentConfig.mirrorReflection)) return;
+        if (PortalSeeThroughRenderer.scannedCount() == 0 && MirrorReflectionRenderer.scannedCount() == 0) return;
+        if (SkyContinuum.shaderPackActive()) {
             if (!reportedPackView) {
                 reportedPackView = true;
                 DiagProblems.record("portal", "Active shader pack owns the world targets; using the static surface");
             }
-            return false;
+            return;
         }
         reportedPackView = false;
+        // The START snapshot reflects the actual world pass and is kept intact by secondary views.
+        var frame = new Frame(renderer, tickCounter, camera, gameRenderer, lightmap,
+                new Matrix4f(framePosition == null ? position : framePosition),
+                new Matrix4f(frameProjection == null ? projection : frameProjection));
+        try {
+            MirrorReflectionRenderer.renderFrame(frame);
+            PortalSeeThroughRenderer.renderFrame(frame);
+        } catch (RuntimeException | LinkageError failure) {
+            failedView = true;
+            DiagProblems.record("portal", "Secondary world view suspended: " + failure);
+            com.terminaldetector.drmd.DescentMod.LOGGER.warn("Secondary world view suspended for this world", failure);
+        }
+    }
+
+    /** Draw a transformed world and composite its depth-tested apertures. */
+    static boolean render(Frame frame, CameraAccessor accessor, Vec3d viewPos, float viewYaw, float viewPitch,
+                          Vec3d clipPoint, Vec3d clipNormal, MirrorScreenBounds.Box box, Matrix4f viewMatrix,
+                          boolean reflected, java.util.List<PortalTransform.Vec3[]> apertures) {
+		if (!box.valid() || apertures.isEmpty()) return false;
         if (!SurfaceComposite.ready()) {
             DiagProblems.record("portal", "surface composite shader is unavailable");
             return false;
@@ -121,19 +119,21 @@ public final class OffscreenWorldView {
 			return false;
 		}
 
+		Camera camera = frame.camera();
+        Matrix4f outerProjection = frame.projection();
 		Vec3d originalPos = camera.getPos();
         var originalCamera = new BorrowedCameraState(camera,accessor);
 
 		MinecraftClient mc = MinecraftClient.getInstance();
-		if(context.consumers() instanceof net.minecraft.client.render.VertexConsumerProvider.Immediate immediate)immediate.draw();
         Framebuffer mainTarget=mc.getFramebuffer();
         Matrix4f savedProjection=new Matrix4f(RenderSystem.getProjectionMatrix());
+        Matrix4f savedModelView=new Matrix4f(RenderSystem.getModelViewMatrix());
         var savedSorting=RenderSystem.getVertexSorting();
         var savedShader=RenderSystem.getShader();
         var savedFog=com.terminaldetector.drmd.client.presentation.Ps1WorldFog.capture();
         int originalWinding = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_FRONT_FACE);
+        var nestedTargets = new NestedViewTargets(frame.renderer());
 		depth++;
-        var nestedTargets=new NestedViewTargets(context.worldRenderer());
 		try {
 			((com.terminaldetector.drmd.mixin.client.ViewFramebufferAccess)mc).drmd$framebuffer(target);
             accessor.drmd$invokeSetPos(viewPos);
@@ -149,18 +149,18 @@ public final class OffscreenWorldView {
 			// Keep visibility conservative: vanilla expands this frustum around the camera.
 			// An oblique near plane excludes that box and can make the expansion loop forever.
 			// The actual draw still uses the oblique projection to clip at the aperture.
-			context.worldRenderer().setupFrustum(viewPos, positionMatrix, outerProjection);
+			frame.renderer().setupFrustum(viewPos, positionMatrix, outerProjection);
 
 			target.setClearColor(0f, 0f, 0f, 1f);
 			target.clear(MinecraftClient.IS_SYSTEM_MAC);
 			target.beginWrite(true);
 
-			context.worldRenderer().render(
-					context.tickCounter(),
+			frame.renderer().render(
+					frame.tickCounter(),
 					false, // renderBlockOutline: the outer view's own outline overlay, not meaningful here
 					camera,
-					context.gameRenderer(),
-					context.lightmapTextureManager(),
+					frame.gameRenderer(),
+					frame.lightmap(),
 					// Vanilla's own order, which is positionMatrix first and projectionMatrix second —
 					// confirmed against Fabric's own mixin on this method, not from memory. Passing them
 					// the other way round is what the first live diagnostics report caught.
@@ -179,8 +179,10 @@ public final class OffscreenWorldView {
             } finally {
                 try {
                     originalCamera.close();
-                    context.worldRenderer().setupFrustum(originalPos, framePosition, outerProjection);
+                    frame.renderer().setupFrustum(originalPos, frame.position(), outerProjection);
                     RenderSystem.setProjectionMatrix(savedProjection,savedSorting);
+                    RenderSystem.getModelViewStack().set(savedModelView);
+                    RenderSystem.applyModelViewMatrix();
                     RenderSystem.setShader(()->savedShader);
                     com.terminaldetector.drmd.client.presentation.Ps1WorldFog.restore(savedFog);
                 } finally {
@@ -189,7 +191,7 @@ public final class OffscreenWorldView {
             }
 		}
 
-        boolean composited = SurfaceComposite.draw(target, outerProjection, framePosition, originalPos, apertures);
+        boolean composited = SurfaceComposite.draw(target, outerProjection, frame.position(), originalPos, apertures);
         if (composited) DiagTrace.count("view.drawn");
         // The outer world pass continues drawing depth-tested geometry after the aperture.
 		RenderSystem.enableDepthTest();

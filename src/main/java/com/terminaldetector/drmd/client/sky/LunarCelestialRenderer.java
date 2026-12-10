@@ -6,6 +6,7 @@ import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.diag.DiagProblems;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
+import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.level.LunarTerrain;
 import com.terminaldetector.drmd.world.level.WorldLevels;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
@@ -38,8 +39,12 @@ import org.lwjgl.opengl.GL30;
 /** Far silhouette of the physical lunar volume. Native terrain and cubic LOD draw over it. */
 public final class LunarCelestialRenderer {
     private static final Identifier MATERIAL_ID = Identifier.of("drmd", "celestial/lunar_material.json");
-    private static final Box LUNAR_BOUNDS = new Box(LunarTerrain.MIN_X, LunarTerrain.BASE_Y, LunarTerrain.MIN_Z,
+    private static final Box LEGACY_BOUNDS = new Box(LunarTerrain.MIN_X, LunarTerrain.BASE_Y, LunarTerrain.MIN_Z,
             LunarTerrain.MAX_X, LunarTerrain.SURFACE_Y, LunarTerrain.MAX_Z);
+    private static final Box CONTINUUM_BOUNDS = new Box(ContinuumAltitudeProfile.MOON_MIN_X,
+            ContinuumAltitudeProfile.MOON_BASE_Y, ContinuumAltitudeProfile.MOON_MIN_Z,
+            ContinuumAltitudeProfile.MOON_MAX_X, ContinuumAltitudeProfile.MOON_SURFACE_Y,
+            ContinuumAltitudeProfile.MOON_MAX_Z);
     private static final Material DEFAULT_MATERIAL = new Material(0xa6a8b1, 0x858995, 0x757883);
     private static Material material = DEFAULT_MATERIAL;
     private static VertexBuffer buffer;
@@ -48,6 +53,7 @@ public final class LunarCelestialRenderer {
     private LunarCelestialRenderer() {}
 
     public static void register() {
+        EarthSurfaceProxy.register();
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> release());
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(LunarCelestialRenderer::release));
         ResourceManagerHelper.get(ResourceType.CLIENT_RESOURCES).registerReloadListener(new SimpleSynchronousResourceReloadListener() {
@@ -69,8 +75,17 @@ public final class LunarCelestialRenderer {
     }
 
     public static boolean replacesVanillaMoon(ClientWorld world) {
-        return world != null && world.getBottomY() <= LunarTerrain.BASE_Y && world.getTopY() > LunarTerrain.SURFACE_Y
-                && WorldLevels.isLunarColumn(world);
+        return bounds(world) != null;
+    }
+
+    private static Box bounds(ClientWorld world) {
+        if (world == null) return null;
+        if (ContinuumAltitudeProfile.applies(world) && world.getBottomY() <= ContinuumAltitudeProfile.MOON_BASE_Y
+                && world.getTopY() >= ContinuumAltitudeProfile.MOON_MAX_Y
+                && CubicAvailability.backend(world) == CubicAvailability.Backend.NATIVE_CUBIC) return CONTINUUM_BOUNDS;
+        if (WorldLevels.isLunarColumn(world) && world.getBottomY() <= LunarTerrain.BASE_Y
+                && world.getTopY() > LunarTerrain.SURFACE_Y) return LEGACY_BOUNDS;
+        return null;
     }
 
     /** Run after the vanilla sky and before distant/static terrain so real geometry can cover the proxy. */
@@ -78,17 +93,25 @@ public final class LunarCelestialRenderer {
         var client = MinecraftClient.getInstance();
         var world = client.world;
         var shader = SkyEnvelopeShader.program();
-        if (failed || exposure <= 0 || !Float.isFinite(exposure) || shader == null || OffscreenWorldView.busy()
-                || !replacesVanillaMoon(world)) return;
+        if (exposure <= 0 || !Float.isFinite(exposure) || shader == null || OffscreenWorldView.busy()) return;
+        var bounds = bounds(world);
+        if (bounds == null) return;
 
         Vec3d eye = camera.getPos();
-        Vec3d closest = closestPoint(eye);
+        boolean continuum = bounds == CONTINUUM_BOUNDS;
+        double heightAboveEarth = continuum ? eye.y - SkyContinuum.surfaceReference(world, eye.x, eye.z) : 0;
+        if (continuum) EarthSurfaceProxy.draw(world, view, projection, shader, tickDelta, eye, heightAboveEarth, exposure);
+        if (failed) return;
+        Vec3d closest = closestPoint(bounds, eye);
         double distance = eye.distanceTo(closest);
         if (!Double.isFinite(distance) || distance <= 0 || distance >= 262_144) return;
 
-        float atmosphere = exposure * (1 - 0.8f * world.getRainGradient(tickDelta));
+        float atmosphere = exposure;
+        if (continuum) atmosphere *= (float) smoothstep(ContinuumAltitudeProfile.MOON_FAR_START - 400.0,
+                ContinuumAltitudeProfile.MOON_FAR_START + 800.0, heightAboveEarth);
+        else atmosphere *= 1 - 0.8f * world.getRainGradient(tickDelta);
         double viewDistance = (double) client.options.getClampedViewDistance() * 16;
-        if (distance < viewDistance && nativeSurfacePresent(world, closest)) {
+        if (distance < viewDistance && nativeSurfacePresent(world, bounds, closest)) {
             atmosphere *= (float) smoothstep(8, viewDistance, distance);
         }
         float alpha = atmosphere * (float) (1 - smoothstep(196_608, 262_144, distance));
@@ -107,7 +130,7 @@ public final class LunarCelestialRenderer {
             RenderSystem.defaultBlendFunc();
             RenderSystem.setShaderColor(1, 1, 1, 1);
             var vertices = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
-            emitVisibleFaces(vertices, eye, sunX, sunY, alpha);
+            emitVisibleFaces(vertices, bounds, eye, sunX, sunY, alpha);
             if (buffer == null) buffer = new VertexBuffer(VertexBuffer.Usage.DYNAMIC);
             buffer.bind();
             buffer.upload(vertices.end());
@@ -119,28 +142,28 @@ public final class LunarCelestialRenderer {
         }
     }
 
-    private static Vec3d closestPoint(Vec3d eye) {
-        return new Vec3d(MathHelper.clamp(eye.x, LUNAR_BOUNDS.minX, LUNAR_BOUNDS.maxX),
-                MathHelper.clamp(eye.y, LUNAR_BOUNDS.minY, LUNAR_BOUNDS.maxY),
-                MathHelper.clamp(eye.z, LUNAR_BOUNDS.minZ, LUNAR_BOUNDS.maxZ));
+    private static Vec3d closestPoint(Box bounds, Vec3d eye) {
+        return new Vec3d(MathHelper.clamp(eye.x, bounds.minX, bounds.maxX),
+                MathHelper.clamp(eye.y, bounds.minY, bounds.maxY),
+                MathHelper.clamp(eye.z, bounds.minZ, bounds.maxZ));
     }
 
-    private static boolean nativeSurfacePresent(ClientWorld world, Vec3d closest) {
+    private static boolean nativeSurfacePresent(ClientWorld world, Box bounds, Vec3d closest) {
         // Query inside the generator's half-open box. Never request a cube to test the handoff.
-        var block = BlockPos.ofFloored(Math.min(closest.x, LUNAR_BOUNDS.maxX - 1),
-                Math.min(closest.y, LUNAR_BOUNDS.maxY - 1), Math.min(closest.z, LUNAR_BOUNDS.maxZ - 1));
+        var block = BlockPos.ofFloored(Math.min(closest.x, bounds.maxX - 1),
+                Math.min(closest.y, bounds.maxY - 1), Math.min(closest.z, bounds.maxZ - 1));
         return CubicAvailability.available(world, D6ChunkPos.ofBlock(block.getX(), block.getY(), block.getZ()));
     }
 
-    private static double smoothstep(double start, double end, double value) {
+    static double smoothstep(double start, double end, double value) {
         double t = MathHelper.clamp((value - start) / (end - start), 0, 1);
         return t * t * (3 - 2 * t);
     }
 
-    private static void emitVisibleFaces(BufferBuilder out, Vec3d eye, float sunX, float sunY, float alpha) {
-        float west = (float) (LUNAR_BOUNDS.minX - eye.x), east = (float) (LUNAR_BOUNDS.maxX - eye.x);
-        float floor = (float) (LUNAR_BOUNDS.minY - eye.y), top = (float) (LUNAR_BOUNDS.maxY - eye.y);
-        float north = (float) (LUNAR_BOUNDS.minZ - eye.z), south = (float) (LUNAR_BOUNDS.maxZ - eye.z);
+    private static void emitVisibleFaces(BufferBuilder out, Box bounds, Vec3d eye, float sunX, float sunY, float alpha) {
+        float west = (float) (bounds.minX - eye.x), east = (float) (bounds.maxX - eye.x);
+        float floor = (float) (bounds.minY - eye.y), top = (float) (bounds.maxY - eye.y);
+        float north = (float) (bounds.minZ - eye.z), south = (float) (bounds.maxZ - eye.z);
         // The visible outside faces of a convex box do not overlap in projection.
         if (west > 0) quad(out, material.stone(), -sunX, alpha,
                 west, floor, north, west, floor, south, west, top, south, west, top, north);
@@ -199,7 +222,7 @@ public final class LunarCelestialRenderer {
     private record Material(int regolith, int stone, int underside) {}
 
     /** The sky stage may be owned by a portal, PS1 target or shaderpack on the next draw. */
-    private static final class DrawState implements AutoCloseable {
+    static final class DrawState implements AutoCloseable {
         final int vao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
         final int array = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
         final int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);

@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.mixin.client;
 
+import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
 import com.terminaldetector.drmd.client.presentation.ScenePresentation;
 import net.minecraft.client.render.*;
 import org.joml.Matrix4f;
@@ -16,6 +17,7 @@ public class PresentationRendererMixin {
     private void world(WorldRenderer renderer,RenderTickCounter counter,boolean outlines,Camera camera,GameRenderer game,LightmapTextureManager lightmap,Matrix4f position,Matrix4f projection){
         try(var frame=ScenePresentation.begin(renderer)){
             renderer.render(counter,outlines,camera,game,lightmap,position,projection);
+            OffscreenWorldView.renderCompletedFrame(renderer,counter,camera,game,lightmap,position,projection);
             if(frame!=null)frame.complete();
         }
     }

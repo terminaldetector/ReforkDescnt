@@ -184,10 +184,8 @@ public final class FlightSystem {
 		float speedMult = afterburner ? AfterburnerTiers.speedMult(abTier, engAlloc) : 1f;
 
 		// Atmospheric bands: thin air / near-space / End vacuum → less drag, more thrust
-		var level = com.terminaldetector.drmd.world.level.WorldLevels.at(player.getY());
-		boolean endVacuum = player.getWorld().getRegistryKey() == net.minecraft.world.World.END
-				|| level == com.terminaldetector.drmd.world.level.WorldLevels.Level.END
-				|| level == com.terminaldetector.drmd.world.level.WorldLevels.Level.ORBITAL;
+		double ambientGravity = FlightEnvironment.ambientGravity(player.getWorld(), player.getY());
+		boolean endVacuum = ambientGravity == 0;
 		var environment=FlightEnvironment.resolve(player.getWorld(),player.getY(),accelMult,speedMult,effDrag);
 		accelMult=environment.accelerationMultiplier();
 		speedMult=environment.speedMultiplier();
@@ -210,8 +208,8 @@ public final class FlightSystem {
 		boolean onPyro = player.getVehicle() instanceof com.terminaldetector.drmd.entity.PyroShipEntity;
 		GravityFields.Sample field = null;
 		Vec3d gravDir;
-		double g = endVacuum ? 0.0
-				: DescentMod.su(MICRO_GRAV) + DescentMod.su(data.getGravity()) * data.getGravityFactor();
+		double g = ambientGravity
+				* (DescentMod.su(MICRO_GRAV) + DescentMod.su(data.getGravity()) * data.getGravityFactor());
 		if (!onPyro && !endVacuum) {
 			field = GravityFields.sample(player.getWorld(), player.getPos());
 		}
@@ -225,7 +223,7 @@ public final class FlightSystem {
             com.terminaldetector.drmd.world.LocalOrientation.setUp(player.getUuid(),new Vec3d(0,1,0));
 			if (onPyro) {
 				// Keep micro-g along world down only; no torch reorientation
-				g = endVacuum ? 0.0 : DescentMod.su(MICRO_GRAV) * 0.25;
+				g = ambientGravity * DescentMod.su(MICRO_GRAV) * 0.25;
 			}
 		}
 		if (g > 0) vel = vel.add(gravDir.multiply(g * dt));

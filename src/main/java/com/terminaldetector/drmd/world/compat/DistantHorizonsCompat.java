@@ -19,6 +19,7 @@ public final class DistantHorizonsCompat {
     private static WeakReference<World> sampledWorld = new WeakReference<>(null);
     private static long sampledTick;
     private static Coverage sampledCoverage = Coverage.NONE;
+    private static int sampledVerticalViewDistance = -1;
     private static Coverage loggedCoverage = Coverage.NONE;
     private static boolean warned;
     private static boolean warnedCubic;
@@ -55,6 +56,7 @@ public final class DistantHorizonsCompat {
     }
 
     private static Coverage queryCoverage(World world) {
+        sampledVerticalViewDistance = -1;
         var renderer = RendererLookup.renderer;
         if (renderer == null) return Coverage.NONE;
         try {
@@ -62,11 +64,17 @@ public final class DistantHorizonsCompat {
             var backend = CubicAvailability.backend(world);
             int radius = backend == CubicAvailability.Backend.NATIVE_CUBIC && renderer.cubic != null
                 ? renderer.cubic.safeRadius(world) : -1;
+            sampledVerticalViewDistance = radius;
             return classify(backend, radius);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             warnOnce(e.toString());
             return Coverage.NONE;
         }
+    }
+
+    /** Vertical reach in blocks for the current cubic render provider, or -1 if unavailable. */
+    public static int cubicVerticalViewDistance(World world) {
+        return coverage(world) == Coverage.CUBIC ? sampledVerticalViewDistance : -1;
     }
 
     static Coverage classify(CubicAvailability.Backend backend, int cubicRadius) {

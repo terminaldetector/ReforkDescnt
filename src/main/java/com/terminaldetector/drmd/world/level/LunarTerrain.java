@@ -59,9 +59,14 @@ public record LunarTerrain(DensityFunction ground, DensityFunction roughness) im
 		if (x < MIN_X || x >= MAX_X || z < MIN_Z || z >= MAX_Z) return -1.0;
 		if (y <= SOLID_INTERIOR_TOP) return 1.0;
 
-		double surface = SURFACE_Y + HEIGHT_VARIATION * MathHelper.clamp(roughness.sample(pos), -1.0, 1.0);
-		for (Crater crater : CRATERS) surface += crater.profile(x - CENTER_X, z - CENTER_Z);
+		double surface = surfaceHeight(SURFACE_Y, x, z, roughness.sample(pos));
 		return MathHelper.clamp((surface - y) / 8.0, -1.0, 1.0);
+	}
+
+	static double surfaceHeight(int referenceY, int x, int z, double roughness) {
+		double height = referenceY + HEIGHT_VARIATION * MathHelper.clamp(roughness, -1.0, 1.0);
+		for (Crater crater : CRATERS) height += crater.profile(x - CENTER_X, z - CENTER_Z);
+		return height;
 	}
 
 	@Override

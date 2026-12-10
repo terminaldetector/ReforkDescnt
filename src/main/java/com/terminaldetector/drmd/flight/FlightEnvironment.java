@@ -2,10 +2,22 @@ package com.terminaldetector.drmd.flight;
 
 import com.terminaldetector.drmd.world.atmosphere.AtmosphereBand;
 import com.terminaldetector.drmd.world.atmosphere.AtmosphereColumn;
+import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
+import com.terminaldetector.drmd.world.level.WorldLevels;
 import net.minecraft.world.World;
 
 /** Shared environmental coefficients only; both existing movement integrators keep their state. */
 public record FlightEnvironment(float accelerationMultiplier,float dragCoefficient,float speedMultiplier) {
+    public static double ambientGravity(World world, double y) {
+        if (ContinuumAltitudeProfile.applies(world)) {
+            double remaining = Math.max(0, Math.min(1, (ContinuumAltitudeProfile.END_START_Y - y) / 512));
+            return remaining * remaining * (3 - 2 * remaining);
+        }
+        var level = WorldLevels.at(y);
+        return world.getRegistryKey().equals(World.END)
+                || level == WorldLevels.Level.END || level == WorldLevels.Level.ORBITAL ? 0 : 1;
+    }
+
     public static FlightEnvironment resolve(World world, double y, float accelerator, float speed, float drag) {
         if (AtmosphereColumn.applies(world)) {
             // Both sides use generator sea level for predicted physics. Local terrain changes

@@ -159,19 +159,13 @@ public final class DescentFlightMotion {
 		}
 
 		// Match server micro-g + idle gravity ramp so the predictor does not fight SyncPayload sink.
-		boolean endVacuum = false;
-		if (mc != null && mc.world != null && mc.player != null) {
-			var level = com.terminaldetector.drmd.world.level.WorldLevels.at(mc.player.getY());
-			endVacuum = mc.world.getRegistryKey() == net.minecraft.world.World.END
-					|| level == com.terminaldetector.drmd.world.level.WorldLevels.Level.END
-					|| level == com.terminaldetector.drmd.world.level.WorldLevels.Level.ORBITAL;
-		}
-		if (!endVacuum) {
+		double ambientGravity = FlightEnvironment.ambientGravity(mc.world, mc.player.getY());
+		if (ambientGravity > 0) {
 			// Server default ship gravity is 200 Source-units; only the idle factor is synced.
 			double g = DescentMod.su(FlightSystem.MICRO_GRAV)
 					+ DescentMod.su(200f) * MathHelper.clamp(DescentClientState.gravityFactor, 0f, 1f);
 			if (g > 0) {
-				vel = vel.add(0, -g * dt, 0);
+				vel = vel.add(0, -g * dt * ambientGravity, 0);
 			}
 		}
 

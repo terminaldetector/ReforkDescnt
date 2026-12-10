@@ -3,8 +3,6 @@ package com.terminaldetector.drmd.client.portal;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.mixin.client.CameraAccessor;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.Camera;
 import net.minecraft.util.hit.BlockHitResult;
@@ -68,7 +66,6 @@ public final class PortalSeeThroughRenderer {
 	public static void register() {
         com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlockEntity.bindClientInvalidation(()->scanAge=SCAN_PERIOD_TICKS);
 		ClientTickEvents.END_CLIENT_TICK.register(PortalSeeThroughRenderer::onClientTick);
-		WorldRenderEvents.AFTER_TRANSLUCENT.register(PortalSeeThroughRenderer::onAfterTranslucent);
 	}
 
 	/** Once a second, like the mirror scan: a link is placed and broken far more slowly than it is drawn. */
@@ -84,21 +81,17 @@ public final class PortalSeeThroughRenderer {
 		cachedPortals = MirrorScanner.findLinkedNearby(mc.world, mc.player.getBlockPos(), SCAN_CHUNK_RADIUS);
 	}
 
-	private static void onAfterTranslucent(WorldRenderContext context) {
+	static void renderFrame(OffscreenWorldView.Frame frame) {
 		if (!DescentConfig.portalSeeThrough) return;
 		// Shared with the mirror renderer, deliberately: both draw into the same single off-screen
 		// target, so neither may start while the other is running. Checked before anything is counted,
 		// so a nested frame never reports on the outer one's behalf.
 		if (OffscreenWorldView.busy()) return;
 
-		Camera camera = context.camera();
+		Camera camera = frame.camera();
 		CameraAccessor accessor = (CameraAccessor) camera;
-		// Taken from the frame's own capture, not from the context. Both views listen on the same event
-		// and the listeners run in order, so by the time the second one reads the context, the first
-		// one's nested render has already replaced it — see OffscreenWorldView.register.
-		Matrix4f outerProjection = OffscreenWorldView.frameProjection();
-		Matrix4f outerPosition = OffscreenWorldView.framePosition();
-		if (outerProjection == null || outerPosition == null) return;
+		Matrix4f outerProjection = frame.projection();
+		Matrix4f outerPosition = frame.position();
 		Vec3d cameraPos = camera.getPos();
 
 		int facing = 0;
@@ -122,7 +115,7 @@ public final class PortalSeeThroughRenderer {
 		int drawn = 0;
 		for (MirrorScanner.PortalFace portal : visible) {
 			if (drawn >= MAX_PORTALS_PER_FRAME) break;
-			if (renderThrough(context, accessor, camera, outerProjection, outerPosition, portal)) drawn++;
+			if (renderThrough(frame, accessor, camera, outerProjection, outerPosition, portal)) drawn++;
 		}
 
 		PortalViewDiagnostics.report("portal", drawn > 0
@@ -131,7 +124,7 @@ public final class PortalSeeThroughRenderer {
 	}
 
 	/** @return true when the view actually reached the screen, false when it was skipped. */
-	private static boolean renderThrough(WorldRenderContext context, CameraAccessor accessor, Camera camera,
+	private static boolean renderThrough(OffscreenWorldView.Frame frame, CameraAccessor accessor, Camera camera,
 			Matrix4f outerProjection, Matrix4f outerPosition,
 			MirrorScanner.PortalFace portal) {
 		Vec3d cameraPos = camera.getPos();
@@ -156,7 +149,7 @@ public final class PortalSeeThroughRenderer {
 
 		// The destination's own plane is the clip plane: the moved camera stands behind it, so without
 		// this the portal would show the back of the block it leads to and the wall around it.
-		return OffscreenWorldView.render(context, accessor, camera, outerProjection, fromPure(movedPos),
+		return OffscreenWorldView.render(frame, accessor, fromPure(movedPos),
 				(float) movedAngles.yawDegrees(), (float) movedAngles.pitchDegrees(),
 				portal.destPoint(), portal.destNormal(), box,
 				PortalViewMatrix.through(outerPosition, PortalTransform.cameraRotation(srcNormal, dstNormal)), false,

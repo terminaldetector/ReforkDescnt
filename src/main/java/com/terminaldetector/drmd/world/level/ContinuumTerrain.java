@@ -10,12 +10,15 @@ import net.minecraft.util.dynamic.CodecHolder;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.world.gen.densityfunction.DensityFunction;
 
+import java.util.Optional;
+
 /**
  * Seeded terrain for the native cubic Continuum noise router.
  * Noise is sampled in world XYZ. BCC handles loading, filling and saving each cube.
  */
 public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
-                               DensityFunction crosscut, DensityFunction fault)
+                               DensityFunction crosscut, DensityFunction fault,
+                               Optional<DensityFunction> lunarRoughness)
 		implements DensityFunction.Base {
 	public static final int BOTTOM_Y = -16_384;
 	public static final int TOP_Y = 16_384;
@@ -33,12 +36,20 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 	private static final int FAULT_TOP = -72;
 	private static final double SHAFT_RADIUS = 12;
 	private static final double SHAFT_WALL_SCALE = 6;
+	private static final Asteroid[] ORBITAL_ASTEROIDS = {
+			new Asteroid(112, 2_112, -46, 26, 19, 30),
+			new Asteroid(-132, 2_184, 92, 48, 34, 39),
+			new Asteroid(64, 2_408, 176, 34, 28, 42),
+			new Asteroid(480, 2_776, -221, 78, 48, 60),
+			new Asteroid(-401, 3_228, -270, 56, 32, 54)
+	};
 
 	private static final MapCodec<ContinuumTerrain> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
 			DensityFunction.FUNCTION_CODEC.fieldOf("ground").forGetter(ContinuumTerrain::ground),
 			DensityFunction.FUNCTION_CODEC.fieldOf("gallery").forGetter(ContinuumTerrain::gallery),
 			DensityFunction.FUNCTION_CODEC.fieldOf("crosscut").forGetter(ContinuumTerrain::crosscut),
-			DensityFunction.FUNCTION_CODEC.fieldOf("fault").forGetter(ContinuumTerrain::fault)
+			DensityFunction.FUNCTION_CODEC.fieldOf("fault").forGetter(ContinuumTerrain::fault),
+			DensityFunction.FUNCTION_CODEC.optionalFieldOf("lunar_roughness").forGetter(ContinuumTerrain::lunarRoughness)
 	).apply(instance, ContinuumTerrain::new));
 	private static final CodecHolder<ContinuumTerrain> CODEC_HOLDER = CodecHolder.of(CODEC);
 
@@ -49,7 +60,7 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 	@Override
 	public double sample(NoisePos pos) {
 		int y = pos.blockY();
-		if (y >= SURFACE_LIMIT_Y) return -1.0;
+		if (y >= SURFACE_LIMIT_Y) return upperDensity(pos, y);
 		if (y <= BOTTOM_Y + 16) return 1.0;
 
 		double density = 1.0;
@@ -79,6 +90,62 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 			}
 		}
 		return MathHelper.clamp(density, -1.0, 1.0);
+	}
+
+	private double upperDensity(NoisePos pos, int y) {
+		if (lunarRoughness.isEmpty() || y < ContinuumAltitudeProfile.END_START_Y
+				|| y >= ContinuumAltitudeProfile.MOON_MAX_Y) return -1.0;
+
+		if (y >= ContinuumAltitudeProfile.MOON_BASE_Y) {
+			if (!ContinuumAltitudeProfile.containsMoonColumn(pos.blockX(), pos.blockZ())) return -1.0;
+			return lunarDensity(pos, y);
+		}
+		if (y >= 3_300) return -1.0;
+
+		double density = stationDensity(pos);
+		for (Asteroid asteroid : ORBITAL_ASTEROIDS)
+			density = Math.max(density, asteroid.sample(pos, fault));
+		return density;
+	}
+
+	private double lunarDensity(NoisePos pos, int y) {
+		int base = ContinuumAltitudeProfile.MOON_BASE_Y;
+		int surface = ContinuumAltitudeProfile.MOON_SURFACE_Y;
+		double density = Math.min(1.0, (y - base) / 8.0);
+		if (y >= surface - 64) {
+			double height = LunarTerrain.surfaceHeight(surface, pos.blockX(), pos.blockZ(),
+					lunarRoughness.orElseThrow().sample(pos));
+			density = Math.min(density, (height - y) / 8.0);
+		} else if (y >= base + 48) {
+			// Leave continuous exterior and landing surfaces. Two intersecting noises cut the interior.
+			double seal = Math.min((y - base - 48.0) / 8.0, (surface - 64.0 - y) / 8.0);
+			double cave = Math.max(Math.abs(gallery.sample(pos)) - 0.075, Math.abs(crosscut.sample(pos)) - 0.085);
+			density = Math.min(density, Math.max(-seal, 12.0 * cave));
+		}
+		return MathHelper.clamp(density, -1.0, 1.0);
+	}
+
+	/** Bounded shell with a chamber and a doorway through its west face. */
+	private static double stationDensity(NoisePos pos) {
+		double x = pos.blockX() - 208.0;
+		double y = pos.blockY() - 2_260.0;
+		double z = pos.blockZ() + 104.0;
+		// Leave at least one solid lattice sample above and below the room.
+		double shell = Math.min(26 - Math.abs(x), Math.min(24 - Math.abs(y), 18 - Math.abs(z)));
+		double room = Math.min(21 - Math.abs(x), Math.min(8 - Math.abs(y), 13 - Math.abs(z)));
+		double entry = Math.min(-x - 18, Math.min(4 - Math.abs(y), 6 - Math.abs(z)));
+		return MathHelper.clamp(Math.min(shell, -Math.max(room, entry)) / 4.0, -1.0, 1.0);
+	}
+
+	private record Asteroid(int x, int y, int z, int rx, int ry, int rz) {
+		double sample(NoisePos pos, DensityFunction roughness) {
+			double dx = (pos.blockX() - (double) x) / rx;
+			double dy = (pos.blockY() - (double) y) / ry;
+			double dz = (pos.blockZ() - (double) z) / rz;
+			double distance = dx * dx + dy * dy + dz * dz;
+			if (distance >= 1.45) return -1.0;
+			return MathHelper.clamp((1.0 - distance) * 4.0 + 0.45 * roughness.sample(pos), -1.0, 1.0);
+		}
 	}
 
 	private static double spawnLanding(int x, int y, int z) {
@@ -114,7 +181,7 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 	@Override
 	public DensityFunction apply(DensityFunctionVisitor visitor) {
 		return visitor.apply(new ContinuumTerrain(ground.apply(visitor), gallery.apply(visitor),
-				crosscut.apply(visitor), fault.apply(visitor)));
+				crosscut.apply(visitor), fault.apply(visitor), lunarRoughness.map(density -> density.apply(visitor))));
 	}
 
 	@Override

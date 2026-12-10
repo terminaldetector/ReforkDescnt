@@ -18,5 +18,11 @@
     "noise": "drmd:continuum_faults",
     "xz_scale": 1.0,
     "y_scale": 0.16
+  },
+  "lunar_roughness": {
+    "type": "minecraft:noise",
+    "noise": "drmd:continuum_lunar_roughness",
+    "xz_scale": 1.0,
+    "y_scale": 0.0
   }
 }

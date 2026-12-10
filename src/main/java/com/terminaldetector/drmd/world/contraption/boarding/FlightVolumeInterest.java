@@ -1,7 +1,9 @@
 package com.terminaldetector.drmd.world.contraption.boarding;
 
+import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
+import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.physics.collision.BodyBounds;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.contraption.*;
@@ -14,10 +16,22 @@ import java.util.*;
  * never permission to move: BoardingWorldMotion still checks current FULL on both endpoints. */
 public final class FlightVolumeInterest {
     public static final int MAX_PILOTS=32,MAX_COLUMNS=16,MAX_CUBES=64,REQUESTS_PER_TICK=16;
+    private static final double DEFAULT_LOAD_TICKS = 9;
+    private static final int PROBE_INTERVAL = 4;
+    private static final int PROBE_TIMEOUT = 30;
+    private static final double MAX_PREDICTED_ACCELERATION = 64;
+    private static final double MAX_LOOKAHEAD_DISTANCE = 96;
+    private static final double SEGMENT_DISTANCE = 12;
     private static final ChunkTicketType<UUID> TICKET=ChunkTicketType.create("drmd_flight_volume",Comparator.<UUID>naturalOrder());
     private record Owner(UUID player,long column){}
+    private record Probe(long column, D6ChunkPos cube, long since) {}
     private static final class Lease {
         final UUID player;final Map<Long,BodyVolumePlan.Column> held=new HashMap<>();List<BodyVolumePlan.Column> wanted=List.of();
+        Vec3d velocity = Vec3d.ZERO;
+        long velocityTick = Long.MIN_VALUE;
+        Probe probe;
+        long nextProbeTick = Long.MIN_VALUE;
+        double loadTicks = DEFAULT_LOAD_TICKS;
         Lease(UUID player){this.player=player;}
     }
     private static final class State {final Map<UUID,Lease> leases=new LinkedHashMap<>();int cursor;long tick=Long.MIN_VALUE;}
@@ -33,9 +47,17 @@ public final class FlightVolumeInterest {
             if(present.size()>=MAX_PILOTS)break;
             if(player.getWorld()!=world||player.isRemoved())continue;
             var id=player.getUuid();present.add(id);
-            var wanted=plan(player.getPos(),DescentPlayerData.get(player).getFlightVelocity(),player.getWidth(),player.getHeight(),world.getBottomY(),world.getTopY());
+            var lease=state.leases.computeIfAbsent(id,Lease::new);
+            pollReadiness(world, lease, now);
+            Vec3d velocity = DescentPlayerData.get(player).getFlightVelocity();
+            Vec3d acceleration = lease.velocityTick == now - 1
+                    ? velocity.subtract(lease.velocity).multiply(DescentMod.TICKS_PER_SECOND) : Vec3d.ZERO;
+            lease.velocity = velocity;
+            lease.velocityTick = now;
+            var wanted=plan(player.getPos(),velocity,acceleration,player.getWidth(),player.getHeight(),
+                    world.getBottomY(),world.getTopY(),lease.loadTicks);
             if(wanted.isEmpty()){release(world,id);continue;}
-            var lease=state.leases.computeIfAbsent(id,Lease::new);lease.wanted=wanted;
+            lease.wanted=wanted;
             var desired=new HashSet<Long>();for(var column:wanted)desired.add(column.key());
             for(var held:List.copyOf(lease.held.values()))if(!desired.contains(held.key()))drop(world,lease,held);
         }
@@ -45,6 +67,8 @@ public final class FlightVolumeInterest {
         for(int i=0;i<leases.size()&&budget>0;i++){
             var lease=leases.get((start+i)%leases.size());
             int cubes=lease.held.values().stream().mapToInt(FlightVolumeInterest::cubeCount).sum();
+            Probe frontier = null;
+            boolean mayProbe = lease.probe == null && now >= lease.nextProbeTick;
             for(var column:lease.wanted){
                 var previous=lease.held.get(column.key());
                 if(column.equals(previous))continue;
@@ -57,24 +81,140 @@ public final class FlightVolumeInterest {
                 if(hold(world,lease.player,column,previous==null)){
                     lease.held.put(column.key(),column);
                     cubes+=change;
+                    if (mayProbe) {
+                        Probe offered = frontier(column, previous, lease.velocity.y, now);
+                        if (offered != null) frontier = offered;
+                    }
                 }else if(previous!=null){
                     drop(world,lease,previous);
                     cubes-=previousCubes;
                 }
             }
+            if (frontier != null) {
+                lease.nextProbeTick = now + PROBE_INTERVAL;
+                if (!CubicAvailability.available(world, frontier.cube())) lease.probe = frontier;
+            }
         }
         if(state.leases.isEmpty())WORLDS.remove(world);
     }
-    /** Three-quarter-second lookahead, capped at32m and64 real XYZ cubes per pilot. */
+    /** Initial forecast until a native FULL readiness sample is available. */
     public static List<BodyVolumePlan.Column> plan(Vec3d position,Vec3d velocity,double width,double height,int bottom,int top){
-        if(!Double.isFinite(position.lengthSquared())||!Double.isFinite(velocity.lengthSquared())||!Double.isFinite(width)||!Double.isFinite(height)||width<=0||height<=0)return List.of();
-        var step=velocity.multiply(.75);if(step.lengthSquared()>32*32)step=step.normalize().multiply(32);
-        var box=new Box(position.x-width/2,position.y,position.z-width/2,position.x+width/2,position.y+height,position.z+width/2).stretch(step);
-        List<BodyVolumePlan.Column> columns;
-        try{columns=BodyVolumePlan.columns(new BodyBounds(new Vec3(box.minX,box.minY,box.minZ),new Vec3(box.maxX,box.maxY,box.maxZ)),bottom,top);}
-        catch(IllegalArgumentException invalid){return List.of();}
-        long count=0;for(var c:columns)count+=(long)c.maxY()-c.minY()+1;
-        return columns.size()>MAX_COLUMNS||count>MAX_CUBES?List.of():columns;
+        return plan(position, velocity, Vec3d.ZERO, width, height, bottom, top, DEFAULT_LOAD_TICKS);
+    }
+
+    /**
+     * Forecast only a bounded prefix of the path. The current padded hull is first, then
+     * contiguous swept segments in travel order. FULL checks still decide actual movement.
+     */
+    public static List<BodyVolumePlan.Column> plan(Vec3d position, Vec3d velocity, Vec3d acceleration,
+                                                 double width, double height, int bottom, int top,
+                                                 double loadTicks) {
+        if (!Double.isFinite(position.lengthSquared()) || !Double.isFinite(velocity.lengthSquared())
+                || !Double.isFinite(acceleration.lengthSquared()) || !Double.isFinite(loadTicks)
+                || !Double.isFinite(width) || !Double.isFinite(height) || width <= 0 || height <= 0
+                || bottom >= top) return List.of();
+
+        var near = new Box(position.x - width / 2, position.y, position.z - width / 2,
+                position.x + width / 2, position.y + height, position.z + width / 2);
+        var wanted = new LinkedHashMap<Long, BodyVolumePlan.Column>();
+        int cubes;
+        try {
+            cubes = admit(wanted, columns(near, bottom, top), 0);
+        } catch (IllegalArgumentException invalidPosition) {
+            return List.of();
+        }
+        if (cubes <= 0) return List.of();
+
+        double speed = velocity.length();
+        double accelerationMagnitude = acceleration.length();
+        if (accelerationMagnitude > MAX_PREDICTED_ACCELERATION) {
+            acceleration = acceleration.multiply(MAX_PREDICTED_ACCELERATION / accelerationMagnitude);
+            accelerationMagnitude = MAX_PREDICTED_ACCELERATION;
+        }
+        if (speed < 1e-6 && accelerationMagnitude < 1e-6) return List.copyOf(wanted.values());
+
+        double horizon = MathHelper.clamp(.30 + loadTicks / DescentMod.TICKS_PER_SECOND, .50, 1.50);
+        if (speed > 1e-6) {
+            double longitudinal = velocity.dotProduct(acceleration) / speed;
+            if (longitudinal < 0) horizon = Math.min(horizon, speed / -longitudinal);
+        }
+        double travelLimitSeconds = 2 * MAX_LOOKAHEAD_DISTANCE
+                / (speed + Math.sqrt(speed * speed + 2 * accelerationMagnitude * MAX_LOOKAHEAD_DISTANCE));
+        horizon = Math.min(horizon, travelLimitSeconds);
+        // The largest segment is last when speed is increasing. Size steps by that upper bound.
+        int segments = Math.max(1, (int) Math.ceil(horizon * (speed + accelerationMagnitude * horizon) / SEGMENT_DISTANCE));
+        Vec3d previous = Vec3d.ZERO;
+        for (int step = 1; step <= segments; step++) {
+            double t = horizon * step / segments;
+            Vec3d next = velocity.multiply(t).add(acceleration.multiply(.5 * t * t));
+            int admitted;
+            try {
+                var span = near.offset(previous).stretch(next.subtract(previous));
+                admitted = admit(wanted, columns(span, bottom, top), cubes);
+            } catch (IllegalArgumentException outsideEnvelope) {
+                break;
+            }
+            if (admitted < 0) break;
+            cubes = admitted;
+            previous = next;
+        }
+        return List.copyOf(wanted.values());
+    }
+
+    private static List<BodyVolumePlan.Column> columns(Box box, int bottom, int top) {
+        return BodyVolumePlan.columns(new BodyBounds(new Vec3(box.minX, box.minY, box.minZ),
+                new Vec3(box.maxX, box.maxY, box.maxZ)), bottom, top);
+    }
+
+    private static int admit(Map<Long, BodyVolumePlan.Column> wanted, List<BodyVolumePlan.Column> segment, int cubes) {
+        int columns = wanted.size();
+        for (var requested : segment) {
+            var existing = wanted.get(requested.key());
+            if (existing == null) {
+                columns++;
+                cubes += cubeCount(requested);
+            } else {
+                cubes += Math.max(existing.maxY(), requested.maxY()) - Math.min(existing.minY(), requested.minY())
+                        + 1 - cubeCount(existing);
+            }
+            if (columns > MAX_COLUMNS || cubes > MAX_CUBES) return -1;
+        }
+        for (var requested : segment) {
+            var existing = wanted.get(requested.key());
+            if (existing == null) {
+                wanted.put(requested.key(), requested);
+            } else if (requested.minY() < existing.minY() || requested.maxY() > existing.maxY()) {
+                wanted.put(requested.key(), new BodyVolumePlan.Column(existing.x(), existing.z(),
+                        Math.min(existing.minY(), requested.minY()), Math.max(existing.maxY(), requested.maxY())));
+            }
+        }
+        return cubes;
+    }
+
+    private static void pollReadiness(ServerWorld world, Lease lease, long now) {
+        Probe probe = lease.probe;
+        if (probe == null || now < lease.nextProbeTick) return;
+        lease.nextProbeTick = now + PROBE_INTERVAL;
+        var held = lease.held.get(probe.column());
+        int y = probe.cube().y();
+        if (held == null || y < held.minY() || y > held.maxY()) {
+            lease.probe = null;
+            return;
+        }
+        long elapsed = now - probe.since();
+        if (!CubicAvailability.available(world, probe.cube()) && elapsed < PROBE_TIMEOUT) return;
+        lease.loadTicks += (Math.min(PROBE_TIMEOUT, elapsed) - lease.loadTicks) * .25;
+        lease.probe = null;
+    }
+
+    private static Probe frontier(BodyVolumePlan.Column column, BodyVolumePlan.Column previous, double vertical, long now) {
+        int y;
+        if (previous == null) y = vertical < 0 ? column.minY() : column.maxY();
+        else if (vertical < 0 && column.minY() < previous.minY()) y = column.minY();
+        else if (column.maxY() > previous.maxY()) y = column.maxY();
+        else if (column.minY() < previous.minY()) y = column.minY();
+        else return null;
+        return new Probe(column.key(), new D6ChunkPos(column.x(), y, column.z()), now);
     }
     private static int cubeCount(BodyVolumePlan.Column column){return column.maxY()-column.minY()+1;}
     private static boolean hold(ServerWorld world,UUID player,BodyVolumePlan.Column c,boolean addTicket){
