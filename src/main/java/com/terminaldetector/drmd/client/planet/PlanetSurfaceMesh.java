@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.client.planet;
 import com.terminaldetector.drmd.world.planet.PlanetMap;
 import com.terminaldetector.drmd.world.planet.OrbitalObjectGeometry;
 import com.terminaldetector.drmd.world.store.SurfaceSection;
+import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 
 import java.util.Arrays;
 import java.util.ArrayList;
@@ -14,18 +15,14 @@ import java.util.Set;
  * The distant world as a continuous heightfield, with the things built on it standing up
  * out of that field.
  *
- * <p>The old flight-simulator trick rather than a mesh of real terrain — sample a height per cell,
- * stand a column there, let the steps between neighbours do the shading. Which is also why it is
- * allowed to look blocky: that chunkiness is the point, not an artefact of running out of budget.
- *
  * <p>The heights come from what the server has actually seen ({@code SurfaceStore}) wherever anyone
  * has been, and from the seed's procedural map everywhere else. So the ground a pilot has flown over
  * is drawn as it really is, complete with what they built and what they flattened, and the rest of
  * the planet is still a planet rather than a hole.
  *
  * <p>Two things keep it affordable at kilometre range. Cells are sized <em>by distance</em> — see
- * {@link HorizonGrid}, which owns that rule and is tested directly — so every column covers roughly
- * the same slice of the view however far out it is, and a horizon twelve kilometres away costs about
+ * {@link HorizonGrid}, which owns that rule and is tested directly — so every patch covers roughly
+ * the same slice of the view however far out it is, and a horizon kilometres away costs about
  * what the ground below the ship costs. And distance itself is compressed by
  * {@link HorizonProjection}, so all of it fits inside the projection's far plane while every point
  * keeps its exact bearing and elevation.
@@ -103,8 +100,7 @@ public final class PlanetSurfaceMesh {
 										  Set<Long> scarCells, List<HorizonLandmark> landmarks) {
 		float[] positions = new float[MAX_QUADS * 12];
 		int[] colours = new int[MAX_QUADS];
-		Builder b = new Builder(seed, camX, camY, camZ, 0, reach, scarCells,
-				positions, colours);
+		Builder b = new Builder(seed, camX, camY, camZ, scarCells, positions, colours);
 
 		// Keep source coverage beneath the old eye as well: the current camera's near exclusion
         // is evaluated in the shader, so movement cannot expose an old inner hole.
@@ -115,8 +111,14 @@ public final class PlanetSurfaceMesh {
 		double drop = camY - PlanetMap.height(seed, camX, camZ);
 		HorizonGrid.Plan plan = HorizonGrid.plan(0, HorizonProjection.MAX_TRUE_RADIUS, drop);
 
+		HorizonGrid.Bounds inner = null;
 		for (int ring = 0; ring < plan.rings(); ring++) {
-			b.emitRing(plan.edges()[ring], plan.edges()[ring + 1], plan.cells()[ring]);
+			var bounds = plan.bounds(ring, camX, camZ, ORIGIN_SLACK);
+			boolean last = ring == plan.rings() - 1;
+			int cell = plan.cells()[ring];
+			int outsidePitch = last ? cell : plan.cells()[ring + 1];
+			b.emitRing(bounds, inner, cell, outsidePitch, last);
+			inner = bounds;
 			if (b.full()) break;
 		}
 
@@ -133,8 +135,6 @@ public final class PlanetSurfaceMesh {
 		private final double camX;
 		private final double camY;
 		private final double camZ;
-		private final double inner;
-		private final double reach;
 		private final Set<Long> scarCells;
 		private final float[] positions;
 		private final int[] colours;
@@ -143,76 +143,80 @@ public final class PlanetSurfaceMesh {
         private final LinkedHashMap<HorizonOrbitalHandoff.Key,Integer> orbitalKeys=new LinkedHashMap<>();
         private int currentMask=-1;
 
-		Builder(long seed, double camX, double camY, double camZ, double inner, double reach,
-				Set<Long> scarCells, float[] positions, int[] colours) {
+		Builder(long seed, double camX, double camY, double camZ, Set<Long> scarCells,
+				float[] positions, int[] colours) {
 			this.seed = seed;
 			this.camX = camX;
 			this.camY = camY;
 			this.camZ = camZ;
-			this.inner = inner;
-			this.reach = reach;
 			this.scarCells = scarCells;
 			this.positions = positions;
 			this.colours = colours;
+			this.heights.defaultReturnValue(Double.NaN);
 		}
 
 		boolean full() {
 			return quads >= MAX_QUADS - 8;
 		}
 
-		void emitRing(double ringInner, double ringOuter, int cell) {
-			// Snap the grid to the world, not to the camera: a cell keeps its height as the ship
-			// moves, so the ground does not crawl underneath it between rebuilds.
-			int minX = (int) Math.floor((camX - ringOuter) / cell);
-			int maxX = (int) Math.floor((camX + ringOuter) / cell);
-			int minZ = (int) Math.floor((camZ - ringOuter) / cell);
-			int maxZ = (int) Math.floor((camZ + ringOuter) / cell);
-			double inner2 = ringInner * ringInner;
-			double outer2 = ringOuter * ringOuter;
-
-			for (int gx = minX; gx <= maxX; gx++) {
-				for (int gz = minZ; gz <= maxZ; gz++) {
+		void emitRing(HorizonGrid.Bounds bounds, HorizonGrid.Bounds inner, int cell, int outsidePitch,
+					  boolean last) {
+			int level = PlanetClientState.levelForCell(cell);
+			double coverage = HorizonProjection.MAX_TRUE_RADIUS + ORIGIN_SLACK;
+			for (int z0 = bounds.minZ(); z0 < bounds.maxZ(); z0 += cell) {
+				for (int x0 = bounds.minX(); x0 < bounds.maxX(); x0 += cell) {
+					if (inner != null && inner.containsCellOrigin(x0, z0)) continue;
 					if (full()) return;
-					double x0 = gx * (double) cell;
-					double z0 = gz * (double) cell;
+					if (last && outsideCoverage(x0, z0, cell, coverage)) continue;
 					double centreX = x0 + cell * 0.5;
 					double centreZ = z0 + cell * 0.5;
-					double mx = centreX - camX;
-					double mz = centreZ - camZ;
-					double d2 = mx * mx + mz * mz;
-					// Cover cells intersecting either ring boundary; overlap closes T-junction gaps.
-                    double distance=Math.sqrt(d2), halfDiagonal=cell*Math.sqrt(.5);
-                    if (distance+halfDiagonal < ringInner || distance-halfDiagonal >= ringOuter) continue;
-
-					// What was actually seen wins over what the seed predicts. Where nobody has been,
-					// the procedural map fills in — so the horizon is never a hole, and the parts of
-					// it that are real look real.
-					int level = PlanetClientState.levelForCell(cell);
-					short seen = PlanetClientState.INSTANCE.observedHeight(centreX, centreZ, level);
-					boolean known = seen != SurfaceSection.NO_HEIGHT;
-					float h = known ? seen : PlanetMap.height(seed, centreX, centreZ);
-					boolean water = h < PlanetMap.SEA_LEVEL;
-					double top = water ? PlanetMap.SEA_LEVEL : h;
 					int rgb;
 					if (scarred(centreX, centreZ)) {
 						rgb = PlanetMap.scarTint();
-					} else if (known) {
+					} else if (PlanetClientState.INSTANCE.observedHeight(centreX, centreZ, level) != SurfaceSection.NO_HEIGHT) {
 						rgb = PlanetClientState.INSTANCE.observedColour(centreX, centreZ, level);
 					} else {
-						rgb = PlanetMap.tint(seed, centreX, centreZ, h);
+						rgb = PlanetMap.tint(seed, centreX, centreZ, PlanetMap.height(seed, centreX, centreZ));
 					}
-					float alpha = 1f; // Current-eye outer opacity is evaluated by the shared colour/semantic shaders.
-					double x1 = x0 + cell;
-					double z1 = z0 + cell;
-
-					// A continuous heightfield, not one horizontal box top per cell. Shared
-                    // world corners sample the same heights across rebuilds and ring pitches.
-                    double y00 = surfaceHeight(x0,z0), y10 = surfaceHeight(x1,z0);
-                    double y11 = surfaceHeight(x1,z1), y01 = surfaceHeight(x0,z1);
-                    quad(x0,y00,z0,x1,y10,z0,x1,y11,z1,x0,y01,z1,argb(rgb,1f,alpha));
-
+					int x1 = x0 + cell;
+					int z1 = z0 + cell;
+					double y00 = terrainHeight(x0, z0, bounds, cell, outsidePitch);
+					double y10 = terrainHeight(x1, z0, bounds, cell, outsidePitch);
+					double y11 = terrainHeight(x1, z1, bounds, cell, outsidePitch);
+					double y01 = terrainHeight(x0, z1, bounds, cell, outsidePitch);
+					quad(x0, y00, z0, x1, y10, z0, x1, y11, z1, x0, y01, z1, argb(rgb, 1f, 1f));
 				}
 			}
+		}
+
+		/** Crop only the final patch, keeping the current eye's entire faded disc during cached drift. */
+		private boolean outsideCoverage(int x, int z, int cell, double coverage) {
+			double dx = Math.max(0, Math.max(x - camX, camX - x - cell));
+			double dz = Math.max(0, Math.max(z - camZ, camZ - z - cell));
+			return dx * dx + dz * dz > coverage * coverage;
+		}
+
+		/** Fine boundary points sit on the exact edge of the coarse face behind them. */
+		private double terrainHeight(int x, int z, HorizonGrid.Bounds bounds, int cell, int outsidePitch) {
+			if (cell < outsidePitch) {
+				int dz = Math.floorMod(z, outsidePitch);
+				if (dz != 0 && (x == bounds.minX() || x == bounds.maxX())) {
+					int coarseZ = z - dz;
+					return interpolate(surfaceHeight(x, coarseZ), surfaceHeight(x, coarseZ + outsidePitch),
+							dz / (double) outsidePitch);
+				}
+				int dx = Math.floorMod(x, outsidePitch);
+				if (dx != 0 && (z == bounds.minZ() || z == bounds.maxZ())) {
+					int coarseX = x - dx;
+					return interpolate(surfaceHeight(coarseX, z), surfaceHeight(coarseX + outsidePitch, z),
+							dx / (double) outsidePitch);
+				}
+			}
+			return surfaceHeight(x, z);
+		}
+
+		private static double interpolate(double a, double b, double t) {
+			return a + (b - a) * t;
 		}
 
 		/**
@@ -254,9 +258,7 @@ public final class PlanetSurfaceMesh {
 				double dx = mark.x() - camX;
 				double dz = mark.z() - camZ;
 				double d = Math.sqrt(dx * dx + dz * dz);
-				// Inside the chunk radius the real structure is being drawn; past the field there is
-				// nothing to attach to.
-				if (d < inner || d > HorizonProjection.MAX_TRUE_RADIUS) continue;
+				if (d > HorizonProjection.MAX_TRUE_RADIUS) continue;
 
 
 				double base = PlanetMap.height(seed, mark.x(), mark.z());
@@ -340,28 +342,17 @@ public final class PlanetSurfaceMesh {
 			quad(x1, y0, z0, x1, y0, z1, x1, y1, z1, x1, y1, z0, dark);
 		}
 
-        private final java.util.Map<Long,Double> heights = new java.util.HashMap<>();
-        private double surfaceHeight(double x,double z) {
-            long key=((long)(int)x<<32)^((int)z&0xffffffffL);
-            return heights.computeIfAbsent(key,unused -> Math.max(PlanetMap.SEA_LEVEL,
-                SurfaceInterpolation.groundHeight(x,z,16,
-                    PlanetClientState.INSTANCE::observedHeight,
-                    (sx,sz) -> PlanetMap.height(seed,sx,sz))));
-        }
-
-		/** Neighbour height for a skirt, from the same source the cell itself came from. */
-		private double sampleHeight(double worldX, double worldZ, int cell, int level) {
-			short seen = PlanetClientState.INSTANCE.observedHeight(worldX, worldZ, level);
-			return seen != SurfaceSection.NO_HEIGHT ? seen : PlanetMap.height(seed, worldX, worldZ);
-		}
-
-		/** Distance² from the camera to a world XZ position — the same {@code d2} test used to place a
-		 *  cell into a ring, reused by the ring-seam skirt check to ask whether a neighbour step leaves
-		 *  the ring the current cell is in. */
-		private double distSquared(double worldX, double worldZ) {
-			double dx = worldX - camX;
-			double dz = worldZ - camZ;
-			return dx * dx + dz * dz;
+		private final Long2DoubleOpenHashMap heights = new Long2DoubleOpenHashMap();
+		private double surfaceHeight(int x, int z) {
+			long key = ((long) x << 32) ^ (z & 0xffffffffL);
+			double value = heights.get(key);
+			if (Double.isNaN(value)) {
+				value = Math.max(PlanetMap.SEA_LEVEL, SurfaceInterpolation.groundHeight(x, z,
+						HorizonGrid.MIN_CELL, PlanetClientState.INSTANCE::observedHeight,
+						(sx, sz) -> PlanetMap.height(seed, sx, sz)));
+				heights.put(key, value);
+			}
+			return value;
 		}
 
 		private boolean scarred(double worldX, double worldZ) {

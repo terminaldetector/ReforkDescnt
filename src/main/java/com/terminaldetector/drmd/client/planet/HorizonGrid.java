@@ -1,7 +1,7 @@
 package com.terminaldetector.drmd.client.planet;
 
 /**
- * Plans the horizon field's concentric rings — how far each reaches and how coarse its cells are.
+ * Plans the horizon field's nested ground patches and their cell sizes.
  * Pure arithmetic, zero Minecraft imports, same idiom as {@link SkirtGeometry}: the caller samples
  * the facts (where real chunks stop, how high the eye is above the ground under it), this file only
  * decides the grid.
@@ -67,6 +67,30 @@ public final class HorizonGrid {
 		public double outer() {
 			return edges[rings];
 		}
+
+		Bounds bounds(int ring, double eyeX, double eyeZ, double outerApron) {
+			boolean last = ring == rings - 1;
+			int joinPitch = cells[last ? ring : ring + 1];
+			// Match the area of the original circular bands, with edges aligned to the
+			// outside pitch so each boundary is shared by whole cells on both sides.
+			double radius = last ? outer() + outerApron : edges[ring + 1] * Math.sqrt(Math.PI) / 2.0;
+			return new Bounds(snapDown(eyeX - radius, joinPitch), snapDown(eyeZ - radius, joinPitch),
+					snapUp(eyeX + radius, joinPitch), snapUp(eyeZ + radius, joinPitch));
+		}
+	}
+
+	record Bounds(int minX, int minZ, int maxX, int maxZ) {
+		boolean containsCellOrigin(int x, int z) {
+			return x >= minX && x < maxX && z >= minZ && z < maxZ;
+		}
+	}
+
+	private static int snapDown(double coordinate, int pitch) {
+		return (int) Math.floor(coordinate / pitch) * pitch;
+	}
+
+	private static int snapUp(double coordinate, int pitch) {
+		return (int) Math.ceil(coordinate / pitch) * pitch;
 	}
 
 	/**
