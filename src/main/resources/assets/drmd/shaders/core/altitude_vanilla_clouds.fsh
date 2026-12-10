@@ -8,6 +8,7 @@ uniform vec4 FogColor;
 uniform float FogStart;
 uniform float FogEnd;
 uniform float AltitudeWeight;
+uniform float CloudVisibility;
 uniform float CloudRange;
 uniform float DepthCeiling;
 uniform int StockCloudMode;
@@ -54,6 +55,7 @@ void main() {
         extended = vec4(mix(colour.rgb, stockColour.rgb, (1.0 - horizontalFade) * stockColour.a), colour.a * radialFade);
     }
     fragColor = mix(stock, extended, AltitudeWeight);
+    fragColor.a *= CloudVisibility;
     if (fragColor.a < 0.01) discard;
     if (styled) {
         vec3 base = StockCloudMode == 1 ? mix(stockColour.rgb, colour.rgb, 0.7) : colour.rgb;

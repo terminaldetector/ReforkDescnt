@@ -45,6 +45,8 @@ public final class Ps1SkyBackground {
     public static void draw(Matrix4f view,Matrix4f projection,float delta,Camera camera,boolean foggy){
         var c=MinecraftClient.getInstance();
         if(!ScenePresentation.inLowResolutionWorld()||OffscreenWorldView.busy()||c.world==null||c.world.getRegistryKey()!=World.OVERWORLD
+            ||SkyContinuum.active(c.world)||SkyContinuum.shaderPackActive()
+            ||com.terminaldetector.drmd.world.level.WorldModeAuthority.isVanilla(c.world)
             ||DescentConfig.ps1FarFog.density()<=0||protectedView(camera,foggy)||SkyEnvelopeShader.program()==null)return;
         int vao=GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING),array=GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING),program=GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),func=GL11.glGetInteger(GL11.GL_DEPTH_FUNC);
         boolean depth=GL11.glIsEnabled(GL11.GL_DEPTH_TEST),write=GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK),cull=GL11.glIsEnabled(GL11.GL_CULL_FACE),blend=GL11.glIsEnabled(GL11.GL_BLEND);

@@ -6,7 +6,6 @@ import com.terminaldetector.drmd.diag.DiagTrace;
 import com.terminaldetector.drmd.energy.EnergySystem;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.network.ModNetworking;
-import com.terminaldetector.drmd.world.atmosphere.AtmosphereBand;
 import com.terminaldetector.drmd.world.gravity.GravityFields;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -189,8 +188,7 @@ public final class FlightSystem {
 		boolean endVacuum = player.getWorld().getRegistryKey() == net.minecraft.world.World.END
 				|| level == com.terminaldetector.drmd.world.level.WorldLevels.Level.END
 				|| level == com.terminaldetector.drmd.world.level.WorldLevels.Level.ORBITAL;
-		AtmosphereBand band = AtmosphereBand.at(player.getWorld(), player.getY());
-		var environment=FlightEnvironment.resolve(accelMult,speedMult,effDrag,band.thrustScale,band.airDrag);
+		var environment=FlightEnvironment.resolve(player.getWorld(),player.getY(),accelMult,speedMult,effDrag);
 		accelMult=environment.accelerationMultiplier();
 		speedMult=environment.speedMultiplier();
 		boolean psychedelicVoid = com.terminaldetector.drmd.world.DescentWorldState

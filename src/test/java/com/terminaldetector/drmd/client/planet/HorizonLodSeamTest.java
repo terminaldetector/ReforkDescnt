@@ -2,6 +2,8 @@ package com.terminaldetector.drmd.client.planet;
 
 import com.terminaldetector.drmd.world.planet.PlanetMap;
 import com.terminaldetector.drmd.world.gen2.MacroEntry;
+import com.terminaldetector.drmd.world.store.SectionKey;
+import com.terminaldetector.drmd.world.store.SurfaceSection;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
@@ -13,6 +15,28 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HorizonLodSeamTest {
+    @Test
+    void nativeFallbackOnlyDrawsMeasuredGroundAndRetainsItsRealHeight() {
+        var client = PlanetClientState.INSTANCE;
+        client.clear();
+        try {
+            double eye = 400;
+            var empty = PlanetSurfaceMesh.build(714, 0, eye, 0, 0, 350, Set.of(), List.of(), true);
+            assertEquals(0, empty.quads);
+            var section = new SurfaceSection();
+            section.set(0, 0, -26, 0x112233);
+            client.acceptSection(SectionKey.of(0, 0, 0), section.toBytes());
+            var actual = PlanetSurfaceMesh.build(714, 0, eye, 0, 0, 350, Set.of(), List.of(), true);
+            assertEquals(1, actual.quads, "unobserved neighbouring cells may not inherit their neighbour's height");
+            assertEquals(0xff112233, actual.colours[0]);
+            for (int vertex = 0; vertex < 4; vertex++) {
+                assertEquals(-26, actual.positions[vertex * 3 + 1] + eye);
+            }
+        } finally {
+            client.clear();
+        }
+    }
+
     @Test
     void terrainCoversTheVisibleDiscOnceAndSharesEveryCoarseEdge() {
         long seed = 714;

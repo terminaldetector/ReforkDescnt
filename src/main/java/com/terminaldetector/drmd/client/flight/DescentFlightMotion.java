@@ -5,7 +5,6 @@ import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.input.DescentKeybinds;
 import com.terminaldetector.drmd.flight.FlightSystem;
 import com.terminaldetector.drmd.flight.FlightEnvironment;
-import com.terminaldetector.drmd.world.atmosphere.AtmosphereBand;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.entity.MovementType;
 import net.minecraft.entity.player.PlayerEntity;
@@ -147,8 +146,7 @@ public final class DescentFlightMotion {
 				? com.terminaldetector.drmd.flight.AfterburnerTiers.speedMult(abTier, engAlloc) : 1f;
 		MinecraftClient mc = MinecraftClient.getInstance();
 		if(mc==null||mc.world==null||mc.player==null)return vel;
-		var band=AtmosphereBand.at(mc.world,mc.player.getY());
-		var environment=FlightEnvironment.resolve(accelMult,speedMult,DescentClientState.drag,band.thrustScale,band.airDrag);
+		var environment=FlightEnvironment.resolve(mc.world,mc.player.getY(),accelMult,speedMult,DescentClientState.drag);
 		accelMult=environment.accelerationMultiplier();
 		speedMult=environment.speedMultiplier();
 

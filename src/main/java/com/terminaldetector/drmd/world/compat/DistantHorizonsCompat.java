@@ -5,14 +5,23 @@ import com.terminaldetector.drmd.world.access.CubicAvailability;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.world.World;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
-/** Optional DH cooperation. The cubic fork's render band follows the eye vertically. */
+/** Optional terrain ownership for DH API 7.2 and version 1 of its cubic extension. */
 public final class DistantHorizonsCompat {
+    public enum Coverage { NONE, SURFACE, CUBIC }
+
     private static final String API = "com.seibel.distanthorizons.api.";
-    private static final double BLEND_BLOCKS = 32;
+    private static final int CUBIC_API_VERSION = 1;
     private static Boolean present;
+    private static WeakReference<World> sampledWorld = new WeakReference<>(null);
+    private static long sampledTick;
+    private static Coverage sampledCoverage = Coverage.NONE;
+    private static Coverage loggedCoverage = Coverage.NONE;
+    private static boolean warned;
+    private static boolean warnedCubic;
 
     private DistantHorizonsCompat() {}
 
@@ -24,34 +33,62 @@ public final class DistantHorizonsCompat {
         return present;
     }
 
-    /**
-     * Multiplicative opacity of Ungravity's ground backdrop. Native cubic DH may own visible
-     * volumes near the camera while the planet's lowest ground is outside its vertical band.
-     */
-    public static double horizonShare(World world, double cameraY, double groundY) {
-        if (!isPresent() || RendererLookup.renderer == null) return 1;
+    /** Query on the client thread. Presence by itself says nothing about terrain ownership. */
+    public static Coverage coverage(World world) {
+        if (world == null || !world.isClient || !isPresent()) return Coverage.NONE;
+        long tick = world.getTime();
+        boolean changedWorld = sampledWorld.get() != world;
+        if (changedWorld || sampledTick != tick) {
+            if (changedWorld) {
+                sampledWorld = new WeakReference<>(world);
+                loggedCoverage = Coverage.NONE;
+            }
+            sampledTick = tick;
+            sampledCoverage = queryCoverage(world);
+            if (sampledCoverage != Coverage.NONE && sampledCoverage != loggedCoverage) {
+                DescentMod.LOGGER.info("Distant Horizons terrain coverage for {}: {}",
+                    world.getRegistryKey().getValue(), sampledCoverage);
+                loggedCoverage = sampledCoverage;
+            }
+        }
+        return sampledCoverage;
+    }
+
+    private static Coverage queryCoverage(World world) {
+        var renderer = RendererLookup.renderer;
+        if (renderer == null) return Coverage.NONE;
         try {
-            var renderer = RendererLookup.renderer;
-            if (!renderer.enabled()) return 1;
-            return switch (CubicAvailability.backend(world)) {
-                case STOCK -> 0;
-                case UNSUPPORTED -> 1;
-                case NATIVE_CUBIC -> renderer.cubic == null || !renderer.cubic.active(world) ? 1
-                    : uncoveredGround(cameraY, groundY, renderer.cubic.radius(world));
-            };
-        } catch (ReflectiveOperationException | LinkageError e) {
-            return 1;
+            if (!renderer.enabled()) return Coverage.NONE;
+            var backend = CubicAvailability.backend(world);
+            int radius = backend == CubicAvailability.Backend.NATIVE_CUBIC && renderer.cubic != null
+                ? renderer.cubic.safeRadius(world) : -1;
+            return classify(backend, radius);
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+            warnOnce(e.toString());
+            return Coverage.NONE;
         }
     }
 
-    static double uncoveredGround(double cameraY, double groundY, int verticalRadius) {
-        if (verticalRadius <= 0 || !Double.isFinite(cameraY) || !Double.isFinite(groundY)) return 1;
-        double fraction = Math.max(0, Math.min(1, (cameraY - verticalRadius - groundY) / BLEND_BLOCKS));
-        return fraction * fraction * (3 - 2 * fraction);
+    static Coverage classify(CubicAvailability.Backend backend, int cubicRadius) {
+        return switch (backend) {
+            case STOCK -> Coverage.SURFACE;
+            case UNSUPPORTED -> Coverage.NONE;
+            case NATIVE_CUBIC -> cubicRadius > 0 ? Coverage.CUBIC : Coverage.SURFACE;
+        };
+    }
+
+    static boolean supportsApi(int major, int minor) {
+        return major == 7 && minor >= 2;
     }
 
     public static void logStatus() {
-        if (isPresent()) DescentMod.LOGGER.info("Distant Horizons detected. Far ground uses the active terrain coverage.");
+        if (isPresent()) DescentMod.LOGGER.info("Distant Horizons detected. The client will negotiate terrain coverage.");
+    }
+
+    private static void warnOnce(String detail) {
+        if (warned) return;
+        warned = true;
+        DescentMod.LOGGER.warn("Distant Horizons coverage bridge unavailable: {}", detail);
     }
 
     private static final class RendererLookup {
@@ -59,21 +96,37 @@ public final class DistantHorizonsCompat {
 
         private static Renderer find() {
             try {
-                return new Renderer(Class.forName(API + "DhApi$Delayed").getField("configs"),
+                var api = Class.forName(API + "DhApi");
+                int major = (Integer) api.getMethod("getApiMajorVersion").invoke(null);
+                int minor = (Integer) api.getMethod("getApiMinorVersion").invoke(null);
+                if (!supportsApi(major, minor)) {
+                    warnOnce("unsupported DH API " + major + "." + minor);
+                    return null;
+                }
+                var delayed = Class.forName(API + "DhApi$Delayed");
+                var graphics = Class.forName(API + "interfaces.config.client.IDhApiGraphicsConfig");
+                var renderer = new Renderer(delayed.getField("configs"), delayed.getField("worldProxy"),
                     Class.forName(API + "interfaces.config.IDhApiConfig").getMethod("graphics"),
-                    Class.forName(API + "interfaces.config.client.IDhApiGraphicsConfig").getMethod("renderingMode"),
+                    graphics.getMethod("renderingMode"),
                     Class.forName(API + "interfaces.config.IDhApiConfigValue").getMethod("getValue"),
+                    Class.forName(API + "interfaces.world.IDhApiWorldProxy").getMethod("worldLoaded"),
                     CubicRenderer.find());
-            } catch (ReflectiveOperationException | LinkageError e) {
+                DescentMod.LOGGER.info("Distant Horizons {} negotiated API {}.{} (cubic extension {})",
+                    api.getMethod("getModVersion").invoke(null), major, minor, renderer.cubic != null);
+                return renderer;
+            } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+                warnOnce(e.toString());
                 return null;
             }
         }
     }
 
-    private record Renderer(Field configs, Method graphics, Method mode, Method value, CubicRenderer cubic) {
+    private record Renderer(Field configs, Field worldProxy, Method graphics, Method mode, Method value,
+                            Method worldLoaded, CubicRenderer cubic) {
         boolean enabled() throws ReflectiveOperationException {
             Object config = configs.get(null);
-            if (config == null) return false;
+            Object world = worldProxy.get(null);
+            if (config == null || world == null || !Boolean.TRUE.equals(worldLoaded.invoke(world))) return false;
             Object currentMode = value.invoke(mode.invoke(graphics.invoke(config)));
             return currentMode instanceof Enum<?> setting && setting.name().equals("DEFAULT");
         }
@@ -83,19 +136,29 @@ public final class DistantHorizonsCompat {
         static CubicRenderer find() {
             try {
                 Class<?> type = Class.forName(API + "methods.cubic.DhApiCubic");
-                return new CubicRenderer(type.getMethod("isCubicLevel", Object.class),
-                    type.getMethod("getVerticalViewDistanceInBlocks", Object.class));
-            } catch (ReflectiveOperationException | LinkageError e) {
-                return null;
+                int version = type.getField("VERSION").getInt(null);
+                if (version == CUBIC_API_VERSION) {
+                    return new CubicRenderer(type.getMethod("isCubicLevel", Object.class),
+                        type.getMethod("getVerticalViewDistanceInBlocks", Object.class));
+                }
+                DescentMod.LOGGER.warn("Unknown Distant Horizons cubic API {}. Using surface coverage.", version);
+            } catch (ClassNotFoundException ignored) {
+                // The standard provider has surface coverage only.
+            } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+                DescentMod.LOGGER.warn("Distant Horizons cubic extension unavailable. Using surface coverage: {}", e.toString());
             }
+            return null;
         }
 
-        boolean active(World world) throws ReflectiveOperationException {
-            return Boolean.TRUE.equals(predicate.invoke(null, world));
-        }
-
-        int radius(World world) throws ReflectiveOperationException {
-            return (Integer) viewDistance.invoke(null, world);
+        int safeRadius(World world) {
+            if (warnedCubic) return -1;
+            try {
+                return Boolean.TRUE.equals(predicate.invoke(null, world)) ? (Integer) viewDistance.invoke(null, world) : -1;
+            } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+                warnedCubic = true;
+                DescentMod.LOGGER.warn("Distant Horizons cubic query failed. Using surface coverage: {}", e.toString());
+                return -1;
+            }
         }
     }
 }

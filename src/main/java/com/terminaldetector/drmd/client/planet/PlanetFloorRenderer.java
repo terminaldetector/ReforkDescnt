@@ -2,28 +2,23 @@ package com.terminaldetector.drmd.client.planet;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.client.config.DescentConfig;
+import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.compat.DistantHorizonsCompat;
 import com.terminaldetector.drmd.world.planet.PlanetMap;
+import com.terminaldetector.drmd.world.store.SurfaceSection;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
 
 /**
- * The distant world, drawn as voxels: terrain past the chunk edge, and the things built on it.
- *
- * <p>Vanilla stops at the render distance and the projection stops at four times that, so from
- * altitude almost everything worth looking at is in neither. This draws it anyway, compressed
- * toward the eye by {@link HorizonProjection} — every point on its own sight line, so a coastline
- * lies in the direction the coastline really lies and a locator two kilometres out leaves the
- * silhouette it really would. Only depth is lost.
- *
- * <p>Height matters for when it runs. At sea level the map would sit next to real vanilla terrain
- * it does not match, hill for hill, right in front of the player. From the sky band up there is
- * nothing to compare it against and everything to gain: the ground reads as a map, which is what
- * it is. So it fades in across the climb out of the surface band and is fully on by the orbital.
+ * The internal far-terrain fallback uses {@link HorizonProjection} to preserve source sight lines.
+ * For native cubic worlds, measured surfaces fill this fallback when there is no active provider.
+ * Legacy worlds retain the procedural backdrop and its altitude transition.
  */
 public final class PlanetFloorRenderer {
     private static final GroundHorizonCoverage GROUND_COVERAGE = new GroundHorizonCoverage();
@@ -45,7 +40,8 @@ public final class PlanetFloorRenderer {
 		// from there, which is exactly the "horizon stuck to the camera" the second live session found.
 		// The far world does not belong in a mirror anyway: it is the one thing a mirror cannot show
 		// correctly, since the field is built for one eye.
-		if (com.terminaldetector.drmd.client.portal.OffscreenWorldView.busy()) return;
+		if (com.terminaldetector.drmd.client.portal.OffscreenWorldView.busy()
+				|| com.terminaldetector.drmd.client.sky.SkyContinuum.shaderPackActive()) return;
 		MinecraftClient mc = MinecraftClient.getInstance();
 		if (mc.player == null || mc.world == null) return;
 		if (!PlanetClientState.INSTANCE.hasSeed()) return;
@@ -53,12 +49,14 @@ public final class PlanetFloorRenderer {
 		boolean endDim = mc.world.getRegistryKey() == World.END;
 		boolean overworld = mc.world.getRegistryKey() == World.OVERWORLD;
 		if (!endDim && !overworld) return;
+		boolean observedOnly = overworld && CubicAvailability.backend(mc.world) != CubicAvailability.Backend.STOCK;
+		if (overworld && DistantHorizonsCompat.coverage(mc.world) != DistantHorizonsCompat.Coverage.NONE
+				&& (observedOnly || !DescentConfig.planetFloorWithDistantHorizons)) return;
 		Vec3d cam = ctx.camera().getPos();
-        double backdrop = overworld && !DescentConfig.planetFloorWithDistantHorizons
-            ? DistantHorizonsCompat.horizonShare(mc.world, cam.y, PlanetMap.SEA_LEVEL) : 1;
-        if (backdrop <= 0) return;
-
-        float alpha = overworld ? HorizonProjection.groundOpacity(cam.y) : 1f;
+		short observedGround = PlanetClientState.INSTANCE.observedHeight(cam.x, cam.z, 0);
+		double altitude = observedOnly && observedGround != SurfaceSection.NO_HEIGHT
+				? cam.y - observedGround + PlanetMap.SEA_LEVEL : cam.y;
+		float alpha = overworld ? HorizonProjection.groundOpacity(altitude) : 1f;
 
 		long seed = PlanetClientState.INSTANCE.seed();
 		// In the column the eye is where it is and the map keeps the world's own heights. In the
@@ -68,7 +66,7 @@ public final class PlanetFloorRenderer {
 
 		double viewBlocks = mc.options.getClampedViewDistance() * 16.0;
 		double clip = viewBlocks * 4.0;
-        float opacity = overworld ? GROUND_COVERAGE.opacity(mc, cam, seed, alpha, clip) : alpha;
+        float opacity = overworld ? GROUND_COVERAGE.opacity(mc, cam, seed, alpha, clip, observedOnly) : alpha;
         if (opacity <= 0) return;
 
 		// Blend toward the orbit-band share by the same alpha the map itself faded in by, so the
@@ -76,9 +74,9 @@ public final class PlanetFloorRenderer {
 		double clipUse = HorizonProjection.CLIP_USE
 				+ (HorizonProjection.CLIP_USE_ORBIT - HorizonProjection.CLIP_USE) * alpha;
 		double reach = clip * clipUse;
-		double inner = innerRadius(endDim, viewBlocks, clip, eyeY, seed, cam);
+		double inner = innerRadius(endDim, viewBlocks, clip, eyeY, seed, cam, observedOnly, observedGround);
 
-		PlanetSurfaceMesh mesh = PlanetClientState.INSTANCE.mesh(cam.x, eyeY, cam.z, inner, reach);
+		PlanetSurfaceMesh mesh = PlanetClientState.INSTANCE.mesh(cam.x, eyeY, cam.z, inner, reach, observedOnly);
 		// Null for the first frames of a world: the field is built on drmd-horizon now, and this asks
 		// for it rather than waiting. Drawing nothing for a frame or two is what buys never spending
 		// 26ms of one — see PlanetClientState.mesh.
@@ -103,31 +101,35 @@ public final class PlanetFloorRenderer {
         var sky=mc.world.getSkyColor(cam,ctx.tickCounter().getTickDelta(false));
         HorizonShader.atmosphere(cam.y,(float)sky.x,(float)sky.y,(float)sky.z,overworld);
 
-		boolean write=org.lwjgl.opengl.GL11.glGetBoolean(org.lwjgl.opengl.GL11.GL_DEPTH_WRITEMASK);
-        var previous=RenderSystem.getShader();
-        RenderSystem.depthMask(false);
-        RenderSystem.enableBlend();
-		RenderSystem.defaultBlendFunc();
-		RenderSystem.disableCull(); // skirts are single quads seen from either side
-		RenderSystem.enableDepthTest();
-        RenderSystem.setShader(HorizonShader::program);
-		// The climb's fade as a uniform rather than per-vertex alpha, which is what lets the geometry
-		// stay on the GPU across frames — see HorizonVertexBuffer. Each quad's own alpha is already
-		// baked in there; this multiplies the whole field by how far the map has faded in.
-		RenderSystem.setShaderColor(1f, 1f, 1f, (float) (opacity * backdrop));
-
-		if (HorizonVertexBuffer.prepare(mesh)) {
-			HorizonVertexBuffer.draw(mat);
-            com.terminaldetector.drmd.client.cloud.AltitudeCloudRenderer.captureFar(mesh,mat,
-                    (float)(mesh.originX-cam.x),endDim?0f:(float)(mesh.originY-cam.y),
-                    (float)(mesh.originZ-cam.z),(float)inner,(float)reach,orbitalMask,orbitalShift);
+		boolean depth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST), write = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+		boolean cull = GL11.glIsEnabled(GL11.GL_CULL_FACE), blend = GL11.glIsEnabled(GL11.GL_BLEND);
+		int srcRgb = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB), dstRgb = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
+		int srcAlpha = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA), dstAlpha = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
+		var previous = RenderSystem.getShader();
+		var color = RenderSystem.getShaderColor().clone();
+		try {
+			RenderSystem.depthMask(false);
+			RenderSystem.enableBlend();
+			RenderSystem.defaultBlendFunc();
+			RenderSystem.disableCull(); // Skirts and sampled patches are visible from either side.
+			RenderSystem.enableDepthTest();
+			RenderSystem.setShader(HorizonShader::program);
+			RenderSystem.setShaderColor(1f, 1f, 1f, opacity);
+			if (HorizonVertexBuffer.prepare(mesh)) {
+				HorizonVertexBuffer.draw(mat);
+				com.terminaldetector.drmd.client.cloud.AltitudeCloudRenderer.captureFar(mesh, mat,
+						(float) (mesh.originX - cam.x), endDim ? 0f : (float) (mesh.originY - cam.y),
+						(float) (mesh.originZ - cam.z), (float) inner, (float) reach, orbitalMask, orbitalShift);
+			}
+		} finally {
+			RenderSystem.setShaderColor(color[0], color[1], color[2], color[3]);
+			RenderSystem.blendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha);
+			if (blend) RenderSystem.enableBlend(); else RenderSystem.disableBlend();
+			if (cull) RenderSystem.enableCull(); else RenderSystem.disableCull();
+			if (depth) RenderSystem.enableDepthTest(); else RenderSystem.disableDepthTest();
+			RenderSystem.depthMask(write);
+			RenderSystem.setShader(() -> previous);
 		}
-
-		RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
-		RenderSystem.enableCull();
-		RenderSystem.disableBlend();
-        RenderSystem.depthMask(write);
-        RenderSystem.setShader(()->previous);
 	}
 
 	/**
@@ -142,9 +144,11 @@ public final class PlanetFloorRenderer {
 	 * are drawn at their true distance and continue the real ground rather than stepping off it.
 	 */
 	private static double innerRadius(boolean endDim, double viewBlocks, double clip,
-									  double eyeY, long seed, Vec3d cam) {
+									  double eyeY, long seed, Vec3d cam, boolean observedOnly, short observedGround) {
 		if (endDim) return 0.0; // no Overworld ground below the End to collide with
-		double drop = eyeY - PlanetMap.height(seed, cam.x, cam.z);
+		if (observedOnly && observedGround == SurfaceSection.NO_HEIGHT) return viewBlocks;
+		double ground = observedOnly ? observedGround : PlanetMap.height(seed, cam.x, cam.z);
+		double drop = eyeY - ground;
 		double byClip = clip * clip - drop * drop;
 		if (byClip <= 0) return 0.0;
 		return Math.min(viewBlocks, Math.sqrt(byClip));

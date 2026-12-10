@@ -1,22 +1,28 @@
 package com.terminaldetector.drmd.world.compat;
 
+import com.terminaldetector.drmd.world.access.CubicAvailability.Backend;
 import org.junit.jupiter.api.Test;
 
+import static com.terminaldetector.drmd.world.compat.DistantHorizonsCompat.Coverage.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DistantHorizonsCompatTest {
     @Test
-    void cubicRendererCoverageBlendsOverTheLowestGroundAndLeavesTheOrbitBackdropVisible() {
-        assertEquals(0.0, DistantHorizonsCompat.uncoveredGround(191, 63, 128));
-        assertEquals(0.5, DistantHorizonsCompat.uncoveredGround(207, 63, 128));
-        assertEquals(1.0, DistantHorizonsCompat.uncoveredGround(223, 63, 128));
-        assertEquals(1.0, DistantHorizonsCompat.uncoveredGround(1580, 63, 128));
-        assertEquals(0.0, DistantHorizonsCompat.uncoveredGround(320, 63, 320));
+    void onlyNativeWorldWithAnActiveCubicExtensionGetsVolumeCoverage() {
+        assertEquals(CUBIC, DistantHorizonsCompat.classify(Backend.NATIVE_CUBIC, 128));
+        assertEquals(SURFACE, DistantHorizonsCompat.classify(Backend.NATIVE_CUBIC, -1));
+        assertEquals(SURFACE, DistantHorizonsCompat.classify(Backend.NATIVE_CUBIC, 0));
+        assertEquals(SURFACE, DistantHorizonsCompat.classify(Backend.STOCK, 128));
+        assertEquals(NONE, DistantHorizonsCompat.classify(Backend.UNSUPPORTED, 128));
     }
 
     @Test
-    void unusableCoverageKeepsTheFallback() {
-        assertEquals(1.0, DistantHorizonsCompat.uncoveredGround(330, 63, 0));
-        assertEquals(1.0, DistantHorizonsCompat.uncoveredGround(Double.NaN, 63, 128));
+    void onlyTheCompatibleApiMajorAndMinimumMinorAreAccepted() {
+        assertTrue(DistantHorizonsCompat.supportsApi(7, 2));
+        assertTrue(DistantHorizonsCompat.supportsApi(7, 3));
+        assertFalse(DistantHorizonsCompat.supportsApi(7, 1));
+        assertFalse(DistantHorizonsCompat.supportsApi(8, 0));
     }
 }

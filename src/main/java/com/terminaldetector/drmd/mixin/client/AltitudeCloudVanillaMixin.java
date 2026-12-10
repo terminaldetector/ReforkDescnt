@@ -6,8 +6,11 @@ import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(value=WorldRenderer.class,priority=1500)
 public class AltitudeCloudVanillaMixin {
-    @Inject(method="renderClouds",at=@At("HEAD"))
-    private void enter(CallbackInfo ci){AltitudeCloudRenderer.enterCloudScope(false);}
+    @Inject(method="renderClouds",at=@At("HEAD"),cancellable=true)
+    private void enter(CallbackInfo ci){
+        if(AltitudeCloudRenderer.hideCloudLayer()){ci.cancel();return;}
+        AltitudeCloudRenderer.enterCloudScope(false);
+    }
     @Inject(method="renderClouds",at=@At("RETURN"))
     private void leave(CallbackInfo ci){AltitudeCloudRenderer.leaveCloudScope();}
 }

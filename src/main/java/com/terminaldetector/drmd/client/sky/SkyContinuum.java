@@ -1,0 +1,101 @@
+package com.terminaldetector.drmd.client.sky;
+
+import com.terminaldetector.drmd.DescentMod;
+import com.terminaldetector.drmd.client.DescentClientState;
+import com.terminaldetector.drmd.client.config.DescentConfig;
+import com.terminaldetector.drmd.client.planet.PlanetClientState;
+import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
+import com.terminaldetector.drmd.world.atmosphere.AtmosphereColumn;
+import com.terminaldetector.drmd.world.store.SurfaceSection;
+import com.mojang.blaze3d.systems.RenderSystem;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.render.Camera;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Vec3d;
+
+import java.lang.reflect.Method;
+
+/** Atmosphere used by the native world pass, PS1 presentation and the cloud layer. */
+public final class SkyContinuum {
+    private static boolean irisChecked;
+    private static Method shaderPackInUse;
+    private static Object irisApi;
+    private static boolean irisUnavailable;
+
+    private SkyContinuum() {}
+
+    public static boolean active(ClientWorld world) {
+        return world != null && DescentConfig.hybridRender && DescentConfig.levelSky && AtmosphereColumn.applies(world);
+    }
+
+    public static AtmosphereColumn.Sample sample(ClientWorld world, Vec3d position) {
+        return AtmosphereColumn.sample(position.y, surfaceReference(world, position.x, position.z), world.getTopY());
+    }
+
+    public static Vec3d tint(ClientWorld world, Vec3d vanilla, Vec3d position) {
+        if (DescentClientState.isVoidEnding()) return Vec3d.ZERO;
+        var air = sample(world, position);
+        double daylight = Math.max(vanilla.x, Math.max(vanilla.y, vanilla.z));
+        var upperSky = new Vec3d(0.10, 0.26, 0.63).multiply(daylight);
+        return vanilla.lerp(upperSky, air.thinning()).multiply(1 - air.vacuum());
+    }
+
+    /** Samples the received ground field. Unknown ground has the generator sea level as a fallback. */
+    private static double surfaceReference(ClientWorld world, double x, double z) {
+        double base = world.getSeaLevel();
+        int x0 = (int) Math.floor((x - 8) / 16) * 16 + 8;
+        int z0 = (int) Math.floor((z - 8) / 16) * 16 + 8;
+        double tx = (x - x0) / 16;
+        double tz = (z - z0) / 16;
+        double north = MathHelper.lerp(tx, ground(x0, z0, base), ground(x0 + 16, z0, base));
+        double south = MathHelper.lerp(tx, ground(x0, z0 + 16, base), ground(x0 + 16, z0 + 16, base));
+        return MathHelper.lerp(tz, north, south);
+    }
+
+    private static double ground(int x, int z, double base) {
+        short observed = PlanetClientState.INSTANCE.observedHeight(x, z, 0);
+        return observed == SurfaceSection.NO_HEIGHT || observed > base + 256 ? base : observed;
+    }
+
+    /** Only the main, clear-air vanilla fog is extended. Shader packs retain their render state. */
+    public static void applyNativeFog(ClientWorld world, Camera camera, boolean protectedView, float viewDistance) {
+        if (!active(world) || protectedView || OffscreenWorldView.busy() || shaderPackActive()) return;
+        float clear = 1 - sample(world, camera.getPos()).density();
+        if (clear <= 0 || !Float.isFinite(viewDistance)) return;
+        float start = RenderSystem.getShaderFogStart();
+        float end = RenderSystem.getShaderFogEnd();
+        RenderSystem.setShaderFogStart(MathHelper.lerp(clear, start, Math.max(start, viewDistance)));
+        RenderSystem.setShaderFogEnd(MathHelper.lerp(clear, end, Math.max(end, viewDistance * 1.75f)));
+    }
+
+    /** Missing or incompatible Iris API leaves custom GL draws disabled for that installation. */
+    public static boolean shaderPackActive() {
+        if (!irisChecked) {
+            irisChecked = true;
+            if (FabricLoader.getInstance().isModLoaded("iris")) {
+                try {
+                    var api = Class.forName("net.irisshaders.iris.api.v0.IrisApi");
+                    irisApi = api.getMethod("getInstance").invoke(null);
+                    shaderPackInUse = api.getMethod("isShaderPackInUse");
+                } catch (ReflectiveOperationException | LinkageError failure) {
+                    disableIrisBridge(failure);
+                }
+            }
+        }
+        if (shaderPackInUse == null) return irisUnavailable;
+        try {
+            return (boolean) shaderPackInUse.invoke(irisApi);
+        } catch (ReflectiveOperationException | LinkageError failure) {
+            disableIrisBridge(failure);
+            return true;
+        }
+    }
+
+    private static void disableIrisBridge(Throwable failure) {
+        irisUnavailable = true;
+        irisApi = null;
+        shaderPackInUse = null;
+        DescentMod.LOGGER.warn("Iris shader state unavailable; retaining pack-owned render passes", failure);
+    }
+}

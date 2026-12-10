@@ -4,8 +4,10 @@ import java.util.Optional;
 public record Ps1FogRange(float start,float end) {
     public Ps1FogRange {if(!Float.isFinite(start)||!Float.isFinite(end)||start<0||end<=start)throw new IllegalArgumentException("fog range");}
     public static Optional<Ps1FogRange> at(double eyeY,float configured,float nearExtent){
-        float density=Ps1Atmosphere.density(eyeY,configured);
-        if(density<=0||!Float.isFinite(nearExtent)||nearExtent<0)return Optional.empty();
+        return forDensity(Ps1Atmosphere.density(eyeY,configured),nearExtent);
+    }
+    public static Optional<Ps1FogRange> forDensity(float density,float nearExtent){
+        if(density<=0||!Float.isFinite(density)||!Float.isFinite(nearExtent)||nearExtent<0)return Optional.empty();
         float start=Math.max(0,Math.min(512,nearExtent))*.5f;
         return Optional.of(new Ps1FogRange(start,(float)Math.min(Float.MAX_VALUE,(double)start+2048d/density)));
     }

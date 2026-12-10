@@ -21,10 +21,10 @@ public record LunarTerrain(DensityFunction ground, DensityFunction roughness) im
 	public static final int BASE_Y = 4096;
 	private static final int WIDTH = 50_000;
 	// Expand away from the Earth spawn while keeping the original landing area and craters.
-	private static final int MIN_X = CENTER_X - 1024;
-	private static final int MAX_X = MIN_X + WIDTH;
-	private static final int MIN_Z = CENTER_Z - WIDTH / 2;
-	private static final int MAX_Z = MIN_Z + WIDTH;
+	public static final int MIN_X = CENTER_X - 1024;
+	public static final int MAX_X = MIN_X + WIDTH;
+	public static final int MIN_Z = CENTER_Z - WIDTH / 2;
+	public static final int MAX_Z = MIN_Z + WIDTH;
 
 	private static final int HEIGHT_VARIATION = 24;
 	// Below the deepest crater, the volume can skip all surface noise.

@@ -178,10 +178,12 @@ public final class PlanetClientState {
 	 * frames of a world and callers must handle it; the alternative — building the first one inline —
 	 * would put the whole 26ms back into exactly the frame where the game is already busiest.
 	 */
-	public PlanetSurfaceMesh mesh(double camX, double eyeY, double camZ, double inner, double reach) {
+	public PlanetSurfaceMesh mesh(double camX, double eyeY, double camZ, double inner, double reach,
+								   boolean observedOnly) {
 		PlanetSurfaceMesh current = mesh;
+		if (current != null && current.observedOnly != observedOnly) current = null;
 		if (current == null || dirty || current.stale(camX, eyeY, camZ, inner, reach)) {
-			requestBuild(camX, eyeY, camZ, inner, reach);
+			requestBuild(camX, eyeY, camZ, inner, reach, observedOnly);
 		}
 		return current;
 	}
@@ -193,7 +195,8 @@ public final class PlanetClientState {
 	 * would spend the worker on fields that were obsolete before they started. Whichever build is
 	 * running was started for a nearby eye, and if it lands stale the next frame simply asks again.
 	 */
-	private synchronized void requestBuild(double camX, double eyeY, double camZ, double inner, double reach) {
+	private synchronized void requestBuild(double camX, double eyeY, double camZ, double inner, double reach,
+										   boolean observedOnly) {
 		if (!hasSeed) return;
 		if (!building.compareAndSet(false, true)) return;
 
@@ -210,7 +213,7 @@ public final class PlanetClientState {
 			try {
 				long startedNanos = System.nanoTime();
 				PlanetSurfaceMesh built = PlanetSurfaceMesh.build(
-						seedNow, camX, eyeY, camZ, inner, reach, scarsNow, marksNow);
+						seedNow, camX, eyeY, camZ, inner, reach, scarsNow, marksNow, observedOnly);
 				recordBuild(built, (System.nanoTime() - startedNanos) / 1_000_000L, camX, eyeY, camZ);
 
 				synchronized(PlanetClientState.this) {

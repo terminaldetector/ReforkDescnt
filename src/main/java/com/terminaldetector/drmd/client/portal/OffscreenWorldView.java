@@ -55,6 +55,7 @@ public final class OffscreenWorldView {
 	}
 
     private static net.minecraft.client.world.ClientWorld lastWorld;
+    private static boolean reportedPackView;
 
 	/** The frame's projection, or null before the first world render of a session. */
 	public static Matrix4f frameProjection() {
@@ -100,6 +101,14 @@ public final class OffscreenWorldView {
 			Vec3d clipPoint, Vec3d clipNormal, MirrorScreenBounds.Box box, Matrix4f viewMatrix, boolean reflected,
             java.util.List<PortalTransform.Vec3[]> apertures) {
 		if (!box.valid() || apertures.isEmpty()) return false;
+        if (com.terminaldetector.drmd.client.sky.SkyContinuum.shaderPackActive()) {
+            if (!reportedPackView) {
+                reportedPackView = true;
+                DiagProblems.record("portal", "Active shader pack owns the world targets; using the static surface");
+            }
+            return false;
+        }
+        reportedPackView = false;
         if (!SurfaceComposite.ready()) {
             DiagProblems.record("portal", "surface composite shader is unavailable");
             return false;

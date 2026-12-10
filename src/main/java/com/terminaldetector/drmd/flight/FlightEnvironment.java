@@ -1,7 +1,22 @@
 package com.terminaldetector.drmd.flight;
 
+import com.terminaldetector.drmd.world.atmosphere.AtmosphereBand;
+import com.terminaldetector.drmd.world.atmosphere.AtmosphereColumn;
+import net.minecraft.world.World;
+
 /** Shared environmental coefficients only; both existing movement integrators keep their state. */
 public record FlightEnvironment(float accelerationMultiplier,float dragCoefficient,float speedMultiplier) {
+    public static FlightEnvironment resolve(World world, double y, float accelerator, float speed, float drag) {
+        if (AtmosphereColumn.applies(world)) {
+            // Both sides use generator sea level for predicted physics. Local terrain changes
+            // the optical reference on the client without altering the flight input contract.
+            var air = AtmosphereColumn.sample(y, world.getSeaLevel(), world.getTopY());
+            return resolve(accelerator, speed, drag, air.thrustScale(), air.airDrag());
+        }
+        var band = AtmosphereBand.at(world, y);
+        return resolve(accelerator, speed, drag, band.thrustScale, band.airDrag);
+    }
+
     public static FlightEnvironment resolve(float accelerator,float speed,float drag,float thrustScale,float airDrag) {
         // Preserve the authoritative server's float multiplication/interpolation order.
         return new FlightEnvironment(accelerator*thrustScale,drag*airDrag,

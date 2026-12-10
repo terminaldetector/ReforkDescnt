@@ -25,7 +25,8 @@ final class GroundHorizonCoverage {
     private double coverage;
     private double observedCoverage;
 
-    float opacity(MinecraftClient client, Vec3d eye, long seed, float altitudeOpacity, double clip) {
+    float opacity(MinecraftClient client, Vec3d eye, long seed, float altitudeOpacity, double clip,
+                  boolean observedOnly) {
         var world = client.world;
         if (observedWorld.get() != world) {
             observedWorld = new WeakReference<>(world);
@@ -33,14 +34,15 @@ final class GroundHorizonCoverage {
             lastFrame = 0;
         }
         if (altitudeOpacity >= 1) return 1;
-        double ground = groundHeight(seed, eye.x, eye.z);
+        double ground = groundHeight(seed, eye.x, eye.z, observedOnly);
+        if (!Double.isFinite(ground)) return altitudeOpacity;
         double drop = Math.max(0, eye.y - ground);
         if (drop <= BRIDGE_START) return altitudeOpacity;
 
         long tick = world.getTime();
         if (tick != sampledTick) {
             sampledTick = tick;
-            observedCoverage = availableFootprint(client, eye, seed);
+            observedCoverage = availableFootprint(client, eye, seed, observedOnly);
         }
         long now = System.nanoTime();
         if (lastFrame == 0 || now - lastFrame > 1_000_000_000L) {
@@ -56,22 +58,24 @@ final class GroundHorizonCoverage {
         return bridgeOpacity(altitudeOpacity, drop, coverage * inProjection);
     }
 
-    private static double availableFootprint(MinecraftClient client, Vec3d eye, long seed) {
+    private static double availableFootprint(MinecraftClient client, Vec3d eye, long seed, boolean observedOnly) {
         if (client.worldRenderer.getCompletedChunkCount() == 0) return 0;
         var access = WorldAccess.of(client.world);
         double resident = 0;
         for (int dx : FOOTPRINT) for (int dz : FOOTPRINT) {
             double x = eye.x + dx, z = eye.z + dz;
-            var surface = BlockPos.ofFloored(x, groundHeight(seed, x, z), z);
+            double y = groundHeight(seed, x, z, observedOnly);
+            if (!Double.isFinite(y)) continue;
+            var surface = BlockPos.ofFloored(x, y, z);
             if (access.readIfLoaded(surface).isPresent()) resident++;
         }
         return resident / (FOOTPRINT.length * FOOTPRINT.length);
     }
 
-    private static double groundHeight(long seed, double x, double z) {
+    private static double groundHeight(long seed, double x, double z, boolean observedOnly) {
         short observed = PlanetClientState.INSTANCE.observedHeight(x, z, 0);
         if (observed != SurfaceSection.NO_HEIGHT) return observed;
-        return Math.max(PlanetMap.SEA_LEVEL, PlanetMap.height(seed, x, z));
+        return observedOnly ? Double.NaN : Math.max(PlanetMap.SEA_LEVEL, PlanetMap.height(seed, x, z));
     }
 
     static float bridgeOpacity(float altitudeOpacity, double drop, double estimatedCoverage) {

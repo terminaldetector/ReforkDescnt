@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.mixin.client;
 
 import com.terminaldetector.drmd.client.sky.LevelSky;
+import com.terminaldetector.drmd.client.sky.SkyContinuum;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
@@ -9,16 +10,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/**
- * Tint the sky by level band.
- *
- * <p>One hook covers both the sky dome and the fog: vanilla's background renderer takes its fog
- * colour from this same call in the overworld, so a colour blended here carries through to the
- * horizon haze without a second, more version-fragile injection into the renderer itself.
- *
- * <p>Scoped to the overworld because that is the column the level bands describe; other dimensions
- * keep their own sky.
- */
+/** The Overworld sky colour also supplies the native horizon fog colour. */
 @Mixin(ClientWorld.class)
 public class ClientWorldMixin {
 	// require = 0 on purpose, and only here. The flight hooks are load-bearing — if one of those ever
@@ -29,10 +21,13 @@ public class ClientWorldMixin {
 	private void drmd$levelSky(Vec3d cameraPos, float tickDelta, CallbackInfoReturnable<Vec3d> cir) {
 		if (!com.terminaldetector.drmd.client.config.DescentConfig.hybridRender || !com.terminaldetector.drmd.client.config.DescentConfig.levelSky) return;
 		ClientWorld self = (ClientWorld) (Object) this;
-		if (self.getRegistryKey() != World.OVERWORLD) return;
+		if (self.getRegistryKey() != World.OVERWORLD
+				|| com.terminaldetector.drmd.world.level.WorldModeAuthority.isVanilla(self)) return;
 		Vec3d vanilla = cir.getReturnValue();
 		if (vanilla == null) return;
-		Vec3d tinted = LevelSky.tint(vanilla, cameraPos.y);
+		Vec3d tinted = SkyContinuum.active(self)
+				? SkyContinuum.tint(self, vanilla, cameraPos)
+				: LevelSky.tint(vanilla, cameraPos.y);
 		if (tinted != vanilla) cir.setReturnValue(tinted);
 	}
 }

@@ -26,11 +26,15 @@ public final class Ps1WorldFog {
     public static void apply(Camera camera,boolean protectedFog,float tickDelta){
         if(OffscreenWorldView.busy())return;
         var c=MinecraftClient.getInstance();float configured=DescentConfig.ps1FarFog.effective(DescentConfig.presentationProfile,ScenePresentation.inLowResolutionWorld(),false);
-        if(protectedFog||configured<=0||c.world==null||c.world.getRegistryKey()!=World.OVERWORLD){
+        if(protectedFog||configured<=0||c.world==null||c.world.getRegistryKey()!=World.OVERWORLD
+                ||com.terminaldetector.drmd.client.sky.SkyContinuum.shaderPackActive()){
             if(nativeFog!=null){var rgb=nativeFog.colour();RenderSystem.setShaderFogColor(rgb[0],rgb[1],rgb[2],rgb[3]);}
             nativeFog=null;range=null;density=0;return;
         }
-        var desired=Ps1FogRange.at(camera.getPos().y,configured,c.options.getClampedViewDistance()*16f);
+        float airDensity = com.terminaldetector.drmd.client.sky.SkyContinuum.active(c.world)
+                ? Math.min(2,configured)*com.terminaldetector.drmd.client.sky.SkyContinuum.sample(c.world,camera.getPos()).density()
+                : Ps1Atmosphere.density(camera.getPos().y,configured);
+        var desired=Ps1FogRange.forDensity(airDensity,c.options.getClampedViewDistance()*16f);
         if(desired.isEmpty()){
             if(nativeFog!=null){var rgb=nativeFog.colour();RenderSystem.setShaderFogColor(rgb[0],rgb[1],rgb[2],rgb[3]);}
             nativeFog=null;range=null;density=0;return;
@@ -39,7 +43,7 @@ public final class Ps1WorldFog {
         // Vanilla computes sky and terrain ranges separately but does not reset RGB on each
         // applyFog call. Keep the original colour, not the RGB installed by our earlier sky call.
         nativeFog=nativeFog==null?computed:new State(computed.start(),computed.end(),nativeFog.colour(),computed.shape());
-        range=desired.get();density=Ps1Atmosphere.density(camera.getPos().y,configured);
+        range=desired.get();density=airDensity;
         sky=c.world.getSkyColor(camera.getPos(),tickDelta).multiply(com.terminaldetector.drmd.client.sky.Ps1SkyBackground.skyExposure());
         RenderSystem.setShaderFogStart(range.start());RenderSystem.setShaderFogEnd(range.end());
         RenderSystem.setShaderFogColor((float)sky.x,(float)sky.y,(float)sky.z,nativeFog.colour()[3]);

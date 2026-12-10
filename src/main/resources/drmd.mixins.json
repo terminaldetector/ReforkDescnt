@@ -71,6 +71,7 @@
     "client.AltitudeCloudBufferMixin",
     "client.AltitudeCloudVanillaMixin",
     "client.AltitudeCloudSodiumMixin",
+    "client.CubicDhCloudMixin",
     "client.InGameHudMixin",
     "client.LivingEntityRendererMixin",
     "client.MouseMixin",

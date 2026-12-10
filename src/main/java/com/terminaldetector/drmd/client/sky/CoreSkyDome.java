@@ -56,6 +56,9 @@ public final class CoreSkyDome {
 		MinecraftClient mc = MinecraftClient.getInstance();
 		if (mc.player == null || mc.world == null) return;
 		if (mc.world.getRegistryKey() != net.minecraft.world.World.OVERWORLD) return;
+		if (SkyContinuum.active(mc.world) || SkyContinuum.shaderPackActive()
+				|| com.terminaldetector.drmd.world.level.WorldModeAuthority.isVanilla(mc.world)
+				|| com.terminaldetector.drmd.client.portal.OffscreenWorldView.busy()) return;
 
 		double y = ctx.camera().getPos().y;
 		float alpha = lowerAlpha(y);

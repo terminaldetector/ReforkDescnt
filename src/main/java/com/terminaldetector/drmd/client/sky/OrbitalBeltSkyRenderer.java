@@ -43,6 +43,7 @@ public final class OrbitalBeltSkyRenderer {
 		MinecraftClient mc = MinecraftClient.getInstance();
 		if (mc.player == null || mc.world == null) return;
 		if (mc.world.getRegistryKey() != net.minecraft.world.World.OVERWORLD) return;
+		if (delegated(mc)) return;
 
 		float tickDelta = ctx.tickCounter().getTickDelta(false);
 		double y = ctx.camera().getPos().y;
@@ -62,9 +63,15 @@ public final class OrbitalBeltSkyRenderer {
     public static void beforeExternalLods(net.minecraft.client.render.RenderTickCounter counter,net.minecraft.client.render.Camera camera,Matrix4f position) {
         if(!com.terminaldetector.drmd.world.compat.DistantHorizonsCompat.isPresent()
             ||!DescentConfig.hybridRender||!DescentConfig.levelSky)return;
-        var mc=MinecraftClient.getInstance();if(mc.player==null||mc.world==null||mc.world.getRegistryKey()!=net.minecraft.world.World.OVERWORLD)return;
+        var mc=MinecraftClient.getInstance();if(mc.player==null||mc.world==null||mc.world.getRegistryKey()!=net.minecraft.world.World.OVERWORLD||delegated(mc))return;
         paintOblivionEnvelope(camera,new Matrix4f(position),camera.getPos().y,counter.getTickDelta(false));
     }
+
+	private static boolean delegated(MinecraftClient client) {
+		return SkyContinuum.active(client.world) || SkyContinuum.shaderPackActive()
+				|| com.terminaldetector.drmd.world.level.WorldModeAuthority.isVanilla(client.world)
+				|| com.terminaldetector.drmd.client.portal.OffscreenWorldView.busy();
+	}
 
 	private static void paintOblivionEnvelope(net.minecraft.client.render.Camera camera, Matrix4f mat, double y, float tickDelta) {
 		float envelope = envelopeAlpha(y);
