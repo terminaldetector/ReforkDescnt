@@ -55,32 +55,36 @@ public final class HybridTerrainCommands {
         for (BlockPos cursor:BlockPos.iterate(from,to)) {
             BlockPos p=cursor.toImmutable();var state=world.getBlockState(p);
             var existing=world.getBlockEntity(p) instanceof CarvedBlockEntity c?c:null;
+            var source=existing==null?OrganicMaterials.materialSource(state):existing.source();
+            boolean intactCell=state.getFluidState().isEmpty()
+                && (existing==null || existing.mask()==MicroGrid.FULL && existing.thermal()==null && !existing.thermalReadOnly());
             if (!organic) {
-                if (state.getBlock() instanceof OrganicBlock intact) {
-                    world.setBlockState(p,intact.source(),Block.NOTIFY_ALL);changed++;continue;
-                }
-                if (existing!=null && existing.organic()) {
-                    if (existing.mask()==MicroGrid.FULL) CarvedBlock.restore(world,p);
-                    else existing.setOrganic(false);
+                if (state.getBlock() instanceof RigidTerrainBlock) continue;
+                var rigid=OrganicMaterials.rigid(source);
+                if (rigid!=null && intactCell) {
+                    if (world.setBlockState(p,rigid,Block.NOTIFY_ALL)) changed++;
+                } else if (existing!=null && (rigid!=null || existing.naturalSurface()) && existing.authorSurface(false)) {
                     changed++;
                 }
                 continue;
             }
             if (state.getBlock() instanceof OrganicBlock) continue;
-            var source=existing==null?state:existing.source();
             if (!source.isIn(ORGANIC_MATERIALS) || !source.isOpaque() || !source.getFluidState().isEmpty()) continue;
             var intact=OrganicMaterials.intact(source);
-            if (intact!=null && (existing==null || existing.mask()==MicroGrid.FULL)) {
+            if (intact!=null && intactCell) {
                 if (existing==null && !BlockDamage.isDamageable(world,p,state)) continue;
                 if(world.setBlockState(p,intact,Block.NOTIFY_ALL))changed++;
                 continue;
             }
-            if (existing!=null && existing.organic()) continue;
+            if (existing!=null && existing.naturalSurface()) continue;
             if (existing==null) {
                 if (!BlockDamage.isDamageable(world,p,state)) continue;
                 existing=CarvedBlock.replace(world,p,state,MicroGrid.FULL);
             }
-            if (existing!=null) { existing.setOrganic(true); changed++; }
+            if (existing!=null) {
+                existing.authorSurface(true);
+                changed++;
+            }
         }
         return changed;
     }

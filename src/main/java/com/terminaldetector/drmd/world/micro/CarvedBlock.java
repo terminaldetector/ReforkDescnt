@@ -18,6 +18,10 @@ import net.minecraft.world.World;
 import net.minecraft.world.WorldView;
 import net.minecraft.world.explosion.Explosion;
 import com.mojang.serialization.MapCodec;
+import com.terminaldetector.drmd.world.geometry.NaturalGeometry;
+import com.terminaldetector.drmd.world.geometry.OrganicBlock;
+import com.terminaldetector.drmd.world.geometry.OrganicMaterials;
+import com.terminaldetector.drmd.world.geometry.RigidTerrainBlock;
 
 import java.util.List;
 import java.util.Map;
@@ -219,13 +223,15 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 				|| com.terminaldetector.drmd.world.access.WorldAccess.of(world).readIfLoaded(pos).isEmpty()) return null;
 		if (!(world.getBlockEntity(pos) instanceof CarvedBlockEntity)
 				&& !BlockDamage.isDamageable(world,pos,source)) return null;
-		boolean organic = source.getBlock() instanceof com.terminaldetector.drmd.world.geometry.OrganicBlock;
-        BlockState trueSource = organic ? ((com.terminaldetector.drmd.world.geometry.OrganicBlock)source.getBlock()).source() : source;
-        organic |= com.terminaldetector.drmd.world.geometry.NaturalGeometry.applies(trueSource);
+		boolean authoredRigid = source.getBlock() instanceof RigidTerrainBlock;
+		boolean organic = !authoredRigid && (source.getBlock() instanceof OrganicBlock || NaturalGeometry.applies(source));
+		BlockState trueSource = OrganicMaterials.materialSource(source);
 		long combinedMask = mask;
 		if (world.getBlockEntity(pos) instanceof CarvedBlockEntity existing) {
 			trueSource = existing.source();
 			combinedMask = mask & existing.mask();
+			organic = existing.naturalSurface();
+			authoredRigid = existing.authoredRigid();
 		}
 		// Belt and suspenders against a save that already carries the self-reference this guards
 		// against above: unwrapping it here too means fixed data, not just no more of it.
@@ -241,8 +247,7 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 				Block.NOTIFY_ALL);
 		BlockEntity be = world.getBlockEntity(pos);
 		if (!(be instanceof CarvedBlockEntity carved)) return null;
-		carved.init(trueSource, combinedMask);
-        if (organic) carved.setOrganic(true);
+		carved.init(trueSource, combinedMask, organic, authoredRigid);
 		return carved;
 	}
 
@@ -257,7 +262,14 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 		if (!com.terminaldetector.drmd.world.access.CubicAvailability.onWorldThread(world)
 				|| com.terminaldetector.drmd.world.access.WorldAccess.of(world).readIfLoaded(pos).isEmpty()) return;
 		BlockEntity be = world.getBlockEntity(pos);
-		BlockState source = be instanceof CarvedBlockEntity carved ? carved.source() : Blocks.STONE.getDefaultState();
+		BlockState source = Blocks.STONE.getDefaultState();
+		if (be instanceof CarvedBlockEntity carved) {
+			source = carved.source();
+			if (carved.authoredRigid()) {
+				var rigid = OrganicMaterials.rigid(source);
+				if (rigid != null) source = rigid;
+			}
+		}
 		if (source.getBlock() instanceof CarvedBlock) source = Blocks.STONE.getDefaultState();
 		world.setBlockState(pos, source, Block.NOTIFY_ALL);
 	}

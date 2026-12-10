@@ -69,6 +69,7 @@ public class HybridTerrainGameTests implements FabricGameTest {
         var state=world.getBlockState(p);var free=state.getCollisionShape(world,p).getBoundingBox();
         ctx.assertTrue(Math.abs(free.minX-.25)<1e-9 && Math.abs(free.maxX-.75)<1e-9,"dynamic shape is not a cached cube");
         world.setBlockState(p.east(),Blocks.STONE.getDefaultState());
+        ctx.assertTrue(HybridTerrainCommands.apply(world,p.east(),p.east(),false)==1,"authored stone neighbour is rigid");
         ctx.assertTrue(Math.abs(state.getCollisionShape(world,p).getBoundingBox().maxX-1)<1e-9,"rigid neighbour pins shared face");
         world.setBlockState(p.east(),Blocks.AIR.getDefaultState());
         ctx.assertTrue(Math.abs(state.getCollisionShape(world,p).getBoundingBox().maxX-.75)<1e-9,"neighbour removal invalidates shape");ctx.complete();
@@ -81,10 +82,12 @@ public class HybridTerrainGameTests implements FabricGameTest {
         ctx.assertTrue(HybridTerrainCommands.apply(world,p,p.east(2),true)==1,"allowlist and inventory guard");
         ctx.assertTrue(world.getBlockState(p.east()).isOf(Blocks.CHEST) && world.getBlockState(p.east(2)).isOf(Blocks.OAK_PLANKS),"unsupported blocks untouched");
         HybridTerrainCommands.apply(world,p,p,false);
-        ctx.assertTrue(world.getBlockState(p).isOf(Blocks.STONE),"intact rigid mode restores source");
+        var authored=world.getBlockState(p);
+        ctx.assertTrue(authored.getBlock() instanceof RigidTerrainBlock && OrganicMaterials.materialSource(authored).isOf(Blocks.STONE),
+            "intact rigid mode keeps the same material with distinct shape provenance");
         boolean rejected=false;
         try { HybridTerrainCommands.apply(world,p,p.add(4096,0,0),true); } catch(IllegalArgumentException e) {rejected=true;}
-        ctx.assertTrue(rejected && world.getBlockState(p).isOf(Blocks.STONE),"oversized selection rejects before mutation");ctx.complete();
+        ctx.assertTrue(rejected && world.getBlockState(p).equals(authored),"oversized selection rejects before mutation");ctx.complete();
     }
     @GameTest(templateName=EMPTY_STRUCTURE)
     public void paletteIdentityAndNonDefaultPropertiesRoundTrip(TestContext ctx) {
@@ -96,10 +99,59 @@ public class HybridTerrainGameTests implements FabricGameTest {
         ctx.assertTrue(state.equals(decoded) && world.getBlockEntity(p)==null,"palette roundtrip without BE");
         ctx.assertTrue(state.isIn(net.minecraft.registry.tag.BlockTags.PICKAXE_MINEABLE),"source tool category");
         HybridTerrainCommands.apply(world,p,p,false);
-        ctx.assertTrue(world.getBlockState(p).isOf(Blocks.STONE),"intact rigid roundtrip");
+        var rigid=world.getBlockState(p);
+        ctx.assertTrue(rigid.getBlock() instanceof RigidTerrainBlock && OrganicMaterials.materialSource(rigid).isOf(Blocks.STONE),
+            "intact rigid roundtrip");
         var oriented=Blocks.DEEPSLATE.getDefaultState().with(net.minecraft.state.property.Properties.AXIS,net.minecraft.util.math.Direction.Axis.X);
         world.setBlockState(p,oriented);HybridTerrainCommands.apply(world,p,p,true);
         ctx.assertTrue(world.getBlockEntity(p) instanceof CarvedBlockEntity be && be.source().equals(oriented) && be.organic(),"non-default properties preserved");
+        ctx.assertTrue(HybridTerrainCommands.apply(world,p,p,false)==1 && world.getBlockEntity(p)==null
+            && OrganicMaterials.materialSource(world.getBlockState(p)).equals(oriented),"rigid palette keeps the original deepslate axis");
+        ctx.complete();
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE)
+    public void engineeredStoneKeepsItsGeometryWhenCarvedAndRestored(TestContext ctx) {
+        var world=ctx.getWorld();
+        var natural=ctx.getAbsolutePos(new BlockPos(2,4,2));
+        var engineered=natural.east(3);
+        for (BlockPos p:BlockPos.iterate(natural.add(-1,-1,-1),engineered.add(1,1,1))) {
+            world.setBlockState(p,Blocks.AIR.getDefaultState());
+        }
+        var stone=Blocks.STONE.getDefaultState();
+        world.setBlockState(natural,stone);
+        world.setBlockState(engineered,stone);
+        ctx.assertTrue(HybridTerrainCommands.apply(world,engineered,engineered,false)==1,"author rigid stone from the same base material");
+        var rigid=world.getBlockState(engineered);
+        var lookup=world.getRegistryManager().getWrapperOrThrow(net.minecraft.registry.RegistryKeys.BLOCK);
+        var encoded=net.minecraft.nbt.NbtHelper.fromBlockState(rigid);
+        ctx.assertTrue(net.minecraft.nbt.NbtHelper.toBlockState(lookup,encoded).equals(rigid) && world.getBlockEntity(engineered)==null,
+            "intact rigidity persists in the palette without a block entity");
+        ctx.assertTrue(world.getBlockState(natural).equals(stone) && NaturalGeometry.applies(stone)
+            && stone.getCollisionShape(world,natural).getBoundingBox().minX>.1
+            && !NaturalGeometry.applies(rigid),"legacy stone remains smooth while the rigid palette bypasses smoothing");
+        ctx.assertTrue(rigid.getCollisionShape(world,engineered).getBoundingBox().minX==0
+            && rigid.getOutlineShape(world,engineered).getBoundingBox().maxX==1,"collision and outline use the full authored cube");
+        ctx.assertTrue(rigid.isIn(net.minecraft.registry.tag.BlockTags.PICKAXE_MINEABLE)
+            && rigid.getBlock().getPickStack(world,engineered,rigid).isOf(net.minecraft.item.Items.STONE),"material and tool identity");
+        var pickaxe=new net.minecraft.item.ItemStack(net.minecraft.item.Items.DIAMOND_PICKAXE);
+        var drops=net.minecraft.block.Block.getDroppedStacks(rigid,world,engineered,null,null,pickaxe);
+        ctx.assertTrue(drops.size()==1 && drops.getFirst().isOf(net.minecraft.item.Items.COBBLESTONE),
+            "the normal stone loot table still applies to authored geometry");
+
+        var mask=MicroGrid.FULL ^ 1L;
+        var damaged=CarvedBlock.replace(world,engineered,rigid,mask);
+        ctx.assertTrue(damaged!=null && damaged.authoredRigid() && !damaged.organic()
+            && damaged.source().equals(stone),"first carve preserves the hard policy and true drop material");
+        var partialState=world.getBlockState(engineered);
+        var copy=new CarvedBlockEntity(engineered,partialState);
+        copy.read(damaged.createNbt(world.getRegistryManager()),world.getRegistryManager());
+        ctx.assertTrue(copy.authoredRigid() && !copy.organic() && copy.mask()==mask,"damage NBT preserves the authored mode");
+        var repeated=CarvedBlock.replace(world,engineered,partialState,MicroGrid.FULL ^ 2L);
+        ctx.assertTrue(repeated!=null && repeated.authoredRigid() && repeated.mask()==(mask & ~2L),"recarving preserves both policy and damage");
+        CarvedBlock.restore(world,engineered);
+        ctx.assertTrue(world.getBlockState(engineered).equals(rigid) && world.getBlockEntity(engineered)==null,
+            "restoring damage returns the same authored cube");
         ctx.complete();
     }
 

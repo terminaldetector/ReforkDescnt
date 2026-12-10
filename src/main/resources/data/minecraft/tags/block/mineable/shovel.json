@@ -1,1 +1,4 @@
-{"replace": false, "values": ["drmd:organic_dirt", "drmd:organic_coarse_dirt", "drmd:organic_clay"]}
+{"replace": false, "values": ["drmd:organic_dirt",
+    "drmd:rigid_dirt", "drmd:organic_coarse_dirt",
+    "drmd:rigid_coarse_dirt", "drmd:organic_clay",
+    "drmd:rigid_clay"]}

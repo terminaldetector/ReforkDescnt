@@ -105,7 +105,7 @@ public final class BlockDamage {
 				&& world.getBlockEntity(pos) instanceof CarvedBlockEntity carved) {
 			return carved.source();
 		}
-		return state.getBlock() instanceof com.terminaldetector.drmd.world.geometry.OrganicBlock organic ? organic.source() : state;
+		return com.terminaldetector.drmd.world.geometry.OrganicMaterials.materialSource(state);
 	}
 
 	/** Called only for vanilla-selected blast cells. Keep the centre's normal destruction/loot path. */

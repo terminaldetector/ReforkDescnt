@@ -56,7 +56,7 @@ public final class ThermalDrillCut {
                 var entity=world.getBlockEntity(pos);if(entity!=null&&!(entity instanceof CarvedBlockEntity))continue;
                 var carved=entity instanceof CarvedBlockEntity c?c:null;
                 if(carved!=null&&carved.thermalReadOnly()){budget.refused++;cursor.incomplete++;continue;}
-                var source=carved!=null?carved.source():state.getBlock() instanceof com.terminaldetector.drmd.world.geometry.OrganicBlock organic?organic.source():state;
+                var source=carved!=null?carved.source():com.terminaldetector.drmd.world.geometry.OrganicMaterials.materialSource(state);
                 float hardness=source.getHardness(world,pos);
                 if(!Float.isFinite(hardness)||hardness<0||hardness>=50||source.isOf(Blocks.BEDROCK)||!BlockDamage.isDamageable(world,pos,state))continue;
                 var desired=new ThermalBore(cursor.a.x-pos.getX(),cursor.a.y-pos.getY(),cursor.a.z-pos.getZ(),cursor.b.x-pos.getX(),cursor.b.y-pos.getY(),cursor.b.z-pos.getZ(),radius);
