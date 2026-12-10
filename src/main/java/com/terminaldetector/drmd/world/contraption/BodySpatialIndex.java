@@ -5,6 +5,7 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import net.fabricmc.fabric.api.event.lifecycle.v1.*;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.math.Box;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import java.lang.ref.WeakReference;
 import java.util.*;
@@ -65,7 +66,31 @@ public final class BodySpatialIndex {
     }
     public static List<BlockBodyEntity> query(World world,Box area) {
         State s=WORLDS.get(world);if(s==null||s.tree.size()==0)return List.of();
-        var ids=s.tree.query(bounds(area)).values();
+        return query(world,s,bounds(area));
+    }
+    /** Same broadphase as querying the stretched, expanded box, with allocation-free root rejection. */
+    public static List<BlockBodyEntity> querySwept(World world, Box area, Vec3d motion, double margin) {
+        State state = WORLDS.get(world);
+        if (state == null || state.tree.size() == 0) return List.of();
+        double minX = area.minX + Math.min(0, motion.x) - margin;
+        double minY = area.minY + Math.min(0, motion.y) - margin;
+        double minZ = area.minZ + Math.min(0, motion.z) - margin;
+        double maxX = area.maxX + Math.max(0, motion.x) + margin;
+        double maxY = area.maxY + Math.max(0, motion.y) + margin;
+        double maxZ = area.maxZ + Math.max(0, motion.z) + margin;
+        if (maxX == minX) maxX = Math.nextUp(maxX);
+        if (maxY == minY) maxY = Math.nextUp(maxY);
+        if (maxZ == minZ) maxZ = Math.nextUp(maxZ);
+        // Leave unusual/inverted bounds to the regular box conversion and validation.
+        if (!(Double.isFinite(maxX - minX) && Double.isFinite(maxY - minY) && Double.isFinite(maxZ - minZ))
+                || margin < 0) {
+            return query(world, state, bounds(area.stretch(motion).expand(margin)));
+        }
+        if (!state.tree.mayIntersectRoot(minX, minY, minZ, maxX, maxY, maxZ)) return List.of();
+        return query(world, state, new BodyBounds(new Vec3(minX, minY, minZ), new Vec3(maxX, maxY, maxZ)));
+    }
+    private static List<BlockBodyEntity> query(World world,State s,BodyBounds bounds) {
+        var ids=s.tree.query(bounds).values();
         if(ids.isEmpty())return List.of();
         var found=new ArrayList<BlockBodyEntity>(ids.size());
         for(int id:ids) {

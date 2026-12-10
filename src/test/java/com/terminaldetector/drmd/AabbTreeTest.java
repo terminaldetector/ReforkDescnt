@@ -22,6 +22,8 @@ class AabbTreeTest {
         var tree=new AabbTree<Integer>();assertTrue(tree.update(7,box(0,0,0,1)));
         assertFalse(tree.update(7,box(.1,0,0,1)));assertEquals(1,tree.size());
         assertTrue(tree.query(box(0,0,0,.05)).values().isEmpty());
+        assertFalse(tree.mayIntersectRoot(0,0,0,.05,1,1));
+        assertTrue(tree.mayIntersectRoot(1.1,0,0,2,1,1), "touching the updated exact leaf remains a candidate");
         assertEquals(List.of(7),tree.query(box(1.05,0,0,.01)).values());
         assertTrue(tree.update(7,box(500,500,500,1)));assertTrue(tree.query(box(0,0,0,2)).values().isEmpty());
         assertEquals(List.of(7),tree.query(box(500,500,500,1)).values());
@@ -47,10 +49,13 @@ class AabbTreeTest {
             var query=box(random.nextInt(200)-100,random.nextInt(20000)-10000,random.nextInt(200)-100,100);
             var actual=tree.query(query).values();var wanted=new HashSet<Integer>();expected.forEach((k,b)->{if(b.intersects(query))wanted.add(k);});
             assertEquals(wanted,new HashSet<>(actual),"step="+step);assertEquals(wanted.size(),actual.size());assertEquals(expected.size(),tree.size());
+            if(!wanted.isEmpty())assertTrue(tree.mayIntersectRoot(query.min().x(),query.min().y(),query.min().z(),
+                query.max().x(),query.max().y(),query.max().z()),"root cannot reject an exact hit at step="+step);
             if(step%50==0)assertEquals(expected.keySet(),new HashSet<>(tree.query(box(-20000,-20000,-20000,40000)).values()));
         }
         for(int id:List.copyOf(expected.keySet()))assertTrue(tree.remove(id));
         assertEquals(0,tree.size());assertEquals(-1,tree.height());assertTrue(tree.query(box(0,0,0,1)).values().isEmpty());
+        assertFalse(tree.mayIntersectRoot(0,0,0,1,1,1));
     }
     @Test void clearingAndReusingIdsCannotRetainOldWorldGeometry() {
         var tree=new AabbTree<Integer>();tree.update(1,box(0,0,0,10));tree.clear();tree.update(1,box(100,100,100,10));

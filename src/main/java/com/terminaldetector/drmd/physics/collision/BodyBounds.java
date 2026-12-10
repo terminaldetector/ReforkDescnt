@@ -12,8 +12,11 @@ public record BodyBounds(Vec3 min,Vec3 max) {
     public Vec3 centre(){return min.plus(max.minus(min).scaled(.5));}
     public Vec3 half(){return max.minus(min).scaled(.5);}
     public boolean intersects(BodyBounds b) {
-        return max.x()>=b.min.x() && min.x()<=b.max.x() && max.y()>=b.min.y() && min.y()<=b.max.y()
-            && max.z()>=b.min.z() && min.z()<=b.max.z();
+        return intersects(b.min.x(),b.min.y(),b.min.z(),b.max.x(),b.max.y(),b.max.z());
+    }
+    boolean intersects(double minX,double minY,double minZ,double maxX,double maxY,double maxZ) {
+        return max.x()>=minX && min.x()<=maxX && max.y()>=minY && min.y()<=maxY
+            && max.z()>=minZ && min.z()<=maxZ;
     }
     public BodyBounds union(BodyBounds b) {
         return new BodyBounds(new Vec3(Math.min(min.x(),b.min.x()),Math.min(min.y(),b.min.y()),Math.min(min.z(),b.min.z())),

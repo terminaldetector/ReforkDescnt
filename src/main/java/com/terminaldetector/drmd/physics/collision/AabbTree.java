@@ -37,6 +37,12 @@ public final class AabbTree<T> {
     public boolean remove(T value) {
         Node<T> leaf=leaves.remove(value);if(leaf==null)return false;detach(leaf);return true;
     }
+    /** Rejects a definite miss against the live root without constructing bounds or a query result. */
+    public boolean mayIntersectRoot(double minX,double minY,double minZ,double maxX,double maxY,double maxZ) {
+        if(root==null)return false;
+        BodyBounds bounds=root.leaf()?root.exact:root.bounds;
+        return bounds.intersects(minX,minY,minZ,maxX,maxY,maxZ);
+    }
     public Query<T> query(BodyBounds bounds) {
         Objects.requireNonNull(bounds);
         if(root==null)return new Query<>(List.of(),0);

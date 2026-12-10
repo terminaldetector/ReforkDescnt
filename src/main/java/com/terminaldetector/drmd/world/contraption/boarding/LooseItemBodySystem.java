@@ -55,7 +55,7 @@ public final class LooseItemBodySystem {
             && item.getHeight() > 0 && item.getHeight() <= 1;
     }
     private static List<BlockBodyEntity> nearby(ItemEntity item, Vec3d velocity) {
-        return BodySpatialIndex.query(item.getWorld(), item.getBoundingBox().stretch(velocity).expand(HULL_REACH));
+        return BodySpatialIndex.querySwept(item.getWorld(), item.getBoundingBox(), velocity, HULL_REACH);
     }
     /** Called at the native dry-gravity boundary; water/lava/NoGravity/subclasses keep native behavior. */
     public static Phase prepare(ItemEntity item) {
