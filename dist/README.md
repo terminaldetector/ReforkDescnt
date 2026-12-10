@@ -1,3 +1,13 @@
+# Ungravity 1.1.36-stage-b.6
+
+Minecraft 1.21.1, Fabric, Java 21. Исходный коммит `b261893121af24cc5798bf5b61a13743972e6e76`.
+
+[Скачать JAR](releases/1.1.36-stage-b.6/drmd-6dof-1.1.36-stage-b.6.jar) · [Установка](releases/1.1.36-stage-b.6/INSTALL_RU.md) · [Проверки](releases/1.1.36-stage-b.6/VERIFICATION_RU.md) · [SHA‑256](releases/1.1.36-stage-b.6/SHA256SUMS)
+
+Континуум с кубической Луной 70 000 × 70 000 × 70 000 блоков, Энд рядом с маршрутом подъёма, лунные противники и лазерные турели BlockBody. Проверена перезагрузка изменённых блоков на Луне и на Y=523 287.
+
+---
+
 # Ungravity 1.1.35-ufo-dev.1
 
 Сборка для Minecraft 1.21.1, Fabric и Java 21. Исходники 9cdb8dd48ed84ac850547fdeb309688a8bb2ee05.
