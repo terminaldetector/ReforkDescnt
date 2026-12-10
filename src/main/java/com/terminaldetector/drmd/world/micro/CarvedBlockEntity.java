@@ -126,6 +126,7 @@ public class CarvedBlockEntity extends BlockEntity {
 
 	@Override
 	protected void readNbt(NbtCompound nbt, RegistryWrapper.WrapperLookup registries) {
+		long previousMask = mask;
 		super.readNbt(nbt, registries);
 		if (nbt.contains("source")) {
 			source = NbtHelper.toBlockState(
@@ -142,7 +143,11 @@ public class CarvedBlockEntity extends BlockEntity {
 		}
 		if (source.getBlock() instanceof CarvedBlock || source.isAir()) source = Blocks.STONE.getDefaultState();
 		// BE packets change geometry without replacing block state. ClientWorld schedules a one-block halo.
-		if (world != null && world.isClient) world.updateListeners(pos, getCachedState(), getCachedState(), 3);
+		if (world != null && world.isClient) {
+			world.updateListeners(pos, getCachedState(), getCachedState(), 3);
+			if (previousMask != mask) com.terminaldetector.drmd.world.compat.CubicTerrainEdits.changed(world,
+					com.terminaldetector.drmd.d6.D6ChunkPos.ofBlock(pos.getX(), pos.getY(), pos.getZ()));
+		}
 	}
 
 	@Override

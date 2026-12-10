@@ -218,11 +218,18 @@ public final class DescentHud {
 		ctx.drawTextWithShadow(mc.textRenderer, Text.literal("6DoF"), x0 + 6, y0 + 4, GREEN_DIM);
 	}
 
+    private static float commandedThrust() {
+        var forward = com.terminaldetector.drmd.client.input.DescentKeybinds.inputForward();
+        var strafe = com.terminaldetector.drmd.client.input.DescentKeybinds.inputStrafe();
+        var vertical = com.terminaldetector.drmd.client.input.DescentKeybinds.inputVertical();
+        return Math.min(1f, (float) Math.sqrt(forward * forward + strafe * strafe + vertical * vertical));
+    }
+
 	private static int drawFlightStatus(DrawContext ctx, MinecraftClient mc, int x, int y, WorldLayer.Display layer) {
 		int w = 116, h = 74;
 		panel(ctx, x, y, w, h);
 		int tx = x + 4, ty = y + 4;
-		float thrust = MathHelper.clamp(DescentClientState.speed / 2.5f, 0f, 1f);
+		float thrust = commandedThrust();
 		line(ctx, mc, tx, ty, "6DOF MODE: " + (DescentClientState.enabled ? "ON" : "OFF"),
 				DescentClientState.enabled ? GREEN : AMBER);
 		line(ctx, mc, tx, ty + 11, String.format(Locale.ROOT, "THRUST: %d%%", Math.round(thrust * 100)), GREEN);
@@ -605,8 +612,16 @@ public final class DescentHud {
             var stack=com.terminaldetector.drmd.client.input.DroneCombatInput.weapon(mc,bank);
             String resource=armamentResource(stack);int width=mc.textRenderer.getWidth(resource);
             int color=com.terminaldetector.drmd.inventory.DroneArsenal.supported(stack)?(activeBank(mc)==bank?GREEN:CYAN):GREEN_DIM;
-            String label=keys[bank].getBoundKeyLocalizedText().getString()+" "+armamentName(stack);
-            line(ctx,mc,x+4,y+15+11*bank,clip(mc,label,w-width-14),color);
+            String key = switch (keys[bank].getBoundKeyTranslationKey()) {
+                case "key.mouse.left" -> Text.translatable("hud.drmd.key_left").getString();
+                case "key.mouse.right" -> Text.translatable("hud.drmd.key_right").getString();
+                case "key.mouse.middle" -> Text.translatable("hud.drmd.key_middle").getString();
+                default -> clip(mc, keys[bank].getBoundKeyLocalizedText().getString(), 22);
+            };
+            int nameX = x + 8 + mc.textRenderer.getWidth(key);
+            int rowY = y + 15 + 11 * bank;
+            line(ctx, mc, x + 4, rowY, key, GREEN_DIM);
+            line(ctx, mc, nameX, rowY, clip(mc, armamentName(stack), x + w - 8 - width - nameX), color);
             line(ctx,mc,x+w-4-width,y+15+11*bank,resource,color);
         }
         String[] names={"BOMB RESERVE","SHIELD"};
@@ -747,7 +762,7 @@ public final class DescentHud {
 		// Left plate — thrust + afterburner state.
 		panel(ctx, x0, y, w, h);
 		ctx.drawCenteredTextWithShadow(mc.textRenderer, Text.literal("THRUST"), x0 + w / 2, y + 3, GREEN);
-		float thrust = MathHelper.clamp(DescentClientState.speed / 2.5f, 0f, 1f);
+		float thrust = commandedThrust();
 		ctx.drawCenteredTextWithShadow(mc.textRenderer,
 				Text.literal(Math.round(thrust * 100) + "%"), x0 + w / 2, y + 14, AMBER);
 		vertBar(ctx, x0 + 8, y + 24, 8, 16, thrust, GREEN);

@@ -313,13 +313,12 @@ public class ProjectileEntity extends Entity {
 
 		Vec3d vel = getVelocity();
 
-		if (pilotGuided) {
-			// No lock to acquire or lose: while the pilot is there to fly it, it turns when they turn.
-			// Once they are not — dead, gone, on foot elsewhere — it coasts on its last heading.
-			LivingEntity own = getOwnerLiving();
-			if (own instanceof PlayerEntity ply) {
-				vel = MissileSteering.steer(vel, WeaponCore.aimDir(ply), turnRate);
-			}
+		float guidedTurn = turnRate;
+		if (pilotGuided || homing) {
+			guidedTurn *= com.terminaldetector.drmd.world.level.ArchonReactor.guidanceScale((ServerWorld)getWorld(), getPos());
+		}
+        if (pilotGuided) {
+            vel = com.terminaldetector.drmd.weapon.projectile.GuidedMissileControl.steer(this,vel,guidedTurn);
 		} else if (homing) {
 			Entity target = homeTarget;
 			if (target == null || !target.isAlive()) {
@@ -328,7 +327,7 @@ public class ProjectileEntity extends Entity {
 			}
 			if (target != null) {
 				vel = MissileSteering.steer(vel,
-						(target instanceof PhysicsTarget physics?physics.physicsAimPoint():target.getPos().add(0, target.getHeight() * 0.5, 0)).subtract(getPos()), turnRate);
+						(target instanceof PhysicsTarget physics?physics.physicsAimPoint():target.getPos().add(0, target.getHeight() * 0.5, 0)).subtract(getPos()), guidedTurn);
 			}
 		}
 

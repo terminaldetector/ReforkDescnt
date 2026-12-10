@@ -1,0 +1,66 @@
+package com.terminaldetector.drmd.client.sky;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.terminaldetector.drmd.network.BeltCatalogueSync.StationStrike;
+import net.minecraft.client.gl.ShaderProgram;
+import net.minecraft.client.gl.VertexBuffer;
+import net.minecraft.client.render.Tessellator;
+import net.minecraft.client.render.VertexFormat;
+import net.minecraft.client.render.VertexFormats;
+import net.minecraft.util.math.Vec3d;
+import org.joml.Matrix4f;
+
+/** A single world-space beam between confirmed endpoints. Real terrain and the lunar shell occlude it. */
+final class BeltStrikeRenderer {
+    private static final int SIDES = 8;
+    private static final int[] SEGMENT = {0, 1, 3, 0, 3, 2, 4, 1, 0, 5, 2, 3};
+    private static VertexBuffer cylinder;
+
+    private BeltStrikeRenderer() {}
+
+    static void draw(StationStrike strike, float light, Vec3d eye, Matrix4f view, Matrix4f projection, ShaderProgram shader) {
+        var start = strike.event().origin();
+        var axis = strike.event().end().subtract(start);
+        double length = axis.length();
+        if (!(length > 0) || !Double.isFinite(length)) return;
+        if (cylinder == null) create();
+        float radius = 2.5f * (0.25f + 0.75f * light);
+        Vec3d dir = axis.multiply(1 / length);
+        // Both common near-vertical shots and oblique strikes have a stable cross-section.
+        boolean vertical = Math.abs(dir.y) > 0.9;
+        var model = new Matrix4f().translation((float)(start.x-eye.x), (float)(start.y-eye.y), (float)(start.z-eye.z))
+                .rotateTowards((float)dir.x, (float)dir.y, (float)dir.z, 0, vertical ? 0 : 1, vertical ? 1 : 0)
+                .scale(radius, radius, (float)length);
+        shader.getUniform("BodyTransform").set(model);
+        shader.getUniform("NearObject").set(0);
+        RenderSystem.depthMask(false);
+        RenderSystem.disableCull();
+        cylinder.bind();
+        cylinder.draw(view, projection, shader);
+    }
+
+    private static void create() {
+        var out = Tessellator.getInstance().begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
+        for (int i=0; i<SIDES; i++) {
+            double angle = i * 2 * Math.PI / SIDES, next = (i+1) * 2 * Math.PI / SIDES;
+            float x = (float)Math.cos(angle), y = (float)Math.sin(angle);
+            float u = (float)Math.cos(next), v = (float)Math.sin(next);
+            // Indices 0/1 are the rim at the muzzle, 2/3 at impact, 4/5 the two cap centers.
+            for (int corner : SEGMENT) {
+                boolean center = corner >= 4;
+                float vx = center ? 0 : (corner % 2 == 0 ? x : u);
+                float vy = center ? 0 : (corner % 2 == 0 ? y : v);
+                float vz = corner == 2 || corner == 3 || corner == 5 ? 1f : 0f;
+                out.vertex(vx, vy, vz).color(center ? 250 : 209, center ? 223 : 74, 255, 255);
+            }
+        }
+        cylinder = new VertexBuffer(VertexBuffer.Usage.STATIC);
+        cylinder.bind();
+        cylinder.upload(out.end());
+    }
+
+    static void release() {
+        if (cylinder != null) cylinder.close();
+        cylinder = null;
+    }
+}

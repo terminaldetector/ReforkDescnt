@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.client.cloud;
 
+import com.terminaldetector.drmd.client.render.OffscreenGlState;
+
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.world.level.WorldModeAuthority;
@@ -123,7 +125,7 @@ public final class AltitudeCloudRenderer {
         var c=MinecraftClient.getInstance();if(!valid||failed||!eligible(c))return;
         if(hasFarSource){fallback("more than one main-world semantic draw",null);return;}
         if(source.quads>160_000){fallback("far source exceeds existing VBO budget",null);return;}
-        try(var saved=new FarFieldOcclusionTarget.State()){
+        try(var saved=new OffscreenGlState()){
             target.begin();RenderSystem.setShader(()->AltitudeCloudShaders.occlusion);var shader=AltitudeCloudShaders.occlusion;
             shader.getUniform("FieldOriginDelta").set(x,y,z);shader.getUniform("InnerRadius").set(inner);shader.getUniform("FieldReach").set(reach);shader.getUniform("InverseProjection").set(new Matrix4f(worldProjection).invert());shader.getUniform("CloudTargetSize").set((float)target.width,(float)target.height);shader.getUniform("MaxRayDistance").set(AltitudeCloudPolicy.MAX_RAY_DISTANCE);
             shader.getUniform("FieldOuterRadius").set(HorizonExtent.outerRadius());
@@ -155,7 +157,7 @@ public final class AltitudeCloudRenderer {
         float near=projection.m32()/(projection.m22()-1),far=projection.m32()/(projection.m22()+1);if(!(Float.isFinite(near)&&Float.isFinite(far)&&near>0&&far>near&&Math.abs(projection.m23()+1)<.0001&&Math.abs(projection.m33())<.0001)){fallback("unsupported native cloud projection",null);return false;}
         var policy=DescentConfig.cloudPolicy;float weight=selectedWeight,extendedFar=policy.expandedFar(far,weight);var extended=new Matrix4f(projection).m22(-(extendedFar+near)/(extendedFar-near)).m32(-2*extendedFar*near/(extendedFar-near));
         delegated=true;
-        try(var saved=new FarFieldOcclusionTarget.State()){
+        try(var saved=new OffscreenGlState()){
             var shader=layout==CloudRenderCompatibility.Layout.VANILLA_TEXTURED?AltitudeCloudShaders.cloudsVanilla:AltitudeCloudShaders.clouds;
             RenderSystem.setShader(()->shader);
             // Only a successful horizon draw in this frame can authorize sampling the target.
@@ -168,7 +170,7 @@ public final class AltitudeCloudRenderer {
             shader.getUniform("CloudVisibility").set(visibility);
             shader.getUniform("CloudRange").set(policy.range());
             shader.getUniform("StockCloudMode").set(scopes[scopeDepth-1]?1:0);
-            selectedDepthCeiling=AltitudeCloudPolicy.farDepthCeiling(saved.depthFunc==GL11.GL_LESS);
+            selectedDepthCeiling=AltitudeCloudPolicy.farDepthCeiling(saved.depthFunction()==GL11.GL_LESS);
             shader.getUniform("DepthCeiling").set(selectedDepthCeiling);
             Ps1WorldFog.cloudUniforms(shader);
             buffer.draw(view,extended,shader);replacements++;return true;
@@ -184,7 +186,7 @@ public final class AltitudeCloudRenderer {
             format.has(VertexFormatElement.NORMAL)?format.getOffset(VertexFormatElement.NORMAL):-1,format.getElements().size());
         if(layout==null||AltitudeCloudShaders.clouds==null||AltitudeCloudShaders.cloudsVanilla==null)return false;
         delegated=true;
-        try(var saved=new FarFieldOcclusionTarget.State()){
+        try(var saved=new OffscreenGlState()){
             var shader=layout==CloudRenderCompatibility.Layout.VANILLA_TEXTURED?AltitudeCloudShaders.cloudsVanilla:AltitudeCloudShaders.clouds;
             RenderSystem.setShader(()->shader);shader.addSampler("FarSurface",0);shader.getUniform("HasFarSurface").set(0);shader.getUniform("OriginalProjection").set(projection);
             shader.getUniform("WorldFromView").set(new Matrix4f());shader.getUniform("AltitudeWeight").set(0f);shader.getUniform("CloudRange").set(DescentConfig.cloudPolicy.range());

@@ -6,7 +6,6 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.shape.*;
 import net.minecraft.world.BlockView;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /** Non-destructive adapter: vanilla states, growth, drops and saves retain their identity. */
 public final class NaturalGeometry {
@@ -17,7 +16,6 @@ public final class NaturalGeometry {
         Blocks.SAND,Blocks.RED_SAND,Blocks.GRAVEL,Blocks.NETHERRACK,Blocks.END_STONE,
         Blocks.BASALT,Blocks.SMOOTH_BASALT,Blocks.BLACKSTONE,
         Blocks.TERRACOTTA,Blocks.SNOW_BLOCK,Blocks.MOSS_BLOCK);
-    private static final ConcurrentHashMap<HybridMesh.Neighbourhood,VoxelShape> SHAPES=new ConcurrentHashMap<>();
     /** Intact material mask. Fracture/heat overlays are classified from the immutable Data snapshot. */
     public static HybridMaterialPolicy.Mask material(BlockState state) {
         return GROUND.contains(state.getBlock()) || state.isIn(BlockTags.LOGS) || state.isIn(BlockTags.LEAVES)
@@ -38,9 +36,6 @@ public final class NaturalGeometry {
         return shape(key);
     }
     public static VoxelShape shape(HybridMesh.Neighbourhood key) {
-        var cached=SHAPES.get(key);if(cached!=null)return cached;
-        var shape=BoundedHybridShape.from(new HybridMesh(key));
-        if(SHAPES.size()<4096)SHAPES.putIfAbsent(key,shape);
-        return shape;
+        return BoundedHybridShape.from(key);
     }
 }

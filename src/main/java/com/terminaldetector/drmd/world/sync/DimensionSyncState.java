@@ -95,9 +95,12 @@ public class DimensionSyncState extends PersistentState {
 	private int lastDetonationX, lastDetonationY, lastDetonationZ;
 	private boolean lastDetonationOrbital;
 
+    private static final Type<DimensionSyncState> TYPE =
+            new Type<>(DimensionSyncState::new, DimensionSyncState::fromNbt, null);
+
 	public static DimensionSyncState get(ServerWorld overworld) {
 		PersistentStateManager mgr = overworld.getPersistentStateManager();
-		return mgr.getOrCreate(new Type<>(DimensionSyncState::new, DimensionSyncState::fromNbt, null), ID);
+		return mgr.getOrCreate(TYPE, ID);
 	}
 
 	public DimensionSyncState() {}
@@ -143,12 +146,31 @@ public class DimensionSyncState extends PersistentState {
 	public List<FallNbt> falls() { return falls; }
 
 	public void replaceFacilities(List<FacilityNbt> next) {
+        if (facilities.size() == next.size()) {
+            boolean changed = false;
+            for (int i = 0; i < next.size() && !changed; i++) {
+                FacilityNbt a = facilities.get(i), b = next.get(i);
+                changed = a.ticksLeft != b.ticksLeft || a.orbital != b.orbital
+                        || !a.id.equals(b.id) || !a.core.equals(b.core) || !a.dim.equals(b.dim)
+                        || !a.phase.equals(b.phase) || !a.vitality.equals(b.vitality)
+                        || !java.util.Objects.equals(a.exit, b.exit);
+            }
+            if (!changed) return;
+        }
 		facilities.clear();
 		facilities.addAll(next);
 		markDirty();
 	}
 
 	public void replaceFalls(List<FallNbt> next) {
+        if (falls.size() == next.size()) {
+            boolean changed = false;
+            for (int i = 0; i < next.size() && !changed; i++) {
+                FallNbt a = falls.get(i), b = next.get(i);
+                changed = a.x != b.x || a.z != b.z || a.ticks != b.ticks || a.intensity != b.intensity;
+            }
+            if (!changed) return;
+        }
 		falls.clear();
 		falls.addAll(next);
 		markDirty();

@@ -7,7 +7,7 @@ import net.minecraft.world.World;
 import java.util.*;
 
 /** Reactive route recovery for a physically blocked drone; unobstructed flight performs no geometry search. */
-final class DroneNavigation {
+public final class DroneNavigation {
     private static final boolean TRACE=Boolean.getBoolean("drmd.debugDroneNavigation");
     private static final Map<World,RouteWorkBudget> BUDGETS=new WeakHashMap<>();
     private final DroneEntity drone;
@@ -21,20 +21,26 @@ final class DroneNavigation {
     private FlightRouteSpace space;
     private List<BoundedFlightPath.Cell> route=List.of();
     private long portalFrame;
-    DroneNavigation(DroneEntity drone){this.drone=drone;actor=drone;portalFrame=drone.portalFrameRevision();}
+    public DroneNavigation(Entity actor){
+        this.actor=actor;
+        drone=actor instanceof DroneEntity member?member:null;
+        portalFrame=drone==null?0:drone.portalFrameRevision();
+    }
     static RouteWorkBudget workBudget(World world){return BUDGETS.computeIfAbsent(world,w->new RouteWorkBudget(16,48,8));}
     private RouteWorkBudget budget(){return workBudget(actor.getWorld());}
     static void portalDeparted(DroneEntity drone){var budget=BUDGETS.get(drone.getWorld());if(budget!=null)budget.release(drone.getUuid());}
     private void currentFrame(){
-        if(portalFrame==drone.portalFrameRevision())return;
-        stop();destination=null;visibilityOrigin=null;visibilityAt=0;blockedSight=false;retryAt=actor.getWorld().getTime();expires=0;index=0;portalFrame=drone.portalFrameRevision();
+        if(drone==null){
+            if(previous==null||previous.squaredDistanceTo(actor.getBoundingBox().getCenter())<=64)return;
+        }else if(portalFrame==drone.portalFrameRevision())return;
+        stop();destination=null;visibilityOrigin=null;visibilityAt=0;blockedSight=false;retryAt=actor.getWorld().getTime();expires=0;index=0;portalFrame=drone==null?0:drone.portalFrameRevision();
     }
-    void stop(){budget().release(actor.getUuid());search=null;space=null;route=List.of();previous=null;issued=Vec3d.ZERO;stalled=0;visibilityTarget=null;sightRoute=false;}
+    public void stop(){budget().release(actor.getUuid());search=null;space=null;route=List.of();previous=null;issued=Vec3d.ZERO;stalled=0;visibilityTarget=null;sightRoute=false;}
     boolean occluded(Vec3d target){
         currentFrame();
         long tick=actor.getWorld().getTime();var origin=actor.getPos();
         if(visibilityTarget==null||tick<visibilityAt-4||tick>=visibilityAt||target.squaredDistanceTo(visibilityTarget)>4||origin.squaredDistanceTo(visibilityOrigin)>4){
-            blockedSight=FlightRouteSpace.occluded(drone,target);visibilityAt=tick+4;visibilityTarget=target;visibilityOrigin=origin;
+            blockedSight=FlightRouteSpace.occluded(actor,target);visibilityAt=tick+4;visibilityTarget=target;visibilityOrigin=origin;
         }
         return blockedSight;
     }
@@ -46,6 +52,11 @@ final class DroneNavigation {
     Vec3d investigate(Vec3d velocity,Vec3d target){return steer(velocity,target,true,true);}
     private Vec3d steer(Vec3d velocity,Vec3d target,boolean seekSight,boolean investigation) {
         return steer(velocity,target,seekSight,investigation,false);
+    }
+    /** Scanner and Seeker retain their weapon-specific manoeuvres in open space. */
+    public Vec3d steerFlyer(Vec3d velocity,Vec3d target,boolean trackingEnemy) {
+        boolean obstructed=trackingEnemy&&occluded(target);
+        return steer(velocity,target,obstructed,false,true);
     }
     /** Quiet repair must not rely on vanilla terrain stalls to notice a moving-grid wall. */
     Vec3d quietSupport(Vec3d velocity,Vec3d target){return steer(velocity,target,false,false,true);}
@@ -59,10 +70,10 @@ final class DroneNavigation {
             stalled=progress<issued.length()*.5?stalled+1:0;
         }
         if((search!=null||!route.isEmpty())&&(tick>expires||destination.squaredDistanceTo(target)>64))cancel(tick,2);
-        boolean directBlocked=guardMaterial&&!FlightRouteSpace.clearMovement(drone,velocity);
+        boolean directBlocked=guardMaterial&&!FlightRouteSpace.clearMovement(actor,velocity);
         if(directBlocked)stalled=Math.max(stalled,3);
         Vec3d result=directBlocked?Vec3d.ZERO:velocity;
-        Vec3d separation=DroneSwarmAi.closeSeparation(drone);
+        Vec3d separation=drone==null?Vec3d.ZERO:DroneSwarmAi.closeSeparation(drone);
         if(!route.isEmpty()) {
             while(index<route.size()&&space.point(route.get(index)).squaredDistanceTo(centre)<.0004)index++;
             // Accept the next waypoint only when the complete swept actor volume can reach it.
@@ -87,7 +98,7 @@ final class DroneNavigation {
             result=Vec3d.ZERO;
         }else if(route.isEmpty()&&(stalled>=3||seekSight)&&tick>=retryAt&&target.squaredDistanceTo(centre)>1) {
             if(budget().begin(actor.getUuid(),tick)) {
-                destination=target;sightRoute=seekSight;space=new FlightRouteSpace(drone);
+                destination=target;sightRoute=seekSight;space=new FlightRouteSpace(actor);
                 var anchor=space.point(new BoundedFlightPath.Cell(0,0,0));
                 if(!space.clearActual(anchor.subtract(centre))){cancel(tick,20);var fallback=directBlocked?Vec3d.ZERO:velocity;previous=centre;issued=fallback;return fallback;}
                 var delta=target.subtract(anchor);if(delta.length()>24)delta=delta.normalize().multiply(24);
@@ -99,14 +110,14 @@ final class DroneNavigation {
         if(search==null&&separation.lengthSquared()>1e-8&&velocity.lengthSquared()>1e-8){
             double speed=velocity.length();var adjusted=result.add(separation.multiply(Math.min(.12,speed*.4)));
             if(adjusted.lengthSquared()>speed*speed)adjusted=adjusted.normalize().multiply(speed);
-            if(FlightRouteSpace.clearMovement(drone,adjusted))result=adjusted;
-            else{var escape=separation.multiply(Math.min(.12,speed*.4));if(FlightRouteSpace.clearMovement(drone,escape))result=escape;}
+            if(FlightRouteSpace.clearMovement(actor,adjusted))result=adjusted;
+            else{var escape=separation.multiply(Math.min(.12,speed*.4));if(FlightRouteSpace.clearMovement(actor,escape))result=escape;}
         }
         // The same loaded full-volume sweep validates a waypoint/separation result too.
         // This is an AI command refusal, not a new contact solver or an actor pose correction.
-        if(guardMaterial&&!FlightRouteSpace.clearMovement(drone,result))result=Vec3d.ZERO;
+        if(guardMaterial&&!FlightRouteSpace.clearMovement(actor,result))result=Vec3d.ZERO;
         previous=centre;issued=result;return result;
     }
-    private void trace(String message){if(TRACE)com.terminaldetector.drmd.DescentMod.LOGGER.info("[drmd route] {} role={} pos={} stalled={}",message,drone.getRole().id,actor.getPos(),stalled);}
+    private void trace(String message){if(TRACE)com.terminaldetector.drmd.DescentMod.LOGGER.info("[drmd route] {} role={} pos={} stalled={}",message,drone==null?actor.getType():drone.getRole().id,actor.getPos(),stalled);}
     private void cancel(long tick,int delay){trace("cancel delay="+delay);budget().release(actor.getUuid());search=null;route=List.of();space=null;sightRoute=false;retryAt=tick+delay;}
 }

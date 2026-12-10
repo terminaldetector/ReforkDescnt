@@ -18,20 +18,20 @@ import java.util.List;
 import java.util.UUID;
 
 /** The boarding module of each belt sector. After approach its pose and damage belong to BlockBody. */
-enum OrbitalBeltSector {
+public enum OrbitalBeltSector {
     LASER_DOCK("laser_dock", 0.0, 3840),
     BROKEN_SPINDLE("broken_spindle", 1.17, 3696),
     SHEARED_GALLERY("sheared_gallery", 3.04, 3952),
     RELAY_SHELTER("relay_shelter", 4.81, 3816);
 
-    static final int CYCLE_TICKS = 96_000;
+    public static final int CYCLE_TICKS = 96_000;
     // Includes every rotated cell of the largest dock module, one step of linear travel and a collision halo.
     static final int ADMISSION_REACH = 14;
-    private static final double BASE_Y = ContinuumAltitudeProfile.EARTH_REFERENCE_Y + 4_032;
+    static final double BASE_Y = ContinuumAltitudeProfile.EARTH_REFERENCE_Y + 4_032;
     private static final double TILT = 0.12;
-    private static final double RATE = 2 * Math.PI * 20 / CYCLE_TICKS;
+    static final double RATE = 2 * Math.PI * 20 / CYCLE_TICKS;
     private static final double MAX_RADIUS = java.util.Arrays.stream(values()).mapToDouble(node -> node.radius).max().orElseThrow();
-    final String key;
+    public final String key;
     private final double phase, radius;
 
     OrbitalBeltSector(String key, double phase, double radius) {
@@ -52,8 +52,13 @@ enum OrbitalBeltSector {
 
     AsteroidOrbitRecord.Pose poseAt(AsteroidOrbitRecord record, long tick) {
         if (record.phase() != AsteroidOrbitRecord.Phase.ORBITING) throw new IllegalStateException("Physical module owns pose");
-        double initial = Math.floorMod(record.shapeSeed(), CYCLE_TICKS) / (double) CYCLE_TICKS;
-        double fraction = Math.floorMod(tick, CYCLE_TICKS) / (double) CYCLE_TICKS;
+        return poseAt(Math.floorMod(record.shapeSeed(), CYCLE_TICKS), tick);
+    }
+
+    public AsteroidOrbitRecord.Pose poseAt(int cycleOffset, double worldTick) {
+        double initial = cycleOffset / (double) CYCLE_TICKS;
+        double tickInCycle = worldTick % CYCLE_TICKS;
+        double fraction = (tickInCycle < 0 ? tickInCycle + CYCLE_TICKS : tickInCycle) / CYCLE_TICKS;
         double angle = phase + 2 * Math.PI * (initial + fraction);
         double cos = Math.cos(angle), sin = Math.sin(angle);
         double dy = Math.sin(TILT), dz = Math.cos(TILT);
@@ -63,7 +68,23 @@ enum OrbitalBeltSector {
         return new AsteroidOrbitRecord.Pose(centre, rotation, velocity, new Vec3d(0, -RATE, 0));
     }
 
-    List<BlockBodyEntity.Cell> boardingModule() {
+    public int maxMember() {
+        return this == LASER_DOCK ? BeltArcMember.COUNT + OrbitalStationPage.COUNT : BeltArcMember.COUNT;
+    }
+
+    public List<BlockBodyEntity.Cell> orbitalGeometry(int member) {
+        if (member < 0 || member > maxMember()) throw new IllegalArgumentException("Invalid sector member");
+        if (OrbitalStationPage.isPage(member)) return OrbitalStationPage.cells(OrbitalStationPage.number(member));
+        if (member != 0) return BeltArcMember.geometry(this, member);
+        if (this != LASER_DOCK) return boardingModule();
+        var geometry = new java.util.ArrayList<>(boardingModule());
+        for (var cell : OrbitalStationEngineering.cells()) {
+            geometry.add(new BlockBodyEntity.Cell(cell.pos().add(OrbitalStationEngineering.OFFSET), cell.state()));
+        }
+        return List.copyOf(geometry);
+    }
+
+    public List<BlockBodyEntity.Cell> boardingModule() {
         var cells = new LinkedHashMap<BlockPos, BlockState>();
         // An open gallery, a dorsal spine and dock rails survive to different extents at each site.
         for (int z = -5; z <= 5; z++) {
@@ -86,6 +107,7 @@ enum OrbitalBeltSector {
             cells.put(new BlockPos(0, y, -3), Blocks.IRON_BLOCK.getDefaultState());
         }
         if (this == LASER_DOCK) {
+            cells.put(OrbitalStationLaser.EMITTER, ModWorldBlocks.SHIP_LASER.getDefaultState().with(Properties.FACING, Direction.DOWN));
             cells.put(new BlockPos(0, 1, 0), ModWorldBlocks.SHIP_CONTROL_CORE.getDefaultState());
             for (int x : new int[]{-3, 3}) {
                 for (int z : new int[]{-4, 4}) {

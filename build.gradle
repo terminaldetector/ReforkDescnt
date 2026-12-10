@@ -115,6 +115,9 @@ java {
 }
 
 jar {
+    from("THIRD_PARTY_ATTRIBUTIONS.md") {
+        into "META-INF"
+    }
 	from("LICENSE") {
 		rename { "${it}_${project.base.archivesName.get()}" }
 	}

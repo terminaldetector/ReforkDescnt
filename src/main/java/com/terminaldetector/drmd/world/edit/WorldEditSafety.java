@@ -18,6 +18,14 @@ public final class WorldEditSafety {
         return !(actor instanceof PlayerEntity player) || player.isAlive() && !player.isSpectator()
             && player.getAbilities().allowModifyWorld && world.canPlayerModifyAt(player,at);
     }
+    /** Unowned natural debris respects both the griefing rule and the protected spawn columns. */
+    public static boolean permitsNaturalDebris(ServerWorld world, BlockPos at) {
+        if (!world.getGameRules().getBoolean(net.minecraft.world.GameRules.DO_MOB_GRIEFING)) return false;
+        int radius = world.getServer().getSpawnProtectionRadius();
+        if (radius <= 0 || !world.getRegistryKey().equals(World.OVERWORLD)) return true;
+        var spawn = world.getSpawnPos();
+        return Math.max(Math.abs((long)at.getX() - spawn.getX()), Math.abs((long)at.getZ() - spawn.getZ())) > radius;
+    }
     /** Collision/organic shape queries may inspect diagonal adjacent blocks. */
     public static boolean neighbourhoodLoaded(World world,BlockPos at) {
         int x0=(at.getX()-1)>>4,x1=(at.getX()+1)>>4,z0=(at.getZ()-1)>>4,z1=(at.getZ()+1)>>4;

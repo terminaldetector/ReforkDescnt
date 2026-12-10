@@ -1,5 +1,8 @@
 package com.terminaldetector.drmd.world.geometry;
 
+import com.google.common.cache.CacheBuilder;
+import com.google.common.cache.CacheLoader;
+import com.google.common.cache.LoadingCache;
 import net.minecraft.util.shape.ArrayVoxelShape;
 import net.minecraft.util.shape.BitSetVoxelSet;
 import net.minecraft.util.shape.VoxelShape;
@@ -10,6 +13,54 @@ import java.util.List;
 public final class BoundedHybridShape extends ArrayVoxelShape {
     public static final int CELLS=HybridCellRaster.SIZE;
     public static final double PITCH=HybridCellRaster.PITCH,MIN=HybridCellRaster.MIN,MAX=HybridCellRaster.MAX;
+    // Keep serving newly explored terrain after reaching capacity. Identical concurrent misses share one raster.
+    private static final LoadingCache<HybridMesh.Neighbourhood, VoxelShape> SHAPES =
+            CacheBuilder.newBuilder().maximumSize(4096).build(CacheLoader.from(
+                    key -> BoundedHybridShape.from(new HybridMesh(key))));
+
+    public static VoxelShape from(HybridMesh.Neighbourhood neighbourhood) {
+        return SHAPES.getUnchecked(neighbourhood);
+    }
+
+    private static final int MAX_CACHED_BOXES = 512;
+    private static final byte[] DIRECT_DECOMPOSITION = new byte[0];
+    private volatile byte[] boardingBoxes;
+
+    /** This immutable raster lies on a fixed 1/16 grid. The flight capture can reuse its decomposition
+     * with six bytes per box. Complex outliers use the original traversal without retaining a large array. */
+    public void forEachBoardingBox(VoxelShapes.BoxConsumer visitor) {
+        byte[] boxes = boardingBoxes;
+        if (boxes == null) {
+            var decomposition = getBoundingBoxes();
+            boxes = DIRECT_DECOMPOSITION;
+            if (decomposition.size() <= MAX_CACHED_BOXES) {
+                boxes = new byte[decomposition.size() * 6];
+                int i = 0;
+                for (var box : decomposition) {
+                    boxes[i++] = gridIndex(box.minX);
+                    boxes[i++] = gridIndex(box.minY);
+                    boxes[i++] = gridIndex(box.minZ);
+                    boxes[i++] = gridIndex(box.maxX);
+                    boxes[i++] = gridIndex(box.maxY);
+                    boxes[i++] = gridIndex(box.maxZ);
+                }
+            }
+            boardingBoxes = boxes;
+        }
+        if (boxes == DIRECT_DECOMPOSITION) {
+            forEachBox(visitor);
+            return;
+        }
+        for (int i = 0; i < boxes.length; i += 6) {
+            visitor.consume(MIN + boxes[i] * PITCH, MIN + boxes[i + 1] * PITCH, MIN + boxes[i + 2] * PITCH,
+                    MIN + boxes[i + 3] * PITCH, MIN + boxes[i + 4] * PITCH, MIN + boxes[i + 5] * PITCH);
+        }
+    }
+
+    private static byte gridIndex(double coordinate) {
+        return (byte)Math.round((coordinate - MIN) / PITCH);
+    }
+
     private BoundedHybridShape(BitSetVoxelSet cells) {super(cells,coordinates(),coordinates(),coordinates());}
     private static double[] coordinates() {
         var points=new double[CELLS+1];

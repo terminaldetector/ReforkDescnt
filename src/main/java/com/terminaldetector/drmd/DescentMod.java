@@ -62,7 +62,9 @@ public class DescentMod implements ModInitializer {
         com.terminaldetector.drmd.world.DrmdServerConfig.load();
 		com.terminaldetector.drmd.world.DrmdBuiltinPacks.register();
 		WorldModeAuthority.register();
+        com.terminaldetector.drmd.world.psychedelic.InfinityDock.register();
 		ModNetworking.register();
+        com.terminaldetector.drmd.weapon.projectile.GuidedMissileControl.register();
         com.terminaldetector.drmd.world.contraption.BodyContactSystem.register();
         com.terminaldetector.drmd.world.contraption.boarding.LooseItemBodySystem.register();
         com.terminaldetector.drmd.world.contraption.boarding.LivingBodyContactSystem.register();
@@ -100,10 +102,12 @@ public class DescentMod implements ModInitializer {
         com.terminaldetector.drmd.world.contraption.BodySpatialIndex.registerServer();
         com.terminaldetector.drmd.world.contraption.BodyVolumeLeases.register();
 		com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem.register();
+        com.terminaldetector.drmd.network.BeltCatalogueSync.register();
         com.terminaldetector.drmd.world.contraption.BodyBlockInteraction.register();
         com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingSystem.register();
         com.terminaldetector.drmd.world.contraption.mechanism.HeavyOperatorSystem.register();
         com.terminaldetector.drmd.world.contraption.mechanism.BodyMountedWeapons.register();
+        com.terminaldetector.drmd.world.level.ArchonReactor.register();
         com.terminaldetector.drmd.world.level.LunarDefenseSystem.register();
         com.terminaldetector.drmd.world.level.LunarHostileEncounters.register();
         // Ability authority follows actual contacts, boarding and mounted damage in the same END phase.
@@ -310,6 +314,8 @@ public class DescentMod implements ModInitializer {
         });
 
         net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((player,origin,destination)->{
+            if (com.terminaldetector.drmd.physics.GravyPhysics.isHolding(player))
+                com.terminaldetector.drmd.physics.GravyPhysics.release(player);
             com.terminaldetector.drmd.world.build.ConstructionMode.clear(player.getUuid());
             com.terminaldetector.drmd.world.build.ConstructScaffold.sync(player);
             com.terminaldetector.drmd.world.level.LowerWorldRecovery.clear(player.getUuid());

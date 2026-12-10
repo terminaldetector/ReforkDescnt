@@ -1,6 +1,8 @@
 package com.terminaldetector.drmd.entity.mob;
 
 import com.terminaldetector.drmd.ai.FlightAttitude;
+import com.terminaldetector.drmd.ai.DroneNavigation;
+import com.terminaldetector.drmd.ai.FlightRouteSpace;
 import com.terminaldetector.drmd.ai.HostileEnvironment;
 import com.terminaldetector.drmd.entity.ProjectileEntity;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
@@ -32,6 +34,7 @@ import java.util.List;
  * the same target onto nearby End-faction machines ({@link HostileEnvironment#isAlly}).
  */
 public class OblivionSeekerEntity extends CyberMobEntity {
+    private final DroneNavigation flightRoute = new DroneNavigation(this);
 	public enum Fire { SCAN, MG_BURST, ROCKET_SALVO, RECHARGE, DASH }
 
 	private static final float MG_COST = 4f;
@@ -104,16 +107,13 @@ public class OblivionSeekerEntity extends CyberMobEntity {
 		if (target == null || !target.isAlive()) return;
 		if (!(getWorld() instanceof ServerWorld sw)) return;
 		Box box = getBoundingBox().expand(COOP_RADIUS);
-		List<LivingEntity> nearby = sw.getEntitiesByClass(LivingEntity.class, box,
-				e -> e != this && HostileEnvironment.isAlly(e));
-		for (LivingEntity ally : nearby) {
-			if (ally instanceof HostileEntity h) {
-				LivingEntity cur = h.getTarget();
-				if (cur == null || !cur.isAlive()) {
-					h.setTarget(target);
-				}
-			}
-		}
+        if (!FlightRouteSpace.clearSight(this,getEyePos(),target.getEyePos(),80)
+                || com.terminaldetector.drmd.world.smoke.SmokeSystem.obscures(sw,getEyePos(),target.getEyePos())) return;
+        var nearby = new java.util.ArrayList<HostileEntity>();
+        sw.collectEntitiesByType(net.minecraft.util.TypeFilter.instanceOf(HostileEntity.class),box,
+                ally -> ally != this && HostileEnvironment.isAlly(ally)
+                        && (ally.getTarget() == null || !ally.getTarget().isAlive()) && ally.canTarget(target),nearby,8);
+        for (var ally : nearby) ally.setTarget(target);
 	}
 
 	public float getRingSpin() { return ringSpin; }
@@ -123,6 +123,10 @@ public class OblivionSeekerEntity extends CyberMobEntity {
 		fireTimer -= dt;
 		if (fireTimer > 0) return;
 		Vec3d from = getPos().add(0, getHeight() * 0.5, 0);
+        if(!FlightRouteSpace.clearSight(this,from,target.getEyePos(),56)){
+            fireTimer=.2f;
+            return;
+        }
 		Vec3d dir = aimAt(from, target);
 		switch (fire) {
 			case SCAN -> {
@@ -206,7 +210,12 @@ public class OblivionSeekerEntity extends CyberMobEntity {
 	void tryDash(Vec3d desire) {
 		if (dashCooldown > 0) return;
 		Vec3d impulse = desire.normalize().multiply(1.35);
-		setVelocity(getVelocity().multiply(0.2).add(impulse));
+		var next=getVelocity().multiply(0.2).add(impulse);
+        if(!FlightRouteSpace.clearMovement(this,next)){
+            dashCooldown=4;
+            return;
+        }
+        setVelocity(next);
 		velocityModified = true;
 		dashCooldown = 28;
 		if (getWorld() instanceof ServerWorld sw) {
@@ -245,6 +254,8 @@ public class OblivionSeekerEntity extends CyberMobEntity {
 			setControls(EnumSet.of(Control.MOVE, Control.LOOK));
 		}
 
+        @Override public void stop() { seeker.flightRoute.stop(); }
+
 		@Override
 		public boolean canStart() {
 			LivingEntity t = seeker.getTarget();
@@ -278,7 +289,7 @@ public class OblivionSeekerEntity extends CyberMobEntity {
 			desire = desire.normalize();
 
 			double speed = 0.62;
-			seeker.setVelocity(seeker.getVelocity().multiply(0.68).add(desire.multiply(speed * 0.32)));
+			seeker.setVelocity(seeker.flightRoute.steerFlyer(seeker.getVelocity().multiply(0.68).add(desire.multiply(speed * 0.32)),tpos,true));
 			seeker.velocityModified = true;
 
 			FlightAttitude.steer(seeker, radial, 11f, dt);
@@ -292,7 +303,7 @@ public class OblivionSeekerEntity extends CyberMobEntity {
 				seeker.tryDash(dashDir);
 			}
 
-			if (dist < 56 && seeker.canSee(target)) {
+			if (dist < 56) {
 				seeker.advanceFire(target, dt);
 			}
 		}
@@ -307,6 +318,8 @@ public class OblivionSeekerEntity extends CyberMobEntity {
 			this.seeker = seeker;
 			setControls(EnumSet.of(Control.MOVE, Control.LOOK));
 		}
+
+        @Override public void stop() { seeker.flightRoute.stop(); }
 
 		@Override
 		public boolean canStart() {
@@ -326,7 +339,7 @@ public class OblivionSeekerEntity extends CyberMobEntity {
 			Vec3d dir = waypoint.subtract(seeker.getPos());
 			if (dir.lengthSquared() < 1e-6) return;
 			dir = dir.normalize();
-			seeker.setVelocity(seeker.getVelocity().multiply(0.82).add(dir.multiply(0.07)));
+			seeker.setVelocity(seeker.flightRoute.steerFlyer(seeker.getVelocity().multiply(0.82).add(dir.multiply(0.07)),waypoint,false));
 			seeker.velocityModified = true;
 			FlightAttitude.steer(seeker, dir, 6f, dt);
 			seeker.setFlightRoll(FlightAttitude.approachAngle(seeker.getFlightRoll(), 0f, 4f, dt));

@@ -4,6 +4,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
+import com.terminaldetector.drmd.client.sky.BeltCatalogueRenderer;
 import com.terminaldetector.drmd.client.sky.LunarCelestialRenderer;
 import com.terminaldetector.drmd.client.sky.Ps1SkyBackground;
 import com.terminaldetector.drmd.client.sky.SkyContinuum;
@@ -55,7 +56,9 @@ public class Ps1SkyBackgroundMixin {
                                       boolean foggy, Runnable setupFog, CallbackInfo ci) {
         if (drmd$moonReplaced && !DescentClientState.isVoidEnding()
                 && !Ps1SkyBackground.protectedView(camera, foggy)) {
-            LunarCelestialRenderer.draw(view, projection, delta, camera, Ps1SkyBackground.skyExposure());
+            float exposure = Ps1SkyBackground.skyExposure();
+            LunarCelestialRenderer.draw(view, projection, delta, camera, exposure);
+            BeltCatalogueRenderer.draw(view, projection, delta, camera, exposure);
         }
     }
 

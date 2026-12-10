@@ -1,10 +1,14 @@
 package com.terminaldetector.drmd.world.contraption;
 
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
+import com.terminaldetector.drmd.d6.D6ChunkPos;
+import com.terminaldetector.drmd.network.TerrainImpactSync;
 import com.terminaldetector.drmd.physics.PhysicsProfileState;
+import com.terminaldetector.drmd.world.compat.CubicTerrainEdits;
+import com.terminaldetector.drmd.world.event.WorldEventState;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.terminaldetector.drmd.world.micro.BlockDamage;
-import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.entity.Entity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
@@ -13,6 +17,9 @@ import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.BlockView;
 import net.minecraft.world.RaycastContext;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.WeakHashMap;
 
 /** Turns a resolved game collision into a bounded edit through the existing HyRender damage path. */
@@ -23,7 +30,7 @@ final class OrbitalImpact {
     private static final WeakHashMap<ServerWorld, Budget> BUDGETS = new WeakHashMap<>();
 
     final BlockPos.Mutable candidate = new BlockPos.Mutable();
-    private final ServerPlayerEntity actor;
+    private final Entity actor;
     private Contact contact;
 
     private record Contact(BlockPos block, Vec3d point, Vec3d normal, Vec3d tangent, double closingSpeed) {}
@@ -33,7 +40,7 @@ final class OrbitalImpact {
         int edits;
     }
 
-    OrbitalImpact(ServerPlayerEntity actor) {
+    OrbitalImpact(Entity actor) {
         this.actor = actor;
     }
 
@@ -49,7 +56,7 @@ final class OrbitalImpact {
         }
     }
 
-    void apply(ServerWorld world) {
+    void apply(ServerWorld world, BlockBodyEntity body) {
         if (contact == null || actor.getWorld() != world || !PhysicsProfileState.expanded(world)) return;
         var budget = BUDGETS.computeIfAbsent(world, ignored -> new Budget());
         long tick = world.getTime();
@@ -68,8 +75,28 @@ final class OrbitalImpact {
         // Every touched block clips the same capsule against the current material. A solver retry
         // or a longer diagonal traversal never applies a second bite to the first block.
         budget.edits++;
-        if (!WorldEditSafety.mayChange(world, hit.block(), actor)
-                || !BlockDamage.carveSurfaceStroke(world, hit.block(), start, end, damage) || length < 1e-6) return;
+        if (!mayChange(world, hit.block())
+                || !BlockDamage.carveSurfaceStroke(world, hit.block(), start, end, damage)) return;
+        var changed = new ArrayList<BlockPos>(4);
+        changed.add(hit.block());
+        if (length >= 1e-6) extend(world, budget, hit, end, damage, changed);
+
+        WorldEventState.get(world).recordImpact(world.getTime(), body.getUuid(), body.orbitalConstructionId(), body.shapeRevision(), changed);
+        TerrainImpactSync.changed(world);
+        var cubes = new HashSet<D6ChunkPos>();
+        for (var pos : changed) {
+            var cube = D6ChunkPos.ofBlock(pos.getX(), pos.getY(), pos.getZ());
+            if (cubes.add(cube)) CubicTerrainEdits.changed(world, cube);
+        }
+    }
+
+    private boolean mayChange(ServerWorld world, BlockPos pos) {
+        if (!WorldEditSafety.mayChange(world, pos, actor) || !actor.canModifyAt(world, pos)) return false;
+        return !(actor instanceof BlockBodyEntity) || WorldEditSafety.permitsNaturalDebris(world, pos);
+    }
+
+    private void extend(ServerWorld world, Budget budget, Contact hit, Vec3d end, float damage, List<BlockPos> changed) {
+        var start = hit.point();
 
         // A contact can lie exactly on the grid boundary. Start traversal in its known SAT block.
         var interior = clampToBlock(start, hit.block());
@@ -77,8 +104,9 @@ final class OrbitalImpact {
             if (pos.equals(hit.block())) return null;
             if (budget.edits >= EDITS_PER_WORLD_TICK) return Boolean.FALSE;
             budget.edits++;
-            if (!WorldEditSafety.mayChange(world, pos, actor) || !onSurface(world, pos, hit, end)
+            if (!mayChange(world, pos) || !onSurface(world, pos, hit, end)
                     || !BlockDamage.carveSurfaceStroke(world, pos, start, end, damage)) return Boolean.FALSE;
+            changed.add(pos.toImmutable());
             return null;
         }, ignored -> Boolean.TRUE);
     }

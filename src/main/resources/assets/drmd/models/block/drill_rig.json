@@ -4,6 +4,7 @@
   "textures": {
     "particle": "drmd:block/drill_rig",
     "body": "drmd:block/drill_rig",
+    "steel": "drmd:block/mi_steel_machine_casing",
     "accent": "drmd:block/reactor_casing"
   },
   "elements": [
@@ -12,12 +13,12 @@
       "from": [1, 0, 1],
       "to": [15, 4, 15],
       "faces": {
-        "north": { "uv": [0, 0, 16, 16], "texture": "#body" },
-        "south": { "uv": [0, 0, 16, 16], "texture": "#body" },
-        "east": { "uv": [0, 0, 16, 16], "texture": "#body" },
-        "west": { "uv": [0, 0, 16, 16], "texture": "#body" },
+        "north": { "uv": [0, 0, 16, 16], "texture": "#steel" },
+        "south": { "uv": [0, 0, 16, 16], "texture": "#steel" },
+        "east": { "uv": [0, 0, 16, 16], "texture": "#steel" },
+        "west": { "uv": [0, 0, 16, 16], "texture": "#steel" },
         "up": { "uv": [0, 0, 16, 16], "texture": "#accent" },
-        "down": { "uv": [0, 0, 16, 16], "texture": "#body" }
+        "down": { "uv": [0, 0, 16, 16], "texture": "#steel" }
       }
     },
     {

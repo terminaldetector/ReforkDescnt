@@ -81,6 +81,7 @@ public final class DescentFlightMotion {
     public static void contactVelocity(Vec3d velocity){predicted=velocity;primed=true;}
 
 	public static void travel(PlayerEntity player) {
+        FlightBodyClient.flushFreeFlight();
 		// Belt-and-suspenders with ClientPlayerEntityMixin — never let creative flying co-drive.
 		if (player.getAbilities().flying) {
 			player.getAbilities().flying = false;

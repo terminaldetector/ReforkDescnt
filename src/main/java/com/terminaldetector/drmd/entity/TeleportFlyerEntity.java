@@ -62,6 +62,7 @@ public final class TeleportFlyerEntity extends FlightEnemyEntity {
     }
     public boolean serverEligible(){
         return getWorld() instanceof ServerWorld world&&world.getServer().isOnThread()&&isAlive()&&!isRemoved()&&!isAiDisabled()
+            &&!com.terminaldetector.drmd.physics.GravyPhysics.controls(this)
             &&!hasVehicle()&&!hasPassengers()&&world.getEntity(getUuid())==this&&world.shouldTickEntity(getBlockPos());
     }
     public LivingEntity chargedEnemy(){

@@ -58,7 +58,8 @@ public final class HostileEnvironment {
 	}
 
     private static <T extends LivingEntity> ActiveTargetGoal<T> targetGoal(PathAwareEntity mob,Class<T> type) {
-        return mob instanceof DroneEntity ? new VolumeTargetGoal<>(mob,type) : new SurfaceTargetGoal<>(mob,type);
+        return mob instanceof DroneEntity || mob instanceof com.terminaldetector.drmd.entity.mob.ScannerEntity
+                || mob instanceof com.terminaldetector.drmd.entity.mob.OblivionSeekerEntity ? new VolumeTargetGoal<>(mob,type) : new SurfaceTargetGoal<>(mob,type);
     }
 
     /** Native targeting still owns range, predicate, cadence and visibility. Only its

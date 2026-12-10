@@ -41,6 +41,13 @@ public class DrillRigBlock extends Block {
 	}
 
 	@Override
+	public void appendTooltip(net.minecraft.item.ItemStack stack, net.minecraft.item.Item.TooltipContext context,
+	                          java.util.List<net.minecraft.text.Text> lines, net.minecraft.item.tooltip.TooltipType options) {
+		super.appendTooltip(stack, context, lines, options);
+		lines.add(net.minecraft.text.Text.translatable("tooltip.drmd.drill_rig.output"));
+	}
+
+	@Override
 	protected void appendProperties(StateManager.Builder<Block, BlockState> builder) {
 		builder.add(ACTIVE, DEPTH);
 	}
@@ -49,8 +56,9 @@ public class DrillRigBlock extends Block {
 	protected void onBlockAdded(BlockState state, World world, BlockPos pos, BlockState oldState, boolean notify) {
 		super.onBlockAdded(state, world, pos, oldState, notify);
 		if (!world.isClient) {
-			world.setBlockState(pos, state.with(ACTIVE, world.isReceivingRedstonePower(pos)), Block.NOTIFY_ALL);
-			world.scheduleBlockTick(pos, this, PULSE_TICKS);
+			boolean powered = world.isReceivingRedstonePower(pos);
+			if (powered != state.get(ACTIVE)) world.setBlockState(pos, state.with(ACTIVE, powered), Block.NOTIFY_ALL);
+			if (powered) world.scheduleBlockTick(pos, this, PULSE_TICKS);
 		}
 	}
 
@@ -67,8 +75,8 @@ public class DrillRigBlock extends Block {
 
 	@Override
 	protected void scheduledTick(BlockState state, ServerWorld world, BlockPos pos, Random random) {
-		world.scheduleBlockTick(pos, this, PULSE_TICKS);
 		if (!state.get(ACTIVE)) return;
+		world.scheduleBlockTick(pos, this, PULSE_TICKS);
 
 		BlockPos target = findCutFace(world, pos);
 		if (target == null) {
@@ -83,6 +91,7 @@ public class DrillRigBlock extends Block {
 
 		// Wide shaft: clear the cut layer in a 3×3 disc.
 		int carved = 0;
+		var output = new DrillRigOutput(world, pos);
 		BlockPos.Mutable probe = new BlockPos.Mutable();
 		for (int dx = -SHAFT_RADIUS; dx <= SHAFT_RADIUS; dx++) {
 			for (int dz = -SHAFT_RADIUS; dz <= SHAFT_RADIUS; dz++) {
@@ -93,8 +102,7 @@ public class DrillRigBlock extends Block {
 				if (st == null || !st.getFluidState().isEmpty()) continue;
 				float h = st.getHardness(world, probe);
 				if (st.isAir() || h < 0) continue;
-				world.breakBlock(probe.toImmutable(), true);
-				carved++;
+				if (output.cut(probe.toImmutable(), st)) carved++;
 			}
 		}
 		// Heat wash on the outer ring.

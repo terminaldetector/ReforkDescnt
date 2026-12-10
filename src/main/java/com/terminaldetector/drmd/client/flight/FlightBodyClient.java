@@ -37,13 +37,16 @@ public final class FlightBodyClient {
     private static int epoch=-1,sequence;
     private static Vec3 correction=new Vec3(0,0,0),lastVelocity;
     private static FlightBodyNetworking.State waitingForShape;
+    private static FlightBodyNetworking.State latestFreeFlight;
+    private static boolean lastSnapshotHadNoBodies;
     private FlightBodyClient(){}
     public static void register() {
-        ClientPlayNetworking.registerGlobalReceiver(FlightBodyNetworking.State.ID,(p,c)->c.client().execute(()->apply(p)));
+        ClientPlayNetworking.registerGlobalReceiver(FlightBodyNetworking.State.ID,(p,c)->c.client().execute(()->receive(p)));
         ClientPlayConnectionEvents.DISCONNECT.register((h,c)->resetConnection());ClientPlayConnectionEvents.JOIN.register((h,s,c)->resetConnection());
+        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.START_CLIENT_TICK.register(c->flushFreeFlight());
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(c->{if(waitingForShape!=null&&c.world!=null&&ready(waitingForShape)){var packet=waitingForShape;waitingForShape=null;apply(packet);}});
     }
-    public static void clear(){LEASE.update(null,false);epoch=-1;sequence=0;HISTORY.clear();correction=new Vec3(0,0,0);lastVelocity=null;waitingForShape=null;}
+    public static void clear(){LEASE.update(null,false);epoch=-1;sequence=0;HISTORY.clear();correction=new Vec3(0,0,0);lastVelocity=null;waitingForShape=null;latestFreeFlight=null;lastSnapshotHadNoBodies=false;}
     private static void resetConnection(){TRANSFERS.reset();clear();}
     public static void externalTeleport(){TRANSFERS.retireSeen();clear();}
     public static boolean active(){return LEASE.active;}
@@ -111,16 +114,47 @@ public final class FlightBodyClient {
         }
         lastVelocity=after.velocity();return BoardingSystem.mc(after.velocity());
     }
+    /** A burst can acknowledge several commands before the next simulated movement. Only the
+     * newest obstacle-free snapshot replays the remaining inputs. Shape/epoch transitions stay ordered. */
+    private static void receive(FlightBodyNetworking.State packet) {
+        var client = MinecraftClient.getInstance();
+        if (client.player != null && client.world == LEASE.world && active() && packet.active()
+                && packet.epoch() == epoch && packet.dimension().equals(client.world.getRegistryKey().getValue())
+                && lastSnapshotHadNoBodies && packet.geometry().isEmpty() && waitingForShape == null
+                && (latestFreeFlight == null || packet.acknowledgment() >= latestFreeFlight.acknowledgment())
+                && com.terminaldetector.drmd.world.access.CubicAvailability.backend(client.world)
+                    == com.terminaldetector.drmd.world.access.CubicAvailability.Backend.NATIVE_CUBIC) {
+            if (finite(packet)) latestFreeFlight = packet;
+            return;
+        }
+        flushFreeFlight();
+        apply(packet);
+    }
+
+    static void flushFreeFlight() {
+        var next = latestFreeFlight;
+        if (next != null) {
+            latestFreeFlight = null;
+            apply(next);
+        }
+    }
+
+    private static boolean finite(FlightBodyNetworking.State packet) {
+        return Double.isFinite(packet.x()*packet.x() + packet.y()*packet.y() + packet.z()*packet.z())
+                && Double.isFinite(packet.vx()*packet.vx() + packet.vy()*packet.vy() + packet.vz()*packet.vz());
+    }
+
     private static void apply(FlightBodyNetworking.State packet) {
         var mc=MinecraftClient.getInstance();var p=mc.player;
         if(p==null||mc.world==null||!mc.world.getRegistryKey().getValue().equals(packet.dimension())||!DescentClientState.enabled)return;
         if(LEASE.world!=null&&LEASE.world!=mc.world)clear();
         if(packet.epoch()<epoch||!TRANSFERS.accepts(packet.epoch()))return;
         var velocity=new Vec3(packet.vx(),packet.vy(),packet.vz());var feet=new Vec3(packet.x(),packet.y(),packet.z());
-        if(!Double.isFinite(feet.lengthSquared())||!Double.isFinite(velocity.lengthSquared()))return;
+        if(!finite(packet))return;
         TRANSFERS.observe(packet.epoch());
         if(packet.active()&&!ready(packet)){waitingForShape=packet;return;}
         waitingForShape=null;
+        lastSnapshotHadNoBodies = packet.geometry().isEmpty();
         if(epoch!=packet.epoch()||!active()||packet.acknowledgment()>=sequence) {
             // Prediction can rejoin a live lease at the first unacknowledged command.
             epoch=packet.epoch();sequence=Math.max(0,packet.acknowledgment()+1);HISTORY.clear();

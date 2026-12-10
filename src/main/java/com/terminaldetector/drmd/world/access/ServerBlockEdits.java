@@ -14,6 +14,9 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraft.world.chunk.ChunkStatus;
 import net.minecraft.world.chunk.WorldChunk;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Box;
+import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import java.util.*;
 
 /** Internal, drop-free ownership edits. Ordinary break/place gameplay keeps its vanilla path. */
@@ -30,7 +33,7 @@ public final class ServerBlockEdits {
     public record Result(Status status,int changed,String detail) {
         public boolean committed(){return status==Status.COMMITTED || status==Status.NO_CHANGE || status==Status.NOTIFICATION_FAILED;}
     }
-    private record PortalBatch(UUID owner, ServerPlayerEntity actor, BlockPos anchor, Map<BlockPos,BlockState> guards) {}
+    private record PortalBatch(UUID owner, ServerPlayerEntity actor, BlockPos anchor, Direction facing, Map<BlockPos,BlockState> guards) {}
     private ServerBlockEdits() {}
 
     public static Optional<Cell> snapshot(World world,BlockPos pos) {
@@ -51,7 +54,7 @@ public final class ServerBlockEdits {
         if(owner==null || edits==null || edits.size()>3)return result(Status.REJECTED,"projector pair bounds");
         for(var edit:edits)if(edit==null || !projectorCell(edit.expected()) || !projectorCell(edit.replacement()))
             return result(Status.REJECTED,"projector pair cells only");
-        return commit(world,edits,new PortalBatch(owner,null,null,Map.of()));
+        return commit(world,edits,new PortalBatch(owner,null,null,null,Map.of()));
     }
 
     /** Plant removal and panel edits share one drop-free, expected-state transaction. */
@@ -62,16 +65,16 @@ public final class ServerBlockEdits {
             return result(Status.REJECTED,"portal placement bounds");
         var guards=new HashMap<>(aperture);
         int endpoints=0;
-        boolean installing=false;
+        Direction facing=null;
         for(var edit:edits) {
             if(edit==null)return result(Status.REJECTED,"null portal edit");
             guards.remove(edit.position());
             boolean plant=PortalPlacementPolicy.canClearPlant(edit.expected().state());
             if(edit.position().equals(anchor)) {
-                if(installing || !(edit.replacement().state().getBlock() instanceof PortalPanelBlock)
+                if(facing!=null || !(edit.replacement().state().getBlock() instanceof PortalPanelBlock)
                     || !(plant || edit.expected().state().isAir() || projector && projectorCell(edit.expected())))
                     return result(Status.REJECTED,"portal anchor transition");
-                installing=true;
+                facing=edit.replacement().state().get(PortalPanelBlock.FACING);
                 endpoints++;
             } else if(plant && edit.replacement().state().isAir()) {
                 continue;
@@ -79,8 +82,8 @@ public final class ServerBlockEdits {
                 endpoints++;
             } else return result(Status.REJECTED,"portal placement cells only");
         }
-        if(!installing || endpoints>3)return result(Status.REJECTED,"portal endpoint bounds");
-        return commit(actor.getServerWorld(),edits,new PortalBatch(projector?actor.getUuid():null,actor,anchor,guards));
+        if(facing==null || endpoints>3)return result(Status.REJECTED,"portal endpoint bounds");
+        return commit(actor.getServerWorld(),edits,new PortalBatch(projector?actor.getUuid():null,actor,anchor,facing,guards));
     }
 
     private static boolean projectorCell(Cell cell) {
@@ -189,7 +192,14 @@ public final class ServerBlockEdits {
         if(portal==null || portal.guards().isEmpty())return true;
         var access=WorldAccess.of(world);
         for(var cell:portal.guards().entrySet()) {
-            if(!portalAllowed(world,portal,cell.getKey()) || access.readIfLoaded(cell.getKey()).orElse(null)!=cell.getValue())return false;
+            var pos=cell.getKey();
+            if(!portalAllowed(world,portal,pos) || access.readIfLoaded(pos).orElse(null)!=cell.getValue())return false;
+            if(cell.getValue().isOf(ModWorldBlocks.CARVED)) {
+                if(!WorldEditSafety.neighbourhoodLoaded(world,pos))return false;
+                // A protection callback may carve the support again without changing BlockState.
+                Box panel=PortalPanelBlock.panelBox(portal.anchor(),portal.facing());
+                if(!PortalPlacementPolicy.supports(world,pos,cell.getValue(),portal.facing(),panel))return false;
+            }
         }
         return true;
     }

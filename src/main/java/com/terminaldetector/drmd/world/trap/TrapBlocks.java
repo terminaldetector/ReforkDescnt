@@ -208,7 +208,8 @@ public final class TrapBlocks {
 
 		@Override
 		protected void onStateReplaced(BlockState state, World world, BlockPos pos, BlockState newState, boolean moved) {
-			if (!state.isOf(newState.getBlock()) && world instanceof ServerWorld sw) {
+			if (!state.isOf(newState.getBlock()) && world instanceof ServerWorld sw
+					&& !com.terminaldetector.drmd.world.level.ArchonReactor.onRemoved(sw, pos)) {
 				com.terminaldetector.drmd.world.mega.SkyUfoEntity.notifyCoreBroken(sw, pos);
 				// Living facility reactor breach → escape timer / detonation
 				com.terminaldetector.drmd.world.dungeon.FacilityReactorFight.onReactorBroken(sw, pos);
@@ -218,6 +219,7 @@ public final class TrapBlocks {
 
 		@Override
 		protected void randomTick(BlockState state, ServerWorld world, BlockPos pos, Random random) {
+			if (com.terminaldetector.drmd.world.level.ArchonReactor.isNode(world, pos)) return;
 			Box volume = new Box(pos).expand(6);
 			world.spawnParticles(ParticleTypes.FLASH, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, 1, 0, 0, 0, 0);
 			com.terminaldetector.drmd.world.smoke.SmokeSystem.emit(world,

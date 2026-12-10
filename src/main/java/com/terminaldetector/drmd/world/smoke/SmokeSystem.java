@@ -14,18 +14,20 @@ import java.util.WeakHashMap;
 
 public final class SmokeSystem {
     public enum Source {
-        TNT(0x666666), FIRE(0x554433), ENGINE(0x888888, false), REACTOR(0x336655),
-        DAMAGE(0x666666), VOLCANO(0x343434), INDUSTRIAL(0x666666), BOMB_TRAIL(0x554433, false),
-        STEAM(0xc1d6dc, false);
+        TNT(0x666666), FIRE(0x554433), ENGINE(0x888888, false, .05), REACTOR(0x336655, true, .12),
+        DAMAGE(0x666666), VOLCANO(0x343434, true, .12), INDUSTRIAL(0x666666), BOMB_TRAIL(0x554433, false, .02),
+        STEAM(0xc1d6dc, false, .09);
 
         final int color;
         final boolean conceals;
+        final Vec3d defaultDrift;
 
-        Source(int color) { this(color, true); }
+        Source(int color) { this(color, true, .09); }
 
-        Source(int color, boolean conceals) {
+        Source(int color, boolean conceals, double rise) {
             this.color = color;
             this.conceals = conceals;
+            this.defaultDrift = new Vec3d(0, rise, 0);
         }
     }
 
@@ -34,7 +36,11 @@ public final class SmokeSystem {
     public static final double MAX_VIEW_DISTANCE = 384;
     private static final Map<ServerWorld, Clouds> WORLDS = new WeakHashMap<>();
 
-    public record Sample(long id, Vec3d position, float radius, float density, int color) {}
+    public record Sample(long id, Vec3d position, float radius, float density, int color, boolean conceals) {
+        public Sample(long id, Vec3d position, float radius, float density, int color) {
+            this(id, position, radius, density, color, true);
+        }
+    }
 
     private static final class Cloud {
         final long id;
@@ -70,7 +76,7 @@ public final class SmokeSystem {
         }
 
         Sample sample() {
-            return new Sample(id, position, radius, effectiveDensity(), source.color);
+            return new Sample(id, position, radius, effectiveDensity(), source.color, source.conceals);
         }
 
         float effectiveDensity() {
@@ -88,24 +94,39 @@ public final class SmokeSystem {
 
         private final ArrayDeque<Cloud> plumes = new ArrayDeque<>();
         private final ArrayDeque<Cloud> puffs = new ArrayDeque<>();
+        // Cosmetic only: identical exhausts and spray in one small volume need one sprite per tick.
+        private final Cloud[] freshDecorations = new Cloud[PUFFS_PER_TICK];
+        private int decorationCount;
         private long sequence, budgetTick = Long.MIN_VALUE;
         private int plumeBirths, puffBirths;
 
         void emit(long tick, Vec3d position, Source source, float radius, float density, int lifetime, Vec3d drift) {
             if (tick != budgetTick) {
                 budgetTick = tick;
-                plumeBirths = puffBirths = 0;
+                java.util.Arrays.fill(freshDecorations, 0, decorationCount, null);
+                plumeBirths = puffBirths = decorationCount = 0;
             }
             boolean plume = source == Source.TNT || source == Source.REACTOR || source == Source.VOLCANO;
             if (plume ? plumeBirths >= PLUMES_PER_TICK : puffBirths >= PUFFS_PER_TICK) return;
             int life = (int) (lifetime * AtmosphereBand.at(position.y).smokeLifeScale());
             if (life <= 0) return;
+            Vec3d initialDrift = drift != null ? drift : source.defaultDrift;
+            float boundedRadius = Math.min(24f, radius);
+            if (!source.conceals) {
+                for (int i = decorationCount - 1; i >= 0; i--) {
+                    Cloud other = freshDecorations[i];
+                    if (other.source == source && other.radius == boundedRadius && other.density == density
+                            && other.life == life && other.position.squaredDistanceTo(position) <= .25
+                            && other.drift.squaredDistanceTo(initialDrift) <= .0025) return;
+                }
+            }
             if (plume) plumeBirths++;
             else puffBirths++;
             var clouds = plume ? plumes : puffs;
             if (clouds.size() >= (plume ? MAX_PLUMES : MAX_PUFFS)) clouds.removeFirst();
-            clouds.addLast(new Cloud(++sequence, source, position, drift != null ? drift : defaultDrift(source),
-                    Math.min(24f, radius), density, life));
+            var cloud = new Cloud(++sequence, source, position, initialDrift, boundedRadius, density, life);
+            clouds.addLast(cloud);
+            if (!source.conceals) freshDecorations[decorationCount++] = cloud;
         }
 
         void tick() {
@@ -220,14 +241,5 @@ public final class SmokeSystem {
 
     public static void emitExplosion(ServerWorld world, Vec3d pos, float power) {
         emit(world, pos, Source.TNT, 2f + power, .8f, 80 + (int) (power * 12));
-    }
-
-    private static Vec3d defaultDrift(Source source) {
-        return switch (source) {
-            case BOMB_TRAIL -> new Vec3d(0, .02, 0);
-            case ENGINE -> new Vec3d(0, .05, 0);
-            case VOLCANO, REACTOR -> new Vec3d(0, .12, 0);
-            default -> new Vec3d(0, .09, 0);
-        };
     }
 }

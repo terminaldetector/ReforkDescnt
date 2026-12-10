@@ -96,10 +96,18 @@ public final class DynamicBodyAttachment {
         int steps=Math.max(1,Math.min(32,(int)Math.ceil((state.velocity.length()*seconds+
             bodies.stream().mapToDouble(BodyMotion::travelBound).max().orElse(0)+Math.min(turn,6*seconds)*height)/.08)));
         double dt=seconds/steps;Vec3 feet=state.feet,velocity=state.velocity;
-        boolean grounded=state.grounded;int support=state.support;
-        boolean jumping=!flight&&input.jump&&grounded;
-        // World velocity already contains the contact point's speed. Adding it again doubles it.
-        if(jumping){velocity=velocity.plus(PassengerFrame.up(frame).scaled(JUMP_SPEED));grounded=false;support=-1;}
+        boolean grounded=state.grounded;
+        if (!flight && input.jump && grounded) {
+            var bearing = bearing(bodies, 0, feet, frame, velocity, ZERO, width, height, state.support);
+            if (bearing != null) {
+                // World velocity already contains the carrier point speed. The foot supplies only
+                // the jump impulse, with its opposite acting at that same point on the live deck.
+                Vec3 impulse = PassengerFrame.up(frame).scaled(JUMP_SPEED);
+                bearing.body.react(impulse.scaled(-1), bearing.point.minus(bearing.body.position(0)));
+                velocity = velocity.plus(impulse);
+            }
+            grounded = false;
+        }
         Vec3 lastSpin=ZERO;
         for(int s=0;s<steps;s++) {
             Quat frameBefore=frame;
@@ -130,7 +138,7 @@ public final class DynamicBodyAttachment {
                 if(!grounded&&wish.lengthSquared()>1e-8)velocity=velocity.plus(wish.normalized().scaled(2*dt));
                 velocity=velocity.plus((owner==null?new Vec3(0,-32,0):owner.acceleration((t+end)/2)).scaled(dt));
             }
-            grounded=false;support=-1;
+            grounded=false;
             var actor=new D6PhysicsBody().withMass(1).withInertia(D6Mat3.diagonal(1e12,1e12,1e12))
                 .withPosition(feet.plus(centreOffset)).withRotation(frame).withAngularVelocity(spin)
                 .withLinearVelocity(velocity.plus(spin.cross(centreOffset)));
@@ -141,7 +149,7 @@ public final class DynamicBodyAttachment {
                 actor.withPosition(feet.plus(up.scaled(height/2)));
                 contact(actor,b,t,c.point(),c.normal(),wish,up,flight&&!passive);
                 if(c.normal().dot(up)>.6 && actor.velocityAtPoint(c.point().minus(actor.position())).minus(b.surfaceVelocity(c.point(),t)).dot(c.normal())<.05) {
-                    grounded=true;support=b.id;
+                    grounded=true;
                 }
             }
             double current=t;
@@ -185,7 +193,7 @@ public final class DynamicBodyAttachment {
                 // The solved moving plane owns this normal for the rest of the substep. Recasting
                 // its frozen old orientation would stop valid rotational surface movement.
                 planes.add(new Plane(normal,hitBody.localOffset(point,impact),point.minus(feet),hit.localShape(),hitBody));
-                if(normal.dot(up)>.6 && before<=.05) {grounded=true;support=hitBody.id;}
+                if(normal.dot(up)>.6 && before<=.05) {grounded=true;}
                 // A solved touching contact should slide on the next sweep. Bound a degenerate
                 // zero-progress corner instead of advancing through it or burning an unbounded loop.
                 if(fraction<1e-10 && actor.velocityAtPoint(point.minus(actor.position())).minus(hitBody.surfaceVelocity(point,impact)).dot(normal)< -1e-6)break;
@@ -195,31 +203,38 @@ public final class DynamicBodyAttachment {
         }
         // Grounding belongs to the final pose, not the start of the last angular substep. A small
         // resting margin preserves a genuine near contact while still letting an opening jump go.
-        grounded=false;support=-1;
+        if(flight&&!passive)return new State(feet,velocity,false,-1,frame,-1);
+        var support = bearing(bodies, 1, feet, frame, velocity, lastSpin, width, height, state.support);
         Vec3 up=PassengerFrame.up(frame);
-        double supportAlignment=-1,supportDistance=Double.POSITIVE_INFINITY;
-        for(var b:bodies) {
-            var query=b.query(1);
-            for(var c:query.contacts(PassengerFrame.box(feet,width,height,frame),.01)) {
-                double alignment=c.normal().dot(up),distance=query.closestPoint(c.localShape(),feet).minus(feet).lengthSquared();
-                if(alignment>.6&&c.penetration()<=.2&&velocity.plus(lastSpin.cross(c.point().minus(feet))).minus(b.surfaceVelocity(c.point(),1)).dot(c.normal())<.1) {
-                    // The bearing surface is nearest the feet, not necessarily the solver's
-                    // impulse point on a tilted face. A toe on another deck must not steal it.
-                    boolean equidistant=Math.abs(distance-supportDistance)<=1e-8;
-                    boolean aligned=Math.abs(alignment-supportAlignment)<=1e-7;
-                    if(!grounded||distance<supportDistance-1e-8
-                        ||equidistant&&(alignment>supportAlignment+1e-7
-                            ||aligned&&preferSupport(b.id,support,state.support))) {
-                        support=b.id;supportAlignment=alignment;supportDistance=distance;
-                    }
-                    grounded=true;
+        int gravityOwner=owner!=null&&owner.gravity(feet.plus(up.scaled(height/2)),1).isPresent()?owner.id:-1;
+        if(!flight&&gravityOwner<0&&support==null&&up.dot(UP)>.99999&&world.canOrient(feet,Quat.IDENTITY))frame=Quat.IDENTITY;
+        return new State(feet,velocity,support!=null,support==null?-1:support.body.id,frame,gravityOwner);
+    }
+
+    private record Bearing(BodyMotion body, Vec3 point, double distance, double alignment) {}
+
+    private static Bearing bearing(List<BodyMotion> bodies, double time, Vec3 feet, Quat frame, Vec3 velocity,
+                                   Vec3 spin, double width, double height, int previous) {
+        Vec3 up = PassengerFrame.up(frame);
+        var box = PassengerFrame.box(feet, width, height, frame);
+        Bearing best = null;
+        for (var body : bodies) {
+            var query = body.query(time);
+            for (var contact : query.contacts(box, .01)) {
+                double alignment = contact.normal().dot(up);
+                if (alignment <= .6 || contact.penetration() > .2) continue;
+                Vec3 relative = velocity.plus(spin.cross(contact.point().minus(feet))).minus(body.surfaceVelocity(contact.point(), time));
+                if (relative.dot(contact.normal()) >= .1) continue;
+                double distance = query.closestPoint(contact.localShape(), feet).minus(feet).lengthSquared();
+                // Prefer the actual nearest bearing surface, then its alignment and previous owner.
+                boolean tied = best != null && Math.abs(distance - best.distance) <= 1e-8;
+                if (best == null || distance < best.distance - 1e-8 || tied && (alignment > best.alignment + 1e-7
+                        || Math.abs(alignment - best.alignment) <= 1e-7 && preferSupport(body.id, best.body.id, previous))) {
+                    best = new Bearing(body, contact.point(), distance, alignment);
                 }
             }
         }
-        if(flight&&!passive)return new State(feet,velocity,false,-1,frame,-1);
-        int gravityOwner=owner!=null&&owner.gravity(feet.plus(up.scaled(height/2)),1).isPresent()?owner.id:-1;
-        if(!flight&&gravityOwner<0&&!grounded&&up.dot(UP)>.99999&&world.canOrient(feet,Quat.IDENTITY))frame=Quat.IDENTITY;
-        return new State(feet,velocity,grounded,support,frame,gravityOwner);
+        return best;
     }
     private static boolean preferSupport(int candidate,int selected,int previous) {
         if(candidate==previous)return true;

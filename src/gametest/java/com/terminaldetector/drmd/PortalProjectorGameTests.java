@@ -280,6 +280,50 @@ public final class PortalProjectorGameTests implements FabricGameTest {
         c.complete();
     }
 
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-carved-face")
+    public void bothGunsAcceptTheRemainingFaceButRejectAReentrantBreach(TestContext c) {
+        var p=player(c);
+        var world=c.getWorld();
+        var anchor=at(c,8,8);
+        var hit=wall(c,anchor,Direction.UP);
+        var support=hit.getBlockPos();
+        long undersideChip=com.terminaldetector.drmd.world.micro.MicroGrid.clear(-1L,1,0,1);
+        var carved=com.terminaldetector.drmd.world.micro.CarvedBlock.replace(world,support,
+                Blocks.STONE.getDefaultState(),undersideChip);
+        try {
+            c.assertTrue(carved!=null,"real excavated stone carries its remaining shape");
+            placed(c,p,1,hit);
+            PortalProjector.clear(p);
+            c.assertTrue(PortalProjector.placeLegacy(p,hit).result()==PortalProjector.Result.PLACED
+                            && world.getBlockEntity(support)==carved && carved.mask()==undersideChip,
+                    "both portal tools use the intact top face without writing the excavated support");
+            world.setBlockState(anchor,Blocks.AIR.getDefaultState(),3);
+            var plant=anchor.east();
+            world.setBlockState(plant.down(),Blocks.GRASS_BLOCK.getDefaultState(),2);
+            world.setBlockState(plant,Blocks.SHORT_GRASS.getDefaultState(),2);
+            var owner=p.getUuid();
+            // The callback changes only block-entity geometry; the vanilla block state stays identical.
+            var brokenFace=com.terminaldetector.drmd.world.micro.MicroGrid.build((x,y,z)->y==0);
+            PlayerBlockBreakEvents.BEFORE.register((w,actor,pos,state,be)->{
+                if(actor.getUuid().equals(owner)&&pos.equals(plant)&&state.isOf(Blocks.SHORT_GRASS))
+                    ((com.terminaldetector.drmd.world.micro.CarvedBlockEntity)w.getBlockEntity(support)).setMask(brokenFace);
+                return true;
+            });
+            var failed=PortalProjector.place(p,1,hit);
+            c.assertTrue(failed==PortalProjector.Result.CONFLICT && carved.mask()==brokenFace,
+                    "a new hole under the aperture invalidates the plan despite unchanged block state: "+failed);
+            c.assertTrue(world.getBlockState(plant).isOf(Blocks.SHORT_GRASS)&&world.getBlockState(anchor).isAir(),
+                    "a late breach cannot clear plants or install the portal");
+            c.assertTrue(PortalProjector.placeLegacy(p,hit).result()==PortalProjector.Result.INVALID_SURFACE,
+                    "the same physical breach also refuses a fresh legacy shot");
+        } finally {
+            PortalProjector.clear(p);
+            world.setBlockState(anchor,Blocks.AIR.getDefaultState(),3);
+            p.discard();
+        }
+        c.complete();
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-projector-supportsallsixsurfacenormalsandclearsbothends")
     public void supportsAllSixSurfaceNormalsAndClearsBothEnds(TestContext c) {
         var p=player(c);BlockPos a=at(c,8,8);

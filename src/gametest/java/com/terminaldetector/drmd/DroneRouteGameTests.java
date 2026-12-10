@@ -15,6 +15,44 @@ public final class DroneRouteGameTests implements FabricGameTest {
     public void supportClimbsToAnOpeningInAVerticalWall(TestContext c){route(c,false);}
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="drone-route-up",tickLimit=420)
     public void supportMovesSidewaysToAnOpeningAboveIt(TestContext c){route(c,true);}
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="scanner-flight-aperture",tickLimit=440)
+    public void scannerRecoversSightAndFiresThroughAnElevatedOpening(TestContext c){
+        var world=c.getWorld();
+        var base=c.getAbsolutePos(new BlockPos(3200,96,1200));
+        var lease=new AiFixtureChunks(world,base,2);
+        var wall=new LinkedHashMap<BlockPos,net.minecraft.block.BlockState>();
+        for(int y=-9;y<=9;y++)for(int z=-9;z<=9;z++){
+            if(y>=2&&y<=4&&Math.abs(z)<=1)continue;
+            var at=base.add(4,y,z);wall.put(at,world.getBlockState(at));
+            world.setBlockState(at,Blocks.BEDROCK.getDefaultState(),2);
+        }
+        var scanner=ModEntities.SCANNER.create(world);
+        var cow=EntityType.COW.create(world);
+        scanner.setPosition(Vec3d.ofBottomCenter(base));scanner.setAiDisabled(true);scanner.setPersistent();
+        cow.setPosition(Vec3d.ofBottomCenter(base.add(9,0,0)));cow.setAiDisabled(true);cow.setNoGravity(true);cow.setPersistent();cow.setInvulnerable(true);
+        var active=new boolean[1];var closed=new boolean[1];var entered=new boolean[1];var elapsed=new int[1];
+        Runnable finish=()->{closed[0]=true;scanner.discard();cow.discard();wall.forEach((at,state)->world.setBlockState(at,state,2));lease.close();};
+        c.runAtEveryTick(()->{
+            if(closed[0])return;
+            try{
+                world.resetIdleTimeout();
+                if(!active[0]){
+                    if(!lease.entityTicking(scanner.getBlockPos(),cow.getBlockPos()))return;
+                    c.assertTrue(world.spawnEntity(scanner)&&world.spawnEntity(cow),"spawn native airborne scanner and prey");
+                    c.assertTrue(!FlightRouteSpace.clearSight(scanner,scanner.getEyePos(),cow.getEyePos(),42),"real bedrock blocks initial firing lane");
+                    scanner.setTarget(cow);scanner.setAiDisabled(false);active[0]=true;return;
+                }
+                var at=scanner.getPos();
+                if(at.x>=base.getX()+2&&at.x<=base.getX()+6&&at.y>=base.getY()+1.3&&Math.abs(at.z-base.getZ()-.5)<=2)entered[0]=true;
+                if(++elapsed[0]>=395||scanner.getFirePhase()!=com.terminaldetector.drmd.entity.mob.ScannerEntity.Fire.LASER){
+                    boolean fired=scanner.getFirePhase()!=com.terminaldetector.drmd.entity.mob.ScannerEntity.Fire.LASER;
+                    c.assertTrue(entered[0]&&fired&&wall.entrySet().stream().allMatch(e->world.getBlockState(e.getKey()).isOf(Blocks.BEDROCK)),
+                        "native combat goal climbs to the elevated firing lane and fires behind intact cover, delta="+at.subtract(Vec3d.of(base)));
+                    finish.run();c.complete();
+                }
+            }catch(Throwable failure){finish.run();throw failure;}
+        });
+    }
     private static void route(TestContext c,boolean vertical) {
         var w=c.getWorld();var base=c.getAbsolutePos(new BlockPos(vertical?2000:1000,80,1000));
         var start=Vec3d.ofBottomCenter(base).add(.27,.37,.19);

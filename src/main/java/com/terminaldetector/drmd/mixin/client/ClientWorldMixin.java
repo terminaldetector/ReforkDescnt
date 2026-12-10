@@ -13,6 +13,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /** The Overworld sky colour also supplies the native horizon fog colour. */
 @Mixin(ClientWorld.class)
 public class ClientWorldMixin {
+    @Inject(method = "updateListeners", at = @At("TAIL"))
+    private void drmd$refreshExitTerrain(net.minecraft.util.math.BlockPos pos, net.minecraft.block.BlockState previous,
+            net.minecraft.block.BlockState state, int flags, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        com.terminaldetector.drmd.client.portal.PortalShaderBridge.blockChanged(pos);
+    }
+
 	// require = 0 on purpose, and only here. The flight hooks are load-bearing — if one of those ever
 	// stops matching, a crash is the right outcome, because silently skipping it reproduces exactly
 	// the bug where the ship would not move. This one only tints a colour, so if a future mapping

@@ -60,6 +60,7 @@ public class DescentClient implements ClientModInitializer {
         com.terminaldetector.drmd.client.flight.BoardingClient.register();
         com.terminaldetector.drmd.client.flight.UfoControlClient.register();
         FlightBodyClient.register();
+        com.terminaldetector.drmd.client.hud.TerrainMap3d.registerImpactMarkers();
         com.terminaldetector.drmd.client.flight.BodyEditClient.register();
 		com.terminaldetector.drmd.world.access.CubicAvailability.bindClientThread(
 				()->net.minecraft.client.MinecraftClient.getInstance().isOnThread());
@@ -106,6 +107,7 @@ public class DescentClient implements ClientModInitializer {
 		com.terminaldetector.drmd.client.portal.OffscreenWorldView.register();
 		com.terminaldetector.drmd.client.portal.MirrorReflectionRenderer.register();
 		com.terminaldetector.drmd.client.portal.PortalSeeThroughRenderer.register();
+        com.terminaldetector.drmd.client.flight.GuidedMissileClient.register();
 		registerRenderLayers();
 		ClientPlayNetworking.registerGlobalReceiver(ModNetworking.WeaponLoadPayload.ID, (payload, context) ->
                 context.client().execute(() -> com.terminaldetector.drmd.client.render.WeaponLoadState.accept(payload.ownerId(),payload.load())));

@@ -97,7 +97,7 @@ public enum EngineeredLandscape implements StringIdentifiable {
                 double shell = clamp(wall / 5.0);
                 double overlay = wall <= 5 ? shell : Math.max(original, clamp((14 - wall) / 9.0));
                 double blend = Math.min(1, ends / 12.0);
-                yield original + (overlay - original) * blend;
+                yield Math.max(original + (overlay - original) * blend, AbyssDrillBay.benchDensity(x, y, z));
             }
             case ORBITAL_RUINS -> y < 3584 || y >= 8704 ? original
                     : Math.max(original, clamp(Math.max(orbitalSolid(x, y, z, false), orbitalSolid(x, y, z, true)) / 6.0));

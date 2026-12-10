@@ -1,11 +1,19 @@
 package com.terminaldetector.drmd.physics;
 
 import com.terminaldetector.drmd.DescentPlayerData;
+import com.terminaldetector.drmd.ai.FlightAttitude;
+import com.terminaldetector.drmd.entity.DroneEntity;
+import com.terminaldetector.drmd.entity.RagdollEntity;
+import com.terminaldetector.drmd.entity.mob.CyberMobEntity;
+import com.terminaldetector.drmd.flight.ShipAttitude;
 import com.terminaldetector.drmd.weapon.core.WeaponCore;
+import com.terminaldetector.drmd.world.gravity.ActorFrames;
+import com.terminaldetector.drmd.world.gravity.ActorPhysicsProfile;
 import com.terminaldetector.drmd.world.gravity.TransientGravityFields;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -82,6 +90,8 @@ public final class GravyPhysics {
 	}
 
 	private static final Map<UUID, Grab> GRABS = new ConcurrentHashMap<>();
+	private record MobGrip(UUID owner, MobEntity mob) {}
+	private static final Map<UUID, MobGrip> HELD_MOBS = new ConcurrentHashMap<>();
 	private static final double MAX_TETHER_DISTANCE = 34;
 
 	private GravyPhysics() {}
@@ -107,13 +117,60 @@ public final class GravyPhysics {
 
 	public static void release(ServerPlayerEntity player) {
 		if (player == null) return;
-		GRABS.remove(player.getUuid());
+		clearGrab(player.getUuid());
         com.terminaldetector.drmd.network.ModNetworking.weaponLoad(player,0);
 		DescentPlayerData.get(player).setGravyGrabbing(false);
 	}
 
 	public static void clear() {
 		GRABS.clear();
+		HELD_MOBS.clear();
+	}
+
+	private static void clearGrab(UUID player) {
+		var grab = GRABS.remove(player);
+		if (grab != null) for (Held held : grab.targets()) releaseMob(player, held);
+	}
+
+	private static void releaseMob(UUID player, Held held) {
+		var grip = HELD_MOBS.get(held.targetId());
+		if (grip != null && grip.owner().equals(player)) HELD_MOBS.remove(held.targetId(), grip);
+	}
+
+	/** Server-only transient control. Never writes NoAI into an entity or its save. */
+	public static boolean controls(MobEntity mob) {
+		if (mob.getWorld().isClient || HELD_MOBS.isEmpty()) return false;
+		var grip = HELD_MOBS.get(mob.getUuid());
+		return grip != null && grip.mob() == mob;
+	}
+
+	private static boolean stillInReach(ServerPlayerEntity player, Entity target) {
+		if (!canGrab(target) || target.squaredDistanceTo(player) > MAX_TETHER_DISTANCE * MAX_TETHER_DISTANCE) return false;
+		var grip = HELD_MOBS.get(target.getUuid());
+		return grip == null ? !(target instanceof MobEntity) : grip.mob() == target && grip.owner().equals(player.getUuid());
+	}
+
+	/** Use the registered wreck only if it still fits the original tool and its remaining formation. */
+	public static void inheritDroneGrip(DroneEntity drone, RagdollEntity wreck) {
+		var grip = HELD_MOBS.get(drone.getUuid());
+		if (grip == null || grip.mob() != drone || drone.getWorld() != wreck.getWorld()) return;
+		var grab = GRABS.get(grip.owner());
+		if (grab == null) return;
+		var targets = new ArrayList<>(grab.targets());
+		for (int i = 0; i < targets.size(); i++) {
+			Held old = targets.get(i);
+			if (!old.targetId().equals(drone.getUuid())) continue;
+			double mass = massOf(wreck);
+			if (!grab.mode().accepts(targets.size() - 1, grab.totalMass() - old.mass(), mass)) return;
+			targets.set(i, new Held(wreck.getUuid(), mass));
+			var updated = new Grab(grab.mode(), targets);
+			GRABS.put(grip.owner(), updated);
+			HELD_MOBS.remove(drone.getUuid(), grip);
+			var player = ((ServerWorld)drone.getWorld()).getServer().getPlayerManager().getPlayer(grip.owner());
+			if (player != null) com.terminaldetector.drmd.network.ModNetworking.weaponLoad(player,
+					(float)(updated.totalMass() / grab.mode().maxMass()));
+			return;
+		}
 	}
 
 	/** Vanilla entities admitted by the one light-body adapter. Players remain opt-out. */
@@ -138,6 +195,8 @@ public final class GravyPhysics {
 		double totalMass = 0;
 		for (Entity target : candidates) {
 			if (!canGrab(target) || target.getWorld() != player.getWorld() || !seen.add(target.getUuid())) continue;
+			var other = HELD_MOBS.get(target.getUuid());
+			if (other != null && !other.owner().equals(player.getUuid())) continue;
 			double mass = massOf(target);
 			if (!mode.accepts(accepted.size(), totalMass, mass)) continue;
 			accepted.add(new Held(target.getUuid(), mass));
@@ -145,7 +204,12 @@ public final class GravyPhysics {
 			if (accepted.size() >= mode.maxTargets()) break;
 		}
 		if (accepted.isEmpty()) return 0;
+		clearGrab(player.getUuid());
 		GRABS.put(player.getUuid(), new Grab(mode, accepted));
+		for (Held held : accepted) {
+			if (player.getServerWorld().getEntity(held.targetId()) instanceof MobEntity mob)
+				HELD_MOBS.put(held.targetId(), new MobGrip(player.getUuid(), mob));
+		}
 		DescentPlayerData.get(player).setGravyGrabbing(true);
         com.terminaldetector.drmd.network.ModNetworking.weaponLoad(player,(float)Math.min(1,totalMass/mode.maxMass()));
 		return accepted.size();
@@ -166,8 +230,10 @@ public final class GravyPhysics {
 		List<Held> active = new ArrayList<>(grab.targets().size());
 		for (Held held : grab.targets()) {
 			Entity target = world.getEntity(held.targetId());
-			if (!canGrab(target) || target.squaredDistanceTo(player) > MAX_TETHER_DISTANCE * MAX_TETHER_DISTANCE)
+			if (!stillInReach(player, target)) {
+				releaseMob(player.getUuid(), held);
 				continue;
+			}
 			active.add(held);
 		}
 		if (active.isEmpty()) {
@@ -195,23 +261,32 @@ public final class GravyPhysics {
 			if (grab.mode() == Mode.RAIL && target instanceof PhysicsTarget physics) {
 				alignLongAxis(physics, aim, held.mass());
 			}
+			if (target instanceof MobEntity mob) orientMob(mob, aim, DescentPlayerData.get(player).shipUp(player));
 			if ((player.age & 7) == 0) drawTether(world, grab.mode(), player.getEyePos(), centre);
 		}
 	}
 
 	/** Release the current formation as one volley. Returns the number of bodies actually launched. */
 	public static int fling(ServerPlayerEntity player) {
-		Grab grab = GRABS.remove(player.getUuid());
+		Grab grab = GRABS.get(player.getUuid());
         com.terminaldetector.drmd.network.ModNetworking.weaponLoad(player,0);
 		DescentPlayerData.get(player).setGravyGrabbing(false);
 		if (grab == null) return 0;
+		try {
+			return launchFormation(player, grab);
+		} finally {
+			clearGrab(player.getUuid());
+		}
+	}
+
+	private static int launchFormation(ServerPlayerEntity player, Grab grab) {
 		ServerWorld world = player.getServerWorld();
 		Vec3d aim = safeAim(player);
 		int launched = 0;
 		for (int index = 0; index < grab.targets().size(); index++) {
 			Held held = grab.targets().get(index);
 			Entity target = world.getEntity(held.targetId());
-			if (!canGrab(target)) continue;
+			if (!stillInReach(player, target)) continue;
 			Vec3d spread = formationOffset(grab.mode(), index, grab.targets().size(), aim).multiply(.12);
 			Vec3d direction = aim.add(spread).normalize();
 			Vec3d desiredVelocity = direction.multiply(grab.mode().launchSpeed());
@@ -220,6 +295,8 @@ public final class GravyPhysics {
 			if (target instanceof com.terminaldetector.drmd.world.contraption.BlockBodyEntity body)
 				body.attributeOrbitalImpact(player);
 			applyImpulse(target, centreOf(target), impulse, held.mass());
+			if (target instanceof MobEntity mob)
+				com.terminaldetector.drmd.world.gravity.EntityGravitySystem.releasedByThrow(mob);
 			if (grab.mode() == Mode.SHIFT) {
 				if (target instanceof PhysicsTarget physics) physics.enablePhysicsGravity();
 				TransientGravityFields.attach(world, target, direction, grab.mode().fieldRadius,
@@ -230,6 +307,19 @@ public final class GravyPhysics {
 			launched++;
 		}
 		return launched;
+	}
+
+	private static void orientMob(MobEntity mob, Vec3d aim, Vec3d up) {
+		if (ActorPhysicsProfile.bankedModel(mob)) {
+			FlightAttitude.steer(mob, aim, 8, .05f);
+			float bank = FlightAttitude.approachAngle(ActorPhysicsProfile.roll(mob),
+					ShipAttitude.bankDegrees(aim, up), 8, .05f);
+			if (mob instanceof DroneEntity drone) drone.setFlightRoll(bank);
+			else if (mob instanceof CyberMobEntity cyber) cyber.setFlightRoll(bank);
+		} else if (ActorFrames.supported(mob)) {
+			ActorFrames.trySetUp(mob, up);
+			FlightAttitude.steer(mob, aim, 8, .05f);
+		}
 	}
 
 	/** Legacy power argument is deliberately ignored: launch tuning now belongs to the mode profile. */

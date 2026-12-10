@@ -6,6 +6,13 @@ import com.terminaldetector.drmd.d6.D6ConsequenceMap;
 import com.terminaldetector.drmd.d6.D6EventRegistry;
 import com.terminaldetector.drmd.d6.D6WorldEvent;
 import net.minecraft.nbt.NbtCompound;
+import net.minecraft.nbt.NbtElement;
+import net.minecraft.nbt.NbtList;
+import net.minecraft.util.math.BlockPos;
+
+import java.util.ArrayDeque;
+import java.util.List;
+import java.util.UUID;
 import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.world.PersistentState;
@@ -38,6 +45,21 @@ public class WorldEventState extends PersistentState {
 	private final D6EventRegistry registry = new D6EventRegistry();
 	private final D6ConsequenceMap consequences = new D6ConsequenceMap();
 	private long nextId = 1;
+	public static final int IMPACT_HISTORY = 64;
+	private final ArrayDeque<TerrainImpactRecord> impacts = new ArrayDeque<>();
+
+	public List<TerrainImpactRecord> recentImpacts() {
+		return List.copyOf(impacts);
+	}
+
+	public TerrainImpactRecord recordImpact(long tick, UUID body, UUID construction, long bodyRevision, List<BlockPos> changed) {
+		var report = new TerrainImpactRecord(nextId, tick, body, construction, bodyRevision, changed);
+		nextId++;
+		if (impacts.size() == IMPACT_HISTORY) impacts.removeFirst();
+		impacts.addLast(report);
+		markDirty();
+		return report;
+	}
 
 	public static WorldEventState get(ServerWorld overworld) {
 		PersistentStateManager mgr = overworld.getPersistentStateManager();
@@ -115,12 +137,27 @@ public class WorldEventState extends PersistentState {
 				// An unreadable mark loses one place, not the world's whole history.
 			}
 		}
+		var history = nbt.getList("terrainImpacts", NbtElement.COMPOUND_TYPE);
+		for (int i = Math.max(0, history.size() - IMPACT_HISTORY); i < history.size(); i++) {
+			try {
+				var report = TerrainImpactRecord.load(history.getCompound(i));
+				if (report.id() == Long.MAX_VALUE || (!state.impacts.isEmpty()
+						&& report.id() <= state.impacts.getLast().id())) continue;
+				state.impacts.addLast(report);
+				state.nextId = Math.max(state.nextId, report.id() + 1);
+			} catch (IllegalArgumentException ignored) {
+				// Skip a malformed history row independently of the actual saved geometry.
+			}
+		}
 		return state;
 	}
 
 	@Override
 	public NbtCompound writeNbt(NbtCompound nbt, RegistryWrapper.WrapperLookup registryLookup) {
 		nbt.putLong("nextId", nextId);
+		var impactHistory = new NbtList();
+		for (var report : impacts) impactHistory.add(report.save());
+		nbt.put("terrainImpacts", impactHistory);
 		NbtCompound events = new NbtCompound();
 		for (D6WorldEvent event : registry.events()) {
 			NbtCompound e = new NbtCompound();

@@ -133,6 +133,7 @@ public final class ReactorAftermath {
 	}
 
 	public static void saveTo(DimensionSyncState state) {
+        if (FALLS.isEmpty() && state.falls().isEmpty()) return;
 		List<DimensionSyncState.FallNbt> list = new ArrayList<>(FALLS.size());
 		for (FallEvent e : FALLS) {
 			DimensionSyncState.FallNbt n = new DimensionSyncState.FallNbt();

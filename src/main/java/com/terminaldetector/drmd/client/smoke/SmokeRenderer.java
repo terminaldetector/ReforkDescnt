@@ -32,13 +32,14 @@ import java.util.Map;
 public final class SmokeRenderer {
     private static final int SNAPSHOT_TIMEOUT = 20;
     private static final float MAX_ANGULAR_RADIUS = .35f;
-    private static final Map<Long, Cloud> CLOUDS = new LinkedHashMap<>();
+    private static Map<Long, Cloud> clouds = new LinkedHashMap<>();
+    private static Map<Long, Cloud> incoming = new LinkedHashMap<>();
     private static final ArrayList<Puff> PUFFS = new ArrayList<>(SmokeSystem.MAX_VISIBLE);
     private static final Comparator<Puff> BACK_TO_FRONT = Comparator.comparingDouble(Puff::depth).reversed();
     private static ClientWorld world;
     private static int snapshotAge;
 
-    private record Cloud(Vec3d from, Vec3d to, float radius, float density, int color, boolean arriving) {
+    private record Cloud(Vec3d from, Vec3d to, float radius, float density, int color, boolean conceals, boolean arriving) {
         Vec3d position(float blend) { return from.equals(to) ? to : from.lerp(to, blend); }
     }
 
@@ -60,7 +61,8 @@ public final class SmokeRenderer {
     private static void clear() {
         world = null;
         snapshotAge = 0;
-        CLOUDS.clear();
+        clouds.clear();
+        incoming.clear();
         PUFFS.clear();
     }
 
@@ -68,18 +70,19 @@ public final class SmokeRenderer {
         if (current == null || !current.getRegistryKey().getValue().equals(payload.dimension())) return;
         if (world != current) clear();
         world = current;
-        var next = new LinkedHashMap<Long, Cloud>();
+        incoming.clear();
         float blend = blend(snapshotAge);
         for (var sample : payload.clouds()) {
             var position = new Vec3d(sample.x(), sample.y(), sample.z());
             if (!Double.isFinite(position.lengthSquared()) || !Float.isFinite(sample.radius()) ||
                     !Float.isFinite(sample.density()) || sample.radius() <= 0 || sample.density() <= 0) continue;
-            var previous = CLOUDS.get(sample.id());
-            next.put(sample.id(), new Cloud(previous == null ? position : previous.position(blend), position,
-                    Math.min(24f, sample.radius()), Math.min(1f, sample.density()), sample.colorRgb(), previous == null));
+            var previous = clouds.get(sample.id());
+            incoming.put(sample.id(), new Cloud(previous == null ? position : previous.position(blend), position,
+                    Math.min(24f, sample.radius()), Math.min(1f, sample.density()), sample.colorRgb(), sample.conceals(), previous == null));
         }
-        CLOUDS.clear();
-        CLOUDS.putAll(next);
+        var old = clouds;
+        clouds = incoming;
+        incoming = old;
         snapshotAge = 0;
     }
 
@@ -90,9 +93,13 @@ public final class SmokeRenderer {
     private static float obscurity(Vec3d eye) {
         float sum = 0;
         float blend = blend(snapshotAge);
-        for (Cloud cloud : CLOUDS.values()) {
+        for (Cloud cloud : clouds.values()) {
+            if (!cloud.conceals()) continue;
             double radius = cloud.radius() * 2;
-            double distanceSq = cloud.position(blend).squaredDistanceTo(eye);
+            double dx = MathHelper.lerp(blend, cloud.from().x, cloud.to().x) - eye.x;
+            double dy = MathHelper.lerp(blend, cloud.from().y, cloud.to().y) - eye.y;
+            double dz = MathHelper.lerp(blend, cloud.from().z, cloud.to().z) - eye.z;
+            double distanceSq = dx * dx + dy * dy + dz * dz;
             if (distanceSq >= radius * radius) continue;
             sum += cloud.density() * (1f - (float) (Math.sqrt(distanceSq) / radius));
             if (sum >= .85f) return .85f;
@@ -101,7 +108,7 @@ public final class SmokeRenderer {
     }
 
     private static void render(WorldRenderContext context) {
-        if (world == null || world != context.world() || CLOUDS.isEmpty() || context.matrixStack() == null) return;
+        if (world == null || world != context.world() || clouds.isEmpty() || context.matrixStack() == null) return;
         var camera = context.camera();
         var cameraPos = camera.getPos();
         var rotation = camera.getRotation();
@@ -117,7 +124,7 @@ public final class SmokeRenderer {
         double coverage = 0;
         PUFFS.clear();
 
-        for (Cloud cloud : CLOUDS.values()) {
+        for (Cloud cloud : clouds.values()) {
             var position = cloud.position(blend);
             float x = (float) (position.x - cameraPos.x);
             float y = (float) (position.y - cameraPos.y);

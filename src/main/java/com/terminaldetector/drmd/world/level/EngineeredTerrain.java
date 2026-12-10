@@ -44,6 +44,10 @@ public record EngineeredTerrain(EngineeredLandscape profile, DensityFunction ter
         @Override public CodecHolder<Cladding> codec() { return HOLDER; }
         @Override public BlockStateRule apply(MaterialRuleContext context) {
             return (x, y, z) -> {
+                if (profile == EngineeredLandscape.ABYSS_COMPLEX) {
+                    var bench = AbyssDrillBay.material(x, y, z);
+                    if (bench != null) return bench;
+                }
                 if (!profile.hasCladding(x, y, z)) return null;
                 if (Math.floorMod(x, 32) < 3 && Math.floorMod(z, 32) < 3
                         && Math.floorMod(y, 48) < 3) return Blocks.SEA_LANTERN.getDefaultState();

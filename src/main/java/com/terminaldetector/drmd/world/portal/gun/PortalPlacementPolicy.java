@@ -5,6 +5,7 @@ import com.terminaldetector.drmd.world.access.ServerBlockEdits;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.terminaldetector.drmd.world.geometry.BoundedHybridShape;
+import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.minecraft.block.Block;
@@ -148,8 +149,13 @@ public final class PortalPlacementPolicy {
                 ? pos.down() : pos;
     }
 
-    private static boolean supports(ServerWorld world, BlockPos pos, BlockState state, Direction face, Box panel) {
-        if (state.hasBlockEntity() || state.getHardness(world, pos) < 0) return false;
+    public static boolean supports(ServerWorld world, BlockPos pos, BlockState state, Direction face, Box panel) {
+        if (state.getHardness(world, pos) < 0) return false;
+        // A carved backing keeps material and geometry in place. Containers and unknown
+        // block-entity metadata cannot certify a stable face.
+        if (state.hasBlockEntity() && !(state.isOf(ModWorldBlocks.CARVED)
+                && world.getBlockEntity(pos) instanceof CarvedBlockEntity carved && !carved.thermalReadOnly()
+                && !carved.source().hasBlockEntity() && carved.source().getHardness(world, pos) >= 0)) return false;
         var shape = state.getCollisionShape(world, pos, ShapeContext.absent());
         if (shape == VoxelShapes.fullCube()) return true;
         if (shape.isEmpty()) return false;

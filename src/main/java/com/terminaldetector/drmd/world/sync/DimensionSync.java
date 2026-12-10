@@ -33,6 +33,9 @@ import java.util.WeakHashMap;
  */
 public final class DimensionSync {
 	private static boolean loaded;
+    private static final java.util.Map<ServerPlayerEntity, ModNetworking.ReactorSyncPayload> REACTOR_VIEWERS = new WeakHashMap<>();
+    private static final ModNetworking.ReactorSyncPayload EMPTY_HUD = new ModNetworking.ReactorSyncPayload(
+            java.util.List.of(), java.util.List.of(), 0, 0, 0, -1, false);
 	private static final Set<ServerPlayerEntity> VIEWERS_WITH_SMOKE = Collections.newSetFromMap(new WeakHashMap<>());
 
 	private DimensionSync() {}
@@ -41,6 +44,7 @@ public final class DimensionSync {
 	public static void load(MinecraftServer server) {
 		loaded = false;
 		VIEWERS_WITH_SMOKE.clear();
+        REACTOR_VIEWERS.clear();
 		ServerWorld ow = server.getOverworld();
 		if (ow == null) return;
 		DimensionSyncState state = DimensionSyncState.get(ow);
@@ -98,7 +102,7 @@ public final class DimensionSync {
 		for (var cloud : nearby) {
 			var pos = cloud.position();
 			wire.add(new ModNetworking.SmokePayload.Cloud(cloud.id(), pos.x, pos.y, pos.z,
-					cloud.radius(), cloud.density(), cloud.color()));
+					cloud.radius(), cloud.density(), cloud.color(), cloud.conceals()));
 		}
 		ServerPlayNetworking.send(player, new ModNetworking.SmokePayload(world.getRegistryKey().getValue(), wire));
 	}
@@ -133,33 +137,37 @@ public final class DimensionSync {
 	}
 
 	private static void broadcastReactor(MinecraftServer server) {
-		if (server.getOverworld() == null) return;
-		ModNetworking.ReactorSyncPayload payload = buildReactorPayload(server);
-		for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
-			if (!needsReactorHud(p)) continue;
-			ServerPlayNetworking.send(p, payload);
-		}
-	}
+        var players = server.getPlayerManager().getPlayerList();
+        var ow = server.getOverworld();
+        if (ow == null || players.isEmpty()) return;
+        boolean active = hasLocalReactorNews(ow);
+        ModNetworking.ReactorSyncPayload update = null;
+        for (var player : players) {
+            if (!ServerPlayNetworking.canSend(player, ModNetworking.ReactorSyncPayload.ID)) continue;
+            if (needsReactorHud(player, active)) {
+                if (update == null) update = buildReactorPayload(server);
+                if (!update.equals(REACTOR_VIEWERS.put(player, update))) ServerPlayNetworking.send(player, update);
+            } else {
+                var old = REACTOR_VIEWERS.remove(player);
+                if (old != null && !old.equals(EMPTY_HUD)) ServerPlayNetworking.send(player, EMPTY_HUD);
+            }
+        }
+    }
 
-	/** OW / End / high orbit — anyone who cares about column aftermath. */
-	public static boolean needsReactorHud(ServerPlayerEntity p) {
-		if (p.getWorld().getRegistryKey() == World.END) return true;
-		if (p.getWorld().getRegistryKey() == World.OVERWORLD) {
-			return p.getY() >= WorldLevels.SKY_TOP
-					|| FacilityReactorFight.activeBreaches() > 0
-					|| ReactorAftermath.pendingFalls() > 0
-					|| stateHasRecentDetonation(p.getServerWorld());
-		}
-		return true;
-	}
+    public static boolean needsReactorHud(ServerPlayerEntity player) {
+        var overworld = player.getServerWorld().getServer().getOverworld();
+        return needsReactorHud(player, overworld != null && hasLocalReactorNews(overworld));
+    }
 
-	private static boolean stateHasRecentDetonation(ServerWorld world) {
-		ServerWorld ow = world.getServer().getOverworld();
-		if (ow == null) return false;
-		DimensionSyncState state = DimensionSyncState.get(ow);
-		long t = state.lastDetonationGameTime();
-		return t >= 0 && ow.getTime() - t < 20L * 60 * 10;
-	}
+    private static boolean needsReactorHud(ServerPlayerEntity player, boolean active) {
+        return player.getWorld().getRegistryKey() != World.OVERWORLD || player.getY() >= WorldLevels.SKY_TOP || active;
+    }
+
+    private static boolean hasLocalReactorNews(ServerWorld overworld) {
+        if (FacilityReactorFight.activeBreaches() > 0 || ReactorAftermath.pendingFalls() > 0) return true;
+        long last = DimensionSyncState.get(overworld).lastDetonationGameTime();
+        return last >= 0 && overworld.getTime() - last < 20L * 60 * 10;
+    }
 
 	/** Immediate push on join so dedicated clients get smoke/reactor without waiting a tick. */
 	public static void pushTo(ServerPlayerEntity player) {
@@ -167,9 +175,11 @@ public final class DimensionSync {
 		MinecraftServer server = player.getServer();
 		if (server == null || server.getOverworld() == null) return;
 		sendSmoke(player);
-		if (needsReactorHud(player)) {
-			ServerPlayNetworking.send(player, buildReactorPayload(server));
-		}
+		if (ServerPlayNetworking.canSend(player, ModNetworking.ReactorSyncPayload.ID)) {
+            var snapshot = needsReactorHud(player) ? buildReactorPayload(server) : EMPTY_HUD;
+            REACTOR_VIEWERS.put(player, snapshot);
+            ServerPlayNetworking.send(player, snapshot);
+        }
 	}
 
 	public static RegistryKey<World> dimKey(Identifier id) {

@@ -1,0 +1,36 @@
+#version 150
+
+in vec3 eyeRay;
+in vec4 material;
+uniform vec3 MoonDelta;
+uniform float MoonGap;
+uniform vec3 LegacyMin;
+uniform vec3 LegacyMax;
+uniform float Exposure;
+out vec4 fragColor;
+
+// Both endpoints use eye-relative coordinates. The ray only covers the finite camera-to-fragment segment.
+bool behindLegacyMoon(vec3 point) {
+    float enter = 0.0, leave = 1.0;
+    for (int i = 0; i < 3; i++) {
+        if (abs(point[i]) < 0.000001) {
+            if (LegacyMin[i] > 0.0 || LegacyMax[i] < 0.0) return false;
+        } else {
+            float a = LegacyMin[i] / point[i], b = LegacyMax[i] / point[i];
+            enter = max(enter, min(a, b));
+            leave = min(leave, max(a, b));
+        }
+    }
+    return enter < leave;
+}
+
+void main() {
+    // At clear depth the lunar envelope has no distance buffer. Clip individual covered fragments.
+    if (MoonGap >= 0.0) {
+        float distance = length(eyeRay);
+        float b = dot(MoonDelta, eyeRay / max(0.001, distance));
+        float discriminant = b*b - MoonGap;
+        if (b > 0.0 && discriminant >= 0.0 && MoonGap / (b + sqrt(discriminant)) < distance) discard;
+    } else if (behindLegacyMoon(eyeRay)) discard;
+    fragColor = vec4(material.rgb * Exposure, material.a);
+}

@@ -31,8 +31,12 @@ public final class ArchonRouteMaterial extends MaterialRules implements Material
 
     private static BlockState lining(int x, int y, int z) {
         int dx = x - ArchonMoon.CENTER_X, dz = z - ArchonMoon.CENTER_Z;
+        if (ArchonReactor.hatchCell(x, y, z)) return Blocks.CRACKED_DEEPSLATE_TILES.getDefaultState();
         if (Math.abs(dx) > 105 || Math.abs(dz) > 105 || y > ArchonMoon.CENTER_Y + 42
                 || y < ContinuumAltitudeProfile.MOON_BASE_Y) return null;
+        if (ArchonReactor.nodeAt(x, y, z) >= 0) {
+            return com.terminaldetector.drmd.entity.ModWorldBlocks.UNSTABLE_REACTOR.getDefaultState();
+        }
         double wall = ArchonMoon.routeWall(x, y, z);
         // Include the few blocks where lattice interpolation rounds an inside corner.
         if (wall < -4 || wall > 5) return null;

@@ -14,6 +14,7 @@ public final class SkyEnvelopeShader {
     public static void register() {
         Ps1SkyBackground.register();
         LunarCelestialRenderer.register();
+        BeltCatalogueRenderer.register();
         CoreShaderRegistrationCallback.EVENT.register(context -> context.register(
                 Identifier.of("drmd", "sky_envelope"), VertexFormats.POSITION_COLOR,
                 shader -> program = shader));

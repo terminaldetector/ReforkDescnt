@@ -56,6 +56,76 @@ public final class DroneFireAdmissionGameTests implements FabricGameTest {
     private static void refused(TestContext c,DroneEntity d,LivingEntity target,String reason){
         float e=d.getModEnergy(),cd=cooldown(d);c.assertTrue(!d.tryFireAt(target)&&d.getModEnergy()==e&&cooldown(d)==cd,reason+" refuses before energy/cooldown");
     }
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="lunar-drone-pattern",tickLimit=180)
+    public void lunarShieldPatrolWarnsThenFiresABrokenRingIntoNewCover(TestContext c) {
+        var r=new Rig(c);
+        var directions=new ArrayList<Vec3d>();
+        var hits=new HashSet<UUID>();
+        c.runAtEveryTick(()->{if(r.closed)return;try{
+            r.w.resetIdleTimeout();if(!r.admit())return;
+            var drone=r.shooters.getFirst();var cow=r.targets.getFirst();int tick=r.ticks++;
+            if(tick==0){
+                drone.assignLunarPatrol(com.terminaldetector.drmd.world.level.ArchonMoon.Layer.SHIELD);
+                refused(c,drone,cow,"first request warns");
+                c.assertTrue(drone.lunarHolding(r.w.getTime()),"loaded sight arms the emitter");
+                cow.setPosition(cow.getPos().add(0,0,14));
+                // After the advertised directions were chosen, a player changed the firing lane.
+                for(int y=-2;y<=3;y++)for(int z=-3;z<=3;z++)r.block(r.base.add(4,y,z));
+                return;
+            }
+            if(tick<12){refused(c,drone,cow,"readable charge");return;}
+            if(directions.size()<5){
+                if(!drone.tryFireAt(cow))return;
+                var rounds=r.w.getEntitiesByClass(ProjectileEntity.class,drone.getBoundingBox().expand(1),
+                    q->drone.getUuid().equals(q.getOwnerUuid()));
+                c.assertTrue(rounds.size()==1,"one physical paid round at a time");
+                var shot=rounds.getFirst();var v=shot.getVelocity().normalize();
+                c.assertTrue(v.x>.96 && Math.hypot(v.y,v.z)>.15,"the ring keeps its direction across target movement");
+                directions.add(v);
+                shot.setOnHit(hit->{if(hit.isBlock())hits.add(shot.getUuid());});
+                if(directions.size()==5)c.assertTrue(drone.lunarWithdrawing(r.w.getTime()),"series closes with a retreat window");
+                return;
+            }
+            refused(c,drone,cow,"retreat");
+            if(hits.size()<5)return;
+            c.assertTrue(directions.stream().distinct().count()==5,"five distinct lanes leave the sixth open");
+            r.done();
+        }catch(Throwable failure){r.close();throw failure;}});
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="lunar-drone-cap",tickLimit=180)
+    public void loadedLunarRoundsShareOneCapAndReleaseSlotsOnRemoval(TestContext c) {
+        var r=new Rig(c);
+        c.runAtEveryTick(()->{if(r.closed)return;try{
+            r.w.resetIdleTimeout();if(!r.admit())return;
+            var drone=r.shooters.getFirst();var target=r.targets.getFirst();int tick=r.ticks++;
+            if(tick==0){
+                drone.assignLunarPatrol(com.terminaldetector.drmd.world.level.ArchonMoon.Layer.RESEARCH);
+                refused(c,drone,target,"preparation");
+                for(int i=1;i<r.shooters.size();i++){
+                    var wing=r.shooters.get(i);
+                    wing.assignLunarPatrol(com.terminaldetector.drmd.world.level.ArchonMoon.Layer.RESEARCH);
+                    refused(c,wing,target,"staggered admission");
+                    c.assertTrue(wing.lunarHolding(r.w.getTime())==(i==1),"only two emitters can prepare on one target");
+                }
+                return;
+            }
+            if(tick<12)return;
+            if(tick==12){
+                for(int i=0;i<com.terminaldetector.drmd.ai.LunarDronePattern.MAX_LIVE_ROUNDS;i++){
+                    var shot=ModEntities.PROJECTILE.create(r.w);
+                    shot.addCommandTag("drmd.lunar.patrol_round");
+                    shot.setPosition(Vec3d.ofCenter(r.base.add((i%8)*2,12,(i/8)*2)));
+                    c.assertTrue(r.w.spawnEntity(shot),"native tracked lunar round");r.extra.add(shot);
+                }
+                refused(c,drone,target,"loaded round quota");r.extra.getFirst().discard();return;
+            }
+            refused(c,r.shooters.get(1),target,"second emitter still signals its later attack");
+            c.assertTrue(drone.tryFireAt(target),"freeing a native round admits the pending attack");
+            r.done();
+        }catch(Throwable failure){r.close();throw failure;}});
+    }
+
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "drone-fire-smoke", tickLimit = 180)
     public void denseSmokeInterruptsFireUntilItDisperses(TestContext c) {
         var rig = new Rig(c);

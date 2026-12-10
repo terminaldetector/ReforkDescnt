@@ -129,6 +129,43 @@ public final class GravityGunBehaviorGameTests implements FabricGameTest {
             });
         });
     }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="gravity-held-drone",tickLimit=150)
+    public void bankedGripPassesFromLivingDroneToItsActualWreck(TestContext c) {
+        admitted(c,2100,new Vec3d(0,0,1),r->{
+            var world=c.getWorld();
+            var profile=com.terminaldetector.drmd.physics.PhysicsProfileState.get(world);
+            var previous=profile.profile();
+            profile.set(com.terminaldetector.drmd.physics.PhysicsProfile.EXPANDED);
+            r.undo.add(()->profile.set(previous));
+            var drone=com.terminaldetector.drmd.entity.FlightEnemyKind.ROCKET.create(world);
+            var at=r.player.getEyePos().add(r.aim().multiply(7)).subtract(0,drone.getHeight()*.5,0);
+            drone.refreshPositionAndAngles(at.x,at.y,at.z,0,0);
+            c.assertTrue(world.spawnEntity(drone),"registered live rocket drone");
+            r.undo.add(drone::discard);
+            c.assertTrue(r.use(ModItems.GRAVY_RAILGUN,true)&&GravyPhysics.controls(drone),"registered rail captures its live target");
+            r.later(8,()->{
+                c.assertTrue(drone.age>=5 && !drone.isAiDisabled() && Math.abs(drone.getFlightRoll())>55,
+                        "normal ticks bank the actual living hull with the gun without storing NoAI");
+                var up=com.terminaldetector.drmd.ai.FlightAttitude.upOf(drone.getRotationVector(),drone.getFlightRoll());
+                c.assertTrue(up.dotProduct(DescentPlayerData.get(r.player).shipUp(r.player))>.9,
+                        "the rendered/tracked roll follows the banked ship frame");
+                c.assertTrue(drone.damage(world.getDamageSources().genericKill(),Float.MAX_VALUE),"native lethal damage");
+                var wrecks=world.getEntitiesByClass(com.terminaldetector.drmd.entity.RagdollEntity.class,
+                        drone.getBoundingBox().expand(3),wreck->true);
+                c.assertTrue(wrecks.size()==1,"one articulated replacement at the held hull");
+                var wreck=wrecks.getFirst();
+                r.undo.add(wreck::discard);
+                c.assertTrue(!GravyPhysics.controls(drone)&&GravyPhysics.heldCount(r.player)==1
+                                && Math.abs(GravyPhysics.heldMass(r.player)-GravyPhysics.massOf(wreck))<1e-6,
+                        "capture transfers to the registered wreck at its physical mass");
+                c.assertTrue(r.use(ModItems.GRAVY_RAILGUN,false)&&!GravyPhysics.isHolding(r.player)
+                                &&wreck.physicsVelocity().dotProduct(r.aim())>24,
+                        "a second actual item use launches that same wreck");
+                r.complete();
+            });
+        });
+    }
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="gravity-item-rail",tickLimit=150)
     public void actualRailItemCapturesHeavyMassAndCrossesItsBallisticAimPlane(TestContext c){
         admitted(c,300,new Vec3d(1,2,3),r->{

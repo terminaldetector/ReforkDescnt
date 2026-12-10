@@ -17,8 +17,8 @@ public final class FlightRouteSpace implements BoundedFlightPath.Space {
     private final World world;
     private final Vec3d origin;
     private final Box initial;
-    FlightRouteSpace(DroneEntity drone){
-        actor=drone;world=actor.getWorld();var actual=actor.getBoundingBox();var centre=actual.getCenter();
+    FlightRouteSpace(Entity actor){
+        this.actor=actor;world=actor.getWorld();var actual=actor.getBoundingBox();var centre=actual.getCenter();
         var aligned=Vec3d.ofCenter(BlockPos.ofFloored(centre));var chosen=aligned;
         // The nearest world-grid point may lie inside a wall even while the actual actor only touches it.
         // Choose a swept-clear neighbouring grid point; keep the existing grid and fail closed if none fits.
@@ -32,8 +32,8 @@ public final class FlightRouteSpace implements BoundedFlightPath.Space {
     }
     Vec3d point(BoundedFlightPath.Cell c){return origin.add(c.x(),c.y(),c.z());}
     /** Local combat probe only. Unknown/distant volumes never initiate a search or load chunks. */
-    static boolean occluded(DroneEntity drone,Vec3d target){
-        Entity actor=drone;World world=actor.getWorld();var from=actor.getBoundingBox().getCenter();
+    static boolean occluded(Entity actor,Vec3d target){
+        World world=actor.getWorld();var from=actor.getBoundingBox().getCenter();
         if(!CubicAvailability.onWorldThread(world)||!Double.isFinite(target.squaredDistanceTo(from))||target.squaredDistanceTo(from)>32*32)return false;
         var access=WorldAccess.of(world);
         if(com.terminaldetector.drmd.world.edit.LoadedCubeRay.fraction(from.x,from.y,from.z,target.x,target.y,target.z,(x,y,z)->access.isVolumeAvailable(new D6ChunkPos(x,y,z)))<1)return false;
@@ -78,7 +78,7 @@ public final class FlightRouteSpace implements BoundedFlightPath.Space {
         return clear(initial.offset(a.x(),a.y(),a.z()),point(b).subtract(point(a)));
     }
     boolean clearActual(Vec3d displacement){return clear(actor.getBoundingBox(),displacement);}
-    static boolean clearMovement(DroneEntity drone,Vec3d delta){return clear(drone,drone.getWorld(),drone.getBoundingBox(),delta);}
+    public static boolean clearMovement(Entity actor,Vec3d delta){return clear(actor,actor.getWorld(),actor.getBoundingBox(),delta);}
     private boolean clear(Box from,Vec3d delta){return clear(actor,world,from,delta);}
     private static boolean clear(Entity actor,World world,Box from,Vec3d delta) {
         if(!CubicAvailability.onWorldThread(world)||!Double.isFinite(delta.lengthSquared())||delta.lengthSquared()>16)return false;

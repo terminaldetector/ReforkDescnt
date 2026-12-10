@@ -32,6 +32,53 @@ import java.util.ArrayList;
 import java.util.UUID;
 
 public final class DrillSafetyGameTests implements FabricGameTest {
+    @GameTest(templateName = "drmd:collapse_lab")
+    public void poweredDrillStoresAcceptedLootAndDropsOnlyOverflow(TestContext context) {
+        var world = context.getWorld();
+        var rig = context.getAbsolutePos(new BlockPos(12, 9, 12));
+        var target = rig.down();
+        var outlet = rig.up();
+        var area = new Box(target).expand(4);
+        var rule = world.getGameRules().get(GameRules.DO_TILE_DROPS);
+        boolean previous = rule.get();
+        try {
+            world.setBlockState(rig.east(), Blocks.REDSTONE_BLOCK.getDefaultState());
+            world.setBlockState(rig, ModWorldBlocks.DRILL_RIG.getDefaultState());
+            world.setBlockState(outlet, Blocks.BARREL.getDefaultState());
+            var barrel = (net.minecraft.block.entity.BarrelBlockEntity)world.getBlockEntity(outlet);
+            var active = world.getBlockState(rig);
+            context.assertTrue(active.get(com.terminaldetector.drmd.world.engineer.DrillRigBlock.ACTIVE), "redstone powers the rig");
+            for (int pass = 0; pass < 3; pass++) {
+                rule.set(pass != 2, world.getServer());
+                barrel.clear();
+                if (pass == 1) {
+                    for (int i = 1; i < barrel.size(); i++) barrel.setStack(i, new ItemStack(Items.STONE, 64));
+                    barrel.setStack(0, new ItemStack(Items.DIRT, 63));
+                }
+                BlockPos.iterate(target.add(-1, 0, -1), target.add(1, 0, 1))
+                        .forEach(p -> world.setBlockState(p, Blocks.DIRT.getDefaultState()));
+                active.scheduledTick(world, rig, world.getRandom());
+                var drops = world.getEntitiesByClass(ItemEntity.class, area, e -> e.getStack().isOf(Items.DIRT));
+                int loose = drops.stream().mapToInt(e -> e.getStack().getCount()).sum();
+                int stored = barrel.count(Items.DIRT);
+                context.assertTrue(world.getBlockState(target).isAir(), "only a successful cut supplies the output");
+                int expectedStored = pass == 0 ? 9 : pass == 1 ? 64 : 0;
+                context.assertTrue(stored == expectedStored && loose == (pass == 1 ? 8 : 0),
+                        "inventory + overflow for pass " + pass + ": " + stored + " stored / " + loose + " loose");
+                var reload = new net.minecraft.block.entity.BarrelBlockEntity(outlet, world.getBlockState(outlet));
+                reload.read(barrel.createNbt(world.getRegistryManager()), world.getRegistryManager());
+                context.assertTrue(reload.count(Items.DIRT) == stored, "receiver NBT owns the accepted stock");
+                drops.forEach(ItemEntity::discard);
+            }
+        } finally {
+            rule.set(previous, world.getServer());
+            var receiver = world.getBlockEntity(outlet);
+            if (receiver instanceof net.minecraft.inventory.Inventory inventory) inventory.clear();
+            world.removeBlock(rig, false);
+        }
+        context.complete();
+    }
+
     @GameTest(templateName="drmd:collapse_lab")
     public void blastPacksNativeLootBeforeSpawnAndHonorsTileDrops(TestContext context) {
         var world = context.getWorld();
@@ -56,8 +103,8 @@ public final class DrillSafetyGameTests implements FabricGameTest {
                 org.slf4j.LoggerFactory.getLogger(DrillSafetyGameTests.class).info(
                     "Blast loot: rule={}, broken={}, entities={}, items={}", spawnDrops, removed, drops.size(), total);
                 if (spawnDrops) {
-                    context.assertTrue(total == removed && drops.size() <= 27,
-                        "the blast keeps every loot item with at most 27 local stack entities, actual " + drops.size());
+                    context.assertTrue(total == removed && drops.size() <= 8,
+                        "the blast keeps every loot item with at most 8 local stack entities, actual " + drops.size());
                     drops.forEach(ItemEntity::discard);
                 } else {
                     context.assertTrue(drops.isEmpty(), "disabled tile drops produce no block loot");

@@ -1,6 +1,8 @@
 package com.terminaldetector.drmd.entity.mob;
 
 import com.terminaldetector.drmd.ai.FlightAttitude;
+import com.terminaldetector.drmd.ai.DroneNavigation;
+import com.terminaldetector.drmd.ai.FlightRouteSpace;
 import com.terminaldetector.drmd.entity.ProjectileEntity;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
 import com.terminaldetector.drmd.weapon.core.WeaponCore;
@@ -34,6 +36,7 @@ import java.util.EnumSet;
  * cleanly when it climbs or dives vertically.
  */
 public class ScannerEntity extends CyberMobEntity {
+    private final DroneNavigation flightRoute = new DroneNavigation(this);
 	/** Firing phases, in cycle order. */
 	public enum Fire { LASER, ROCKET_A, ROCKET_B, ROCKET_C, RECHARGE }
 
@@ -100,6 +103,10 @@ public class ScannerEntity extends CyberMobEntity {
 		fireTimer -= dt;
 		if (fireTimer > 0) return;
 		Vec3d from = getPos().add(0, getHeight() * 0.55, 0);
+        if(!FlightRouteSpace.clearSight(this,from,target.getEyePos(),42)){
+            fireTimer=.2f;
+            return;
+        }
 		Vec3d dir = aimAt(from, target);
 		switch (fire) {
 			case LASER -> {
@@ -193,6 +200,8 @@ public class ScannerEntity extends CyberMobEntity {
 			setControls(EnumSet.of(Control.MOVE, Control.LOOK));
 		}
 
+        @Override public void stop() { scanner.flightRoute.stop(); }
+
 		@Override
 		public boolean canStart() {
 			LivingEntity t = scanner.getTarget();
@@ -228,7 +237,7 @@ public class ScannerEntity extends CyberMobEntity {
 			desire = desire.normalize();
 
 			double speed = 0.42;
-			scanner.setVelocity(scanner.getVelocity().multiply(0.72).add(desire.multiply(speed * 0.28)));
+			scanner.setVelocity(scanner.flightRoute.steerFlyer(scanner.getVelocity().multiply(0.72).add(desire.multiply(speed * 0.28)),tpos,true));
 			scanner.velocityModified = true;
 
 			// Nose tracks the target; bank comes from the lateral part of the steering demand.
@@ -236,7 +245,7 @@ public class ScannerEntity extends CyberMobEntity {
 			float bank = FlightAttitude.bankTarget(radial, desire, 40f);
 			scanner.setFlightRoll(FlightAttitude.approachAngle(scanner.getFlightRoll(), bank, 5f, dt));
 
-			if (dist < 42 && scanner.canSee(target)) {
+			if (dist < 42) {
 				scanner.advanceFire(target, dt);
 			}
 		}
@@ -252,6 +261,8 @@ public class ScannerEntity extends CyberMobEntity {
 			this.scanner = scanner;
 			setControls(EnumSet.of(Control.MOVE, Control.LOOK));
 		}
+
+        @Override public void stop() { scanner.flightRoute.stop(); }
 
 		@Override
 		public boolean canStart() {
@@ -271,7 +282,7 @@ public class ScannerEntity extends CyberMobEntity {
 			Vec3d dir = waypoint.subtract(scanner.getPos());
 			if (dir.lengthSquared() < 1e-6) return;
 			dir = dir.normalize();
-			scanner.setVelocity(scanner.getVelocity().multiply(0.85).add(dir.multiply(0.045)));
+			scanner.setVelocity(scanner.flightRoute.steerFlyer(scanner.getVelocity().multiply(0.85).add(dir.multiply(0.045)),waypoint,false));
 			scanner.velocityModified = true;
 			FlightAttitude.steer(scanner, dir, 4f, dt);
 			scanner.setFlightRoll(FlightAttitude.approachAngle(scanner.getFlightRoll(), 0f, 3f, dt));

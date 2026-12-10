@@ -15,6 +15,7 @@ public final class SurfaceComposite {
     private static ShaderProgram shader;
     private SurfaceComposite() {}
     public static void register() {
+        PortalShaderBridge.register();
         CoreShaderRegistrationCallback.EVENT.register(c->c.register(Identifier.of("drmd","surface_composite"),
                 VertexFormats.POSITION,p->shader=p));
     }

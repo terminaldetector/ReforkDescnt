@@ -13,17 +13,20 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Coalesce native loot from the same two-block cell of a single blast before it becomes entities. */
+/** Coalesce native loot from nearby cells of a single blast before it becomes entities. */
 public final class BlastBlockDrops {
     private record Drop(BlockPos position, ItemStack stack) {}
 
     private static final ThreadLocal<BlastBlockDrops> ACTIVE = new ThreadLocal<>();
     private final ServerWorld world;
     private final Map<BlockPos, List<Drop>> cells = new LinkedHashMap<>();
+    private final int cellShift;
     private BlockPos cutting;
 
-    private BlastBlockDrops(ServerWorld world) {
+    private BlastBlockDrops(ServerWorld world, int affectedCount) {
         this.world = world;
+        // A four-block cell can hold a full stack of identical single drops after a large blast.
+        cellShift = affectedCount >= 64 ? 2 : 1;
     }
 
     public static void breakBlocks(ServerWorld world, List<BlockPos> positions, Entity breaker) {
@@ -31,7 +34,7 @@ public final class BlastBlockDrops {
             for (var pos : positions) world.breakBlock(pos, true, breaker);
             return;
         }
-        var batch = new BlastBlockDrops(world);
+        var batch = new BlastBlockDrops(world, positions.size());
         var previous = ACTIVE.get();
         ACTIVE.set(batch);
         try {
@@ -56,7 +59,7 @@ public final class BlastBlockDrops {
     }
 
     private void collect(BlockPos pos, ItemStack stack) {
-        var cell = new BlockPos(pos.getX() >> 1, pos.getY() >> 1, pos.getZ() >> 1);
+        var cell = new BlockPos(pos.getX() >> cellShift, pos.getY() >> cellShift, pos.getZ() >> cellShift);
         var drops = cells.computeIfAbsent(cell, key -> new ArrayList<>());
         int count = stack.getCount();
         for (var drop : drops) {

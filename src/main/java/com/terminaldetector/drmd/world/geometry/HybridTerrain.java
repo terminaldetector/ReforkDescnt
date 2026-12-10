@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.world.geometry;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.LeavesBlock;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.BlockView;
 import net.minecraft.world.EmptyBlockView;
@@ -11,12 +12,32 @@ import java.util.ArrayList;
 /** Material/shape adapter shared by server collision and chunk-worker meshing. */
 public final class HybridTerrain {
     private HybridTerrain() {}
+    // Geometry of intact natural material depends on three small classifications. These values
+    // are immutable and can be shared by chunk workers and both flight predictors.
+    private static final HybridMesh.Block[][][] NATURAL = naturalDescriptors();
+    private static HybridMesh.Block[][][] naturalDescriptors() {
+        var axes = HybridMesh.LogAxis.values();
+        var reliefs = HybridMaterialPolicy.Relief.values();
+        var descriptors = new HybridMesh.Block[axes.length][reliefs.length][2];
+        for (var axis : axes) for (var relief : reliefs) for (int opaque = 0; opaque <= 1; opaque++) {
+            descriptors[axis.ordinal()][relief.ordinal()][opaque] = new HybridMesh.Block(
+                    MicroGrid.FULL, true, false, opaque != 0, java.util.List.of(), axis, relief);
+        }
+        return descriptors;
+    }
+
+    private static HybridMesh.Block naturalBlock(BlockState source, boolean occludes) {
+        var relief = HybridMaterialPolicy.Relief.forHardness(source.getHardness(EmptyBlockView.INSTANCE, BlockPos.ORIGIN));
+        return NATURAL[NaturalGeometry.logAxis(source).ordinal()][relief.ordinal()][occludes ? 1 : 0];
+    }
+
     /** Immutable snapshot; a mesh worker must never retain a live block entity. */
     public record Data(BlockState source,long mask,boolean organic,java.util.List<com.terminaldetector.drmd.world.micro.ThermalBore> bores,int heat) {
         public Data(BlockState source,long mask,boolean organic){this(source,mask,organic,java.util.List.of(),0);}
         public Data {bores=java.util.List.copyOf(bores);if(bores.size()>2||heat<0||heat>3)throw new IllegalArgumentException("thermal render bounds");}
         public HybridMaterialPolicy material(){return HybridMaterialPolicy.of(organic,mask,heat,!bores.isEmpty(),false);}
         private HybridMesh.Block meshBlock(boolean occludes,boolean anchorEmpty){
+            if (organic && mask == MicroGrid.FULL && heat == 0 && bores.isEmpty()) return naturalBlock(source, occludes);
             var policy=HybridMaterialPolicy.of(organic,mask,heat,!bores.isEmpty(),anchorEmpty);
             var relief = policy.smooth()
                     ? HybridMaterialPolicy.Relief.forHardness(source.getHardness(EmptyBlockView.INSTANCE, BlockPos.ORIGIN))
@@ -26,23 +47,33 @@ public final class HybridTerrain {
         }
     }
 
+    private static boolean occludes(BlockState neighbour, BlockState source) {
+        if (neighbour.isOpaque() || neighbour == source) return true;
+        if (neighbour.getBlock() != source.getBlock() || !(source.getBlock() instanceof LeavesBlock)) return false;
+        // Decay distance and persistence change across a continuous canopy without changing its material.
+        return neighbour.with(LeavesBlock.DISTANCE, source.get(LeavesBlock.DISTANCE))
+                .with(LeavesBlock.PERSISTENT, source.get(LeavesBlock.PERSISTENT)) == source;
+    }
+
     public static HybridMesh.Neighbourhood snapshot(BlockView world, BlockPos origin, Data self) {
         var blocks=new ArrayList<HybridMesh.Block>(27);
+        var p = new BlockPos.Mutable();
         for (int y=-1;y<=1;y++) for (int z=-1;z<=1;z++) for (int x=-1;x<=1;x++) {
-            BlockPos p=origin.add(x,y,z);
-            BlockState state=world.getBlockState(p);
-            if (x==0 && y==0 && z==0) {
-                blocks.add(self.meshBlock(self.source.isOpaque(),true));
-            } else if (state.getBlock() instanceof OrganicBlock organic) {
-                blocks.add(new Data(organic.source(),MicroGrid.FULL,true).meshBlock(organic.source().isOpaque(),false));
+            if (x == 0 && y == 0 && z == 0) {
+                blocks.add(self.meshBlock(self.source.isOpaque(), true));
+                continue;
+            }
+            p.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z);
+            BlockState state = world.getBlockState(p);
+            if (state.getBlock() instanceof OrganicBlock organic) {
+                blocks.add(naturalBlock(organic.source(), occludes(organic.source(), self.source)));
             } else if (state.getBlock() instanceof CarvedBlock) {
                 Object attachment=world.getBlockEntityRenderData(p);
                 if (attachment instanceof Data data) {
-                    boolean hides=data.source.isOpaque() || data.source.equals(self.source);
-                    blocks.add(data.meshBlock(hides,false));
+                    blocks.add(data.meshBlock(occludes(data.source,self.source),false));
                 } else blocks.add(new HybridMesh.Block(MicroGrid.FULL,false,true,true));
             } else if (NaturalGeometry.applies(state)) {
-                blocks.add(new Data(state,MicroGrid.FULL,true).meshBlock(state.isOpaque() || state.equals(self.source),false));
+                blocks.add(naturalBlock(state, occludes(state, self.source)));
             } else if (state.isAir()||state.getBlock() instanceof net.minecraft.block.FluidBlock) blocks.add(HybridMesh.Block.AIR);
             else {
                 boolean full=state.isFullCube(world,p);

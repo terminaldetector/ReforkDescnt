@@ -94,8 +94,17 @@ public final class ActorFrameGameTests implements FabricGameTest {
             world.setBlockState(overhead,Blocks.STONE.getDefaultState(),2);
             context.assertTrue(!ActorFrames.tryRelease(cow) && ActorFrames.active(cow),"unsafe upright release deferred");
             context.assertTrue(cow.getPos().equals(feet) && world.isSpaceEmpty(cow),"safe pose preserved in corridor");
+            Vec3d launch=new Vec3d(0,0,1.8);
+            cow.setVelocity(launch);
+            EntityGravitySystem.releasedByThrow(cow);
+            EntityGravitySystem.tick(world.getServer());
+            context.assertTrue(ActorFrames.active(cow) && cow.getVelocity().equals(launch)
+                            && !EntityGravitySystem.suppressesVanillaGravity(cow),
+                    "a thrown sideways actor keeps its momentum and native acceleration under a low ceiling");
             world.setBlockState(overhead,Blocks.AIR.getDefaultState(),2);
-            context.assertTrue(ActorFrames.tryRelease(cow) && !ActorFrames.active(cow),"release succeeds after headroom opens");
+            EntityGravitySystem.tick(world.getServer());
+            context.assertTrue(!ActorFrames.active(cow) && cow.getVelocity().equals(launch),
+                    "available headroom restores upright collision without braking the throw");
         } finally {world.setBlockState(side,Blocks.AIR.getDefaultState(),2);world.setBlockState(overhead,Blocks.AIR.getDefaultState(),2);cow.discard();}
         context.complete();
     }

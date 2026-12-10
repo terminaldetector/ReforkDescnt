@@ -20,7 +20,11 @@ final class LunarPatrol {
     }
 
     static List<String> districtRoster(Vec3d pos) {
-        return switch (ArchonMoon.layerAt(pos.x, pos.y, pos.z)) {
+        return districtRoster(ArchonMoon.layerAt(pos.x,pos.y,pos.z));
+    }
+
+    static List<String> districtRoster(ArchonMoon.Layer layer) {
+        return switch (layer) {
             case LOGISTICS -> LOGISTICS;
             case INDUSTRY -> INDUSTRY;
             case RESEARCH -> RESEARCH;

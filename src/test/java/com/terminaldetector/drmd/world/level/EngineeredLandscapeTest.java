@@ -17,6 +17,18 @@ class EngineeredLandscapeTest {
         assertEquals(-1, city.density(-1, tower.centerX() + 40, tower.roofY() + 24, tower.centerZ()));
     }
 
+    @Test void unpoweredMiningBenchIsInsideASideLabWithoutPluggingTheMainRoute() {
+        var abyss = EngineeredLandscape.ABYSS_COMPLEX;
+        for (int base : new int[]{-1024, -1536, -2048}) {
+            assertTrue(abyss.density(-1, 176, base, 198) > 0, "drill host");
+            assertTrue(abyss.density(-1, 176, base+1, 198) > 0, "receiver host");
+            assertTrue(abyss.density(-1, 177, base, 198) > 0, "redstone lever host");
+            assertTrue(abyss.density(-1, 176, base-6, 198) > 0, "lower ore seam");
+            assertEquals(-1, abyss.density(-1, 176, base, 209), "open access from lab");
+            assertEquals(-1, abyss.density(-1, 192, base, 192), "central floor volume");
+        }
+    }
+
     @Test void abyssConnectsLevelsAndRetainsGeologyAroundTheLinedRooms() {
         var abyss = EngineeredLandscape.ABYSS_COMPLEX;
         for (int y = -1408; y <= -1024; y += 4) assertEquals(-1, abyss.density(1, 128, y, 128));

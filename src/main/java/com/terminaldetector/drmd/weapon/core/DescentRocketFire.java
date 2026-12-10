@@ -165,7 +165,11 @@ public final class DescentRocketFire {
 			cfg.recoil = i == 0 ? kind.recoil : 0f;
 			cfg.dmgClass = DamageClass.EXPLOSIVE;
 			payload(cfg, user, kind.warhead);
-			WeaponCore.fireProjectile(cfg);
+            var projectile = WeaponCore.fireProjectile(cfg);
+            if (cfg.pilotGuided) {
+                if (projectile == null) return false;
+                com.terminaldetector.drmd.weapon.projectile.GuidedMissileControl.launch(user,projectile);
+            }
 		}
 		return true;
 	}

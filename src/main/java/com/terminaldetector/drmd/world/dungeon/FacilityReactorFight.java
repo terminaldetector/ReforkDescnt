@@ -259,6 +259,7 @@ public final class FacilityReactorFight {
 	}
 
 	public static void saveTo(DimensionSyncState state, MinecraftServer server) {
+        if (ACTIVE.isEmpty() && state.facilities().isEmpty()) return;
 		List<DimensionSyncState.FacilityNbt> list = new ArrayList<>();
 		for (Facility f : ACTIVE.values()) {
 			if (f.phase == Phase.DETONATED || f.phase == Phase.ESCAPED) continue;

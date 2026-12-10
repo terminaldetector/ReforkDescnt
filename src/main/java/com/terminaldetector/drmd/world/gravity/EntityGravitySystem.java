@@ -40,6 +40,8 @@ public final class EntityGravitySystem {
 	}
 
 	private static final Map<UUID, MobState> STATE = new ConcurrentHashMap<>();
+	private static final Set<LivingEntity> THROWN_FRAMES =
+			java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
 
 	private EntityGravitySystem() {}
 
@@ -48,7 +50,12 @@ public final class EntityGravitySystem {
 			LivingEntity entity=state.actor.get();
 			if(entity!=null && state.owns(entity))ActorFrames.tryRelease(entity);
 		}
-		STATE.clear();GravityClusterInterest.clear();
+		STATE.clear();THROWN_FRAMES.clear();GravityClusterInterest.clear();
+	}
+
+	/** Keep the launched actor's collision-safe pose and momentum until its upright box fits. */
+	public static void releasedByThrow(LivingEntity entity) {
+		if (ActorFrames.active(entity)) THROWN_FRAMES.add(entity);
 	}
 
 	/** Suppress only the standard scalar acceleration, never the entity's saved NoGravity flag. */
@@ -78,10 +85,18 @@ public final class EntityGravitySystem {
 
 	private static void tickEntity(LivingEntity entity) {
 		if (entity instanceof PlayerEntity) return; // FootGravitySystem
-		if (entity.hasVehicle()) {ActorFrames.tryRelease(entity);STATE.remove(entity.getUuid());return;}
+		if (entity instanceof net.minecraft.entity.mob.MobEntity mob && ActorFrames.supported(mob)
+				&& com.terminaldetector.drmd.physics.GravyPhysics.controls(mob)) {
+			// The grip owns this collision-checked pose until release. Resume field sampling afterwards.
+			THROWN_FRAMES.remove(entity);
+			STATE.remove(entity.getUuid());
+			return;
+		}
+		if (entity.hasVehicle()) {THROWN_FRAMES.remove(entity);ActorFrames.tryRelease(entity);STATE.remove(entity.getUuid());return;}
 
         var policy=ActorPhysicsProfile.gravityPolicy(entity);
         if(policy==ActorPhysicsProfile.GravityPolicy.NATIVE_CONSTRAINT) {
+            THROWN_FRAMES.remove(entity);
             // Roosts, attachment faces and multipart phase controllers retain their own frame.
             // A live force lease from an earlier free-flight state must not survive attachment.
             if(ActorFrames.tryRelease(entity))STATE.remove(entity.getUuid());
@@ -91,14 +106,20 @@ public final class EntityGravitySystem {
 		GravityFields.Sample sample = GravityFields.sample(entity.getWorld(), entity.getPos());
 		if (sample == null || sample.strength() < 0.05f) {
 			if(!ActorFrames.tryRelease(entity)) {
+				if (THROWN_FRAMES.contains(entity)) {
+					STATE.remove(entity.getUuid());
+					return;
+				}
 				// Keep the safe body while its upright replacement is obstructed; retry next tick.
 				STATE.put(entity.getUuid(),new MobState(entity,ActorFrames.up(entity)));
 				entity.setVelocity(Vec3d.ZERO);entity.fallDistance=0;return;
 			}
+			THROWN_FRAMES.remove(entity);
 			STATE.remove(entity.getUuid());
 			return;
 		}
 
+		THROWN_FRAMES.remove(entity);
 		Vec3d up = sample.upDir().normalize();
 		MobState prev = STATE.get(entity.getUuid());
 		if(prev!=null && !prev.owns(entity))prev=null;

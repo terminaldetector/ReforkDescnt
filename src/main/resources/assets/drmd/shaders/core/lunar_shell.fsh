@@ -2,6 +2,7 @@
 
 in vec3 ray;
 uniform vec3 CenterDelta;
+uniform int Wireframe;
 uniform vec3 ShellTerms;
 uniform vec3 SunAndAlpha;
 uniform vec3 Regolith;
@@ -31,6 +32,17 @@ void main() {
     vec3 hit = direction * distance;
     if (distance < Handoff.w && hasLocalSurface(hit)) discard;
     vec3 normal = normalize(hit - CenterDelta);
+    if (Wireframe != 0) {
+        // World-fixed meridians and parallels. Convert angular spacing to pixel distance across the limb.
+        const float pi = 3.14159265;
+        vec2 grid = vec2(atan(normal.z, normal.x), asin(clamp(normal.y, -1.0, 1.0))) * (12.0 / pi);
+        vec2 line = abs(fract(grid + 0.5) - 0.5) / max(fwidth(grid), vec2(0.0001));
+        float limb = abs(dot(normal, direction));
+        float ink = min(min(line.x, line.y), limb / max(fwidth(limb), 0.0001));
+        if (ink > 1.25) discard;
+        fragColor = vec4(Regolith, SunAndAlpha.z * (1.0 - smoothstep(0.45, 1.25, ink)));
+        return;
+    }
     vec3 material = mix(Stone, normal.y > 0.0 ? Regolith : Underside, abs(normal.y));
     float light = 0.25 + 0.75 * max(0.0, dot(normal.xy, SunAndAlpha.xy));
     fragColor = vec4(material * light, SunAndAlpha.z);

@@ -4,6 +4,8 @@ import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.flight.ShipAttitudeClient;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.flight.ShipAttitude;
+import com.terminaldetector.drmd.network.TerrainImpactSync;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import com.terminaldetector.drmd.world.WorldRules;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.layer.WorldLayer;
@@ -32,6 +34,7 @@ public final class TerrainMap3d {
 	private static final int PANEL_H = 160;
 
 	private static final LocalTerrainSections SECTIONS = new LocalTerrainSections();
+	private static TerrainImpactSync.Snapshot impactMap;
 	private static boolean open;
 	private static int[][] heights;              // relative Y to player
 	private static byte[][] kinds;               // 0 air/void, 1 solid, 2 liquid, 3 industrial
@@ -58,7 +61,16 @@ public final class TerrainMap3d {
 		}
 	}
 
-	public static void close() { open = false; SECTIONS.clear(); }
+	public static void close() { open = false; SECTIONS.clear(); impactMap = null; }
+
+	public static void registerImpactMarkers() {
+		ClientPlayNetworking.registerGlobalReceiver(TerrainImpactSync.Snapshot.ID, (payload, context) -> {
+			var connection = context.client().getNetworkHandler();
+			context.client().execute(() -> {
+				if (connection != null && connection == context.client().getNetworkHandler()) impactMap = payload;
+			});
+		});
+	}
 
 	static boolean usesLocalSections(MinecraftClient mc) {
 		return mc.player.getY() >= ContinuumAltitudeProfile.END_START_Y && ContinuumAltitudeProfile.applies(mc.world);
@@ -150,6 +162,11 @@ public final class TerrainMap3d {
 		ctx.drawText(mc.textRenderer, Text.literal("PYRO GX · 3D MAP"), px, py - 11, 0xFF33FF88, false);
 		ctx.drawText(mc.textRenderer, Text.literal("Tab+H"), px + PANEL_W - 36, py - 11, 0xAA22AA55, false);
 
+		if (hasImpacts(mc)) {
+			var newest = impactMap.markers().getLast().contact();
+			ctx.drawText(mc.textRenderer, Text.translatable("hud.drmd.impact_xyz",
+					newest.getX(), newest.getY(), newest.getZ()), px, py - 23, 0xffffb966, true);
+		}
 		if (local) {
 			drawLocalSections(ctx, mc, px, py);
 			return;
@@ -180,6 +197,18 @@ public final class TerrainMap3d {
 		}
 
 		// Player pip at center
+		if (hasImpacts(mc)) {
+			var center = mc.player.getBlockPos();
+			for (var marker : impactMap.markers()) {
+				var contact = marker.contact();
+				int dx = contact.getX() - center.getX(), dz = contact.getZ() - center.getZ();
+				if (Math.abs(dx) >= GRID * STEP / 2 || Math.abs(dz) >= GRID * STEP / 2) continue;
+				var point = project(GRID / 2f + dx / (float)STEP, GRID / 2f + dz / (float)STEP,
+						contact.getY() - center.getY(), cos, sin, sx, sy, ox, oy);
+				if (inPanel(point, px, py)) ctx.fill(point[0]-1, point[1]-1, point[0]+2, point[1]+2, 0xffffa345);
+			}
+		}
+
 		ctx.fill(ox - 2, oy - 2, ox + 3, oy + 3, 0xFFFFFFFF);
 		ctx.fill(ox - 1, oy - 5, ox + 2, oy - 2, 0xFF33FF88);
 
@@ -216,6 +245,16 @@ public final class TerrainMap3d {
 					color = next;
 				}
 			}
+			if (hasImpacts(mc)) {
+				for (var marker : impactMap.markers()) {
+					var contact = marker.contact();
+					int index = LocalTerrainSections.sampleIndex(plane, contact.getX() - center.getX(),
+							contact.getY() - center.getY(), contact.getZ() - center.getZ());
+					if (index < 0) continue;
+					int u = left + index % side * pixel, v = top + index / side * pixel;
+					ctx.fill(u, v, u+pixel, v+pixel, 0xffffa345);
+				}
+			}
 			int mid = side / 2 * pixel + 1;
 			ctx.fill(left + mid, top + mid, left + mid + 2, top + mid + 2, 0xffffffff);
 		}
@@ -224,7 +263,12 @@ public final class TerrainMap3d {
 		ctx.drawText(mc.textRenderer, Text.translatable("hud.drmd.unobserved"), x + 15, y + 132, 0xffb7bfcc, false);
 	}
 
-	private static int[] project(int ix, int iz, int h, float cos, float sin, float sx, float sy, int ox, int oy) {
+	private static boolean hasImpacts(MinecraftClient mc) {
+		return impactMap != null && !impactMap.markers().isEmpty() && mc.world != null
+				&& impactMap.world().equals(mc.world.getRegistryKey().getValue());
+	}
+
+	private static int[] project(float ix, float iz, int h, float cos, float sin, float sx, float sy, int ox, int oy) {
 		float cx = (ix - GRID / 2f) * STEP;
 		float cz = (iz - GRID / 2f) * STEP;
 		float rx = cx * cos - cz * sin;

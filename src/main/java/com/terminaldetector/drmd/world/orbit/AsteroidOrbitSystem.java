@@ -4,6 +4,7 @@ import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
+import com.terminaldetector.drmd.physics.collision.OrientedBox;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
@@ -26,11 +27,14 @@ import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.PersistentState;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.WeakHashMap;
 import java.util.function.Supplier;
@@ -49,7 +53,134 @@ public final class AsteroidOrbitSystem {
 
     private static final List<OrbitalBeltSector> BELT = List.of(OrbitalBeltSector.values());
 
-    private static final Map<ServerWorld, Map<UUID, OrbitalBeltSector>> BELT_IDS = new WeakHashMap<>();
+    private static final Map<ServerWorld, BeltCatalogue> CATALOGUES = new WeakHashMap<>();
+
+    public record BeltStationFrame(long worldTick, AsteroidOrbitRecord.Pose pose) {
+        public BeltStationFrame {
+            Objects.requireNonNull(pose);
+            var q = pose.rotation();
+            double norm = q.x()*q.x() + q.y()*q.y() + q.z()*q.z() + q.w()*q.w();
+            if (!Double.isFinite(norm) || Math.abs(norm - 1) > .001 || !Double.isFinite(pose.centre().lengthSquared())
+                    || !Double.isFinite(pose.velocity().lengthSquared()) || !Double.isFinite(pose.angularVelocity().lengthSquared())) {
+                throw new IllegalArgumentException("Invalid station pose");
+            }
+        }
+
+        public AsteroidOrbitRecord.Pose sample(double tick) {
+            double seconds = worldTick == Long.MIN_VALUE ? 0 : MathHelper.clamp(tick - worldTick, 0, 5) / 20;
+            if (seconds == 0) return pose;
+            var spin = pose.angularVelocity();
+            var q = pose.rotation();
+            double rate = spin.length();
+            if (rate > 1e-10) {
+                var delta = com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions.rotationByRadians(
+                        new Vec3(spin.x / rate, spin.y / rate, spin.z / rate), rate * seconds);
+                q = com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions.hamiltonProduct(delta, q).normalized();
+            }
+            return new AsteroidOrbitRecord.Pose(pose.centre().add(pose.velocity().multiply(seconds)), q, pose.velocity(), spin);
+        }
+    }
+
+    /** A distant client can advance this exact track using only server time and the cycle offset. */
+    public record BeltContact(UUID id, OrbitalBeltSector sector, int member, int cycleOffset) {
+        public BeltContact {
+            Objects.requireNonNull(id);
+            Objects.requireNonNull(sector);
+            if (member < 0 || member > sector.maxMember() || cycleOffset < 0 || cycleOffset >= OrbitalBeltSector.CYCLE_TICKS) {
+                throw new IllegalArgumentException("Invalid orbital belt contact");
+            }
+        }
+
+        public AsteroidOrbitRecord.Pose poseAt(double worldTick) {
+            return poseAt(worldTick, Optional.empty());
+        }
+
+        public AsteroidOrbitRecord.Pose poseAt(double worldTick, Optional<BeltStationFrame> stationFrame) {
+            if (isStation() || OrbitalStationPage.isPage(member)) {
+                var base = stationFrame.map(frame -> frame.sample(worldTick)).orElseGet(() -> sector.poseAt(cycleOffset, worldTick));
+                return member == 0 ? base : OrbitalStationPage.atOffset(base, OrbitalStationPage.offset(OrbitalStationPage.number(member)));
+            }
+            var node = sector.poseAt(cycleOffset, worldTick);
+            return member == 0 ? node : BeltArcMember.pose(sector, node, member);
+        }
+
+        boolean isStation() { return member == 0 && sector == OrbitalBeltSector.LASER_DOCK; }
+
+        Box bounds(AsteroidOrbitRecord.Pose pose) {
+            if (OrbitalStationPage.isPage(member)) return OrbitalStationPage.bounds(pose, OrbitalStationPage.number(member));
+            if (member != 0) return BeltArcMember.occupiedBounds(sector, member, pose);
+            var centre = pose.centre();
+            if (isStation()) {
+                // Both local grids must fit existing FULL cubes before either body is spawned.
+                return OrbitalStationEngineering.spawnBounds(pose);
+            }
+            return new Box(centre, centre).expand(OrbitalBeltSector.ADMISSION_REACH);
+        }
+    }
+
+    private record BeltEntry(BeltContact contact, Saved saved) {}
+    private record BeltCatalogue(List<BeltEntry> entries, Map<UUID, Saved> byId, UUID stationId, UUID engineeringId, List<UUID> stationPages) {
+        static BeltCatalogue read(ServerWorld world) {
+            var entries = new ArrayList<BeltEntry>();
+            var byId = new HashMap<UUID, Saved>();
+            long seed = world.getSeed();
+            UUID stationId = null;
+            var pages = new ArrayList<UUID>();
+            boolean pagedStation = true;
+            for (var sector : BELT) {
+                for (int member = 0; member <= sector.maxMember(); member++) {
+                    if (OrbitalStationPage.isPage(member) && !pagedStation) continue;
+                    var initial = sector.initial(seed);
+                    String saveKey = "drmd_belt_" + sector.key;
+                    if (member != 0) {
+                        boolean stationPage = OrbitalStationPage.isPage(member);
+                        String role = stationPage ? "section" : "debris";
+                        int number = stationPage ? OrbitalStationPage.number(member) : member;
+                        UUID id = UUID.nameUUIDFromBytes((initial.id() + "/" + role + "/" + number).getBytes(StandardCharsets.UTF_8));
+                        initial = new AsteroidOrbitRecord(id, seed, 0, AsteroidOrbitRecord.Phase.ORBITING);
+                        saveKey += "_" + role + "_" + number;
+                    }
+                    var created = initial;
+                    var state = saved(world, saveKey, () -> created, false);
+                    var record = state.record;
+                    var contact = new BeltContact(record.id(), sector, member, Math.floorMod(record.shapeSeed(), OrbitalBeltSector.CYCLE_TICKS));
+                    entries.add(new BeltEntry(contact, state));
+                    byId.put(record.id(), state);
+                    if (contact.isStation()) {
+                        stationId = record.id();
+                        pagedStation = record.phase() == AsteroidOrbitRecord.Phase.ORBITING || state.station.started;
+                        pages.add(record.id());
+                    } else if (OrbitalStationPage.isPage(member)) pages.add(record.id());
+                }
+            }
+            return new BeltCatalogue(List.copyOf(entries), Map.copyOf(byId), Objects.requireNonNull(stationId), OrbitalStationEngineering.sectionId(stationId), List.copyOf(pages));
+        }
+    }
+
+    public static List<BeltContact> distantBelt(ServerWorld world) {
+        if (!world.getServer().isOnThread() || !eligible(world)) return List.of();
+        return catalogue(world).entries.stream().filter(entry -> entry.saved.record.phase() == AsteroidOrbitRecord.Phase.ORBITING)
+                .map(BeltEntry::contact).toList();
+    }
+
+    public static Optional<BeltStationFrame> distantStationFrame(ServerWorld world) {
+        if (!world.getServer().isOnThread() || !eligible(world)) return Optional.empty();
+        var c = catalogue(world);
+        return Optional.ofNullable(c.byId.get(c.stationId).station.frame);
+    }
+
+    public record BeltStrike(long cycle, long firedAt, Vec3d origin, Vec3d end) {}
+
+    public static Optional<BeltStrike> distantStrike(ServerWorld world) {
+        if (!world.getServer().isOnThread() || !eligible(world)) return Optional.empty();
+        var c = catalogue(world);
+        return c.byId.get(c.stationId).station.laser.visibleStrike(world.getTime());
+    }
+
+    private static BeltCatalogue catalogue(ServerWorld world) {
+        return CATALOGUES.computeIfAbsent(world, BeltCatalogue::read);
+    }
+
     private static final Vec3 GRID_ORIGIN = new Vec3(0, 0, 0);
 
     private AsteroidOrbitSystem() {}
@@ -63,7 +194,9 @@ public final class AsteroidOrbitSystem {
                         .executes(context -> status(context.getSource())))));
         CommandRegistrationCallback.EVENT.register((dispatcher, registry, environment) -> dispatcher.register(
                 CommandManager.literal("drmdbelt").then(CommandManager.literal("status")
-                        .executes(context -> beltStatus(context.getSource())))));
+                        .executes(context -> beltStatus(context.getSource(), false)))
+                        .then(CommandManager.literal("debris").executes(context -> beltStatus(context.getSource(), true)))
+                        .then(CommandManager.literal("station").executes(context -> stationStatus(context.getSource())))));
     }
 
     private static boolean eligible(ServerWorld world) {
@@ -72,18 +205,43 @@ public final class AsteroidOrbitSystem {
     }
 
     private static void tick(ServerWorld world) {
-        if (world.getTime() % ATTEMPT_INTERVAL != 0 || !eligible(world) || world.getPlayers().isEmpty()) return;
+        if (world.getTime() % 5 != 0 || !eligible(world)) return;
+        var catalogue = catalogue(world);
+        var station = catalogue.byId.get(catalogue.stationId);
+        if (station.station.sample(world, catalogue.stationPages)) station.markDirty();
+        if (station.station.laser.tick(world, catalogue.stationId, catalogue.engineeringId, world.getTime(),
+                station.record.phase() == AsteroidOrbitRecord.Phase.ORBITING ? () -> {
+                    var frame = station.station.frame;
+                    return frame == null ? OrbitalBeltSector.LASER_DOCK.poseAt(station.record, world.getTime()) : frame.sample(world.getTime());
+                } : null)) station.markDirty();
+        if (world.getTime() % ATTEMPT_INTERVAL != 0) return;
+        if (station.station.updateWelds(world, catalogue.stationId, catalogue.engineeringId, catalogue.stationPages)) station.markDirty();
+        if (world.getPlayers().isEmpty()) return;
         var saved = saved(world);
         if (orbiting(world, saved)) {
             var pose = saved.record.poseAt(world.getTime());
-            if (approach(world, saved, pose, LOCAL_CENTRE, SPAWN_REACH, () -> blueprint(saved.record.shapeSeed()))) return;
+            if (nearby(world, pose.centre()) && approach(world, saved, pose, LOCAL_CENTRE,
+                    new Box(pose.centre(), pose.centre()).expand(SPAWN_REACH), () -> blueprint(saved.record.shapeSeed()), null)) return;
         }
-        // The entire orbit, including the activation radius, lies in this altitude range.
-        if (world.getPlayers().stream().noneMatch(player -> OrbitalBeltSector.withinActivationBand(player.getY(), ACTIVATION_DISTANCE))) return;
-        for (var sector : BELT) {
-            var node = saved(world, sector);
-            if (orbiting(world, node) && approach(world, node, sector.poseAt(node.record, world.getTime()),
-                    GRID_ORIGIN, OrbitalBeltSector.ADMISSION_REACH, sector::boardingModule)) return;
+        BodySpatialIndex.find(world, catalogue.engineeringId).ifPresent(OrbitalStationEngineering::updateGravity);
+        if (station.station.frame == null && world.getPlayers().stream().noneMatch(p ->
+                OrbitalBeltSector.withinActivationBand(p.getY(), ACTIVATION_DISTANCE + OrbitalStationPage.HEIGHT))) return;
+        for (var entry : catalogue.entries) {
+            if (entry.saved.record.phase() != AsteroidOrbitRecord.Phase.ORBITING) continue;
+            var target = entry.contact;
+            var pose = target.poseAt(world.getTime(), Optional.ofNullable(station.station.frame));
+            if (!nearby(world, pose.centre()) || !orbiting(world, entry.saved)) continue;
+            if (approach(world, entry.saved, pose, GRID_ORIGIN, target.bounds(pose),
+                    () -> target.member == 0 ? target.sector.boardingModule() : target.sector.orbitalGeometry(target.member),
+                    target)) {
+                if (entry.saved.record.phase() == AsteroidOrbitRecord.Phase.PHYSICAL && (target.isStation() || OrbitalStationPage.isPage(target.member))) {
+                    station.station.started = true;
+                    station.station.sample(world, catalogue.stationPages);
+                    station.station.updateWelds(world, catalogue.stationId, catalogue.engineeringId, catalogue.stationPages);
+                    station.markDirty();
+                }
+                return;
+            }
         }
     }
 
@@ -97,16 +255,22 @@ public final class AsteroidOrbitSystem {
     }
 
     private static boolean approach(ServerWorld world, Saved saved, AsteroidOrbitRecord.Pose pose, Vec3 localCentre,
-                                    double reach, Supplier<List<BlockBodyEntity.Cell>> cells) {
-        if (admission(world, pose, reach) != Admission.READY) return false;
+                                    Box bounds, Supplier<List<BlockBodyEntity.Cell>> cells, BeltContact contact) {
+        if (regionAdmission(world, bounds, pose, contact) != Admission.READY) return false;
         var rotatedCentre = pose.rotation().rotate(localCentre);
         var offset = new Vec3d(rotatedCentre.x(), rotatedCentre.y(), rotatedCentre.z());
         // The existing factory takes local-grid origin velocity and derives the COM velocity.
+        BlockBodyEntity body = null;
         try {
-            BlockBodyEntity.createLocal(world, cells.get(), pose.centre().subtract(offset),
+            body = BlockBodyEntity.createLocal(world, cells.get(), pose.centre().subtract(offset),
                     pose.rotation(), pose.velocity().subtract(pose.angularVelocity().crossProduct(offset)),
                     pose.angularVelocity(), saved.record.id());
-        } catch (IllegalStateException failure) {
+            if (contact != null && contact.isStation()) OrbitalStationEngineering.attach(world, body);
+        } catch (IllegalStateException | IllegalArgumentException failure) {
+            if (body != null) {
+                body.discard();
+                saved.transition(AsteroidOrbitRecord.Phase.ORBITING); // Loading/unloading callbacks observed this attempted transaction.
+            }
             if (!saved.spawnRejected) DescentMod.LOGGER.warn("Could not materialize Continuum orbital body {}", saved.record.id(), failure);
             saved.spawnRejected = true;
             return true;
@@ -115,12 +279,12 @@ public final class AsteroidOrbitSystem {
         return true;
     }
 
-    private static Admission admission(ServerWorld world, AsteroidOrbitRecord.Pose pose, double reach) {
-        if (world.getPlayers().stream().noneMatch(player -> player.isAlive() && !player.isSpectator()
-                && player.getPos().squaredDistanceTo(pose.centre()) <= ACTIVATION_DISTANCE * ACTIVATION_DISTANCE)) {
-            return Admission.WAITING_FOR_PLAYER;
-        }
-        var bounds = new Box(pose.centre(), pose.centre()).expand(reach);
+    private static boolean nearby(ServerWorld world, Vec3d origin) {
+        return world.getPlayers().stream().anyMatch(player -> player.isAlive() && !player.isSpectator()
+                && player.getPos().squaredDistanceTo(origin) <= ACTIVATION_DISTANCE * ACTIVATION_DISTANCE);
+    }
+
+    private static Admission regionAdmission(ServerWorld world, Box bounds, AsteroidOrbitRecord.Pose pose, BeltContact target) {
         if (!world.getWorldBorder().contains(bounds)) return Admission.INTERSECTION;
         var access = WorldAccess.of(world);
         var min = D6ChunkPos.ofBlock(MathHelper.floor(bounds.minX), MathHelper.floor(bounds.minY), MathHelper.floor(bounds.minZ));
@@ -132,11 +296,33 @@ public final class AsteroidOrbitSystem {
                 }
             }
         }
-        if (world.getBlockCollisions(null, bounds).iterator().hasNext()
-                || !BodySpatialIndex.otherEntities(world, null, bounds, entity -> !entity.isSpectator()).isEmpty()) {
-            return Admission.INTERSECTION;
+        List<BlockBodyEntity.Cell> grid = null;
+        for (var other : BodySpatialIndex.otherEntities(world, null, bounds, entity -> !entity.isSpectator())) {
+            if (!(other instanceof BlockBodyEntity body) || target == null || (!target.isStation() && !OrbitalStationPage.isPage(target.member))) {
+                return Admission.INTERSECTION;
+            }
+            var catalogue = catalogue(world);
+            if (!catalogue.stationPages.contains(body.getUuid()) && !catalogue.engineeringId.equals(body.getUuid())) return Admission.INTERSECTION;
+            // Padded bounds overlap at a legitimate weld. Refuse actual material penetration, including player additions.
+            if (grid == null) grid = target.sector.orbitalGeometry(target.member);
+            if (stationIntersects(pose, grid, body)) return Admission.INTERSECTION;
         }
+        if (world.getBlockCollisions(null, bounds).iterator().hasNext()) return Admission.INTERSECTION;
         return Admission.READY;
+    }
+
+    static boolean stationIntersects(AsteroidOrbitRecord.Pose pose, List<BlockBodyEntity.Cell> grid, BlockBodyEntity other) {
+        var centre = pose.centre();
+        var origin = new Vec3(centre.x, centre.y, centre.z);
+        var half = new Vec3(.5, .5, .5);
+        var collision = other.collisionQuery();
+        for (var cell : grid) {
+            var p = cell.pos();
+            var point = origin.plus(pose.rotation().rotate(new Vec3(p.getX()+.5, p.getY()+.5, p.getZ()+.5)));
+            var voxel = new OrientedBox(point, half, pose.rotation());
+            if (collision.contacts(voxel, 0).stream().anyMatch(hit -> hit.penetration() > 1e-6)) return true;
+        }
+        return false;
     }
 
     static List<BlockBodyEntity.Cell> blueprint(long seed) {
@@ -156,20 +342,12 @@ public final class AsteroidOrbitSystem {
                 && !body.isRemoved() ? Optional.of(body) : Optional.empty());
     }
 
-    private static Map<UUID, OrbitalBeltSector> sectorIdentities(ServerWorld world) {
-        var ids = new HashMap<UUID, OrbitalBeltSector>();
-        for (var sector : BELT) ids.put(sector.initial(world.getSeed()).id(), sector);
-        return ids;
-    }
-
     private static void observe(Entity entity, ServerWorld world, boolean unloading) {
         if (!(entity instanceof BlockBodyEntity body) || !eligible(world)) return;
         var saved = saved(world);
         if (!saved.record.id().equals(entity.getUuid())) {
-            // Recover loaded identities without opening four state files on every unrelated body load.
-            var sector = BELT_IDS.computeIfAbsent(world, AsteroidOrbitSystem::sectorIdentities).get(entity.getUuid());
-            if (sector == null) return;
-            saved = saved(world, sector);
+            saved = catalogue(world).byId.get(entity.getUuid());
+            if (saved == null) return;
         }
         var reason = entity.getRemovalReason();
         if (unloading && reason != null && !reason.shouldDestroy()) {
@@ -190,31 +368,59 @@ public final class AsteroidOrbitSystem {
         }
         var saved = saved(world);
         var record = saved.record;
-        String state = describe(world, saved, record.phase() == AsteroidOrbitRecord.Phase.ORBITING
-                ? record.poseAt(world.getTime()) : null, SPAWN_REACH);
+        var pose = record.phase() == AsteroidOrbitRecord.Phase.ORBITING ? record.poseAt(world.getTime()) : null;
+        String state = describe(world, saved, pose, () -> new Box(pose.centre(), pose.centre()).expand(SPAWN_REACH), null);
         source.sendFeedback(() -> Text.literal("Asteroid " + record.id() + " " + state), false);
         return 1;
     }
 
-    private static int beltStatus(ServerCommandSource source) {
+    private static int beltStatus(ServerCommandSource source, boolean debris) {
         var world = source.getWorld();
         if (!eligible(world)) {
             source.sendError(Text.literal("Orbital belt requires the native cubic Ungravity Continuum Overworld."));
             return 0;
         }
-        for (var sector : BELT) {
-            var saved = saved(world, sector);
-            var record = saved.record;
-            String state = describe(world, saved, record.phase() == AsteroidOrbitRecord.Phase.ORBITING
-                    ? sector.poseAt(record, world.getTime()) : null, OrbitalBeltSector.ADMISSION_REACH);
-            source.sendFeedback(() -> Text.literal(sector.key + " " + record.id() + " " + state), false);
+        int count = 0;
+        var catalogue = catalogue(world);
+        var frame = Optional.ofNullable(catalogue.byId.get(catalogue.stationId).station.frame);
+        for (var entry : catalogue.entries) {
+            var target = entry.contact;
+            if (OrbitalStationPage.isPage(target.member) || (target.member != 0) != debris) continue;
+            var pose = entry.saved.record.phase() == AsteroidOrbitRecord.Phase.ORBITING ? target.poseAt(world.getTime(), frame) : null;
+            String state = describe(world, entry.saved, pose, () -> target.bounds(pose), target);
+            String label = target.sector.key + (debris ? "/" + target.member : "");
+            source.sendFeedback(() -> Text.literal(label + " " + target.id + " " + state), false);
+            count++;
         }
-        return BELT.size();
+        return count;
     }
 
-    private static String describe(ServerWorld world, Saved saved, AsteroidOrbitRecord.Pose analytic, double reach) {
+    private static int stationStatus(ServerCommandSource source) {
+        var world = source.getWorld();
+        if (!eligible(world)) return 0;
+        var catalogue = catalogue(world);
+        var dock = catalogue.byId.get(catalogue.stationId);
+        var joint = com.terminaldetector.drmd.world.contraption.BodyJointRegistry.get(world).find(OrbitalStationEngineering.weldId(catalogue.stationId));
+        var engineering = BodySpatialIndex.find(world, catalogue.engineeringId);
+        String state = dock.record.phase() == AsteroidOrbitRecord.Phase.ORBITING ? "ORBITING"
+                : joint.isPresent() ? "CONNECTED" : "NO_DOCK_WELD";
+        String power = engineering.map(body -> body.passengerGravity().lengthSquared() > 0 ? "GRAVITY_ON" : "GRAVITY_OFF").orElse("SECTION_UNOBSERVED");
+        source.sendFeedback(() -> Text.literal("engineering " + catalogue.engineeringId + " " + state + " " + power + " laser=" + dock.station.laser.status(world.getTime())), false);
+        for (var entry : catalogue.entries) {
+            if (!OrbitalStationPage.isPage(entry.contact.member)) continue;
+            int page = OrbitalStationPage.number(entry.contact.member);
+            var pose = entry.saved.record.phase() == AsteroidOrbitRecord.Phase.ORBITING
+                    ? entry.contact.poseAt(world.getTime(), Optional.ofNullable(dock.station.frame)) : null;
+            String detail = describe(world, entry.saved, pose, () -> entry.contact.bounds(pose), entry.contact);
+            source.sendFeedback(() -> Text.literal("section/" + page + " " + entry.contact.id + " " + detail), false);
+        }
+        return 1;
+    }
+
+    private static String describe(ServerWorld world, Saved saved, AsteroidOrbitRecord.Pose analytic, Supplier<Box> bounds, BeltContact target) {
         return switch (saved.record.phase()) {
-            case ORBITING -> (saved.spawnRejected ? "SPAWN_REJECTED" : admission(world, analytic, reach).name())
+            case ORBITING -> (saved.spawnRejected ? "SPAWN_REJECTED" : nearby(world, analytic.centre())
+                    ? regionAdmission(world, bounds.get(), analytic, target).name() : Admission.WAITING_FOR_PLAYER.name())
                     + " at " + coords(analytic.centre());
             case DESTROYED -> "DESTROYED";
             case PHYSICAL -> loaded(world, saved.record).map(body -> (body.boardingMotionPaused() ? "PHYSICS_PAUSED" : "ACTIVE")
@@ -228,15 +434,15 @@ public final class AsteroidOrbitSystem {
     }
 
     private static Saved saved(ServerWorld world) {
-        return saved(world, SAVE_KEY, () -> AsteroidOrbitRecord.initial(world.getSeed(), world.getTime()));
+        return saved(world, SAVE_KEY, () -> AsteroidOrbitRecord.initial(world.getSeed(), world.getTime()), true);
     }
 
-    private static Saved saved(ServerWorld world, OrbitalBeltSector sector) {
-        return saved(world, "drmd_belt_" + sector.key, () -> sector.initial(world.getSeed()));
-    }
-
-    private static Saved saved(ServerWorld world, String key, Supplier<AsteroidOrbitRecord> initial) {
-        var type = new PersistentState.Type<>(() -> new Saved(initial.get()), Saved::read, null);
+    private static Saved saved(ServerWorld world, String key, Supplier<AsteroidOrbitRecord> initial, boolean persistAtBirth) {
+        var type = new PersistentState.Type<>(() -> {
+            var state = new Saved(initial.get());
+            state.setDirty(persistAtBirth); // Untouched belt tracks are identical in every replay of this seed.
+            return state;
+        }, Saved::read, null);
         return world.getPersistentStateManager().getOrCreate(type, key);
     }
 
@@ -244,6 +450,7 @@ public final class AsteroidOrbitSystem {
         private AsteroidOrbitRecord record;
         private boolean spawnRejected;
         private Vec3d lastSeen;
+        private final OrbitalStationState station = new OrbitalStationState();
 
         private Saved(AsteroidOrbitRecord record) {
             this.record = record;
@@ -255,6 +462,7 @@ public final class AsteroidOrbitSystem {
             if (tag.contains("LastX") && tag.contains("LastY") && tag.contains("LastZ")) {
                 state.lastSeen = new Vec3d(tag.getDouble("LastX"), tag.getDouble("LastY"), tag.getDouble("LastZ"));
             }
+            state.station.read(tag);
             state.setDirty(false);
             return state;
         }
@@ -270,6 +478,7 @@ public final class AsteroidOrbitSystem {
                 tag.putDouble("LastY", lastSeen.y);
                 tag.putDouble("LastZ", lastSeen.z);
             }
+            station.write(tag);
             return record.write(tag);
         }
     }

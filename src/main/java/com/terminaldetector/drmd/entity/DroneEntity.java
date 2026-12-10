@@ -5,6 +5,8 @@ import com.terminaldetector.drmd.ai.AiRole;
 import com.terminaldetector.drmd.ai.BombardVillageGoal;
 import com.terminaldetector.drmd.ai.DroneAi;
 import com.terminaldetector.drmd.ai.HostileEnvironment;
+import com.terminaldetector.drmd.ai.LunarDronePattern;
+import com.terminaldetector.drmd.world.level.ArchonMoon;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
 import com.terminaldetector.drmd.weapon.core.WeaponCore;
 import com.terminaldetector.drmd.world.mega.SkyUfoEscorts;
@@ -91,6 +93,13 @@ public class DroneEntity extends HostileEntity {
 
 	public AiRole weaponRole() { return ufoEscort == null ? role : ufoEscort.slot().weapon(); }
 
+    private LunarDronePattern lunarPattern;
+    public void assignLunarPatrol(ArchonMoon.Layer layer) {
+        if(lunarPattern == null) lunarPattern = new LunarDronePattern(layer);
+    }
+    public boolean lunarHolding(long now) { return lunarPattern != null && lunarPattern.holding(now); }
+    public boolean lunarWithdrawing(long now) { return lunarPattern != null && lunarPattern.withdrawing(now); }
+
     /** Goal input before navigation; generic drones keep their existing direct steering. */
     public Vec3d steerFlightVelocity(Vec3d desired){return desired;}
     public boolean continuousFlightSteering(){return false;}
@@ -165,14 +174,15 @@ public class DroneEntity extends HostileEntity {
 
 	@Override
 	public void tick() {
-		if (ufoEscort != null && !getWorld().isClient) {
+		boolean held = com.terminaldetector.drmd.physics.GravyPhysics.controls(this);
+		if (ufoEscort != null && !getWorld().isClient && !held) {
 			ufoEscort.tick(this);
 			if (isRemoved()) return;
 		}
 		super.tick();
 		if (ufoEscort != null && !getWorld().isClient && !ufoEscort.engages(this, getTarget())) setTarget(null);
 		this.setNoGravity(true);
-        com.terminaldetector.drmd.ai.DroneSquadCoordinator.tick(this);
+        if (!held) com.terminaldetector.drmd.ai.DroneSquadCoordinator.tick(this);
 		if (!getWorld().isClient) {
 			if(ragdollReplaced&&!isAlive())setInvisible(true);
 			modEnergy = Math.min(100f, modEnergy + 20f / 20f);
@@ -230,8 +240,12 @@ public class DroneEntity extends HostileEntity {
 			// A declined allocator is still one completed attempt; a later profile change must not
 			// create another corpse. Only an actual registered replacement owns the visible mesh.
 			ragdollAttempted = true;
-			ragdollReplaced = RagdollEntity.spawnFromDrone(this, damageSource) != null;
-			if (ragdollReplaced) setInvisible(true);
+			var wreck = RagdollEntity.spawnFromDrone(this, damageSource);
+			ragdollReplaced = wreck != null;
+			if (ragdollReplaced) {
+				com.terminaldetector.drmd.physics.GravyPhysics.inheritDroneGrip(this, wreck);
+				setInvisible(true);
+			}
 		}
 		// Descent shield/energy orbs — heavier roles drop more often.
 		float shieldChance = switch (role) {
@@ -285,8 +299,12 @@ public class DroneEntity extends HostileEntity {
 				: ProjectileEntity.MESH_BOLT;
         if(ufoEscort!=null)ufoEscort.configureShot(cfg);
         cfg.dir=projectileAim(target,from,dir,cfg);
+        if(lunarPattern!=null){
+            cfg.dir=lunarPattern.aim(world,this,target,from,cfg.dir);
+            if(cfg.dir==null)return false;
+        }
         // A refused/throwing factory cannot charge energy or start a ghost cooldown.
-        if(!withModEnergy(weapon.weaponCost,()->WeaponCore.fireProjectile(cfg)!=null))return false;
+        if(!withModEnergy(weapon.weaponCost,()->lunarPattern==null?WeaponCore.fireProjectile(cfg)!=null:lunarPattern.emit(world,this,cfg)))return false;
         attackCooldown=weapon.weaponCooldown;
         return true;
 	}

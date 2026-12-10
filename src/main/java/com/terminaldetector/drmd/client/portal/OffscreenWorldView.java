@@ -16,6 +16,8 @@ import net.minecraft.client.render.RenderTickCounter;
 import net.minecraft.client.render.WorldRenderer;
 import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
+import org.joml.Quaternionf;
+import com.terminaldetector.drmd.client.flight.GuidedMissileClient;
 import org.joml.Vector3f;
 
 /** Shared native offscreen world view. Reflect or transform the camera, clip at the source/destination plane,
@@ -33,7 +35,7 @@ public final class OffscreenWorldView {
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(mc->{
             if(mc.world!=lastWorld || !DescentConfig.mirrorReflection && !DescentConfig.portalSeeThrough) {
                 if(!busy()) {
-                    MirrorFramebuffer.release();frameProjection=null;framePosition=null;lastWorld=mc.world;
+                    MirrorFramebuffer.release();PortalShaderBridge.release();frameProjection=null;framePosition=null;lastWorld=mc.world;
                     failedView=false;
                 }
             }
@@ -46,7 +48,7 @@ public final class OffscreenWorldView {
 	}
 
     private static net.minecraft.client.world.ClientWorld lastWorld;
-    private static boolean reportedPackView;
+    private static boolean packView;
     private static boolean failedView;
 
 	/** The frame's projection, or null before the first world render of a session. */
@@ -69,7 +71,7 @@ public final class OffscreenWorldView {
 		return depth > 0;
 	}
 
-    record Frame(WorldRenderer renderer, RenderTickCounter tickCounter, Camera camera, GameRenderer gameRenderer,
+    public record Frame(WorldRenderer renderer, RenderTickCounter tickCounter, Camera camera, GameRenderer gameRenderer,
                  LightmapTextureManager lightmap, Matrix4f position, Matrix4f projection) {}
 
     /** A secondary view must start after the primary WorldRenderer has returned.
@@ -77,24 +79,26 @@ public final class OffscreenWorldView {
     public static void renderCompletedFrame(WorldRenderer renderer, RenderTickCounter tickCounter, Camera camera,
                                             GameRenderer gameRenderer, LightmapTextureManager lightmap,
                                             Matrix4f position, Matrix4f projection) {
-        if (busy() || failedView || gameRenderer.isRenderingPanorama()
-                || (!DescentConfig.portalSeeThrough && !DescentConfig.mirrorReflection)) return;
-        if (PortalSeeThroughRenderer.scannedCount() == 0 && MirrorReflectionRenderer.scannedCount() == 0) return;
-        if (SkyContinuum.shaderPackActive()) {
-            if (!reportedPackView) {
-                reportedPackView = true;
-                DiagProblems.record("portal", "Active shader pack owns the world targets; using the static surface");
-            }
-            return;
-        }
-        reportedPackView = false;
-        // The START snapshot reflects the actual world pass and is kept intact by secondary views.
+        if (busy() || gameRenderer.isRenderingPanorama()) return;
+        boolean surfaces = !failedView && (DescentConfig.portalSeeThrough || DescentConfig.mirrorReflection)
+                && (PortalSeeThroughRenderer.scannedCount() != 0 || MirrorReflectionRenderer.scannedCount() != 0);
+        if (!surfaces && !GuidedMissileClient.wantsVideo()) return;
         var frame = new Frame(renderer, tickCounter, camera, gameRenderer, lightmap,
                 new Matrix4f(framePosition == null ? position : framePosition),
                 new Matrix4f(frameProjection == null ? projection : frameProjection));
+        if (GuidedMissileClient.wantsVideo()) GuidedMissileClient.capture(frame);
+        if (!surfaces) return;
+        packView = SkyContinuum.shaderPackActive();
+        PortalShaderBridge.beginFrame(packView);
         try {
-            MirrorReflectionRenderer.renderFrame(frame);
-            PortalSeeThroughRenderer.renderFrame(frame);
+            // Reserve the one live pack-aware view for a linked portal when both surfaces are visible.
+            if (packView) {
+                PortalSeeThroughRenderer.renderFrame(frame);
+                MirrorReflectionRenderer.renderFrame(frame);
+            } else {
+                MirrorReflectionRenderer.renderFrame(frame);
+                PortalSeeThroughRenderer.renderFrame(frame);
+            }
         } catch (RuntimeException | LinkageError failure) {
             failedView = true;
             DiagProblems.record("portal", "Secondary world view suspended: " + failure);
@@ -111,6 +115,8 @@ public final class OffscreenWorldView {
             DiagProblems.record("portal", "surface composite shader is unavailable");
             return false;
         }
+        Matrix4f clipped = clipped(frame.projection(),viewMatrix,viewPos,clipPoint,clipNormal);
+        if (packView) return PortalShaderBridge.draw(frame,viewPos,clipPoint,clipNormal,viewMatrix,clipped,apertures);
 		Framebuffer target = MirrorFramebuffer.get();
 		if (target == null) {
 			// Ordinarily a minimised window, but it is also one of the ways a mirror shows nothing at
@@ -119,9 +125,31 @@ public final class OffscreenWorldView {
 			return false;
 		}
 
-		Camera camera = frame.camera();
-        Matrix4f outerProjection = frame.projection();
-		Vec3d originalPos = camera.getPos();
+        Vec3d originalPos = frame.camera().getPos();
+        drawWorld(frame,accessor,target,viewPos,viewYaw,viewPitch,null,viewMatrix,clipped,frame.projection(),reflected);
+        boolean composited = SurfaceComposite.draw(target,frame.projection(),frame.position(),originalPos,apertures);
+        if (composited) DiagTrace.count("view.drawn");
+        RenderSystem.enableDepthTest();
+        return composited;
+    }
+
+    /** Ordinary perspective into a caller-owned target, after the outer world pass. */
+    public static boolean capture(Frame frame, Framebuffer target, Vec3d viewPos,
+                                  Quaternionf rotation, Matrix4f projection) {
+        if (busy()) return false;
+        Vector3f direction = rotation.transform(new Vector3f(0,0,-1));
+        float yaw = (float)Math.toDegrees(Math.atan2(-direction.x,direction.z));
+        float pitch = (float)-Math.toDegrees(Math.asin(Math.clamp(direction.y,-1f,1f)));
+        drawWorld(frame,(CameraAccessor)frame.camera(),target,viewPos,yaw,pitch,rotation,
+                new Matrix4f().rotation(new Quaternionf(rotation).conjugate()),projection,projection,false);
+        return true;
+    }
+
+    private static void drawWorld(Frame frame, CameraAccessor accessor, Framebuffer target, Vec3d viewPos,
+                                  float viewYaw, float viewPitch, Quaternionf rotation, Matrix4f viewMatrix,
+                                  Matrix4f projection, Matrix4f visibilityProjection, boolean reflected) {
+        Camera camera=frame.camera();
+        Vec3d originalPos=camera.getPos();
         var originalCamera = new BorrowedCameraState(camera,accessor);
 
 		MinecraftClient mc = MinecraftClient.getInstance();
@@ -138,18 +166,23 @@ public final class OffscreenWorldView {
 			((com.terminaldetector.drmd.mixin.client.ViewFramebufferAccess)mc).drmd$framebuffer(target);
             accessor.drmd$invokeSetPos(viewPos);
 			accessor.drmd$invokeSetRotation(viewYaw, viewPitch);
+            if(rotation!=null){
+                camera.getRotation().set(rotation);
+                rotation.transform(camera.getHorizontalPlane().set(0,0,-1));
+                rotation.transform(camera.getVerticalPlane().set(0,1,0));
+                rotation.transform(camera.getDiagonalPlane().set(-1,0,0));
+            }
 
 			Matrix4f positionMatrix = new Matrix4f(viewMatrix);
 			if (reflected) org.lwjgl.opengl.GL11.glFrontFace(originalWinding == org.lwjgl.opengl.GL11.GL_CCW
 				? org.lwjgl.opengl.GL11.GL_CW : org.lwjgl.opengl.GL11.GL_CCW);
-			Matrix4f projection = clipped(outerProjection, positionMatrix, viewPos, clipPoint, clipNormal);
 			// GameRenderer prepares visibility before the main render. A nested render must do
 			// the same for its own camera; Sodium consumes this frustum when building its
 			// visible section list, so reusing the outer one drops geometry behind the player.
 			// Keep visibility conservative: vanilla expands this frustum around the camera.
 			// An oblique near plane excludes that box and can make the expansion loop forever.
 			// The actual draw still uses the oblique projection to clip at the aperture.
-			frame.renderer().setupFrustum(viewPos, positionMatrix, outerProjection);
+			frame.renderer().setupFrustum(viewPos, positionMatrix, visibilityProjection);
 
 			target.setClearColor(0f, 0f, 0f, 1f);
 			target.clear(MinecraftClient.IS_SYSTEM_MAC);
@@ -179,7 +212,7 @@ public final class OffscreenWorldView {
             } finally {
                 try {
                     originalCamera.close();
-                    frame.renderer().setupFrustum(originalPos, frame.position(), outerProjection);
+                    frame.renderer().setupFrustum(originalPos, frame.position(), frame.projection());
                     RenderSystem.setProjectionMatrix(savedProjection,savedSorting);
                     RenderSystem.getModelViewStack().set(savedModelView);
                     RenderSystem.applyModelViewMatrix();
@@ -191,11 +224,7 @@ public final class OffscreenWorldView {
             }
 		}
 
-        boolean composited = SurfaceComposite.draw(target, outerProjection, frame.position(), originalPos, apertures);
-        if (composited) DiagTrace.count("view.drawn");
-        // The outer world pass continues drawing depth-tested geometry after the aperture.
-		RenderSystem.enableDepthTest();
-		return composited;
+
 	}
 
 	/**

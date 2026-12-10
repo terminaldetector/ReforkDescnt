@@ -1,0 +1,72 @@
+package com.terminaldetector.drmd.world.level;
+
+import com.terminaldetector.drmd.entity.ModEntities;
+import com.terminaldetector.drmd.physics.PhysicsProfile;
+import com.terminaldetector.drmd.physics.PhysicsProfileState;
+import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
+import com.terminaldetector.drmd.world.event.WorldEventState;
+import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
+import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraft.block.Blocks;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.test.GameTest;
+import net.minecraft.test.TestContext;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
+
+import java.util.ArrayList;
+
+public final class ArchonShellGameTests implements FabricGameTest {
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "archon-shell-spall")
+    public void currentLunarStoneBecomesOneEditableBodyWithARealImpact(TestContext c) {
+        var world = c.getWorld();
+        var profile = PhysicsProfileState.get(world);
+        var before = profile.profile();
+        var face = c.getAbsolutePos(new BlockPos(4, 12, 4));
+        var site = new ArchonShellFragments.Site(Direction.DOWN, face, 3);
+        var source = new ArrayList<BlockPos>();
+        for (int d = 0; d <= 3; d++) for (int u = -1; u <= 1; u++) for (int v = -1; v <= 1; v++) {
+            if (Math.abs(u) + Math.abs(v) > 1) continue;
+            var at = site.at(d, u, v);
+            world.setBlockState(at, (d == 2 ? Blocks.BASALT : Blocks.TUFF).getDefaultState());
+            source.add(at);
+        }
+        BlockBodyEntity body = null;
+        var plate = face.down();
+        var identity = ArchonShellFragments.identity(world.getSeed(), "shell/0");
+        var moon = ArchonShellFragments.identity(world.getSeed(), "source");
+        try {
+            profile.set(PhysicsProfile.EXPANDED);
+            c.assertTrue(ArchonShellFragments.detach(world, site, 0), "resident physical shell is consumed");
+            c.assertTrue(world.getEntity(identity) instanceof BlockBodyEntity, "stable lunar body spawned");
+            body = (BlockBodyEntity)world.getEntity(identity);
+            c.assertTrue(body.cells().size() == source.size() && source.stream().allMatch(world::isAir),
+                    "all and only the authored stone moved out of the donor world");
+            c.assertTrue(body.orbitalConstructionId().equals(moon) && body.physicsVelocity().y < -15
+                    && body.physicsAngularVelocity().length() > .01, "lunar provenance, velocity and spin on first tick");
+            var sample = body.cells().stream().filter(cell -> cell.state().isOf(Blocks.BASALT)).findFirst().orElseThrow();
+            c.assertTrue(body.setLocalBlock(sample.pos(), Blocks.STONE.getDefaultState()), "fracture remains editable");
+            var saved = body.writeNbt(new NbtCompound());
+            var reloaded = new BlockBodyEntity(ModEntities.BLOCK_BODY, world);
+            reloaded.readNbt(saved);
+            c.assertTrue(reloaded.getUuid().equals(identity) && reloaded.orbitalConstructionId().equals(moon)
+                    && reloaded.getLocalBlock(sample.pos()).isOf(Blocks.STONE) && saved.getBoolean("naturalOrbitalDebris"),
+                    "restored identity, edited rock and autonomous provenance");
+            world.setBlockState(plate, Blocks.STONE.getDefaultState());
+            body.tick();
+            c.assertTrue(world.getBlockEntity(plate) instanceof CarvedBlockEntity
+                    && WorldEventState.get(world).recentImpacts().stream().anyMatch(hit -> hit.body().equals(identity)
+                            && hit.construction().equals(moon) && hit.changed().contains(plate)),
+                    "natural incoming rock leaves an attributed material edit without a player pilot");
+            body.discard();
+            c.assertTrue(ArchonShellFragments.detach(world, site, 0) && world.getEntity(identity) == null,
+                    "an absent old body cannot start a second extraction from its empty source");
+        } finally {
+            if (body != null) body.discard();
+            profile.set(before);
+            for (var pos : source) world.setBlockState(pos, Blocks.AIR.getDefaultState());
+            world.setBlockState(plate, Blocks.AIR.getDefaultState());
+        }
+        c.complete();
+    }
+}

@@ -31,6 +31,11 @@ public final class CompoundCollider {
     public int sectionCount(){return parts==null?(root==null?0:1):parts.size();}
     public Optional<BodyBounds> bounds(){return root==null?Optional.empty():Optional.of(root.bounds);}
     public static CompoundCollider cells(Collection<Cell> source) {
+        return new CompoundCollider(mergedCells(source));
+    }
+
+    /** Exact greedy cuboids, also used to bake distant hull silhouettes without building a physics BVH. */
+    public static List<BodyBounds> mergedCells(Collection<Cell> source) {
         if(source.size()>MAX_CELLS)throw new IllegalArgumentException("collider cell budget");
         var remaining=new TreeSet<Cell>(Comparator.comparingInt(Cell::x).thenComparingInt(Cell::y).thenComparingInt(Cell::z));
         for(Cell c:source) {
@@ -46,7 +51,7 @@ public final class CompoundCollider {
             for(int x=c.x;x<x1;x++)for(int y=c.y;y<y1;y++)for(int z=c.z;z<z1;z++)remaining.remove(new Cell(x,y,z));
             boxes.add(new BodyBounds(new Vec3(c.x,c.y,c.z),new Vec3(x1,y1,z1)));
         }
-        return new CompoundCollider(boxes);
+        return List.copyOf(boxes);
     }
     private static boolean plane(Set<Cell> cells,int x0,int x1,int y0,int y1,int z) {
         for(int x=x0;x<x1;x++)for(int y=y0;y<y1;y++)if(!cells.contains(new Cell(x,y,z)))return false;

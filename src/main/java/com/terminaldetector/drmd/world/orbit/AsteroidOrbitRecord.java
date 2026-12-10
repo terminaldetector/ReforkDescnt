@@ -8,10 +8,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 /** Analytic, saved trajectory until the orbital object transfers to native entity authority. */
-record AsteroidOrbitRecord(UUID id, long shapeSeed, long epochTick, Phase phase) {
-    enum Phase { ORBITING, PHYSICAL, DESTROYED }
+public record AsteroidOrbitRecord(UUID id, long shapeSeed, long epochTick, Phase phase) {
+    public enum Phase { ORBITING, PHYSICAL, DESTROYED }
 
-    record Pose(Vec3d centre, Quat rotation, Vec3d velocity, Vec3d angularVelocity) {}
+    public record Pose(Vec3d centre, Quat rotation, Vec3d velocity, Vec3d angularVelocity) {}
 
     static final Vec3d ORBIT_CENTRE = new Vec3d(32, 4096, 0);
     static final double TRACK_RADIUS = 24;

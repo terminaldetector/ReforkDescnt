@@ -6,6 +6,7 @@ import com.terminaldetector.drmd.world.micro.*;
 import com.terminaldetector.drmd.world.build.AdaptivePlacement;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.LeavesBlock;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.ItemUsageContext;
 import net.minecraft.item.Items;
@@ -19,6 +20,64 @@ import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.world.GameMode;
 
 public class HybridTerrainGameTests implements FabricGameTest {
+    @GameTest(templateName = EMPTY_STRUCTURE)
+    public void foliageDecayStatesHideOnlyMaterialThatStillTouches(TestContext ctx) {
+        var world = ctx.getWorld();
+        var origin = ctx.getAbsolutePos(new BlockPos(4, 5, 4));
+        var neighbour = origin.east();
+        var leaves = Blocks.OAK_LEAVES.getDefaultState().with(LeavesBlock.DISTANCE, 1);
+        var fartherLeaves = leaves.with(LeavesBlock.DISTANCE, 2).with(LeavesBlock.PERSISTENT, true);
+        world.setBlockState(origin, leaves, 2);
+        world.setBlockState(neighbour, fartherLeaves, 2);
+        var material = new HybridTerrain.Data(leaves, MicroGrid.FULL, true);
+        var intact = new HybridMesh(HybridTerrain.snapshot(world, origin, material));
+        ctx.assertTrue(intact.faces().stream().noneMatch(face -> face.direction() == Direction.EAST.getId()),
+                "touching leaf blocks of the same species have no hidden face across a decay boundary");
+
+        long mask = MicroGrid.clear(MicroGrid.FULL, 0, 1, 1);
+        var carved = CarvedBlock.replace(world, neighbour, fartherLeaves, mask);
+        ctx.assertTrue(carved != null && carved.source() == fartherLeaves && carved.mask() == mask,
+                "a damaged canopy keeps its native material, decay state and occupancy");
+        var damaged = new HybridMesh(HybridTerrain.snapshot(world, origin, material));
+        var exposed = damaged.faces().stream().filter(face -> face.direction() == Direction.EAST.getId()).toList();
+        ctx.assertTrue(exposed.size() == 1 && exposed.getFirst().vertices().stream()
+                .map(HybridMesh.Vertex::texturePosition).allMatch(p -> p.x() == 1
+                        && p.y() >= .25 && p.y() <= .5 && p.z() >= .25 && p.z() <= .5),
+                "removing one touching quarter cell exposes just its patch");
+
+        world.setBlockState(neighbour, Blocks.BIRCH_LEAVES.getDefaultState(), 2);
+        var otherSpecies = new HybridMesh(HybridTerrain.snapshot(world, origin, material));
+        ctx.assertTrue(otherSpecies.faces().stream().anyMatch(face -> face.direction() == Direction.EAST.getId()),
+                "distinct translucent leaf materials retain their interface");
+        ctx.complete();
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE)
+    public void travelledTerrainStillCachesNewFlightCollisionShapes(TestContext ctx) {
+        var solid = new HybridMesh.Block(-1L, false, true, true);
+        var cells = new java.util.ArrayList<>(java.util.Collections.nCopies(27, HybridMesh.Block.AIR));
+        cells.set(13, solid);
+        for (int pattern = 0; pattern <= 4096; pattern++) {
+            for (int bit = 0; bit < 13; bit++)
+                cells.set(bit, (pattern & (1 << bit)) == 0 ? HybridMesh.Block.AIR : solid);
+            NaturalGeometry.shape(new HybridMesh.Neighbourhood(cells));
+        }
+        cells.set(13, new HybridMesh.Block(1L, true, false, true));
+        var target = new HybridMesh.Neighbourhood(cells);
+        var result = NaturalGeometry.shape(target);
+        ctx.assertTrue(result instanceof BoundedHybridShape, "the new partial shape is rasterized");
+        var shape = (BoundedHybridShape)result;
+        var expected = shape.getBoundingBoxes();
+        var boxes = new java.util.ArrayList<net.minecraft.util.math.Box>();
+        for (int pass = 0; pass < 128; pass++) {
+            ctx.assertTrue(NaturalGeometry.shape(target) == shape, "a newly explored working set survives cache pressure");
+            boxes.clear();
+            shape.forEachBoardingBox((x, y, z, endX, endY, endZ) -> boxes.add(new net.minecraft.util.math.Box(x, y, z, endX, endY, endZ)));
+            ctx.assertTrue(!boxes.isEmpty() && boxes.equals(expected), "same occupied collision boxes on every capture");
+        }
+        ctx.complete();
+    }
+
     @GameTest(templateName = EMPTY_STRUCTURE)
     public void grappleReleasesWhenCarvingRemovesItsRoundedContact(TestContext ctx) {
         var world = ctx.getWorld();

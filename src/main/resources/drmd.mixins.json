@@ -20,6 +20,7 @@
     "EntityFluidMixin",
     "EntityFieldGravityMixin",
     "ActorFrameTrackerMixin",
+    "GravityGripAiMixin",
     "LocalActorLivingMixin",
     "LocalActorLookMixin",
     "LocalActorAttackMixin",

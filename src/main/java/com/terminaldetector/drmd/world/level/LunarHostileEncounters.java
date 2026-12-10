@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.world.level;
 
 import com.terminaldetector.drmd.ai.AiRole;
 import com.terminaldetector.drmd.ai.HostileEnvironment;
+import com.terminaldetector.drmd.ai.LunarDronePattern;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.entity.mob.ShapesInfantryEntity;
@@ -59,6 +60,7 @@ public final class LunarHostileEncounters {
         ServerTickEvents.END_WORLD_TICK.register(LunarHostileEncounters::tick);
         ServerEntityEvents.ENTITY_LOAD.register((entity,world)->loaded(world,entity));
         ServerEntityEvents.ENTITY_UNLOAD.register((entity,world)->{
+            LunarDronePattern.onUnload(world,entity);
             var frame=FRAMES.get(world);if(frame!=null){frame.loaded.remove(entity.getUuid());frame.absent.remove(entity.getUuid());}
             if(entity instanceof MobEntity&&hasTag(entity)&&ContinuumAltitudeProfile.hasCubicMoon(world)){
                 var reason=entity.getRemovalReason();
@@ -67,7 +69,7 @@ public final class LunarHostileEncounters {
                 }
             }
         });
-        ServerWorldEvents.UNLOAD.register((server,world)->FRAMES.remove(world));
+        ServerWorldEvents.UNLOAD.register((server,world)->{FRAMES.remove(world);LunarDronePattern.forget(world);});
         ServerLifecycleEvents.SERVER_STOPPED.register(server->FRAMES.clear());
     }
     public static Stats stats(ServerWorld world){
@@ -107,12 +109,14 @@ public final class LunarHostileEncounters {
         return null;
     }
     private static void loaded(ServerWorld world,Entity entity){
+        LunarDronePattern.onLoad(world,entity);
         if(!(entity instanceof MobEntity mob)||!hasTag(entity)||!ContinuumAltitudeProfile.hasCubicMoon(world))return;
         var state=saved(world);if(!state.available())return;var lease=owns(state,entity);if(lease==null)return;
         if(world.getTime()>=lease.until){state.release(entity.getUuid());entity.discard();return;}
         var known=state.actors.get(entity.getUuid());
         if(known!=null&&!known.equals(lease))return;
         if(known==null&&!state.reserve(entity.getUuid(),lease)){entity.discard();return;}
+        if(mob instanceof DroneEntity drone)drone.assignLunarPatrol(ArchonMoon.layerAt(drone.getX(),drone.getY(),drone.getZ()));
         FRAMES.computeIfAbsent(world,w->new Frame()).loaded.put(entity.getUuid(),new WeakReference<>(mob));
     }
     private static void tick(ServerWorld world){
@@ -153,7 +157,13 @@ public final class LunarHostileEncounters {
     private static void attempt(ServerWorld world,Saved state,Frame frame,ServerPlayerEntity player,long now){
         var cursor=state.cursor(player.getUuid());if(cursor==null)return;
         var playerPos=player.getPos();
-        var district=LunarPatrol.districtRoster(playerPos);
+        var layer=ArchonMoon.layerAt(playerPos.x,playerPos.y,playerPos.z);
+        if(layer==ArchonMoon.Layer.SHIELD||layer==ArchonMoon.Layer.REACTOR){
+            var phase=ArchonReactor.phase(world);
+            if(phase==com.terminaldetector.drmd.world.end.EndReactorState.Phase.CRITICAL
+                ||phase==com.terminaldetector.drmd.world.end.EndReactorState.Phase.DEFEATED)return;
+        }
+        var district=LunarPatrol.districtRoster(layer);
         var choice=district.isEmpty()?ROSTER.get(Math.floorMod(cursor.variant,ROSTER.size()))
             :variant(district.get(Math.floorMod(cursor.variant,district.size())));
         int rareLimit=choice.special==Special.BOSS?1:choice.special==Special.KEEPER?2:MAX_WORLD;

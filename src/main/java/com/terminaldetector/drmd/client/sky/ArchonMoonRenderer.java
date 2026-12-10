@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.client.sky;
 
+import com.terminaldetector.drmd.client.presentation.ScenePresentation;
 import com.terminaldetector.drmd.world.level.ArchonMoon;
 import net.fabricmc.fabric.api.client.rendering.v1.CoreShaderRegistrationCallback;
 import net.minecraft.client.MinecraftClient;
@@ -13,6 +14,7 @@ import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL11;
 
 /** Analytic exterior of the same sphere sampled by the cubic noise router. */
 final class ArchonMoonRenderer {
@@ -58,7 +60,19 @@ final class ArchonMoonRenderer {
         } else {
             quad.bind();
         }
-        quad.draw(view, projection, shader);
+        boolean wire = ScenePresentation.inWireframeWorld();
+        shader.getUniform("Wireframe").set(wire ? 1 : 0);
+        if (!wire) {
+            quad.draw(view, projection, shader);
+            return;
+        }
+        // The helper quad only bounds the ray pass. Rasterizing its edges gives a diagonal instead of the moon.
+        GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_FILL);
+        try {
+            quad.draw(view, projection, shader);
+        } finally {
+            GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_LINE);
+        }
     }
 
     private static void setColor(String uniform, int rgb) {

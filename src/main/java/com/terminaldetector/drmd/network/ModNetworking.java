@@ -258,7 +258,21 @@ public final class ModNetworking {
 
 	/** Local visual smoke snapshot, with double precision for the cubic world. */
 	public record SmokePayload(Identifier dimension, java.util.List<Cloud> clouds) implements CustomPayload {
-		public record Cloud(long id, double x, double y, double z, float radius, float density, int colorRgb) {}
+		public record Cloud(long id, double x, double y, double z, float radius, float density, int colorRgb, boolean conceals) {
+            public Cloud(long id, double x, double y, double z, float radius, float density, int colorRgb) {
+                this(id, x, y, z, radius, density, colorRgb, true);
+            }
+            // The original wire format uses 32 bits for RGB. Keep its three colour bytes intact.
+            private static final int DECORATIVE = 1 << 24;
+            int wireColor() { return (colorRgb & 0x00ff_ffff) | (conceals ? 0 : DECORATIVE); }
+            static Cloud decode(RegistryByteBuf buf) {
+                long id = buf.readVarLong();
+                double x = buf.readDouble(), y = buf.readDouble(), z = buf.readDouble();
+                float radius = buf.readFloat(), density = buf.readFloat();
+                int packed = buf.readInt();
+                return new Cloud(id, x, y, z, radius, density, packed & 0x00ff_ffff, (packed & DECORATIVE) == 0);
+            }
+        }
 
 		public static final Id<SmokePayload> ID = new Id<>(Identifier.of(DescentMod.MOD_ID, "smoke_v2"));
 		public static final PacketCodec<RegistryByteBuf, SmokePayload> CODEC = PacketCodec.of(
@@ -272,7 +286,7 @@ public final class ModNetworking {
 						buf.writeDouble(cloud.z());
 						buf.writeFloat(cloud.radius());
 						buf.writeFloat(cloud.density());
-						buf.writeInt(cloud.colorRgb());
+						buf.writeInt(cloud.wireColor());
 					}
 				},
 				buf -> {
@@ -283,8 +297,7 @@ public final class ModNetworking {
 					}
 					var clouds = new java.util.ArrayList<Cloud>(count);
 					for (int i = 0; i < count; i++) {
-						clouds.add(new Cloud(buf.readVarLong(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
-								buf.readFloat(), buf.readFloat(), buf.readInt()));
+						clouds.add(Cloud.decode(buf));
 					}
 					return new SmokePayload(dimension, clouds);
 				});
@@ -506,6 +519,7 @@ public final class ModNetworking {
 	public static void register() {
         com.terminaldetector.drmd.world.mega.UfoControlSystem.register();
         FlightBodyNetworking.register();
+        TerrainImpactSync.register();
         BoardingNetworking.register();
         PayloadTypeRegistry.playC2S().register(PortalProjectorPayload.ID,PortalProjectorPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(PortalProjectorPayload.ID,(p,c)->c.server().execute(()->

@@ -160,15 +160,18 @@ public final class DroneAi {
 			if (swarm.lengthSquared() > 1e-6) {
 				desire = desire.add(swarm.multiply(1.15));
 			}
-			if (desire.lengthSquared() < 1e-6) desire = toTarget;
+			boolean withdrawing = drone.lunarWithdrawing(now);
+            if (withdrawing) desire = pos.subtract(tpos);
+            if (desire.lengthSquared() < 1e-6) desire = toTarget;
 			desire = desire.normalize();
-            boolean seekSight=navigation.occluded(tpos);
+            boolean seekSight=!withdrawing && navigation.occluded(tpos);
             if(seekSight&&toTarget.lengthSquared()>1e-6)desire=toTarget.normalize();
 
 			double maxSpd = DescentMod.su(drone.getRole().speed);
 			if ("standoff".equals(style)) maxSpd *= 0.9;
 			if ("anchor".equals(style)) maxSpd *= 0.75;
-			Vec3d vel = navigation.steer(drone.steerFlightVelocity(desire.multiply(maxSpd / 20.0)),!seekSight&&drone.getPhase()==Phase.BREAK?pos.add(desire.multiply(16)):tpos,seekSight);
+            if (drone.lunarHolding(now)) maxSpd *= .15;
+			Vec3d vel = navigation.steer(drone.steerFlightVelocity(desire.multiply(maxSpd / 20.0)),(withdrawing||!seekSight&&drone.getPhase()==Phase.BREAK)?pos.add(desire.multiply(16)):tpos,seekSight);
 			drone.setVelocity(vel);
 			drone.velocityModified = true;
 			alignAttitude(drone, vel, desire, dt);

@@ -1,0 +1,141 @@
+package com.terminaldetector.drmd.network;
+
+import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
+import com.terminaldetector.drmd.world.orbit.AsteroidOrbitRecord;
+import com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem;
+import com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem.BeltContact;
+import com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem.BeltStationFrame;
+import com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem.BeltStrike;
+import com.terminaldetector.drmd.world.orbit.OrbitalBeltSector;
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.network.RegistryByteBuf;
+import net.minecraft.network.codec.PacketCodec;
+import net.minecraft.network.packet.CustomPayload;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.util.Identifier;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.WeakHashMap;
+
+/** The shared orbit evaluator needs only membership, identities and the cycle offsets of surviving tracks. */
+public final class BeltCatalogueSync {
+    private static final int CAPACITY = java.util.Arrays.stream(OrbitalBeltSector.values()).mapToInt(s -> s.maxMember() + 1).sum();
+    private record Sent(Snapshot catalogue, StationPose station, long strikeAt) {}
+    private static final Map<ServerPlayerEntity, Sent> SENT = new WeakHashMap<>();
+
+    private BeltCatalogueSync() {}
+
+    public record Snapshot(Identifier world, List<BeltContact> contacts) implements CustomPayload {
+        public Snapshot {
+            if (contacts.size() > CAPACITY) throw new IllegalArgumentException("Invalid orbital catalogue size");
+            contacts = List.copyOf(contacts);
+        }
+
+        public static final Id<Snapshot> ID = new Id<>(Identifier.of("drmd", "orbital_belt_v1"));
+        public static final PacketCodec<RegistryByteBuf, Snapshot> CODEC = PacketCodec.of((payload, buf) -> {
+            buf.writeIdentifier(payload.world);
+            buf.writeVarInt(payload.contacts.size());
+            for (var contact : payload.contacts) {
+                buf.writeUuid(contact.id());
+                buf.writeEnumConstant(contact.sector());
+                buf.writeVarInt(contact.member());
+                buf.writeVarInt(contact.cycleOffset());
+            }
+        }, buf -> {
+            var dimension = buf.readIdentifier();
+            int count = buf.readVarInt();
+            if (count < 0 || count > CAPACITY) throw new IllegalArgumentException("Invalid orbital catalogue size");
+            var contacts = new ArrayList<BeltContact>(count);
+            for (int i = 0; i < count; i++) {
+                var id = buf.readUuid();
+                var sector = buf.readEnumConstant(OrbitalBeltSector.class);
+                int member = buf.readVarInt(), offset = buf.readVarInt();
+                if (member < 0 || member > sector.maxMember() || offset < 0 || offset >= OrbitalBeltSector.CYCLE_TICKS) {
+                    throw new IllegalArgumentException("Invalid orbital track");
+                }
+                contacts.add(new BeltContact(id, sector, member, offset));
+            }
+            return new Snapshot(dimension, contacts);
+        });
+
+        @Override public Id<? extends CustomPayload> getId() { return ID; }
+    }
+
+    /** Motion of the physical reference section is independent of changes to catalogue membership. */
+    public record StationPose(Identifier world, Optional<BeltStationFrame> frame) implements CustomPayload {
+        public static final Id<StationPose> ID = new Id<>(Identifier.of("drmd", "orbital_station_pose_v1"));
+        public static final PacketCodec<RegistryByteBuf, StationPose> CODEC = PacketCodec.of((packet, buf) -> {
+            buf.writeIdentifier(packet.world);
+            buf.writeBoolean(packet.frame.isPresent());
+            packet.frame.ifPresent(frame -> {
+                buf.writeVarLong(frame.worldTick());
+                var pose = frame.pose();
+                buf.writeVec3d(pose.centre());
+                var q = pose.rotation();
+                buf.writeDouble(q.x()); buf.writeDouble(q.y()); buf.writeDouble(q.z()); buf.writeDouble(q.w());
+                buf.writeVec3d(pose.velocity());
+                buf.writeVec3d(pose.angularVelocity());
+            });
+        }, buf -> {
+            var dimension = buf.readIdentifier();
+            if (!buf.readBoolean()) return new StationPose(dimension, Optional.empty());
+            long tick = buf.readVarLong();
+            var origin = buf.readVec3d();
+            var q = new Quat(buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble());
+            var pose = new AsteroidOrbitRecord.Pose(origin, q, buf.readVec3d(), buf.readVec3d());
+            return new StationPose(dimension, Optional.of(new BeltStationFrame(tick, pose)));
+        });
+        @Override public Id<? extends CustomPayload> getId() { return ID; }
+    }
+
+    /** A short-lived visual receipt of a server-confirmed impact. Receipt never triggers world edits. */
+    public record StationStrike(Identifier world, BeltStrike event) implements CustomPayload {
+        public static final int LIGHT_TICKS = 20;
+        public static final Id<StationStrike> ID = new Id<>(Identifier.of("drmd", "orbital_station_strike_v1"));
+        public static final PacketCodec<RegistryByteBuf, StationStrike> CODEC = PacketCodec.of((packet, buf) -> {
+            buf.writeIdentifier(packet.world());
+            buf.writeVarLong(packet.event().cycle());
+            buf.writeVarLong(packet.event().firedAt());
+            buf.writeVec3d(packet.event().origin());
+            buf.writeVec3d(packet.event().end());
+        }, buf -> new StationStrike(buf.readIdentifier(), new BeltStrike(buf.readVarLong(), buf.readVarLong(), buf.readVec3d(), buf.readVec3d())));
+
+        public float lightAt(double serverTick) {
+            double age = serverTick - event.firedAt();
+            return age < 0 || age >= LIGHT_TICKS ? 0f : (float) (1.0 - age / LIGHT_TICKS);
+        }
+        @Override public Id<? extends CustomPayload> getId() { return ID; }
+    }
+
+    public static void register() {
+        PayloadTypeRegistry.playS2C().register(Snapshot.ID, Snapshot.CODEC);
+        PayloadTypeRegistry.playS2C().register(StationPose.ID, StationPose.CODEC);
+        PayloadTypeRegistry.playS2C().register(StationStrike.ID, StationStrike.CODEC);
+        ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((player, before, after) -> SENT.remove(player));
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> SENT.remove(handler.player));
+        ServerTickEvents.END_WORLD_TICK.register(world -> {
+            if (world.getTime() % 5 != 0 || world.getPlayers().isEmpty()) return;
+            var payload = new Snapshot(world.getRegistryKey().getValue(), AsteroidOrbitSystem.distantBelt(world));
+            var station = new StationPose(payload.world(), AsteroidOrbitSystem.distantStationFrame(world));
+            var strike = AsteroidOrbitSystem.distantStrike(world).map(hit -> new StationStrike(payload.world(), hit));
+            long strikeAt = strike.map(event -> event.event().firedAt()).orElse(Long.MIN_VALUE);
+            var state = new Sent(payload, station, strikeAt);
+            for (var player : world.getPlayers()) {
+                if (!ServerPlayNetworking.canSend(player, Snapshot.ID) || !ServerPlayNetworking.canSend(player, StationPose.ID)) continue;
+                var previous = SENT.put(player, state);
+                if (previous == null || !payload.equals(previous.catalogue())) ServerPlayNetworking.send(player, payload);
+                if (previous == null || !station.equals(previous.station())) ServerPlayNetworking.send(player, station);
+                if (strike.isPresent() && (previous == null || strikeAt != previous.strikeAt()) && ServerPlayNetworking.canSend(player, StationStrike.ID)) {
+                    ServerPlayNetworking.send(player, strike.get());
+                }
+            }
+        });
+    }
+}

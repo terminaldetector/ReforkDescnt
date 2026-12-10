@@ -6,6 +6,7 @@
   "uniforms": [
     {"name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]},
     {"name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]},
+    {"name": "Wireframe", "type": "int", "count": 1, "values": [0]},
     {"name": "CenterDelta", "type": "float", "count": 3, "values": [0, 0, 0]},
     {"name": "ShellTerms", "type": "float", "count": 3, "values": [0, 0, 0]},
     {"name": "SunAndAlpha", "type": "float", "count": 3, "values": [0, 0, 0]},

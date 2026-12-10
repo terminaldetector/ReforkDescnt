@@ -28,6 +28,7 @@ public class ProjectileRenderer extends EntityRenderer<ProjectileEntity> {
 	@Override
 	public void render(ProjectileEntity entity, float yaw, float tickDelta, MatrixStack matrices,
 					   VertexConsumerProvider consumers, int light) {
+        if (com.terminaldetector.drmd.client.flight.GuidedMissileClient.isCameraProjectile(entity.getId())) return;
 		Vec3d vel = entity.getVisualVelocity();
 		int argb = 0xFF000000 | entity.getColorRgb();
 		int mesh = entity.getMeshKind();

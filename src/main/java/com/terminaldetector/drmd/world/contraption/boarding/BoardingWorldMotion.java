@@ -4,6 +4,7 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.physics.collision.*;
 import com.terminaldetector.drmd.world.access.*;
+import com.terminaldetector.drmd.world.geometry.BoundedHybridShape;
 import net.minecraft.block.ShapeContext;
 import net.minecraft.entity.MovementType;
 import net.minecraft.entity.player.PlayerEntity;
@@ -138,9 +139,14 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
             shapes.add(new BodyBounds(new Vec3(x,y,z),new Vec3(x+1.0,y+1.0,z+1.0)));
             return;
         }
-        for(var box:shape.getBoundingBoxes())if(box.getLengthX()>1e-10&&box.getLengthY()>1e-10&&box.getLengthZ()>1e-10)
-            shapes.add(new BodyBounds(new Vec3(x+box.minX,y+box.minY,z+box.minZ),
-                new Vec3(x+box.maxX,y+box.maxY,z+box.maxZ)));
+        VoxelShapes.BoxConsumer add = (minX, minY, minZ, maxX, maxY, maxZ) -> {
+            if (maxX - minX > 1e-10 && maxY - minY > 1e-10 && maxZ - minZ > 1e-10) {
+                shapes.add(new BodyBounds(new Vec3(x + minX, y + minY, z + minZ),
+                        new Vec3(x + maxX, y + maxY, z + maxZ)));
+            }
+        };
+        if (shape instanceof BoundedHybridShape hybrid) hybrid.forEachBoardingBox(add);
+        else shape.forEachBox(add);
     }
 
     @Override public boolean canOrient(Vec3 feet,Quat frame){return clip.canOrient(feet,frame)&&(loading==null||loading.canOrient(feet,frame));}

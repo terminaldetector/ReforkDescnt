@@ -1,0 +1,17 @@
+{
+  "vertex": "drmd:belt_geometry",
+  "fragment": "drmd:belt_geometry",
+  "attributes": ["Position", "Color"],
+  "samplers": [],
+  "uniforms": [
+    {"name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]},
+    {"name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]},
+    {"name": "BodyTransform", "type": "matrix4x4", "count": 16, "values": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]},
+    {"name": "NearObject", "type": "int", "count": 1, "values": [0]},
+    {"name": "MoonDelta", "type": "float", "count": 3, "values": [0, 0, 0]},
+    {"name": "LegacyMin", "type": "float", "count": 3, "values": [0, 0, 0]},
+    {"name": "LegacyMax", "type": "float", "count": 3, "values": [0, 0, 0]},
+    {"name": "MoonGap", "type": "float", "count": 1, "values": [-1]},
+    {"name": "Exposure", "type": "float", "count": 1, "values": [1]}
+  ]
+}
