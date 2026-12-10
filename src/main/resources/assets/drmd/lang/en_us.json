@@ -1,9 +1,11 @@
 {
   "pack.drmd.world_profiles": "Ungravity world modes",
   "pack.drmd.ungravity_continuum": "Ungravity Continuum",
+  "pack.drmd.ungravity_cubic_moon": "Ungravity Continuum — Cubic Moon",
   "pack.drmd.infinity_psychedelic": "Infinity Psychedelic",
   "generator.drmd.vanilla_survival": "Vanilla with Ungravity equipment",
   "generator.drmd.ungravity_continuum": "Ungravity Continuum",
+  "generator.drmd.ungravity_cubic_moon": "Continuum · Cubic Moon 70k³",
   "generator.drmd.infinity_psychedelic": "Infinity Psychedelic",
   "screen.drmd.world_profile.title": "Create an Ungravity world",
   "screen.drmd.world_profile.active": "%s · Y %s to %s",

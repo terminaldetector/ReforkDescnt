@@ -7,7 +7,7 @@ import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
-import com.terminaldetector.drmd.world.level.WorldGenerationProfile;
+import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.planet.OrbitalObjectGeometry;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
@@ -25,7 +25,6 @@ import net.minecraft.util.math.Box;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.PersistentState;
-import net.minecraft.world.World;
 
 import java.util.List;
 import java.util.Locale;
@@ -55,8 +54,7 @@ public final class AsteroidOrbitSystem {
     }
 
     private static boolean eligible(ServerWorld world) {
-        return world.getRegistryKey() == World.OVERWORLD
-                && world.getDimensionEntry().matchesKey(WorldGenerationProfile.Preset.UNGRAVITY_CONTINUUM.dimensionType())
+        return ContinuumAltitudeProfile.applies(world)
                 && CubicAvailability.backend(world) == CubicAvailability.Backend.NATIVE_CUBIC;
     }
 

@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.client;
 import com.terminaldetector.drmd.world.level.WorldModeAuthority;
 
 import com.terminaldetector.drmd.client.config.DescentConfig;
+import com.terminaldetector.drmd.client.flight.FlightBodyClient;
 import com.terminaldetector.drmd.client.input.DescentKeybinds;
 import com.terminaldetector.drmd.client.render.ModEntityRenderers;
 import com.terminaldetector.drmd.client.render.WeaponViewRenderer;
@@ -58,7 +59,7 @@ public class DescentClient implements ClientModInitializer {
         com.terminaldetector.drmd.client.flight.BodySpatialClient.register();
         com.terminaldetector.drmd.client.flight.BoardingClient.register();
         com.terminaldetector.drmd.client.flight.UfoControlClient.register();
-        com.terminaldetector.drmd.client.flight.FlightBodyClient.register();
+        FlightBodyClient.register();
         com.terminaldetector.drmd.client.flight.BodyEditClient.register();
 		com.terminaldetector.drmd.world.access.CubicAvailability.bindClientThread(
 				()->net.minecraft.client.MinecraftClient.getInstance().isOnThread());
@@ -238,7 +239,8 @@ public class DescentClient implements ClientModInitializer {
 			}
 			// Seam teleport yanks Y; soft SyncPayload blend leaves the predictor fighting for seconds.
 			double y = client.player.getY();
-			if (DescentClientState.enabled && !Double.isNaN(lastY) && Math.abs(y - lastY) > 12.0) {
+			if (DescentClientState.enabled && !FlightBodyClient.ownsVelocity(client.world)
+					&& !Double.isNaN(lastY) && Math.abs(y - lastY) > 12.0) {
 				com.terminaldetector.drmd.client.flight.DescentFlightMotion.snapToServerVelocity(
 						DescentClientState.velX, DescentClientState.velY, DescentClientState.velZ);
 			}
@@ -324,8 +326,10 @@ public class DescentClient implements ClientModInitializer {
 			com.terminaldetector.drmd.DescentPlayerData.get(local).setEnabled(payload.enabled());
 		}
 
-		if (local != null && payload.enabled() && !local.isSpectator()) {
-			// Authority, not command: client integrator converges on this. See DescentFlightMotion.
+		if (local != null && payload.enabled() && !local.isSpectator()
+				&& !FlightBodyClient.ownsVelocity(local.getWorld())) {
+			// Native FlightBody packets already carry the reconciled velocity. The generic
+			// state can still contain the integrator's pre-contact velocity for this tick.
 			com.terminaldetector.drmd.client.flight.DescentFlightMotion.onServerVelocity(
 					payload.velX(), payload.velY(), payload.velZ());
 		}

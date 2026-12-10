@@ -1,6 +1,6 @@
 package com.terminaldetector.drmd.world.atmosphere;
 
-import com.terminaldetector.drmd.world.level.WorldGenerationProfile;
+import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.level.WorldLevels;
 import net.minecraft.world.World;
 
@@ -17,7 +17,7 @@ public final class AtmosphereColumn {
 
     public static boolean applies(World world) {
         return world.getRegistryKey().equals(World.OVERWORLD)
-                && (world.getDimensionEntry().matchesKey(WorldGenerationProfile.Preset.UNGRAVITY_CONTINUUM.dimensionType())
+                && (ContinuumAltitudeProfile.applies(world)
                 || WorldLevels.isLunarColumn(world));
     }
 

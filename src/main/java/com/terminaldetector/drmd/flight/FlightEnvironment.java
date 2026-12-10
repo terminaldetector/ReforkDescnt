@@ -1,9 +1,13 @@
 package com.terminaldetector.drmd.flight;
 
+import com.terminaldetector.drmd.DescentMod;
+import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.world.atmosphere.AtmosphereBand;
 import com.terminaldetector.drmd.world.atmosphere.AtmosphereColumn;
+import com.terminaldetector.drmd.world.gravity.MoonGravity;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.level.WorldLevels;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 
 /** Shared environmental coefficients only; both existing movement integrators keep their state. */
@@ -16,6 +20,13 @@ public record FlightEnvironment(float accelerationMultiplier,float dragCoefficie
         var level = WorldLevels.at(y);
         return world.getRegistryKey().equals(World.END)
                 || level == WorldLevels.Level.END || level == WorldLevels.Level.ORBITAL ? 0 : 1;
+    }
+
+    public static Vec3d lunarImpulse(World world, Vec3d position, double seconds) {
+        Vec3d pull = MoonGravity.relativePull(world, position);
+        // A celestial field acts while the pilot is steering and uses the same fixed scale on both sides.
+        double nominalGravity = DescentMod.su(FlightSystem.MICRO_GRAV + DescentPlayerData.DEFAULT_GRAVITY);
+        return pull == Vec3d.ZERO ? pull : pull.multiply(nominalGravity * seconds);
     }
 
     public static FlightEnvironment resolve(World world, double y, float accelerator, float speed, float drag) {

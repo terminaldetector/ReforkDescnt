@@ -98,7 +98,38 @@
           "surface_depth_multiplier": 0,
           "add_stone_depth": false
         },
-        "then_run": {"type": "minecraft:block", "result_state": {"Name": "minecraft:andesite"}}
+        "then_run": {
+          "type": "minecraft:sequence",
+          "sequence": [
+            {
+              "type": "minecraft:condition",
+              "if_true": {
+                "type": "minecraft:not",
+                "invert": {
+                  "type": "minecraft:y_above",
+                  "anchor": {"absolute": 2120},
+                  "surface_depth_multiplier": 0,
+                  "add_stone_depth": false
+                }
+              },
+              "then_run": {"type": "minecraft:block", "result_state": {"Name": "minecraft:end_stone"}}
+            },
+            {
+              "type": "minecraft:condition",
+              "if_true": {
+                "type": "minecraft:not",
+                "invert": {
+                  "type": "minecraft:y_above",
+                  "anchor": {"absolute": 2156},
+                  "surface_depth_multiplier": 0,
+                  "add_stone_depth": false
+                }
+              },
+              "then_run": {"type": "minecraft:block", "result_state": {"Name": "minecraft:purpur_block"}}
+            },
+            {"type": "minecraft:block", "result_state": {"Name": "minecraft:andesite"}}
+          ]
+        }
       },
       {
         "type": "minecraft:condition",

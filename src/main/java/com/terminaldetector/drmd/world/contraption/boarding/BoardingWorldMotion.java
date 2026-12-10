@@ -8,6 +8,8 @@ import net.minecraft.block.ShapeContext;
 import net.minecraft.entity.MovementType;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.math.*;
+import net.minecraft.util.shape.VoxelShape;
+import net.minecraft.util.shape.VoxelShapes;
 import net.minecraft.world.chunk.WorldChunk;
 import java.util.*;
 
@@ -42,6 +44,10 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
     }
     public static BoardingWorldMotion captureFlight(PlayerEntity player,DynamicBodyAttachment.State state,boolean replay) {
         return capture(player,state,replay,true,null);
+    }
+    /** A correction can preview hull reactions and apply its result against the same captured world. */
+    public BoardingWorldMotion preview() {
+        return replay ? this : new BoardingWorldMotion(player,clip,true,loading,flightReplayBounds);
     }
     /** Reuse only the previous read-only capture from the same synchronous packet replay. */
     public static BoardingWorldMotion captureFlightReplay(PlayerEntity player,DynamicBodyAttachment.State state,BoardingWorldMotion previous) {
@@ -105,8 +111,7 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
             var stateAt=chunk.getBlockState(pos);
             if(stateAt.isAir())continue;
             var shape=stateAt.getCollisionShape(world,pos,context);
-            for(var b:shape.getBoundingBoxes())if(b.getLengthX()>1e-10&&b.getLengthY()>1e-10&&b.getLengthZ()>1e-10)
-                shapes.add(new BodyBounds(new Vec3(x+b.minX,y+b.minY,z+b.minZ),new Vec3(x+b.maxX,y+b.maxY,z+b.maxZ)));
+            appendBlockCollision(shapes,shape,x,y,z);
             if(shapes.size()>16000){overflow=true;break outer;}
         }
         var region=new Box(x0,y0,z0,x1+1,y1+1,z1+1);
@@ -125,6 +130,19 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
             replay,nativeFlight?new FlightLoadingClip(unknown,player.getWidth(),player.getHeight()):null,
             flight&&replay?captureBounds:null);
     }
+
+    static void appendBlockCollision(List<BodyBounds> shapes,VoxelShape shape,int x,int y,int z) {
+        // The canonical full cube already represents one unit box. Avoid allocating
+        // Minecraft's intermediate list and Box for every solid terrain block.
+        if(shape==VoxelShapes.fullCube()) {
+            shapes.add(new BodyBounds(new Vec3(x,y,z),new Vec3(x+1.0,y+1.0,z+1.0)));
+            return;
+        }
+        for(var box:shape.getBoundingBoxes())if(box.getLengthX()>1e-10&&box.getLengthY()>1e-10&&box.getLengthZ()>1e-10)
+            shapes.add(new BodyBounds(new Vec3(x+box.minX,y+box.minY,z+box.minZ),
+                new Vec3(x+box.maxX,y+box.maxY,z+box.maxZ)));
+    }
+
     @Override public boolean canOrient(Vec3 feet,Quat frame){return clip.canOrient(feet,frame)&&(loading==null||loading.canOrient(feet,frame));}
     private DynamicBodyAttachment.Move checkedMove(Vec3 feet,Quat frame,Vec3 requested) {
         var limited=loading==null?requested:loading.clip(feet,frame,requested);

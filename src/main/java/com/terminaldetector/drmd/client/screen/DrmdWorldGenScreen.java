@@ -42,7 +42,7 @@ public final class DrmdWorldGenScreen extends Screen {
         this.parent = parent;
         creator = parent.getWorldCreator();
         var current = creator.getWorldType().preset();
-        ungravityPreset = Preset.UNGRAVITY_CONTINUUM;
+        ungravityPreset = Preset.UNGRAVITY_CUBIC_MOON;
         mode = Mode.VANILLA;
         for (var option : Preset.values()) {
             if (option.mode() == Mode.UNGRAVITY && current != null && current.matchesKey(option.key())) {

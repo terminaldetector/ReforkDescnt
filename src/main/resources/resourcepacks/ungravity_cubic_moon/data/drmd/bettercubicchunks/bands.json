@@ -1,0 +1,10 @@
+{
+  "drmd:ungravity_cubic_moon": {
+    "generation_min_y": -64,
+    "generation_height": 384,
+    "lava_floor_height": 0,
+    "lod_sky_min_y": 10064,
+    "lod_sky_max_y": 10496,
+    "air_above_y": 80064
+  }
+}

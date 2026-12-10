@@ -1,10 +1,12 @@
 package com.terminaldetector.drmd.world.end;
 
+import com.terminaldetector.drmd.ai.HostileEnvironment;
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
 import com.terminaldetector.drmd.weapon.core.WeaponCore;
 import com.terminaldetector.drmd.weapon.fx.WeaponFx;
 import com.terminaldetector.drmd.world.WorldRules;
+import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.terminaldetector.drmd.world.fire.FireSystem;
 import com.terminaldetector.drmd.world.gen2.MacroEntry;
 import com.terminaldetector.drmd.world.gen2.MacroWorld;
@@ -45,6 +47,7 @@ public class EndReactorBossEntity extends HostileEntity {
 	private float orbit;
 	private int beamCd;
 	private int pulseCd;
+	private boolean lunarEncounter;
 
 	public EndReactorBossEntity(EntityType<? extends EndReactorBossEntity> type, World world) {
 		super(type, world);
@@ -65,6 +68,9 @@ public class EndReactorBossEntity extends HostileEntity {
 
 	public void setAnchor(Vec3d a) { this.anchor = a; }
 
+	/** The same reactor combat, with a phase local to this lunar encounter. */
+	public void setLunarEncounter() { lunarEncounter = true; }
+
 	@Override
 	protected void initGoals() {}
 
@@ -75,28 +81,22 @@ public class EndReactorBossEntity extends HostileEntity {
 		if (!(getWorld() instanceof ServerWorld sw)) return;
 
 		if (anchor == Vec3d.ZERO) anchor = getPos();
-		EndReactorState state = EndReactorState.get(sw);
-		int crystals = EndReactorSession.countShieldCrystals(sw);
-
-		if (state.getPhase() != EndReactorState.Phase.DEFEATED) {
-			if (crystals > 0) {
-				if (state.getPhase() != EndReactorState.Phase.SHIELDED) state.setPhase(EndReactorState.Phase.SHIELDED);
-			} else if (getHealth() / getMaxHealth() < 0.35f) {
-				state.setPhase(EndReactorState.Phase.CRITICAL);
-			} else {
-				state.setPhase(EndReactorState.Phase.EXPOSED);
-			}
+		int crystals = lunarEncounter ? 0 : EndReactorSession.countShieldCrystals(sw);
+		boolean shielded = crystals > 0;
+		boolean critical = getHealth() / getMaxHealth() < 0.35f;
+		if (!lunarEncounter) {
+			var state = EndReactorState.get(sw);
+			var next = shielded ? EndReactorState.Phase.SHIELDED
+					: critical ? EndReactorState.Phase.CRITICAL : EndReactorState.Phase.EXPOSED;
+			if (state.getPhase() != EndReactorState.Phase.DEFEATED && state.getPhase() != next) state.setPhase(next);
+			critical = state.getPhase() == EndReactorState.Phase.CRITICAL;
 		}
 
-		boolean shielded = crystals > 0;
 		bossBar.setName(Text.literal(shielded
 				? "Giga-Reactor · SHIELD (" + crystals + " crystals)"
-				: (state.getPhase() == EndReactorState.Phase.CRITICAL
-				? "Giga-Reactor · CRITICAL"
-				: "Giga-Reactor · CORE EXPOSED")));
+				: (lunarEncounter ? "Lunar Reactor" : "Giga-Reactor") + (critical ? " · CRITICAL" : " · CORE EXPOSED")));
 		bossBar.setPercent(MathHelper.clamp(getHealth() / getMaxHealth(), 0f, 1f));
-		bossBar.setColor(shielded ? BossBar.Color.BLUE
-				: (state.getPhase() == EndReactorState.Phase.CRITICAL ? BossBar.Color.RED : BossBar.Color.PURPLE));
+		bossBar.setColor(shielded ? BossBar.Color.BLUE : critical ? BossBar.Color.RED : BossBar.Color.PURPLE);
 
 		orbit += shielded ? 0.008f : 0.02f;
 		double r = shielded ? 4.0 : 7.0;
@@ -107,17 +107,24 @@ public class EndReactorBossEntity extends HostileEntity {
 		if (beamCd > 0) beamCd--;
 		if (pulseCd > 0) pulseCd--;
 
-		PlayerEntity near = sw.getClosestPlayer(this, 64);
+		PlayerEntity near = lunarEncounter ? sw.getClosestPlayer(getX(), getY(), getZ(), 64,
+				e -> e instanceof PlayerEntity player && HostileEnvironment.isHostileTarget(this, player))
+				: sw.getClosestPlayer(this, 64);
+		if (lunarEncounter || near != null) setTarget(near);
 		if (near != null) {
-			setTarget(near);
 			lookAt(near);
-			if (!shielded && beamCd <= 0 && squaredDistanceTo(near) < 48 * 48) {
-				fireBeam(sw, near);
-				beamCd = state.getPhase() == EndReactorState.Phase.CRITICAL ? 18 : 32;
+			boolean beamReady = beamCd <= 0 && squaredDistanceTo(near) < 48 * 48;
+			boolean combatReady = !shielded && (beamReady || pulseCd <= 0);
+			if (combatReady && lunarEncounter) {
+				combatReady = WorldEditSafety.loadedSegment(sw, getEyePos(), near.getEyePos()) && canSee(near);
 			}
-			if (!shielded && pulseCd <= 0) {
+			if (combatReady && beamReady) {
+				fireBeam(sw, near);
+				beamCd = critical ? 18 : 32;
+			}
+			if (combatReady && pulseCd <= 0) {
 				pulse(sw);
-				pulseCd = state.getPhase() == EndReactorState.Phase.CRITICAL ? 60 : 100;
+				pulseCd = critical ? 60 : 100;
 			}
 		}
 
@@ -126,9 +133,11 @@ public class EndReactorBossEntity extends HostileEntity {
 					getX(), getY() + 1.5, getZ(), shielded ? 8 : 16, 1.2, 1.2, 1.2, 0.02);
 		}
 
-		if (macroId == null) macroId = UUID.randomUUID();
-		MacroWorld.put(new MacroEntry(macroId, MacroEntry.Kind.KEEPER, WorldRules.Layer.END_SPACE,
-				getBlockPos(), 32, 28, 32, 0xAA44FF, "End Giga-Reactor"));
+		if (!lunarEncounter) {
+			if (macroId == null) macroId = UUID.randomUUID();
+			MacroWorld.put(new MacroEntry(macroId, MacroEntry.Kind.KEEPER, WorldRules.Layer.END_SPACE,
+					getBlockPos(), 32, 28, 32, 0xAA44FF, "End Giga-Reactor"));
+		}
 
 		for (ServerPlayerEntity p : bossBar.getPlayers().toArray(new ServerPlayerEntity[0])) {
 			if (!p.isAlive() || p.getWorld() != sw || squaredDistanceTo(p) > 96 * 96) bossBar.removePlayer(p);
@@ -151,7 +160,7 @@ public class EndReactorBossEntity extends HostileEntity {
 		WeaponFx.beamExotic(sw, from, to);
 		WeaponCore.directDamage(this, target, 14f, DamageClass.ENERGY);
 		sw.playSound(null, getBlockPos(), SoundEvents.BLOCK_BEACON_DEACTIVATE, SoundCategory.HOSTILE, 1.2f, 0.6f);
-		scarPlanetFromOrbit(sw, target, 1);
+		if (!lunarEncounter) scarPlanetFromOrbit(sw, target, 1);
 	}
 
 	private void pulse(ServerWorld sw) {
@@ -159,7 +168,7 @@ public class EndReactorBossEntity extends HostileEntity {
 		FireSystem.igniteBlast(sw, getBlockPos(), 6, 4);
 		SmokeSystem.emit(sw, getPos(), SmokeSystem.Source.REACTOR, 3f, 0.7f, 80);
 		sw.playSound(null, getX(), getY(), getZ(), SoundEvents.ENTITY_GENERIC_EXPLODE, SoundCategory.HOSTILE, 1.5f, 0.5f);
-		scarPlanetFromOrbit(sw, getTarget() != null ? getTarget() : this, 2);
+		if (!lunarEncounter) scarPlanetFromOrbit(sw, getTarget() != null ? getTarget() : this, 2);
 	}
 
 	/**
@@ -191,7 +200,7 @@ public class EndReactorBossEntity extends HostileEntity {
 	@Override
 	public boolean damage(DamageSource source, float amount) {
 		if (!(getWorld() instanceof ServerWorld sw)) return false;
-		if (EndReactorSession.countShieldCrystals(sw) > 0) {
+		if (!lunarEncounter && EndReactorSession.countShieldCrystals(sw) > 0) {
 			if (age % 10 == 0) {
 				sw.spawnParticles(ParticleTypes.ENCHANTED_HIT, getX(), getY() + 1, getZ(), 12, 1, 1, 1, 0.1);
 			}
@@ -204,6 +213,12 @@ public class EndReactorBossEntity extends HostileEntity {
 	public void onDeath(DamageSource damageSource) {
 		super.onDeath(damageSource);
 		if (!(getWorld() instanceof ServerWorld sw)) return;
+		if (lunarEncounter) {
+			WeaponFx.explode(this, sw, getPos(), 60f, 6f, DamageClass.EXPLOSIVE, true);
+			SmokeSystem.emitExplosion(sw, getPos(), 3f);
+			bossBar.clearPlayers();
+			return;
+		}
 		EndReactorState state = EndReactorState.get(sw);
 		state.setPhase(EndReactorState.Phase.DEFEATED);
 		WeaponFx.explode(this, sw, getPos(), 120f, 10f, DamageClass.EXPLOSIVE, true);
@@ -245,6 +260,7 @@ public class EndReactorBossEntity extends HostileEntity {
 		nbt.putDouble("ax", anchor.x);
 		nbt.putDouble("ay", anchor.y);
 		nbt.putDouble("az", anchor.z);
+		if (lunarEncounter) nbt.putBoolean("LunarEncounter", true);
 		if (macroId != null) nbt.putUuid("macro", macroId);
 	}
 
@@ -252,6 +268,7 @@ public class EndReactorBossEntity extends HostileEntity {
 	public void readCustomDataFromNbt(NbtCompound nbt) {
 		super.readCustomDataFromNbt(nbt);
 		anchor = new Vec3d(nbt.getDouble("ax"), nbt.getDouble("ay"), nbt.getDouble("az"));
+		lunarEncounter = nbt.getBoolean("LunarEncounter");
 		if (nbt.containsUuid("macro")) macroId = nbt.getUuid("macro");
 	}
 

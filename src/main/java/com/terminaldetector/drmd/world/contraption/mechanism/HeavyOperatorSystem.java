@@ -100,7 +100,15 @@ public final class HeavyOperatorSystem {
      * or joint rollback snapshot; UNKNOWN rolls back these forces too. */
     public static void accumulateForces(BlockBodyEntity root){
         if(root.getCommandTags().contains(GUN)){accumulateBarrelForces(root);return;}
-        if(!needsVolumeInterest(root))return;var world=(ServerWorld)root.getWorld();var f=FRAMES.get(world);
+        if(!(root.getWorld() instanceof ServerWorld world))return;
+        boolean lunar=com.terminaldetector.drmd.world.level.LunarDefenseSystem.isSentry(root);
+        var station=lunar?com.terminaldetector.drmd.world.level.LunarDefenseSystem.station(root).orElse(null):null;
+        if(lunar&&station==null)return; // Opaque station metadata grants no chase fallback.
+        if(station!=null){
+            var assembly=resolve(world,root);
+            if(!materialValid(world,assembly)||!assembly.barrel.getLocalBlock(BARREL_REACTOR).isOf(ModWorldBlocks.UNSTABLE_REACTOR))return;
+        }else if(!needsVolumeInterest(root))return;
+        var f=FRAMES.computeIfAbsent(world,w->new Frame());
         var pods=f.pods.get(root.getUuid());
         if(pods==null||pods.revision!=root.shapeRevision()){
             var cells=root.cells().stream().filter(c->c.state().isOf(ModWorldBlocks.SHIP_THRUSTER)).map(BlockBodyEntity.Cell::pos).limit(17).sorted().toList();
@@ -110,7 +118,13 @@ public final class HeavyOperatorSystem {
         }
         var physics=root.physics();Vec3 desiredVelocity=new Vec3(0,0,0),turnError=new Vec3(0,0,0);var memory=f.memories.get(root.getUuid());long now=world.getTime();
         var remembered=memory==null?null:memory.actor.get();var interest=f.interests.get(root.getUuid());
-        if(memory!=null&&interest!=null&&memory.target.equals(interest.target)&&remembered==interest.actor.get()&&enemy(root,remembered)
+        if(station!=null){
+            // Reuse the same bounded real pods to hold the authored surface pose,
+            // including while idle. No chase toward a player and no position reset.
+            var delta=station.centre(root.localCentre()).minus(physics.position());double distance=delta.length();
+            if(distance>1e-8)desiredVelocity=delta.scaled(Math.min(3,distance*.5)/distance);
+            turnError=station.angularError(root.rotation());
+        }else if(memory!=null&&interest!=null&&memory.target.equals(interest.target)&&remembered==interest.actor.get()&&enemy(root,remembered)
             &&now>=memory.observedAt&&now-memory.observedAt<DroneSquadMailbox.TTL){
             var delta=new Vec3(memory.point.x,memory.point.y,memory.point.z).minus(physics.position());double distance=delta.length();
             if(distance>32)desiredVelocity=delta.scaled(Math.min(3,(distance-32)*.5)/distance);
@@ -238,6 +252,13 @@ public final class HeavyOperatorSystem {
     /** Prototype authoring primitive. Every block remains normally editable/salvageable.
      * It is not a survival item grant, spawn weight or prefab turret recipe. */
     public static Assembly assemble(ServerWorld world,Vec3d at,Quat q,Vec3d velocity,Vec3d angularVelocity){
+        return assemble(world,at,q,velocity,angularVelocity,false);
+    }
+    /** The same destructible bearings, drives and scheduler, with three ordinary laser banks. */
+    public static Assembly assembleLaserSentry(ServerWorld world,Vec3d at,Quat q){
+        return assemble(world,at,q,Vec3d.ZERO,Vec3d.ZERO,true);
+    }
+    private static Assembly assemble(ServerWorld world,Vec3d at,Quat q,Vec3d velocity,Vec3d angularVelocity,boolean lasersOnly){
         if(!world.getServer().isOnThread()||!Double.isFinite(at.lengthSquared()+velocity.lengthSquared()+angularVelocity.lengthSquared()))throw new IllegalArgumentException("finite server assembly required");
         clearAssemblyVolume(world,at,q);
         var floor=new LinkedHashMap<BlockPos,BlockState>();
@@ -253,7 +274,7 @@ public final class HeavyOperatorSystem {
         guns.put(BARREL_REACTOR,ModWorldBlocks.UNSTABLE_REACTOR.getDefaultState());
         for(var pod:REACTION_PODS)guns.put(pod,ModWorldBlocks.SHIP_THRUSTER.getDefaultState());
         guns.put(LASER,ModWorldBlocks.SHIP_LASER.getDefaultState().with(Properties.FACING,Direction.SOUTH));
-        for(var p:List.of(LEFT,RIGHT))guns.put(p,ModWorldBlocks.SHIP_ROCKET.getDefaultState().with(Properties.FACING,Direction.SOUTH));
+        for(var p:List.of(LEFT,RIGHT))guns.put(p,(lasersOnly?ModWorldBlocks.SHIP_LASER:ModWorldBlocks.SHIP_ROCKET).getDefaultState().with(Properties.FACING,Direction.SOUTH));
         var made=new ArrayList<BlockBodyEntity>();
         try{
             for(var pair:List.of(Map.entry(floor,Vec3d.ZERO),Map.entry(middle,new Vec3d(0,2,0)),Map.entry(guns,new Vec3d(2,3,0)))){

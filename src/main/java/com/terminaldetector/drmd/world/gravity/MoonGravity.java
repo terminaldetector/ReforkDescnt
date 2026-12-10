@@ -1,0 +1,63 @@
+package com.terminaldetector.drmd.world.gravity;
+
+import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.World;
+
+/** Local pull around the Continuum Moon, shared by both flight integrators. */
+public final class MoonGravity {
+    private static final double SURFACE_PULL = 1.0 / 6;
+    private static final double RANGE = 512;
+    private static final double CORE_INSET = 192;
+    private static final double INNER_FADE = 32;
+
+    private MoonGravity() {}
+
+    public static Vec3d relativePull(World world, Vec3d position) {
+        return ContinuumAltitudeProfile.applies(world)
+                ? relativePull(position, ContinuumAltitudeProfile.moonBounds(world)) : Vec3d.ZERO;
+    }
+
+    static Vec3d relativePull(Vec3d position, ContinuumAltitudeProfile.MoonBounds moon) {
+        double x = position.x, y = position.y, z = position.z;
+        int minX = moon.minX(), maxX = moon.maxX();
+        int minY = moon.minY(), topY = moon.maxY();
+        int minZ = moon.minZ(), maxZ = moon.maxZ();
+        if (y <= minY - RANGE || y >= topY + RANGE) return Vec3d.ZERO;
+
+        double outsideX = MathHelper.clamp(x, minX, maxX) - x;
+        double outsideY = MathHelper.clamp(y, minY, topY) - y;
+        double outsideZ = MathHelper.clamp(z, minZ, maxZ) - z;
+        double distanceSquared = outsideX * outsideX + outsideY * outsideY + outsideZ * outsideZ;
+        if (!(distanceSquared < RANGE * RANGE)) return Vec3d.ZERO;
+
+        // The inset preserves face normals on flat regions and blends them at edges.
+        double inset = Math.min(CORE_INSET, (topY - minY) / 2.0);
+        double dx = MathHelper.clamp(x, minX + inset, maxX - inset) - x;
+        double dy = MathHelper.clamp(y, minY + inset, topY - inset) - y;
+        double dz = MathHelper.clamp(z, minZ + inset, maxZ - inset) - z;
+        double coreDistance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        double depth = Math.min(Math.min(x - minX, maxX - x),
+                Math.min(Math.min(y - minY, topY - y), Math.min(z - minZ, maxZ - z)));
+        double interiorWeight = smoothstep(depth / inset);
+        double faceScale = coreDistance > 0 ? (1 - interiorWeight) * smoothstep(coreDistance / INNER_FADE) / coreDistance : 0;
+        if (interiorWeight > 0) {
+            // Inside the rock, smoothly trade the local face normal for pull toward the centre.
+            double rx = (minX + maxX - 2 * x) / (maxX - minX);
+            double ry = (minY + topY - 2 * y) / (topY - minY);
+            double rz = (minZ + maxZ - 2 * z) / (maxZ - minZ);
+            double scale = interiorWeight / Math.max(1, Math.sqrt(rx * rx + ry * ry + rz * rz));
+            return new Vec3d((dx * faceScale + rx * scale) * SURFACE_PULL,
+                    (dy * faceScale + ry * scale) * SURFACE_PULL, (dz * faceScale + rz * scale) * SURFACE_PULL);
+        }
+
+        double scale = SURFACE_PULL * (1 - smoothstep(Math.sqrt(distanceSquared) / RANGE)) * faceScale;
+        return new Vec3d(dx * scale, dy * scale, dz * scale);
+    }
+
+    private static double smoothstep(double fraction) {
+        double t = MathHelper.clamp(fraction, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+}

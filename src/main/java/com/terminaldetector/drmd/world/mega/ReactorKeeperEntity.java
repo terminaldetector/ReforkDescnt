@@ -1,6 +1,8 @@
 package com.terminaldetector.drmd.world.mega;
 
+import com.terminaldetector.drmd.ai.HostileEnvironment;
 import com.terminaldetector.drmd.world.WorldRules;
+import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.terminaldetector.drmd.world.gen2.MacroEntry;
 import com.terminaldetector.drmd.world.gen2.MacroWorld;
 import net.minecraft.entity.EntityType;
@@ -25,6 +27,7 @@ public class ReactorKeeperEntity extends HostileEntity {
 	private UUID macroId;
 	private Vec3d anchor = Vec3d.ZERO;
 	private float orbitAngle;
+	private boolean lunarEncounter;
 
 	public ReactorKeeperEntity(EntityType<? extends ReactorKeeperEntity> type, World world) {
 		super(type, world);
@@ -46,6 +49,8 @@ public class ReactorKeeperEntity extends HostileEntity {
 	public void setAnchor(Vec3d a) {
 		this.anchor = a;
 	}
+
+	public void setLunarEncounter() { lunarEncounter = true; }
 
 	@Override
 	protected void initGoals() {}
@@ -76,21 +81,25 @@ public class ReactorKeeperEntity extends HostileEntity {
 			sw.spawnParticles(ParticleTypes.END_ROD, getX(), getY() + 2, getZ(), 12, 1.5, 1.5, 1.5, 0.02);
 		}
 
-		if (macroId == null) {
-			macroId = UUID.randomUUID();
+		if (!lunarEncounter) {
+			if (macroId == null) macroId = UUID.randomUUID();
+			MacroWorld.put(new MacroEntry(macroId, MacroEntry.Kind.KEEPER, WorldRules.Layer.DEPTH_REACTORS,
+					getBlockPos(), 20, 24, 20, 0x44DDFF, "Reactor Keeper"));
 		}
-		MacroWorld.put(new MacroEntry(macroId, MacroEntry.Kind.KEEPER, WorldRules.Layer.DEPTH_REACTORS,
-				getBlockPos(), 20, 24, 20, 0x44DDFF, "Reactor Keeper"));
 
-		PlayerEntity near = getWorld().getClosestPlayer(this, 32);
-		if (near != null && squaredDistanceTo(near) < 20 * 20) {
+		PlayerEntity near = lunarEncounter ? getWorld().getClosestPlayer(getX(), getY(), getZ(), 64,
+				e -> e instanceof PlayerEntity player && HostileEnvironment.isHostileTarget(this, player))
+				: getWorld().getClosestPlayer(this, 32);
+		int range = lunarEncounter ? 32 : 20;
+		if (near != null && squaredDistanceTo(near) < range * range) {
 			setTarget(near);
-			if (age % 25 == 0 && getWorld() instanceof ServerWorld sw) {
+			if (age % (lunarEncounter ? 15 : 25) == 0 && getWorld() instanceof ServerWorld sw
+					&& (!lunarEncounter || (WorldEditSafety.loadedSegment(sw, getEyePos(), near.getEyePos()) && canSee(near)))) {
 				near.damage(sw.getDamageSources().mobAttack(this), 10f);
 				sw.spawnParticles(ParticleTypes.ELECTRIC_SPARK,
 						near.getX(), near.getY() + 1, near.getZ(), 8, 0.4, 0.4, 0.4, 0.05);
 			}
-		}
+		} else if (lunarEncounter) setTarget(null);
 	}
 
 	@Override
@@ -105,6 +114,7 @@ public class ReactorKeeperEntity extends HostileEntity {
 		nbt.putDouble("ax", anchor.x);
 		nbt.putDouble("ay", anchor.y);
 		nbt.putDouble("az", anchor.z);
+		if (lunarEncounter) nbt.putBoolean("LunarEncounter", true);
 		if (macroId != null) nbt.putUuid("macro", macroId);
 	}
 
@@ -112,6 +122,7 @@ public class ReactorKeeperEntity extends HostileEntity {
 	public void readCustomDataFromNbt(NbtCompound nbt) {
 		super.readCustomDataFromNbt(nbt);
 		anchor = new Vec3d(nbt.getDouble("ax"), nbt.getDouble("ay"), nbt.getDouble("az"));
+		lunarEncounter = nbt.getBoolean("LunarEncounter");
 		if (nbt.containsUuid("macro")) macroId = nbt.getUuid("macro");
 	}
 

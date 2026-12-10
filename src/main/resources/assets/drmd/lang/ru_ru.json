@@ -1,9 +1,11 @@
 {
   "pack.drmd.world_profiles": "Режимы мира Ungravity",
   "pack.drmd.ungravity_continuum": "Континуум Ungravity",
+  "pack.drmd.ungravity_cubic_moon": "Континуум Ungravity — кубическая Луна",
   "pack.drmd.infinity_psychedelic": "Infinity Psychedelic",
   "generator.drmd.vanilla_survival": "Ванильный мир с оборудованием Ungravity",
   "generator.drmd.ungravity_continuum": "Континуум Ungravity",
+  "generator.drmd.ungravity_cubic_moon": "Континуум · Луна 70 000³",
   "generator.drmd.infinity_psychedelic": "Infinity Psychedelic",
   "screen.drmd.world_profile.title": "Создание мира Ungravity",
   "screen.drmd.world_profile.active": "%s · Y от %s до %s",

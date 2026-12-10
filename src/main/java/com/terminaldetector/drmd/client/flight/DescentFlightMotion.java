@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.client.flight;
 
 import com.terminaldetector.drmd.DescentMod;
+import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.input.DescentKeybinds;
 import com.terminaldetector.drmd.flight.FlightSystem;
@@ -161,13 +162,15 @@ public final class DescentFlightMotion {
 		// Match server micro-g + idle gravity ramp so the predictor does not fight SyncPayload sink.
 		double ambientGravity = FlightEnvironment.ambientGravity(mc.world, mc.player.getY());
 		if (ambientGravity > 0) {
-			// Server default ship gravity is 200 Source-units; only the idle factor is synced.
+			// Only the idle factor is synced, so the predictor uses the default gravity tuning.
 			double g = DescentMod.su(FlightSystem.MICRO_GRAV)
-					+ DescentMod.su(200f) * MathHelper.clamp(DescentClientState.gravityFactor, 0f, 1f);
+					+ DescentMod.su(DescentPlayerData.DEFAULT_GRAVITY) * MathHelper.clamp(DescentClientState.gravityFactor, 0f, 1f);
 			if (g > 0) {
 				vel = vel.add(0, -g * dt * ambientGravity, 0);
 			}
 		}
+		Vec3d lunarImpulse = FlightEnvironment.lunarImpulse(mc.world, mc.player.getPos(), dt);
+		if (lunarImpulse != Vec3d.ZERO) vel = vel.add(lunarImpulse);
 
 		double speed = vel.length();
 		if (speed > 1e-4) {

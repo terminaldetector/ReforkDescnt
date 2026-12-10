@@ -45,12 +45,17 @@ public final class LunarCelestialRenderer {
             ContinuumAltitudeProfile.MOON_BASE_Y, ContinuumAltitudeProfile.MOON_MIN_Z,
             ContinuumAltitudeProfile.MOON_MAX_X, ContinuumAltitudeProfile.MOON_SURFACE_Y,
             ContinuumAltitudeProfile.MOON_MAX_Z);
+    private static final Box CUBIC_MOON_BOUNDS = box(ContinuumAltitudeProfile.moonBounds(true));
     private static final Material DEFAULT_MATERIAL = new Material(0xa6a8b1, 0x858995, 0x757883);
     private static Material material = DEFAULT_MATERIAL;
     private static VertexBuffer buffer;
     private static boolean failed;
 
     private LunarCelestialRenderer() {}
+
+    private static Box box(ContinuumAltitudeProfile.MoonBounds bounds) {
+        return new Box(bounds.minX(), bounds.minY(), bounds.minZ(), bounds.maxX(), bounds.maxY(), bounds.maxZ());
+    }
 
     public static void register() {
         EarthSurfaceProxy.register();
@@ -81,8 +86,8 @@ public final class LunarCelestialRenderer {
     private static Box bounds(ClientWorld world) {
         if (world == null) return null;
         if (ContinuumAltitudeProfile.applies(world) && world.getBottomY() <= ContinuumAltitudeProfile.MOON_BASE_Y
-                && world.getTopY() >= ContinuumAltitudeProfile.MOON_MAX_Y
-                && CubicAvailability.backend(world) == CubicAvailability.Backend.NATIVE_CUBIC) return CONTINUUM_BOUNDS;
+                && CubicAvailability.backend(world) == CubicAvailability.Backend.NATIVE_CUBIC)
+            return ContinuumAltitudeProfile.hasCubicMoon(world) ? CUBIC_MOON_BOUNDS : CONTINUUM_BOUNDS;
         if (WorldLevels.isLunarColumn(world) && world.getBottomY() <= LunarTerrain.BASE_Y
                 && world.getTopY() > LunarTerrain.SURFACE_Y) return LEGACY_BOUNDS;
         return null;
@@ -98,7 +103,7 @@ public final class LunarCelestialRenderer {
         if (bounds == null) return;
 
         Vec3d eye = camera.getPos();
-        boolean continuum = bounds == CONTINUUM_BOUNDS;
+        boolean continuum = bounds != LEGACY_BOUNDS;
         double heightAboveEarth = continuum ? eye.y - SkyContinuum.surfaceReference(world, eye.x, eye.z) : 0;
         if (continuum) EarthSurfaceProxy.draw(world, view, projection, shader, tickDelta, eye, heightAboveEarth, exposure);
         if (failed) return;

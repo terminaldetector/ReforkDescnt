@@ -1,0 +1,29 @@
+{
+  "type": "drmd:continuum_terrain",
+  "cubic_moon": true,
+  "ground": "minecraft:overworld/sloped_cheese",
+  "gallery": {
+    "type": "minecraft:noise",
+    "noise": "drmd:continuum_galleries",
+    "xz_scale": 1.1,
+    "y_scale": 1.3
+  },
+  "crosscut": {
+    "type": "minecraft:noise",
+    "noise": "drmd:continuum_crosscuts",
+    "xz_scale": 1.0,
+    "y_scale": 0.75
+  },
+  "fault": {
+    "type": "minecraft:noise",
+    "noise": "drmd:continuum_faults",
+    "xz_scale": 1.0,
+    "y_scale": 0.16
+  },
+  "lunar_roughness": {
+    "type": "minecraft:noise",
+    "noise": "drmd:continuum_lunar_roughness",
+    "xz_scale": 1.0,
+    "y_scale": 0.0
+  }
+}

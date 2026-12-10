@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.world.level;
 
+import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import com.terminaldetector.drmd.DescentMod;
@@ -18,7 +19,7 @@ import java.util.Optional;
  */
 public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
                                DensityFunction crosscut, DensityFunction fault,
-                               Optional<DensityFunction> lunarRoughness)
+                               Optional<DensityFunction> lunarRoughness, boolean cubicMoon)
 		implements DensityFunction.Base {
 	public static final int BOTTOM_Y = -16_384;
 	public static final int TOP_Y = 16_384;
@@ -49,7 +50,8 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 			DensityFunction.FUNCTION_CODEC.fieldOf("gallery").forGetter(ContinuumTerrain::gallery),
 			DensityFunction.FUNCTION_CODEC.fieldOf("crosscut").forGetter(ContinuumTerrain::crosscut),
 			DensityFunction.FUNCTION_CODEC.fieldOf("fault").forGetter(ContinuumTerrain::fault),
-			DensityFunction.FUNCTION_CODEC.optionalFieldOf("lunar_roughness").forGetter(ContinuumTerrain::lunarRoughness)
+			DensityFunction.FUNCTION_CODEC.optionalFieldOf("lunar_roughness").forGetter(ContinuumTerrain::lunarRoughness),
+			Codec.BOOL.optionalFieldOf("cubic_moon", false).forGetter(ContinuumTerrain::cubicMoon)
 	).apply(instance, ContinuumTerrain::new));
 	private static final CodecHolder<ContinuumTerrain> CODEC_HOLDER = CodecHolder.of(CODEC);
 
@@ -93,24 +95,25 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 	}
 
 	private double upperDensity(NoisePos pos, int y) {
-		if (lunarRoughness.isEmpty() || y < ContinuumAltitudeProfile.END_START_Y
-				|| y >= ContinuumAltitudeProfile.MOON_MAX_Y) return -1.0;
+		if (y < ContinuumAltitudeProfile.END_START_Y) return -1.0;
 
 		if (y >= ContinuumAltitudeProfile.MOON_BASE_Y) {
-			if (!ContinuumAltitudeProfile.containsMoonColumn(pos.blockX(), pos.blockZ())) return -1.0;
-			return lunarDensity(pos, y);
+			var moon = ContinuumAltitudeProfile.moonBounds(cubicMoon);
+			if (y >= moon.maxY() || lunarRoughness.isEmpty()
+					|| !moon.containsColumn(pos.blockX(), pos.blockZ())) return -1.0;
+			return lunarDensity(pos, y, moon);
 		}
 		if (y >= 3_300) return -1.0;
 
-		double density = stationDensity(pos);
+		double density = Math.max(stationDensity(pos), ContinuumEndTerrain.density(pos.blockX(), y, pos.blockZ()));
 		for (Asteroid asteroid : ORBITAL_ASTEROIDS)
 			density = Math.max(density, asteroid.sample(pos, fault));
 		return density;
 	}
 
-	private double lunarDensity(NoisePos pos, int y) {
-		int base = ContinuumAltitudeProfile.MOON_BASE_Y;
-		int surface = ContinuumAltitudeProfile.MOON_SURFACE_Y;
+	private double lunarDensity(NoisePos pos, int y, ContinuumAltitudeProfile.MoonBounds moon) {
+		int base = moon.minY();
+		int surface = moon.surfaceY();
 		double density = Math.min(1.0, (y - base) / 8.0);
 		if (y >= surface - 64) {
 			double height = LunarTerrain.surfaceHeight(surface, pos.blockX(), pos.blockZ(),
@@ -181,7 +184,7 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 	@Override
 	public DensityFunction apply(DensityFunctionVisitor visitor) {
 		return visitor.apply(new ContinuumTerrain(ground.apply(visitor), gallery.apply(visitor),
-				crosscut.apply(visitor), fault.apply(visitor), lunarRoughness.map(density -> density.apply(visitor))));
+				crosscut.apply(visitor), fault.apply(visitor), lunarRoughness.map(density -> density.apply(visitor)), cubicMoon));
 	}
 
 	@Override

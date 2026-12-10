@@ -104,6 +104,8 @@ public class DescentMod implements ModInitializer {
         com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingSystem.register();
         com.terminaldetector.drmd.world.contraption.mechanism.HeavyOperatorSystem.register();
         com.terminaldetector.drmd.world.contraption.mechanism.BodyMountedWeapons.register();
+        com.terminaldetector.drmd.world.level.LunarDefenseSystem.register();
+        com.terminaldetector.drmd.world.level.LunarHostileEncounters.register();
         // Ability authority follows actual contacts, boarding and mounted damage in the same END phase.
         com.terminaldetector.drmd.ai.TeleportAbilityRelay.register();
         com.terminaldetector.drmd.world.compat.NativeDeferredFluids.register();

@@ -82,8 +82,8 @@ public enum WorldLayer {
     public static Display display(World world, Vec3d pos, double earthRelativeHeight) {
         if (ContinuumAltitudeProfile.applies(world)
                 && VerticalBounds.contains(pos.y, world.getBottomY(), world.getTopY())) {
-            if (pos.y >= ContinuumAltitudeProfile.MOON_BASE_Y && pos.y < ContinuumAltitudeProfile.MOON_MAX_Y
-                    && ContinuumAltitudeProfile.containsMoonColumn(pos.x, pos.z))
+            var moon = ContinuumAltitudeProfile.moonBounds(world);
+            if (pos.y >= moon.minY() && pos.y < moon.maxY() && moon.containsColumn(pos.x, pos.z))
                 return new Display("Moon", 0xffc7cddd, true);
             var location = continuumDisplay(earthRelativeHeight);
             if (location != null) return location;

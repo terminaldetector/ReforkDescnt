@@ -227,6 +227,8 @@ public final class FlightSystem {
 			}
 		}
 		if (g > 0) vel = vel.add(gravDir.multiply(g * dt));
+		Vec3d lunarImpulse = FlightEnvironment.lunarImpulse(player.getWorld(), player.getPos(), dt);
+		if (lunarImpulse != Vec3d.ZERO) vel = vel.add(lunarImpulse);
 
 		// Dash
 		if (in.dash && data.getDashCooldown() <= 0 && EnergySystem.tryConsume(data, "engines", EnergySystem.DASH_COST)) {

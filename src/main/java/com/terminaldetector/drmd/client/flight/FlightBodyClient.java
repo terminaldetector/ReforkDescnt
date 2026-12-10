@@ -11,15 +11,30 @@ import net.fabricmc.fabric.api.client.networking.v1.*;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.World;
 import java.util.*;
 
 /** Shared CCD prediction, with bounded replay of the suit integrator's velocity increments.
  * Ship motion never supplies a player-local position anchor. */
 public final class FlightBodyClient {
     private record Prediction(Vec3 impulse,DynamicBodyAttachment.State state) {}
+    static final class CommandLease {
+        private Object world;
+        private boolean active;
+
+        void update(Object world, boolean active) {
+            this.world = world;
+            this.active = active;
+        }
+
+        boolean ownsVelocity(Object currentWorld) {
+            return active && currentWorld == world;
+        }
+    }
     private static final NavigableMap<Integer,Prediction> HISTORY=new TreeMap<>();
     private static final BoardingEpochBarrier TRANSFERS=new BoardingEpochBarrier();
-    private static Object world;private static int epoch=-1,sequence;private static boolean active;
+    private static final CommandLease LEASE = new CommandLease();
+    private static int epoch=-1,sequence;
     private static Vec3 correction=new Vec3(0,0,0),lastVelocity;
     private static FlightBodyNetworking.State waitingForShape;
     private FlightBodyClient(){}
@@ -28,10 +43,11 @@ public final class FlightBodyClient {
         ClientPlayConnectionEvents.DISCONNECT.register((h,c)->resetConnection());ClientPlayConnectionEvents.JOIN.register((h,s,c)->resetConnection());
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(c->{if(waitingForShape!=null&&c.world!=null&&ready(waitingForShape)){var packet=waitingForShape;waitingForShape=null;apply(packet);}});
     }
-    public static void clear(){world=null;epoch=-1;sequence=0;active=false;HISTORY.clear();correction=new Vec3(0,0,0);lastVelocity=null;waitingForShape=null;}
+    public static void clear(){LEASE.update(null,false);epoch=-1;sequence=0;HISTORY.clear();correction=new Vec3(0,0,0);lastVelocity=null;waitingForShape=null;}
     private static void resetConnection(){TRANSFERS.reset();clear();}
     public static void externalTeleport(){TRANSFERS.retireSeen();clear();}
-    public static boolean active(){return active;}
+    public static boolean active(){return LEASE.active;}
+    public static boolean ownsVelocity(World world){return LEASE.ownsVelocity(world);}
     public static int pending(){return HISTORY.size();}
     public static int sequence(){return sequence;}
     public static DynamicBodyAttachment.State predictedState(int sequence){var p=HISTORY.get(sequence);return p==null?null:p.state();}
@@ -65,25 +81,27 @@ public final class FlightBodyClient {
     }
     /** Null retains ordinary flight when no hull or authority lease is nearby. */
     public static Vec3d travel(PlayerEntity p,Vec3d integrated) {
-        if(world!=null&&world!=p.getWorld())clear();
+        if(LEASE.world!=null&&LEASE.world!=p.getWorld())clear();
         if(!DescentClientState.enabled){clear();return null;}
         if(waitingForShape!=null){p.setVelocity(Vec3d.ZERO);p.fallDistance=0;return lastVelocity==null?Vec3d.ZERO:BoardingSystem.mc(lastVelocity);}
-        if(!active&&!FlightBodySystem.nativeAuthority(p)&&FlightBodySystem.nearby(p,integrated).isEmpty())return null;
+        if(!active()&&!FlightBodySystem.nativeAuthority(p)&&FlightBodySystem.nearby(p,integrated).isEmpty())return null;
         if(HISTORY.size()>=16){p.setVelocity(Vec3d.ZERO);p.fallDistance=0;return lastVelocity==null?Vec3d.ZERO:BoardingSystem.mc(lastVelocity);}
         var start=state(p,BoardingSystem.pure(integrated));
-        if(active&&correction.lengthSquared()>4e-6) {
-            var before=p.getPos();var fix=correction.length()>.2?correction.scaled(.2/correction.length()):correction;
+        if(active()&&correction.lengthSquared()>4e-6) {
+            double length=correction.length();
+            var fix=length>.2?correction.scaled(.2/length):correction;
             // Pure replay finds a safe correction against both current hull material and the
             // same loaded-world snapshot, then executes only that checked world displacement.
             var correcting=state(p,fix.scaled(20));
-            var safe=DynamicBodyAttachment.freeFlight(correcting,motions(p,correcting,0),p.getWidth(),p.getHeight(),.05,BoardingWorldMotion.captureFlight(p,correcting,true));
-            var actual=BoardingWorldMotion.captureFlight(p,correcting,false).move(correcting.feet(),Quat.IDENTITY,safe.feet().minus(correcting.feet()));
+            var correctionWorld=BoardingWorldMotion.captureFlight(p,correcting,false);
+            var safe=DynamicBodyAttachment.freeFlight(correcting,motions(p,correcting,0),p.getWidth(),p.getHeight(),.05,correctionWorld.preview());
+            var actual=correctionWorld.move(correcting.feet(),Quat.IDENTITY,safe.feet().minus(correcting.feet()));
             correction=correction.minus(actual.displacement());start=state(p,BoardingSystem.pure(integrated));
         }
         Vec3 impulse=lastVelocity==null?new Vec3(0,0,0):start.velocity().minus(lastVelocity);
         var after=DynamicBodyAttachment.freeFlight(start,motions(p,start,0),p.getWidth(),p.getHeight(),.05,BoardingWorldMotion.captureFlight(p,start,false));
         p.setVelocity(BoardingSystem.mc(after.velocity().scaled(.05)));p.setOnGround(false);p.fallDistance=0;
-        if(active) {
+        if(active()) {
             int seq=sequence++;HISTORY.put(seq,new Prediction(impulse,after));
             if(ClientPlayNetworking.canSend(FlightBodyNetworking.Input.ID)) {
                 // Pair the steering already received by the server with this prediction command.
@@ -96,18 +114,18 @@ public final class FlightBodyClient {
     private static void apply(FlightBodyNetworking.State packet) {
         var mc=MinecraftClient.getInstance();var p=mc.player;
         if(p==null||mc.world==null||!mc.world.getRegistryKey().getValue().equals(packet.dimension())||!DescentClientState.enabled)return;
-        if(world!=null&&world!=mc.world)clear();
+        if(LEASE.world!=null&&LEASE.world!=mc.world)clear();
         if(packet.epoch()<epoch||!TRANSFERS.accepts(packet.epoch()))return;
         var velocity=new Vec3(packet.vx(),packet.vy(),packet.vz());var feet=new Vec3(packet.x(),packet.y(),packet.z());
         if(!Double.isFinite(feet.lengthSquared())||!Double.isFinite(velocity.lengthSquared()))return;
         TRANSFERS.observe(packet.epoch());
         if(packet.active()&&!ready(packet)){waitingForShape=packet;return;}
         waitingForShape=null;
-        if(epoch!=packet.epoch()||!active||packet.acknowledgment()>=sequence) {
+        if(epoch!=packet.epoch()||!active()||packet.acknowledgment()>=sequence) {
             // Prediction can rejoin a live lease at the first unacknowledged command.
-            world=mc.world;epoch=packet.epoch();sequence=Math.max(0,packet.acknowledgment()+1);HISTORY.clear();
+            epoch=packet.epoch();sequence=Math.max(0,packet.acknowledgment()+1);HISTORY.clear();
         }
-        active=packet.active();HISTORY.headMap(packet.acknowledgment(),true).clear();
+        LEASE.update(mc.world,packet.active());HISTORY.headMap(packet.acknowledgment(),true).clear();
         var replay=new DynamicBodyAttachment.State(feet,velocity,false,-1);int lead=0;
         BoardingWorldMotion replayWorld=null;
         for(var entry:HISTORY.entrySet()) {
@@ -120,6 +138,6 @@ public final class FlightBodyClient {
         }
         correction=replay.feet().minus(BoardingSystem.pure(p.getPos()));lastVelocity=replay.velocity();
         DescentFlightMotion.contactVelocity(BoardingSystem.mc(lastVelocity));
-        if(!active){HISTORY.clear();lastVelocity=null;correction=new Vec3(0,0,0);}
+        if(!active()){HISTORY.clear();lastVelocity=null;correction=new Vec3(0,0,0);}
     }
 }

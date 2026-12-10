@@ -96,7 +96,8 @@ public class DescentPlayerData {
 	// Tunable physics (admin d6_set) — Source units, scaled at runtime. accel/drag/maxSpeed are the
 	// pilotless free-6DoF fallback only — while piloting a Pyro GX, its own fields apply instead
 	// (see FlightSystem.tick's effAccel/effDrag/effMaxSpeed resolution).
-	private float gravity = 200f;
+	public static final float DEFAULT_GRAVITY = 200f;
+	private float gravity = DEFAULT_GRAVITY;
 	private float accel = 4200f;
 	private float drag = 2.1f;
 	private float maxSpeed = 2200f;

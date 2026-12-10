@@ -19,6 +19,7 @@ public record WorldGenerationProfile(Preset preset, long seed, CubicAvailability
 
     public enum Preset {
         VANILLA("vanilla_survival", "vanilla_overworld", Mode.VANILLA),
+        UNGRAVITY_CUBIC_MOON("ungravity_cubic_moon", "ungravity_cubic_moon_overworld", Mode.UNGRAVITY),
         UNGRAVITY_CONTINUUM("ungravity_continuum", "ungravity_continuum_overworld", Mode.UNGRAVITY),
         INFINITY_PSYCHEDELIC("infinity_psychedelic", "infinity_psychedelic_overworld", Mode.UNGRAVITY);
 
@@ -61,13 +62,23 @@ public record WorldGenerationProfile(Preset preset, long seed, CubicAvailability
         nbt.putInt("TopY", topY);
         nbt.putString("GeometryProfile", mode() == Mode.VANILLA ? "vanilla" : "hybrid");
         nbt.putString("PlanetaryLayout", preset.key().getValue().toString());
-        nbt.putInt("WorldgenVersion", preset == Preset.UNGRAVITY_CONTINUUM ? 2 : 1);
-        if (preset == Preset.UNGRAVITY_CONTINUUM) {
+        boolean cube = preset == Preset.UNGRAVITY_CUBIC_MOON;
+        boolean continuum = preset == Preset.UNGRAVITY_CONTINUUM || cube;
+        nbt.putInt("WorldgenVersion", cube ? 3 : continuum ? 2 : 1);
+        if (continuum) {
+            var moon = ContinuumAltitudeProfile.moonBounds(cube);
             nbt.putInt("EarthReferenceY", ContinuumAltitudeProfile.EARTH_REFERENCE_Y);
             nbt.putInt("MoonAnchorX", ContinuumAltitudeProfile.MOON_LANDING_X);
             nbt.putInt("MoonAnchorZ", ContinuumAltitudeProfile.MOON_LANDING_Z);
-            nbt.putInt("MoonBaseY", ContinuumAltitudeProfile.MOON_BASE_Y);
-            nbt.putInt("MoonReferenceSurfaceY", ContinuumAltitudeProfile.MOON_SURFACE_Y);
+            nbt.putInt("MoonBaseY", moon.minY());
+            nbt.putInt("MoonReferenceSurfaceY", moon.surfaceY());
+            if (cube) {
+                nbt.putInt("MoonTopY", moon.maxY());
+                nbt.putInt("MoonMinX", moon.minX());
+                nbt.putInt("MoonMaxX", moon.maxX());
+                nbt.putInt("MoonMinZ", moon.minZ());
+                nbt.putInt("MoonMaxZ", moon.maxZ());
+            }
         }
         return nbt;
     }
