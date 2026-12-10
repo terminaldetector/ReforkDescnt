@@ -78,6 +78,20 @@ class BeltArcMemberTest {
         }
     }
     @Test
+    void repeatedDecksShareFourDesignsAndKeepTheirOwnWorldPositions() {
+        var sector = OrbitalBeltSector.LASER_DOCK;
+        var designs = new HashSet<Integer>();
+        var positions = new HashSet<Vec3d>();
+        for (int member = BeltArcMember.COUNT + 1; member <= sector.maxMember(); member++) {
+            designs.add(sector.geometryPrototype(member));
+            positions.add(new BeltContact(new UUID(3, member), sector, member, 100).poseAt(200).centre());
+        }
+        assertEquals(4, designs.size());
+        assertEquals(13, positions.size());
+        assertEquals(sector.maxMember(), sector.geometryPrototype(sector.maxMember()));
+    }
+
+    @Test
     void confirmedShotRetainsItsRealEndpointsAndExpiresOnServerTime() {
         var event = new AsteroidOrbitSystem.BeltStrike(7, 4200, new Vec3d(4.5, 4012.75, -38.5),
                 new Vec3d(130.5, 81.5, -12.5));

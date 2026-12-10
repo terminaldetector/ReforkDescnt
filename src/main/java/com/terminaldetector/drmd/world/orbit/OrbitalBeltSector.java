@@ -72,6 +72,12 @@ public enum OrbitalBeltSector {
         return this == LASER_DOCK ? BeltArcMember.COUNT + OrbitalStationPage.COUNT : BeltArcMember.COUNT;
     }
 
+    public int geometryPrototype(int member) {
+        if (member < 0 || member > maxMember()) throw new IllegalArgumentException("Invalid sector member");
+        if (OrbitalStationPage.isPage(member)) return BeltArcMember.COUNT + OrbitalStationPage.geometryPage(OrbitalStationPage.number(member));
+        return member;
+    }
+
     public List<BlockBodyEntity.Cell> orbitalGeometry(int member) {
         if (member < 0 || member > maxMember()) throw new IllegalArgumentException("Invalid sector member");
         if (OrbitalStationPage.isPage(member)) return OrbitalStationPage.cells(OrbitalStationPage.number(member));

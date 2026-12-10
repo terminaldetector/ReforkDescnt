@@ -52,7 +52,13 @@ final class OrbitalStationPage {
         return new Box(box.min().x(), box.min().y(), box.min().z(), box.max().x(), box.max().y(), box.max().z()).expand(1.5);
     }
 
+    /** Repeated decks share a palette; the shorter, armed crown has its own layout. */
+    static int geometryPage(int page) {
+        return page == COUNT ? COUNT : 1 + (page - 1) % 3;
+    }
+
     static List<BlockBodyEntity.Cell> cells(int page) {
+        page = geometryPage(page);
         var grid = new LinkedHashMap<BlockPos, BlockState>();
         int last = height(page) - 1;
         int width = page % 3 == 2 ? 6 : 4;
