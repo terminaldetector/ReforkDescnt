@@ -1,11 +1,13 @@
 package com.terminaldetector.drmd.client.planet;
 
 import com.terminaldetector.drmd.world.planet.PlanetMap;
+import com.terminaldetector.drmd.world.gen2.MacroEntry;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -87,6 +89,24 @@ class HorizonLodSeamTest {
             }
         }
         assertTrue(checked > 100 && curved > 10, "the test must traverse actual non-flat LOD joins");
+    }
+
+    @Test
+    void aDenseLandmarkCataloguePreservesGroundAndAllParallelFaceData() {
+        var marks = IntStream.range(0, 96)
+                .mapToObj(i -> new HorizonLandmark(i * 32, 64, -128, 16, 40, 16, 0xaabbcc, MacroEntry.Kind.MEGACITY))
+                .toList();
+        var ground = PlanetSurfaceMesh.build(714, 0, 550, 0, 0, 350, Set.of(), List.of());
+        var mesh = PlanetSurfaceMesh.build(714, 0, 550, 0, 0, 350, Set.of(), marks);
+        assertEquals(ground.quads + marks.size() * 30, mesh.quads);
+        assertEquals(mesh.quads * 12, mesh.positions.length);
+        assertEquals(mesh.quads, mesh.colours.length);
+        assertEquals(mesh.quads, mesh.orbitalMasks.length);
+        assertEquals(-1, Arrays.mismatch(ground.positions, 0, ground.positions.length,
+                mesh.positions, 0, ground.positions.length));
+        assertEquals(-1, Arrays.mismatch(ground.colours, 0, ground.quads, mesh.colours, 0, ground.quads));
+        assertEquals(0xffaabbcc, mesh.colours[mesh.quads - 5]);
+        assertEquals(-1, mesh.orbitalMasks[mesh.quads - 1]);
     }
 
     private static int tileIndex(HorizonGrid.Bounds total, int width, int x, int z) {

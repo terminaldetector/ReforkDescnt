@@ -1,0 +1,23 @@
+newmtl casing
+Kd 1.0 1.0 1.0
+map_Kd ../../textures/item/missile_material.png
+
+newmtl armor
+Kd 1.0 1.0 1.0
+map_Kd ../../textures/item/missile_material.png
+
+newmtl accent
+Kd 1.0 1.0 1.0
+map_Kd ../../textures/item/missile_material.png
+
+newmtl fin
+Kd 1.0 1.0 1.0
+map_Kd ../../textures/item/missile_material.png
+
+newmtl nozzle
+Kd 1.0 1.0 1.0
+map_Kd ../../textures/item/missile_material.png
+
+newmtl recess
+Kd 1.0 1.0 1.0
+map_Kd ../../textures/item/missile_material.png

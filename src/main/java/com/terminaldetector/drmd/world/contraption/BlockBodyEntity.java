@@ -628,10 +628,18 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     }
     /** Spawn a real local grid in an already moving frame, initialized before tracking. */
     public static BlockBodyEntity createLocal(ServerWorld world,List<Cell> cells,Vec3d gridOrigin,Quat rotation,Vec3d originVelocity,Vec3d angularVelocity) {
+        return createLocal(world,cells,gridOrigin,rotation,originVelocity,angularVelocity,null);
+    }
+    /** A saved catalogue may reserve the entity identity before first materialization. */
+    public static BlockBodyEntity createLocal(ServerWorld world,List<Cell> cells,Vec3d gridOrigin,Quat rotation,Vec3d originVelocity,Vec3d angularVelocity,UUID identity) {
         BodyBounds.finite(pure(gridOrigin));BodyBounds.finite(pure(originVelocity));BodyBounds.finite(pure(angularVelocity));
         new OrientedBox(new Vec3(0,0,0),new Vec3(1,1,1),rotation);
         if(!world.getServer().isOnThread()||cells.isEmpty())throw new IllegalArgumentException("nonempty server-owned body required");
-        var entity=new BlockBodyEntity(ModEntities.BLOCK_BODY,world);entity.initializeLocal(cells,gridOrigin);
+        if(identity!=null&&(world.getEntity(identity)!=null||BodySpatialIndex.find(world,identity).isPresent()))
+            throw new IllegalStateException("Body identity is already in use");
+        var entity=new BlockBodyEntity(ModEntities.BLOCK_BODY,world);
+        if(identity!=null)entity.setUuid(identity);
+        entity.initializeLocal(cells,gridOrigin);
         var offset=rotation.rotate(entity.centre);entity.body.withRotation(rotation).withPosition(pure(gridOrigin).plus(offset))
             .withLinearVelocity(pure(originVelocity).plus(pure(angularVelocity).cross(offset))).withAngularVelocity(pure(angularVelocity));
         entity.positionFromPhysics();entity.previousPhysicsPosition=entity.body.position();entity.previousRotation=entity.body.rotation();

@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.weapon.core;
 
 import com.terminaldetector.drmd.weapon.projectile.FuseType;
+import com.terminaldetector.drmd.weapon.projectile.MissileAppearance;
 import com.terminaldetector.drmd.weapon.projectile.ProjectileFramework;
 import com.terminaldetector.drmd.weapon.projectile.ProjectileKind;
 import net.minecraft.entity.LivingEntity;
@@ -85,6 +86,7 @@ public final class DescentRocketFire {
 		public final float life;
 		public final float energy;
 		public final float recoil;
+		private final MissileAppearance appearance = MissileAppearance.valueOf(name());
 
 		Kind(int count, float direct, float splash, float splashR, float speed, float scale,
 			 Guidance guidance, Warhead warhead, float life, float energy, float recoil) {
@@ -155,6 +157,10 @@ public final class DescentRocketFire {
 			cfg.life = kind.life;
 			cfg.meshKind = com.terminaldetector.drmd.entity.ProjectileEntity.MESH_ROCKET;
 			cfg.visualScale = kind.scale;
+			int accent = kind.appearance.rgb();
+			cfg.colorR = accent >> 16;
+			cfg.colorG = (accent >> 8) & 255;
+			cfg.colorB = accent & 255;
 			cfg.worldBlast = true;
 			cfg.recoil = i == 0 ? kind.recoil : 0f;
 			cfg.dmgClass = DamageClass.EXPLOSIVE;

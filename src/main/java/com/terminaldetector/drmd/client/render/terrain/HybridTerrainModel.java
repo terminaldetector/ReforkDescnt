@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.client.render.terrain;
 
+import com.terminaldetector.drmd.world.level.WorldModeAuthority;
+
 import com.terminaldetector.drmd.world.geometry.HybridMesh;
 import com.terminaldetector.drmd.world.geometry.HybridTerrain;
 import com.terminaldetector.drmd.world.geometry.NaturalGeometry;
@@ -77,7 +79,8 @@ public final class HybridTerrainModel extends ForwardingBakedModel {
         }
         Object attachment = state.getBlock() instanceof CarvedBlock
                 ? world.getBlockEntityRenderData(pos) : null;
-        boolean natural=NaturalGeometry.applies(state);
+        var client=MinecraftClient.getInstance();
+        boolean natural=NaturalGeometry.applies(state) && !WorldModeAuthority.isVanilla(client.world);
         if(!natural && !(state.getBlock() instanceof OrganicBlock)
                 && !(attachment instanceof HybridTerrain.Data)) {
             super.emitBlockQuads(world,state,pos,random,context);return;
@@ -88,7 +91,6 @@ public final class HybridTerrainModel extends ForwardingBakedModel {
         if (data.mask()==0) return;
         var faces = new HybridMesh(HybridTerrain.snapshot(world, pos, data)).faces();
         if (faces.isEmpty()) return;
-        MinecraftClient client=MinecraftClient.getInstance();
         BakedModel source=client.getBlockRenderManager().getModel(data.source());
         var renderer=RendererAccess.INSTANCE.getRenderer();
         if (renderer==null) throw new IllegalStateException("DRMD hybrid terrain requires Fabric Renderer API support");

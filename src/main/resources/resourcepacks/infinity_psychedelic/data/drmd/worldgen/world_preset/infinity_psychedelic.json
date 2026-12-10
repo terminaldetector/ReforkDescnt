@@ -1,0 +1,15 @@
+{
+  "dimensions": {
+    "minecraft:overworld": {
+      "type": "drmd:infinity_psychedelic_overworld",
+      "generator": {
+        "type": "minecraft:noise",
+        "biome_source": {
+          "type": "minecraft:fixed",
+          "biome": "drmd:infinity_fractal"
+        },
+        "settings": "drmd:infinity_psychedelic"
+      }
+    }
+  }
+}

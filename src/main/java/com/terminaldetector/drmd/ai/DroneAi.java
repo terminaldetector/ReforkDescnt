@@ -56,7 +56,7 @@ public final class DroneAi {
 
 		@Override
 		public boolean canStart() {
-			return com.terminaldetector.drmd.world.threat.SurvivalThreatDirector.retreatFrom(drone)!=null
+			return drone.ufoEscort()!=null || com.terminaldetector.drmd.world.threat.SurvivalThreatDirector.retreatFrom(drone)!=null
                 || drone.getTarget() != null && drone.getTarget().isAlive()
 					&& HostileEnvironment.isHostileTarget(drone, drone.getTarget()) || quietSupportAvailable();
 		}
@@ -64,7 +64,7 @@ public final class DroneAi {
 		@Override
 		public boolean shouldContinue() {
 			LivingEntity t = drone.getTarget();
-			return com.terminaldetector.drmd.world.threat.SurvivalThreatDirector.retreatFrom(drone)!=null
+			return drone.ufoEscort()!=null || com.terminaldetector.drmd.world.threat.SurvivalThreatDirector.retreatFrom(drone)!=null
                 || t != null && t.isAlive() && HostileEnvironment.isHostileTarget(drone, t) || quietSupportAvailable();
 		}
 
@@ -77,11 +77,14 @@ public final class DroneAi {
             long now=world.getTime();
             if(supportWorld!=world||supportPortalFrame!=drone.portalFrameRevision()||now<supportScanAt-5){supportWorld=world;supportPortalFrame=drone.portalFrameRevision();supportPatient=null;supportScanAt=now;}
             var entity=supportPatient==null?null:world.getEntity(supportPatient);
-            DroneEntity patient=entity instanceof DroneEntity ally&&DroneSwarmAi.validSupportAlly(drone,ally,DescentMod.su(500))
+            var escort=drone.ufoEscort();
+            double range=DescentMod.su(500);
+            DroneEntity patient=entity instanceof DroneEntity ally&&DroneSwarmAi.validSupportAlly(drone,ally,range)
+                &&(escort==null||escort.isWingman(ally)&&!ally.ufoEscort().withdrawing())
                 &&ally.getHealth()/Math.max(1f,ally.getMaxHealth())<.85f?ally:null;
             if(patient==null)supportPatient=null;
             if(now<supportScanAt)return patient;
-            supportScanAt=now+5;patient=DroneSwarmAi.mostDamagedAlly(drone,DescentMod.su(500));
+            supportScanAt=now+5;patient=escort==null?DroneSwarmAi.mostDamagedAlly(drone,range):escort.injuredWingman(drone,range);
             if(patient==null||patient.getHealth()/Math.max(1f,patient.getMaxHealth())>=.85f){supportPatient=null;return null;}
             supportPatient=patient.getUuid();return patient;
         }
@@ -93,6 +96,15 @@ public final class DroneAi {
                 drone.setTarget(null);tickFlee(drone.getPos(),retiringFrom,1f/20f);return;
             }
 			LivingEntity target = drone.getTarget();
+			var escort = drone.ufoEscort();
+			if (escort != null && !escort.engages(drone, target)) {
+				if (target != null) drone.setTarget(null);
+				if (!escort.canSupport(drone) || !quietSupportAvailable()) {
+					tickEscortStation(escort.flightStation(drone));
+					return;
+				}
+				target = null;
+			}
 			if (target == null) {
                 if(quietSupportAvailable()){drone.addPhaseTimer(1f/20f);tickSupport(drone.getPos(),null,Vec3d.ZERO,Double.POSITIVE_INFINITY,null,1f/20f);}
                 return;
@@ -164,6 +176,21 @@ public final class DroneAi {
 			if (dist < fireRange) {
 				drone.tryFireAt(target);
 			}
+		}
+
+		private void tickEscortStation(Vec3d station) {
+			var delta = station.subtract(drone.getPos());
+			var velocity = Vec3d.ZERO;
+			if (delta.lengthSquared() > .25) {
+				double speed = DescentMod.su(drone.getRole().speed) / 20;
+				var desired = delta.normalize().multiply(Math.min(speed, delta.length() * .25));
+				velocity = navigation.quietSupport(drone.steerFlightVelocity(desired), station);
+				alignAttitude(drone, velocity, desired, 1f / 20);
+			} else {
+				navigation.stop();
+			}
+			drone.setVelocity(velocity);
+			drone.velocityModified = true;
 		}
 
 		private double preferredRange(String style) {
@@ -250,7 +277,7 @@ public final class DroneAi {
 			drone.velocityModified = true;
 			alignAttitude(drone, drone.getVelocity(), desire, dt);
 			// Support still snipes if something is already on them.
-			if (target!=null&&dist < DescentMod.su(900) && drone.getRole().weaponDamage > 0) {
+			if (target!=null&&dist < DescentMod.su(900) && drone.weaponRole().weaponDamage > 0) {
 				drone.tryFireAt(target);
 			}
 		}

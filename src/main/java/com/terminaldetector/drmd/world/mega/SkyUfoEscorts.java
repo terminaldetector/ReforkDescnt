@@ -1,0 +1,299 @@
+package com.terminaldetector.drmd.world.mega;
+
+import com.terminaldetector.drmd.DescentMod;
+import com.terminaldetector.drmd.ai.AiRole;
+import com.terminaldetector.drmd.ai.FlightRouteSpace;
+import com.terminaldetector.drmd.ai.HostileEnvironment;
+import com.terminaldetector.drmd.entity.DroneEntity;
+import com.terminaldetector.drmd.entity.ModEntities;
+import com.terminaldetector.drmd.entity.ProjectileEntity;
+import com.terminaldetector.drmd.weapon.core.WeaponCore;
+import com.terminaldetector.drmd.world.access.WorldAccess;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.LivingEntity;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.nbt.NbtElement;
+import net.minecraft.nbt.NbtList;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.Difficulty;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.UUID;
+
+/** The carrier owns a finite deployment ledger. Each admitted drone owns its own flight and combat state. */
+public final class SkyUfoEscorts {
+    public enum Slot {
+        GUNNER("gunner", AiRole.MG, AiRole.MG, new Vec3d(-1, 0, 1), 0xffd17a),
+        MISSILE("missile", AiRole.HEAVY, AiRole.HEAVY, new Vec3d(1, 0, 1), 0xff754a),
+        LASER("laser", AiRole.LASER, AiRole.LASER, new Vec3d(1, 0, -1), 0x65dfff),
+        SUPPORT("support", AiRole.SUPPORT, AiRole.GRAV, new Vec3d(-1, 0, -1), 0x91ff8b);
+
+        private final String id;
+        private final AiRole role, weapon;
+        private final Vec3d side;
+        private final int color;
+
+        Slot(String id, AiRole role, AiRole weapon, Vec3d side, int color) {
+            this.id = id;
+            this.role = role;
+            this.weapon = weapon;
+            this.side = side;
+            this.color = color;
+        }
+
+        public AiRole weapon() { return weapon; }
+
+        private static Slot read(String id) {
+            for (var slot : SLOTS) if (slot.id.equals(id)) return slot;
+            return null;
+        }
+
+        private UUID craftId(UUID carrierId) {
+            return UUID.nameUUIDFromBytes(("drmd:sky_ufo/" + carrierId + '/' + id).getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static final Slot[] SLOTS = Slot.values();
+    private static final int DEPLOY_INTERVAL = 12;
+    private static final int RETRY_INTERVAL = 20;
+    private static final int OWNER_WAIT = 200;
+    private static final int EGRESS_TICKS = 120;
+    private static final double LEASH = 80;
+    private final EnumSet<Slot> deployed = EnumSet.noneOf(Slot.class);
+    private int cooldown;
+
+    void tick(SkyUfoEntity carrier, ServerWorld world) {
+        if (deployed.size() == SLOTS.length || world.getDifficulty() == Difficulty.PEACEFUL) return;
+        if (cooldown > 0) { cooldown--; return; }
+        if (world.getPlayers().stream().noneMatch(p -> p.isAlive() && !p.isSpectator() && carrier.squaredDistanceTo(p) < 128 * 128)) {
+            cooldown = RETRY_INTERVAL;
+            return;
+        }
+        // A blocked port cannot starve the others. Try each unlaunched slot against loaded geometry.
+        for (var slot : SLOTS) {
+            if (deployed.contains(slot) || !launch(carrier, world, slot)) continue;
+            deployed.add(slot);
+            cooldown = DEPLOY_INTERVAL;
+            return;
+        }
+        cooldown = RETRY_INTERVAL;
+    }
+
+    private static boolean launch(SkyUfoEntity carrier, ServerWorld world, Slot slot) {
+        UUID id = slot.craftId(carrier.getUuid());
+        Entity existing = world.getEntity(id);
+        if (existing != null) {
+            return existing instanceof DroneEntity drone && drone.ufoEscort() != null
+                && drone.ufoEscort().matches(carrier.getUuid(), slot);
+        }
+        var at = carrier.localToWorld(slot.side.multiply(4).add(0, -5, 0));
+        var access = WorldAccess.of(world);
+        var base = BlockPos.ofFloored(at);
+        for (var pos : BlockPos.iterate(base.add(-1, -1, -1), base.add(1, 1, 1))) {
+            var state = access.readIfLoaded(pos);
+            if (state.isEmpty() || !state.get().isAir()) return false;
+        }
+        var drone = ModEntities.DRONE.create(world);
+        if (drone == null) return false;
+        drone.setUuid(id);
+        drone.assignUfoEscort(new Assignment(carrier.getUuid(), slot));
+        drone.refreshPositionAndAngles(at.x, at.y, at.z, carrier.getYaw(), 0);
+        if (!world.isSpaceEmpty(drone, drone.getBoundingBox())) return false;
+        drone.setVelocity(carrier.surfaceVelocityAt(at).multiply(.05));
+        return world.spawnEntity(drone);
+    }
+
+    void carrierLost(SkyUfoEntity carrier, ServerWorld world) {
+        for (var slot : deployed) {
+            var entity = world.getEntity(slot.craftId(carrier.getUuid()));
+            if (entity instanceof DroneEntity drone && drone.ufoEscort() != null
+                && drone.ufoEscort().matches(carrier.getUuid(), slot)) {
+                drone.ufoEscort().beginEgress(drone, carrier);
+            }
+        }
+    }
+
+    void read(NbtCompound data, UUID carrier) {
+        deployed.clear();
+        cooldown = Math.clamp(data.getInt("bayCooldown"), 0, 100);
+        var list = data.getList("swarm", NbtElement.COMPOUND_TYPE);
+        for (int i = 0; i < Math.min(list.size(), SLOTS.length); i++) {
+            var item = list.getCompound(i);
+            var slot = Slot.read(item.getString("slot"));
+            if (slot != null && item.containsUuid("id") && slot.craftId(carrier).equals(item.getUuid("id"))) {
+                deployed.add(slot);
+            }
+        }
+        // Older saves contain ordinary drones with no slot. Their entities remain independent.
+    }
+
+    void write(NbtCompound data, UUID carrier) {
+        data.putInt("bayCooldown", cooldown);
+        var list = new NbtList();
+        for (var slot : deployed) {
+            var item = new NbtCompound();
+            item.putString("slot", slot.id);
+            item.putUuid("id", slot.craftId(carrier));
+            list.add(item);
+        }
+        data.put("swarm", list);
+    }
+
+    public static final class Assignment {
+        private final UUID carrierId;
+        private final Slot slot;
+        private final List<UUID> wingmen;
+        private int ownerMissing, egressTicks;
+        private Vec3d egressDirection;
+
+        private Assignment(UUID carrierId, Slot slot) {
+            this.carrierId = carrierId;
+            this.slot = slot;
+            wingmen = Arrays.stream(SLOTS).filter(other -> other != slot).map(other -> other.craftId(carrierId)).toList();
+        }
+
+        public UUID carrierId() { return carrierId; }
+        public Slot slot() { return slot; }
+        public AiRole flightRole() { return slot.role; }
+        public boolean withdrawing() { return egressDirection != null; }
+
+        private boolean matches(UUID owner, Slot station) { return carrierId.equals(owner) && slot == station; }
+
+        private SkyUfoEntity carrier(DroneEntity drone) {
+            if (drone.getWorld() instanceof ServerWorld world && world.getEntity(carrierId) instanceof SkyUfoEntity body) return body;
+            return null;
+        }
+
+        private boolean active(SkyUfoEntity carrier) {
+            return !withdrawing() && carrier != null && carrier.hasPoweredReactor() && carrier.autopilotEnabled()
+                && carrier.getWorld().getDifficulty() != Difficulty.PEACEFUL && !UfoControlSystem.hasPilot(carrier);
+        }
+
+        public boolean engages(DroneEntity drone, LivingEntity target) {
+            return engages(drone, target, carrier(drone));
+        }
+
+        private boolean engages(DroneEntity drone, LivingEntity target, SkyUfoEntity carrier) {
+            return active(carrier) && HostileEnvironment.isHostileTarget(drone, target) && target.getWorld() == drone.getWorld()
+                && drone.squaredDistanceTo(carrier) < LEASH * LEASH && target.squaredDistanceTo(carrier) < LEASH * LEASH
+                && !carrier.containsPos(target.getPos());
+        }
+
+        public void tick(DroneEntity drone) {
+            if (!drone.isAlive()) return;
+            var carrier = carrier(drone);
+            if (carrier == null) {
+                if (++ownerMissing >= OWNER_WAIT) beginEgress(drone, null);
+            } else {
+                ownerMissing = 0;
+                if (carrier.isCrashing()) beginEgress(drone, carrier);
+            }
+            if (withdrawing()) {
+                drone.setTarget(null);
+                if (++egressTicks >= EGRESS_TICKS) drone.discard();
+                return;
+            }
+            if (engages(drone, drone.getTarget(), carrier)) return;
+            drone.setTarget(null);
+            if (!active(carrier) || Math.floorMod(drone.age + slot.ordinal(), 10) != 0) return;
+            var threat = carrier.autonomousTarget().orElse(null);
+            if (engages(drone, threat, carrier) && FlightRouteSpace.clearSight(drone, drone.getEyePos(), threat.getEyePos(), 96)) {
+                drone.setTarget(threat);
+            }
+        }
+
+        private void beginEgress(DroneEntity drone, SkyUfoEntity carrier) {
+            if (withdrawing()) return;
+            var outward = carrier == null ? drone.getRotationVector() : drone.getPos().subtract(carrier.physicsCentre()).normalize();
+            egressDirection = outward.add(0, .55, 0).normalize();
+            if (egressDirection.lengthSquared() < .5) egressDirection = new Vec3d(0, 1, 0);
+            drone.setTarget(null);
+        }
+
+        public Vec3d flightStation(DroneEntity drone) {
+            if (withdrawing()) return drone.getPos().add(egressDirection.multiply(14));
+            var carrier = carrier(drone);
+            if (carrier == null) return drone.getPos();
+            return carrier.localToWorld(slot.side.multiply(15).add(0, slot == Slot.SUPPORT ? 5 : -6, 0));
+        }
+
+        public boolean canSupport(DroneEntity drone) { return active(carrier(drone)); }
+
+        public boolean isWingman(DroneEntity ally) {
+            return wingmen.contains(ally.getUuid()) && ally.ufoEscort() != null && carrierId.equals(ally.ufoEscort().carrierId);
+        }
+
+        public DroneEntity injuredWingman(DroneEntity drone, double range) {
+            if (!(drone.getWorld() instanceof ServerWorld world)) return null;
+            DroneEntity best = null;
+            double lowest = .85;
+            for (var id : wingmen) {
+                if (!(world.getEntity(id) instanceof DroneEntity ally) || !ally.isAlive() || !isWingman(ally)
+                        || ally.ufoEscort().withdrawing() || drone.squaredDistanceTo(ally) > range * range) continue;
+                double health = ally.getHealth() / Math.max(1f, ally.getMaxHealth());
+                if (health < lowest) { best = ally; lowest = health; }
+            }
+            return best;
+        }
+
+        public boolean shotAllowed(DroneEntity drone, LivingEntity target, Vec3d from, Vec3d hit) {
+            var carrier = carrier(drone);
+            if (!engages(drone, target, carrier) || !FlightRouteSpace.clearSight(drone, from, hit, LEASH)) return false;
+            var world = (ServerWorld) drone.getWorld();
+            double blast = DescentMod.su(slot.weapon.weaponSplashRadius);
+            var unsafe = new Box(hit, hit).expand(blast);
+            if (blast > 0 && carrier.getBoundingBox().intersects(unsafe)) return false;
+            for (var id : wingmen) {
+                var entity = world.getEntity(id);
+                if (!(entity instanceof DroneEntity ally) || !ally.isAlive()) continue;
+                var bounds = ally.getBoundingBox().expand(.2);
+                if (bounds.contains(from) || bounds.raycast(from, hit).isPresent() || blast > 0 && bounds.intersects(unsafe)) return false;
+            }
+            return true;
+        }
+
+        public void configureShot(WeaponCore.FireConfig shot) {
+            shot.colorR = slot.color >> 16;
+            shot.colorG = slot.color >> 8 & 255;
+            shot.colorB = slot.color & 255;
+            if (slot == Slot.SUPPORT) shot.meshKind = ProjectileEntity.MESH_ORB;
+        }
+
+        public void write(NbtCompound drone) {
+            var data = new NbtCompound();
+            data.putUuid("carrier", carrierId);
+            data.putString("slot", slot.id);
+            data.putInt("ownerMissing", ownerMissing);
+            if (withdrawing()) {
+                data.putInt("egressTicks", egressTicks);
+                data.putDouble("egressX", egressDirection.x);
+                data.putDouble("egressY", egressDirection.y);
+                data.putDouble("egressZ", egressDirection.z);
+            }
+            drone.put("ufoEscort", data);
+        }
+
+        public static Assignment read(NbtCompound drone, UUID craftId) {
+            var data = drone.getCompound("ufoEscort");
+            var slot = Slot.read(data.getString("slot"));
+            if (slot == null || !data.containsUuid("carrier")) return null;
+            var carrier = data.getUuid("carrier");
+            if (!slot.craftId(carrier).equals(craftId)) return null;
+            var result = new Assignment(carrier, slot);
+            result.ownerMissing = Math.clamp(data.getInt("ownerMissing"), 0, OWNER_WAIT);
+            if (data.contains("egressTicks", NbtElement.INT_TYPE)) {
+                var direction = new Vec3d(data.getDouble("egressX"), data.getDouble("egressY"), data.getDouble("egressZ"));
+                result.egressDirection = Double.isFinite(direction.lengthSquared()) && direction.lengthSquared() > .5
+                    ? direction.normalize() : new Vec3d(0, 1, 0);
+                result.egressTicks = Math.clamp(data.getInt("egressTicks"), 0, EGRESS_TICKS);
+            }
+            return result;
+        }
+    }
+}

@@ -3,8 +3,11 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.world.portal.gun.*;
 import com.terminaldetector.drmd.world.portal.mirror.*;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.TallPlantBlock;
+import net.minecraft.entity.ItemEntity;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.test.*;
@@ -195,6 +198,78 @@ public final class PortalProjectorGameTests implements FabricGameTest {
         } finally {PortalProjector.clear(p);p.discard();}
         c.complete();
     }
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-projector-clears-real-aperture-of-vegetation")
+    public void projectorClearsPlantsAndBothTallHalvesWithoutCarvingTheFloor(TestContext c) {
+        var player=player(c);
+        var world=c.getWorld();
+        BlockPos anchor=at(c,8,8),edge=anchor.add(2,0,2),outside=anchor.east(3);
+        try {
+            wall(c,anchor,Direction.UP);
+            for(BlockPos pos:List.of(anchor,edge,outside,anchor.east(2),anchor.west(2)))
+                world.setBlockState(pos.down(),Blocks.GRASS_BLOCK.getDefaultState(),2);
+            TallPlantBlock.placeAt(world,Blocks.TALL_GRASS.getDefaultState(),anchor,2);
+            world.setBlockState(edge,Blocks.POPPY.getDefaultState(),2);
+            world.setBlockState(outside,Blocks.SHORT_GRASS.getDefaultState(),2);
+            world.setBlockState(anchor.east(2),Blocks.FERN.getDefaultState(),2);
+            world.setBlockState(anchor.west(2),Blocks.SHORT_GRASS.getDefaultState(),2);
+            var region=new Box(anchor).expand(4);
+            int drops=world.getEntitiesByClass(ItemEntity.class,region,item->true).size();
+            var plant=new BlockHitResult(Vec3d.ofCenter(anchor.up()),Direction.NORTH,anchor.up(),false);
+            placed(c,player,1,plant);
+            c.assertTrue(world.getBlockState(anchor).get(PortalPanelBlock.FACING)==Direction.UP,"upper plant hit finds the real floor");
+            c.assertTrue(world.getBlockState(anchor.up()).isAir() && world.getBlockState(edge).isAir()
+                && world.getBlockState(anchor.east(2)).isAir() && world.getBlockState(anchor.west(2)).isAir(),"all vegetation inside the panel clears, including the other tall half and partial cells");
+            c.assertTrue(world.getBlockState(anchor.down()).isOf(Blocks.GRASS_BLOCK),"soil stays in place");
+            c.assertTrue(world.getBlockState(outside).isOf(Blocks.SHORT_GRASS),"vegetation outside the footprint stays");
+            c.assertTrue(world.getEntitiesByClass(ItemEntity.class,region,item->true).size()==drops,"plant removal produces no item entities");
+            c.assertTrue(PortalProjector.clear(player)==PortalProjector.Result.CLEARED && world.getBlockState(anchor).isAir(),"clearing a portal does not restore the plants");
+        } finally {PortalProjector.clear(player);player.discard();}
+        c.complete();
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-projector-protected-plant-preserves-the-pair")
+    public void protectedOtherTallHalfRejectsPlacementAndPreservesThePair(TestContext c) {
+        var player=player(c);
+        var world=c.getWorld();
+        BlockPos a=at(c,8,8),b=at(c,24,8),next=at(c,8,24);
+        try {
+            placed(c,player,1,wall(c,a,Direction.NORTH));
+            placed(c,player,2,wall(c,b,Direction.SOUTH));
+            var floor=wall(c,next,Direction.UP);
+            TallPlantBlock.placeAt(world,Blocks.LARGE_FERN.getDefaultState(),next,2);
+            UUID owner=player.getUuid();
+            BlockPos protectedHalf=next.up();
+            PlayerBlockBreakEvents.BEFORE.register((w,p,pos,state,be)->!p.getUuid().equals(owner) || !pos.equals(protectedHalf));
+            c.assertTrue(PortalProjector.place(player,1,floor)==PortalProjector.Result.DENIED,"claim veto on out-of-plane plant half is visible");
+            c.assertTrue(world.getBlockState(next).isOf(Blocks.LARGE_FERN) && world.getBlockState(protectedHalf).isOf(Blocks.LARGE_FERN),"veto preserves both halves");
+            c.assertTrue(PortalGunState.get(world).pair(owner).equals(new PortalGunState.Pair(a,b)),"persistent pair remains at the old anchors");
+            c.assertTrue(((PortalPanelBlockEntity)world.getBlockEntity(a)).isLinked() && ((PortalPanelBlockEntity)world.getBlockEntity(b)).isLinked(),"old pair remains linked");
+        } finally {PortalProjector.clear(player);player.discard();}
+        c.complete();
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-projector-neutral-panel-shares-placement-policy")
+    public void legacyShotUsesSameApertureAndRemainsNeutral(TestContext c) {
+        var player=player(c);
+        var world=c.getWorld();
+        BlockPos anchor=at(c,8,8),plant=anchor.east(2),water=anchor.west(2);
+        try {
+            var floor=wall(c,anchor,Direction.UP);
+            world.setBlockState(plant.down(),Blocks.GRASS_BLOCK.getDefaultState(),2);
+            world.setBlockState(plant,Blocks.SHORT_GRASS.getDefaultState(),2);
+            world.setBlockState(water,Blocks.WATER.getDefaultState(),2);
+            c.assertTrue(PortalProjector.placeLegacy(player,floor).result()==PortalProjector.Result.FLUID,"legacy shot rejects a fluid in a partial footprint cell");
+            c.assertTrue(world.getBlockState(plant).isOf(Blocks.SHORT_GRASS) && world.getBlockState(anchor).isAir(),"rejection does not clear plants or create a panel");
+            world.setBlockState(water,Blocks.AIR.getDefaultState(),2);
+            player.setPosition(Vec3d.ofCenter(anchor).add(0,5,0));
+            var result=PortalProjector.fireLegacy(player,new Vec3d(0,-1,0));
+            c.assertTrue(result.result()==PortalProjector.Result.PLACED && anchor.equals(result.anchor()),"legacy ray reaches the floor and installs a panel");
+            c.assertTrue(world.getBlockState(plant).isAir() && world.getBlockState(anchor).get(PortalPanelBlock.CHANNEL)==0,"legacy panel clears grass without gaining a projector channel");
+            c.assertTrue(world.getBlockEntity(anchor) instanceof PortalPanelBlockEntity panel && panel.projectorOwner()==null && !panel.isLinked(),"legacy panel is available for the existing Fusion pairing");
+        } finally {world.setBlockState(anchor,Blocks.AIR.getDefaultState(),3);player.discard();}
+        c.complete();
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-projector-supportsallsixsurfacenormalsandclearsbothends")
     public void supportsAllSixSurfaceNormalsAndClearsBothEnds(TestContext c) {
         var p=player(c);BlockPos a=at(c,8,8);

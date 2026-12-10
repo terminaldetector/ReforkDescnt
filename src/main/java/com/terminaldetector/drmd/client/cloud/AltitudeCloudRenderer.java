@@ -57,7 +57,8 @@ public final class AltitudeCloudRenderer {
     }
     private static void release(){if(target!=null){target.close();target=null;}valid=hasFarSource=delegated=failed=logged=false;worldView=worldProjection=null;viewRotation=null;camera=null;world=null;scopeDepth=0;viewerAltitude=eyeAltitude=selectedWeight=0;selectedDepthCeiling=1;focusedEntityId=-1;focusStatus="UNOBSERVED";}
     private static boolean eligible(MinecraftClient c){
-        if(OffscreenWorldView.busy()||c.world==null||c.world.getRegistryKey()!=World.OVERWORLD||!DescentConfig.cloudPolicy.enabled())return false;
+        if(OffscreenWorldView.busy()||c.world==null||c.world.getRegistryKey()!=World.OVERWORLD||!DescentConfig.cloudPolicy.enabled()
+                ||com.terminaldetector.drmd.world.level.WorldModeAuthority.isVanilla(c.world))return false;
         var actualCamera=c.gameRenderer.getCamera();net.minecraft.entity.Entity focus=actualCamera.getFocusedEntity();
         if(focus==null||focus.isRemoved()||focus.getWorld()!=c.world){focusStatus="UNSUPPORTED focused view";if(!failed)fallback("no valid focused entity in current world",null);return false;}
         var anchor=new AltitudeCloudPolicy.ViewAltitude(focus.getY(),actualCamera.getPos().y);

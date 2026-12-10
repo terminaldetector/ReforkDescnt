@@ -19,10 +19,19 @@ public final class PortalGunRay {
     private record Crossing(BlockPos pos,Vec3d point,Vec3d normal,double distance,PortalPanelBlockEntity source) {}
     private PortalGunRay() {}
     public static Result trace(ServerPlayerEntity player,Vec3d start,Vec3d direction) {
+        return trace(player,start,direction,true);
+    }
+    static Result traceDirect(ServerPlayerEntity player,Vec3d start,Vec3d direction) {
+        return trace(player,start,direction,false);
+    }
+    private static Result trace(ServerPlayerEntity player,Vec3d start,Vec3d direction,boolean traverse) {
         var world=player.getServerWorld();var access=WorldAccess.of(world);
+        double lengthSquared=direction.lengthSquared();
+        if(!world.getServer().isOnThread())return new Result(null,true,0);
+        if(!Double.isFinite(lengthSquared) || lengthSquared<1e-8)return new Result(null,false,0);
         Vec3d from=start,dir=direction.normalize();double remaining=PortalProjector.RANGE;
         var anchors=new HashSet<BlockPos>();
-        for(var pair:PortalGunState.get(world).pairs()) {
+        if(traverse)for(var pair:PortalGunState.get(world).pairs()) {
             if(pair.blue()!=null)anchors.add(pair.blue());if(pair.orange()!=null)anchors.add(pair.orange());
         }
         for(int hop=0;hop<=MAX_HOPS;hop++) {

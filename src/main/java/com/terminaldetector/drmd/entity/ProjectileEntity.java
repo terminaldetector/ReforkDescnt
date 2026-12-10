@@ -1,11 +1,13 @@
 package com.terminaldetector.drmd.entity;
 
 import com.terminaldetector.drmd.physics.PhysicsTarget;
+import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
 import com.terminaldetector.drmd.weapon.core.MissileSteering;
 import com.terminaldetector.drmd.weapon.core.WeaponCore;
 import com.terminaldetector.drmd.weapon.fx.WeaponFx;
 import com.terminaldetector.drmd.world.LocalOrientation;
+import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.portal.mirror.MirrorReflection;
 import com.terminaldetector.drmd.world.portal.mirror.ReflectiveBlock;
 import net.minecraft.block.BlockState;
@@ -24,8 +26,10 @@ import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
+import net.minecraft.world.RaycastContext;
 import org.joml.Vector3f;
 
 import java.util.HashSet;
@@ -265,8 +269,17 @@ public class ProjectileEntity extends Entity {
 		super.tick();
 		if (getWorld().isClient) {
 			setVelocity(getVisualVelocity());
-			setPosition(visualPrediction.advance(getPos(), getVelocity()));
-			drawTracer();
+			int mesh = getMeshKind();
+			var previous = getPos();
+			if (mesh == MESH_BOLT || mesh == MESH_ROCKET) {
+				setPosition(visualPrediction.advance(previous, getVelocity(), this::clipVisualSegment));
+				// The longitudinal bolt already contains its own trail. Keep the rocket motor trail
+				// on the visible side of a wall and stop emitting while waiting for server removal.
+				if (mesh == MESH_ROCKET && !previous.equals(getPos())) drawTracer();
+			} else {
+				setPosition(visualPrediction.advance(previous, getVelocity()));
+				drawTracer();
+			}
 			return;
 		}
 
@@ -375,6 +388,24 @@ public class ProjectileEntity extends Entity {
 		setPosition(next);
 	}
 
+	private Vec3d clipVisualSegment(Vec3d from, Vec3d to) {
+		var world = getWorld();
+		double lengthSquared = from.squaredDistanceTo(to);
+		if (!Double.isFinite(lengthSquared) || lengthSquared > 32 * 32) return from;
+		// A bounded corridor with one block of padding covers the ray and neighbour-dependent
+		// collision shapes. Missing client volumes suspend visuals without loading data.
+		int x0 = MathHelper.floor(Math.min(from.x, to.x) - 1) >> 4, x1 = MathHelper.floor(Math.max(from.x, to.x) + 1) >> 4;
+		int y0 = MathHelper.floor(Math.min(from.y, to.y) - 1) >> 4, y1 = MathHelper.floor(Math.max(from.y, to.y) + 1) >> 4;
+		int z0 = MathHelper.floor(Math.min(from.z, to.z) - 1) >> 4, z1 = MathHelper.floor(Math.max(from.z, to.z) + 1) >> 4;
+		for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) for (int z = z0; z <= z1; z++) {
+			var cube = new D6ChunkPos(x, y, z);
+			if (CubicAvailability.withinHeight(world, cube) && !CubicAvailability.available(world, cube)) return from;
+		}
+		var hit = world.raycast(new RaycastContext(from, to, RaycastContext.ShapeType.COLLIDER,
+				RaycastContext.FluidHandling.NONE, this));
+		return hit.getType() == HitResult.Type.MISS ? to : hit.getPos();
+	}
+
 	/**
 	 * The visible shot: a bead of light every half block along the ground the round covered this tick.
 	 *
@@ -398,9 +429,8 @@ public class ProjectileEntity extends Entity {
 		if (beads == 0) return;
 
 		float scale = getVisualScale();
-		boolean bolt = getMeshKind() == MESH_BOLT;
 		Vector3f rgb = new Vector3f(getColorR() / 255f, getColorG() / 255f, getColorB() / 255f);
-		float size = (bolt ? 1.5f : 1.15f) * Math.max(0.6f, scale);
+		float size = 1.15f * Math.max(0.6f, scale);
 
 		if (travel < 1e-3) {
 			getWorld().addParticle(new DustParticleEffect(rgb, size), getX(), getY(), getZ(), 0, 0, 0);
@@ -621,6 +651,10 @@ public class ProjectileEntity extends Entity {
 		setVisualScale(nbt.contains("scale") ? nbt.getFloat("scale") : 1f);
 		setMeshKind(nbt.getInt("mesh"));
 		setColorRgb(dmgClass.r, dmgClass.g, dmgClass.b);
+		if (getMeshKind() == MESH_ROCKET && nbt.contains("missileColor", net.minecraft.nbt.NbtElement.INT_TYPE)) {
+			int color = nbt.getInt("missileColor");
+			setColorRgb(color >> 16, color >> 8, color);
+		}
 		defenseSource=null;
 		restoredDefense=false;
         if(nbt.contains("pdMounted")){
@@ -659,6 +693,7 @@ public class ProjectileEntity extends Entity {
 		nbt.putBoolean("drill", drillCarve);
 		nbt.putFloat("scale", getVisualScale());
 		nbt.putInt("mesh", getMeshKind());
+		if (getMeshKind() == MESH_ROCKET) nbt.putInt("missileColor", getColorRgb());
 		if(defenseSource!=null&&defenseSource.mounted()){
             var mounted=new NbtCompound();mounted.putInt("schema",1);mounted.putUuid("body",defenseSource.body());mounted.putLong("cell",defenseSource.cell().asLong());
             mounted.putUuid("principal",defenseSource.principal());mounted.putUuid("claim",defenseSource.claim());mounted.putUuid("target",defenseSource.target());nbt.put("pdMounted",mounted);

@@ -29,6 +29,7 @@ public final class ModEntityRenderers {
 				com.terminaldetector.drmd.entity.model.OblivionSeekerModel::getTexturedModelData);
 
 		EntityRendererRegistry.register(ModEntities.PROJECTILE, ProjectileRenderer::new);
+		MissileItemModels.register();
 		EntityRendererRegistry.register(ModEntities.DRONE, DroneRenderer::new);
         for(var kind:com.terminaldetector.drmd.entity.FlightEnemyKind.values())
             EntityRendererRegistry.register(kind.entityType(),ctx->new FlightEnemyRenderer(ctx,kind));

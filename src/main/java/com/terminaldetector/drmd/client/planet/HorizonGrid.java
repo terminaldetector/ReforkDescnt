@@ -80,6 +80,10 @@ public final class HorizonGrid {
 	}
 
 	record Bounds(int minX, int minZ, int maxX, int maxZ) {
+		int cellsAtPitch(int pitch) {
+			return ((maxX - minX) / pitch) * ((maxZ - minZ) / pitch);
+		}
+
 		boolean containsCellOrigin(int x, int z) {
 			return x >= minX && x < maxX && z >= minZ && z < maxZ;
 		}

@@ -2,9 +2,13 @@ package com.terminaldetector.drmd.world.access;
 
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.world.build.PlacementTransaction;
+import com.terminaldetector.drmd.world.edit.WorldEditSafety;
+import com.terminaldetector.drmd.world.portal.gun.PortalPlacementPolicy;
+import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
 import net.minecraft.block.*;
 import net.minecraft.block.entity.BlockEntity;
 import net.minecraft.nbt.NbtCompound;
+import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
@@ -22,10 +26,11 @@ public final class ServerBlockEdits {
     public record Edit(BlockPos position,Cell expected,Cell replacement) {
         public Edit {position=Objects.requireNonNull(position).toImmutable();Objects.requireNonNull(expected);Objects.requireNonNull(replacement);}
     }
-    public enum Status { COMMITTED,NO_CHANGE,REJECTED,UNAVAILABLE,CONFLICT,UNSUPPORTED_BLOCK,INVALID_NBT,IN_USE,ROLLED_BACK,ROLLBACK_FAILED,NOTIFICATION_FAILED }
+    public enum Status { COMMITTED,NO_CHANGE,REJECTED,UNAVAILABLE,PROTECTED,CONFLICT,UNSUPPORTED_BLOCK,INVALID_NBT,IN_USE,ROLLED_BACK,ROLLBACK_FAILED,NOTIFICATION_FAILED }
     public record Result(Status status,int changed,String detail) {
         public boolean committed(){return status==Status.COMMITTED || status==Status.NO_CHANGE || status==Status.NOTIFICATION_FAILED;}
     }
+    private record PortalBatch(UUID owner, ServerPlayerEntity actor, BlockPos anchor, Map<BlockPos,BlockState> guards) {}
     private ServerBlockEdits() {}
 
     public static Optional<Cell> snapshot(World world,BlockPos pos) {
@@ -46,12 +51,42 @@ public final class ServerBlockEdits {
         if(owner==null || edits==null || edits.size()>3)return result(Status.REJECTED,"projector pair bounds");
         for(var edit:edits)if(edit==null || !projectorCell(edit.expected()) || !projectorCell(edit.replacement()))
             return result(Status.REJECTED,"projector pair cells only");
-        return commit(world,edits,owner);
+        return commit(world,edits,new PortalBatch(owner,null,null,Map.of()));
     }
+
+    /** Plant removal and panel edits share one drop-free, expected-state transaction. */
+    public static Result commitPortalPlacement(ServerPlayerEntity actor, BlockPos anchor, List<Edit> edits,
+                                               Map<BlockPos,BlockState> aperture, boolean projector) {
+        if(actor==null || anchor==null || edits==null || edits.size()>PortalPlacementPolicy.MAX_EDITS
+            || aperture==null || aperture.isEmpty() || aperture.size()>PortalPlacementPolicy.MAX_EDITS-3)
+            return result(Status.REJECTED,"portal placement bounds");
+        var guards=new HashMap<>(aperture);
+        int endpoints=0;
+        boolean installing=false;
+        for(var edit:edits) {
+            if(edit==null)return result(Status.REJECTED,"null portal edit");
+            guards.remove(edit.position());
+            boolean plant=PortalPlacementPolicy.canClearPlant(edit.expected().state());
+            if(edit.position().equals(anchor)) {
+                if(installing || !(edit.replacement().state().getBlock() instanceof PortalPanelBlock)
+                    || !(plant || edit.expected().state().isAir() || projector && projectorCell(edit.expected())))
+                    return result(Status.REJECTED,"portal anchor transition");
+                installing=true;
+                endpoints++;
+            } else if(plant && edit.replacement().state().isAir()) {
+                continue;
+            } else if(projector && edit.expected().state().getBlock() instanceof PortalPanelBlock && projectorCell(edit.replacement())) {
+                endpoints++;
+            } else return result(Status.REJECTED,"portal placement cells only");
+        }
+        if(!installing || endpoints>3)return result(Status.REJECTED,"portal endpoint bounds");
+        return commit(actor.getServerWorld(),edits,new PortalBatch(projector?actor.getUuid():null,actor,anchor,guards));
+    }
+
     private static boolean projectorCell(Cell cell) {
-        return cell.state().isAir() || cell.state().getBlock() instanceof com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
+        return cell.state().isAir() || cell.state().getBlock() instanceof PortalPanelBlock;
     }
-    private static Result commit(World world,List<Edit> edits,UUID projectorOwner) {
+    private static Result commit(World world,List<Edit> edits,PortalBatch portal) {
         if(!(world instanceof ServerWorld server) || !CubicAvailability.onWorldThread(world))return result(Status.REJECTED,"server thread required");
         if(edits==null || edits.isEmpty() || edits.size()>MAX_CELLS)return result(Status.REJECTED,"batch bounds");
         var positions=new HashSet<BlockPos>();var changes=new ArrayList<PlacementTransaction.Change<BlockPos,Cell>>();
@@ -60,11 +95,15 @@ public final class ServerBlockEdits {
             if(edit==null || !positions.add(edit.position()))return result(Status.REJECTED,"duplicate/null edit");
             var at=edit.position();
             if(!world.getWorldBorder().contains(at))return result(Status.REJECTED,"outside border");
+            if(!portalAllowed(server,portal,at))return result(Status.PROTECTED,"portal edit protected");
+            if(portal!=null && !WorldEditSafety.neighbourhoodLoaded(server,at))return result(Status.UNAVAILABLE,"portal edit neighbourhood unavailable");
             var before=snapshot(world,at);
             if(before.isEmpty())return result(Status.UNAVAILABLE,"cell or valid block entity unavailable");
             if(!before.get().equals(edit.expected()))return result(Status.CONFLICT,"expected state/NBT changed");
-            if(!stable(before.get(),projectorOwner) || !stable(edit.replacement(),projectorOwner))return result(Status.UNSUPPORTED_BLOCK,"block callbacks require a dedicated adapter");
-            if(before.get().state().hasBlockEntity() && !(before.get().state().getBlock() instanceof com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock)
+            if(!stable(before.get(),portal,at,true) || !stable(edit.replacement(),portal,at,false))return result(Status.UNSUPPORTED_BLOCK,"block callbacks require a dedicated adapter");
+            if(portal!=null && portal.actor()!=null && PortalPlacementPolicy.canClearPlant(before.get().state())
+                && !PortalPlacementPolicy.canRemovePlant(portal.actor(),at,before.get().state()))return result(Status.PROTECTED,"portal plant removal protected");
+            if(before.get().state().hasBlockEntity() && !(before.get().state().getBlock() instanceof PortalPanelBlock)
                 && server.getPlayers().stream().anyMatch(player->
                     player.currentScreenHandler!=player.playerScreenHandler && player.squaredDistanceTo(at.toCenterPos())<64))
                 return result(Status.IN_USE,"nearby open container screen");
@@ -78,11 +117,13 @@ public final class ServerBlockEdits {
                 return result(Status.REJECTED,"NBT budget");
             if(!before.get().equals(after))changes.add(new PlacementTransaction.Change<>(at,before.get(),after));
         }
+        if(!portalGuardsIntact(server,portal))return result(Status.CONFLICT,"portal aperture changed");
         if(changes.isEmpty())return result(Status.NO_CHANGE,"");
         var transaction=PlacementTransaction.commit(changes,new PlacementTransaction.Storage<BlockPos,Cell>() {
             public Cell read(BlockPos pos){return snapshot(world,pos).orElse(null);}
             public boolean write(BlockPos pos,Cell cell){return quietWrite(server,pos,cell);}
-        },()->changes.stream().allMatch(change->WorldAccess.of(world).readIfLoaded(change.position()).isPresent()));
+        },()->portalGuardsIntact(server,portal) && changes.stream().allMatch(change->portalAllowed(server,portal,change.position())
+            && WorldAccess.of(world).readIfLoaded(change.position()).isPresent()));
         if(!transaction.committed()) {
             Status status=transaction.status()==PlacementTransaction.Status.ROLLBACK_FAILED?Status.ROLLBACK_FAILED:
                 transaction.status()==PlacementTransaction.Status.ROLLED_BACK?Status.ROLLED_BACK:Status.CONFLICT;
@@ -140,18 +181,37 @@ public final class ServerBlockEdits {
         if(!canonical.equals(input))throw new IllegalArgumentException("NBT does not round trip without loss");
         return new Cell(cell.state(),canonical);
     }
-    private static boolean stable(Cell cell,UUID projectorOwner) {
+    private static boolean portalAllowed(ServerWorld world, PortalBatch portal, BlockPos pos) {
+        return portal==null || portal.actor()==null || portal.actor().getWorld()==world && PortalPlacementPolicy.allowed(portal.actor(),pos);
+    }
+
+    private static boolean portalGuardsIntact(ServerWorld world, PortalBatch portal) {
+        if(portal==null || portal.guards().isEmpty())return true;
+        var access=WorldAccess.of(world);
+        for(var cell:portal.guards().entrySet()) {
+            if(!portalAllowed(world,portal,cell.getKey()) || access.readIfLoaded(cell.getKey()).orElse(null)!=cell.getValue())return false;
+        }
+        return true;
+    }
+
+    private static boolean stable(Cell cell, PortalBatch portal, BlockPos pos, boolean expected) {
         BlockState state=cell.state();
         var type=state.getBlock().getClass();
-        if(type==com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock.class) {
+        if(type==PortalPanelBlock.class) {
+            if(portal==null)return false;
+            if(portal.owner()==null) {
+                return !expected && pos.equals(portal.anchor()) && !state.get(PortalPanelBlock.LINKED)
+                    && state.get(PortalPanelBlock.CHANNEL)==0 && cell.entityData==null;
+            }
             // Dedicated native-projector adapter: quietWrite detaches the old BE before its
             // removal callback, and the caller includes both link ends in the same transaction.
             var nbt=cell.entityData;
-            return projectorOwner!=null && nbt!=null && nbt.containsUuid("projectorOwner")
-                && projectorOwner.equals(nbt.getUuid("projectorOwner")) && !nbt.containsUuid("attached")
+            return nbt!=null && nbt.containsUuid("projectorOwner")
+                && portal.owner().equals(nbt.getUuid("projectorOwner")) && !nbt.containsUuid("attached")
                 && nbt.getInt("projectorSlot")>=1 && nbt.getInt("projectorSlot")<=2
-                && state.get(com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock.CHANNEL)==nbt.getInt("projectorSlot");
+                && state.get(PortalPanelBlock.CHANNEL)==nbt.getInt("projectorSlot");
         }
+        if(expected && portal!=null && portal.anchor()!=null && cell.entityData==null && PortalPlacementPolicy.canClearPlant(state))return true;
         return type==Block.class || type==AirBlock.class || type==PillarBlock.class || type==GrassBlock.class
             || type==ChestBlock.class || type==BarrelBlock.class;
     }

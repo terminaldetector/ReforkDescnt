@@ -1,7 +1,9 @@
 package com.terminaldetector.drmd.world;
 
 import com.terminaldetector.drmd.DescentMod;
+import com.terminaldetector.drmd.world.level.ContinuumTerrain;
 import com.terminaldetector.drmd.world.level.LunarTerrain;
+import com.terminaldetector.drmd.world.psychedelic.InfinityPsychedelicTerrain;
 import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
 import net.fabricmc.fabric.api.resource.ResourcePackActivationType;
 import net.fabricmc.loader.api.FabricLoader;
@@ -19,6 +21,7 @@ public final class DrmdBuiltinPacks {
 	public static void register() {
 		ModContainer mod = FabricLoader.getInstance().getModContainer(DescentMod.MOD_ID)
 				.orElseThrow(() -> new IllegalStateException(DescentMod.MOD_ID + " has no ModContainer at init"));
+		registerProfilePack(mod, "world_profiles");
 		ResourcePackActivationType activation = ResourcePackActivationType.NORMAL;
 		boolean registered = ResourceManagerHelper.registerBuiltinResourcePack(
 				Identifier.of(DescentMod.MOD_ID, "advanced_column"), mod,
@@ -30,12 +33,23 @@ public final class DrmdBuiltinPacks {
 					+ "resourcepacks/advanced_column may be missing from the jar.");
 		}
 		if (FabricLoader.getInstance().isModLoaded("bettercubicchunks")) {
+			ContinuumTerrain.register();
+			InfinityPsychedelicTerrain.register();
+			registerProfilePack(mod, "ungravity_continuum");
+			registerProfilePack(mod, "infinity_psychedelic");
 			LunarTerrain.register();
 			if (!ResourceManagerHelper.registerBuiltinResourcePack(
 					Identifier.of(DescentMod.MOD_ID, "lunar_column"), mod,
 					Text.translatable("pack.drmd.lunar_column"), ResourcePackActivationType.NORMAL)) {
 				DescentMod.LOGGER.warn("Could not register the lunar_column built-in pack.");
 			}
+		}
+	}
+
+	private static void registerProfilePack(ModContainer mod, String name) {
+		if (!ResourceManagerHelper.registerBuiltinResourcePack(Identifier.of(DescentMod.MOD_ID, name), mod,
+				Text.translatable("pack.drmd." + name), ResourcePackActivationType.DEFAULT_ENABLED)) {
+			DescentMod.LOGGER.warn("Could not register the {} built-in pack.", name);
 		}
 	}
 }

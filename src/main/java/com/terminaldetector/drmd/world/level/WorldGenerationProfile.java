@@ -1,0 +1,67 @@
+package com.terminaldetector.drmd.world.level;
+
+import com.terminaldetector.drmd.DescentMod;
+import com.terminaldetector.drmd.world.access.CubicAvailability;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.registry.RegistryKey;
+import net.minecraft.registry.RegistryKeys;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.Identifier;
+import net.minecraft.world.dimension.DimensionType;
+import net.minecraft.world.gen.WorldPreset;
+
+/** A versioned description of the world generator that was selected and saved in level.dat. */
+public record WorldGenerationProfile(Preset preset, long seed, CubicAvailability.Backend backend,
+                                     int bottomY, int topY) {
+    public static final int SCHEMA = 1;
+
+    public enum Mode { VANILLA, UNGRAVITY }
+
+    public enum Preset {
+        VANILLA("vanilla_survival", "vanilla_overworld", Mode.VANILLA),
+        UNGRAVITY_CONTINUUM("ungravity_continuum", "ungravity_continuum_overworld", Mode.UNGRAVITY),
+        INFINITY_PSYCHEDELIC("infinity_psychedelic", "infinity_psychedelic_overworld", Mode.UNGRAVITY);
+
+        private final RegistryKey<WorldPreset> key;
+        private final RegistryKey<DimensionType> dimensionType;
+        private final Mode mode;
+
+        Preset(String id, String dimension, Mode mode) {
+            key = RegistryKey.of(RegistryKeys.WORLD_PRESET, Identifier.of(DescentMod.MOD_ID, id));
+            dimensionType = RegistryKey.of(RegistryKeys.DIMENSION_TYPE, Identifier.of(DescentMod.MOD_ID, dimension));
+            this.mode = mode;
+        }
+
+        public RegistryKey<WorldPreset> key() { return key; }
+        public RegistryKey<DimensionType> dimensionType() { return dimensionType; }
+        public Mode mode() { return mode; }
+    }
+
+    public Mode mode() { return preset.mode(); }
+
+    static WorldGenerationProfile readActual(ServerWorld overworld) {
+        if (overworld == null) return null;
+        for (Preset preset : Preset.values()) {
+            if (overworld.getDimensionEntry().matchesKey(preset.dimensionType())) {
+                return new WorldGenerationProfile(preset, overworld.getSeed(), CubicAvailability.backend(overworld),
+                        overworld.getBottomY(), overworld.getTopY());
+            }
+        }
+        return null;
+    }
+
+    NbtCompound encode() {
+        var nbt = new NbtCompound();
+        nbt.putInt("SchemaVersion", SCHEMA);
+        nbt.putString("Mode", mode().name());
+        nbt.putString("Preset", preset.key().getValue().toString());
+        nbt.putLong("WorldSeed", seed);
+        nbt.putString("Backend", backend.name());
+        nbt.putInt("BottomY", bottomY);
+        nbt.putInt("TopY", topY);
+        nbt.putString("GeometryProfile", mode() == Mode.VANILLA ? "vanilla" : "hybrid");
+        nbt.putString("PlanetaryLayout", preset.key().getValue().toString());
+        nbt.putInt("WorldgenVersion", 1);
+        return nbt;
+    }
+}

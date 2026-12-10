@@ -78,6 +78,7 @@
     "client.PortalProjectorInputMixin",
     "client.DroneCombatInputMixin",
     "client.HeldWeaponFallbackMixin",
+    "client.MissileItemModelMixin",
     "client.BoardingClientTravelMixin",
     "client.BodyEditInputMixin",
     "client.BoardingClientTeleportMixin",

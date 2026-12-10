@@ -1,6 +1,5 @@
 package com.terminaldetector.drmd.world.mega;
 
-import com.terminaldetector.drmd.ai.AiRole;
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
@@ -25,16 +24,15 @@ import java.util.concurrent.ConcurrentHashMap;
 /** The existing registered UFO is one real BlockBody, including its hollow interior.
  * Propulsion applies forces/torques; passenger motion belongs to DynamicBodyAttachment. */
 public class SkyUfoEntity extends BlockBodyEntity {
-    public static final int SWARM_CAP=12;
     /** Retained source compatibility; physical integration now runs every world tick. */
     public static final int MOVE_INTERVAL=1;
     private static final BlockPos CORE=new BlockPos(0,1,0);
     private static final Vec3 ZERO=new Vec3(0,0,0);
     private static final Map<UUID,WeakReference<SkyUfoEntity>> ACTIVE=new ConcurrentHashMap<>();
-    private final List<UUID> swarm=new ArrayList<>();
+    private final SkyUfoEscorts escorts=new SkyUfoEscorts();
     private boolean initialized,crashing,detonated,legacyThrusters,autopilot=true;
     private boolean legacyMotionPending;
-    private int spawnCooldown,crashTicks,laserCooldown,rocketCooldown;
+    private int crashTicks,laserCooldown,rocketCooldown;
     private int reactorEscapeTicks=ReactorEscapeWindow.DEFAULT_TICKS;
     private String reactorFailureCause="reactor material destroyed";
     private boolean reactorWarningSent;
@@ -135,14 +133,8 @@ public class SkyUfoEntity extends BlockBodyEntity {
             }
         }
         super.tick();
-        // The captured carrier cannot keep deploying hostile AI against its pilot.
-        // Preserve the existing bay timer so releasing control resumes the same cycle.
-        if(crashing||piloted)return;
-        if(spawnCooldown>0)spawnCooldown--;
-        else if(world.getPlayers().stream().anyMatch(p->p.isAlive()&&!p.isSpectator()&&squaredDistanceTo(p)<128*128)) {
-            pruneSwarm(world);
-            if(swarm.size()<SWARM_CAP&&dropDrone(world))spawnCooldown=60;else spawnCooldown=100;
-        }
+        // Capturing the carrier pauses deployment without spending its timer or slot ledger.
+        if(!piloted&&autopilot&&hasPoweredReactor())escorts.tick(this,world);
     }
 
     private void restoreLegacyMotion(Vec3d origin) {
@@ -191,28 +183,13 @@ public class SkyUfoEntity extends BlockBodyEntity {
         if(torque.length()>cap)torque=torque.scaled(cap/torque.length());
         applyThrusterWrench(dv.scaled(physicsMass()/.05),torque);
     }
-    private void pruneSwarm(ServerWorld world) {
-        // Unloaded drones retain their UUID and occupy their bay slot: absence is not death.
-        swarm.removeIf(id->{var e=world.getEntity(id);return e!=null&&(!e.isAlive()||e.isRemoved());});
-    }
-    private boolean dropDrone(ServerWorld world) {
-        var at=localToWorld(new Vec3d(0,-5,0));
-        var access=com.terminaldetector.drmd.world.access.WorldAccess.of(world);
-        for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)for(int z=-1;z<=1;z++) {
-            var state=access.readIfLoaded(BlockPos.ofFloored(at).add(x,y,z));if(state.isEmpty()||!state.get().isAir())return false;
-        }
-        var drone=ModEntities.DRONE.create(world);if(drone==null)return false;
-        drone.applyRole(AiRole.ASSAULT);drone.refreshPositionAndAngles(at.x,at.y,at.z,getYaw(),0);
-        var v=physics().velocityAtPoint(new Vec3(at.x-massPosition().x(),at.y-massPosition().y(),at.z-massPosition().z()));
-        drone.setVelocity(v.x()*.05,v.y()*.05,v.z()*.05);
-        if(!world.spawnEntity(drone))return false;swarm.add(drone.getUuid());return true;
-    }
     @Override protected void onLocalMaterialChanged(List<BlockBodyEntity> fragments) {
         if(!hasControlConsole())UfoControlSystem.releaseBody(this);
         if(initialized&&!isRemoved()&&getLocalBlock(CORE).isAir())enterCrash(fragments);
     }
     private void enterCrash(List<BlockBodyEntity> fragments) {
         if(crashing)return;crashing=true;UfoControlSystem.releaseBody(this);setPassengerGravity(ZERO);setPhysicsGravity(true);
+        escorts.carrierLost(this,(ServerWorld)getWorld());
         for(var fragment:fragments)fragment.setPhysicsGravity(true);
         if(destructionMode==DestructionMode.SHOCKWAVE)crashTicks=reactorEscapeTicks;
         reactorAlarm((ServerWorld)getWorld());
@@ -277,6 +254,8 @@ public class SkyUfoEntity extends BlockBodyEntity {
     public void debugOutlineBox(ServerWorld world){var p=physicsCentre();world.spawnParticles(ParticleTypes.END_ROD,p.x,p.y,p.z,8,radius(),1,radius(),0);}
     @Override public void remove(RemovalReason reason) {
         UfoControlSystem.releaseBody(this);
+        if(getWorld() instanceof ServerWorld world&&world.getEntity(getUuid())==this
+                &&(reason.shouldDestroy()||reason==RemovalReason.CHANGED_DIMENSION))escorts.carrierLost(this,world);
         if(turret!=null&&(reason.shouldDestroy()||reason==RemovalReason.CHANGED_DIMENSION))turret.detach(this);
         var ref=ACTIVE.get(getUuid());if(ref!=null&&ref.get()==this)ACTIVE.remove(getUuid());super.remove(reason);
     }
@@ -288,7 +267,7 @@ public class SkyUfoEntity extends BlockBodyEntity {
         legacyMotionPending=schema==0&&(n.getBoolean("legacyMotionPending")
             ||!n.contains("physicalUfoSchema")&&n.getBoolean("hull"));
         cruiseYaw=n.getDouble("cruise");cruiseAltitude=n.getDouble("cruiseAltitude");autopilot=!n.contains("autopilot")||n.getBoolean("autopilot");
-        crashTicks=Math.max(0,n.getInt("crashTicks"));spawnCooldown=Math.max(0,n.getInt("bayCooldown"));
+        crashTicks=Math.max(0,n.getInt("crashTicks"));
         if(n.contains("reactorEscapeTicks")&&!n.contains("reactorEscapeTicks",NbtElement.INT_TYPE))throw new IllegalArgumentException("Invalid reactor escape delay type");
         reactorEscapeTicks=n.contains("reactorEscapeTicks")?n.getInt("reactorEscapeTicks"):ReactorEscapeWindow.DEFAULT_TICKS;
         if(!ReactorEscapeWindow.validDelay(reactorEscapeTicks))throw new IllegalArgumentException("Invalid reactor escape delay");
@@ -308,17 +287,16 @@ public class SkyUfoEntity extends BlockBodyEntity {
         }
         laserCooldown=MathHelper.clamp(n.getInt("laserCooldown"),0,8);rocketCooldown=MathHelper.clamp(n.getInt("rocketCooldown"),0,24);
         turret=n.contains("turret",NbtElement.COMPOUND_TYPE)?SkyUfoTurret.read(n.getCompound("turret")):null;
-        swarm.clear();var saved=n.getList("swarm",NbtElement.COMPOUND_TYPE);
-        for(int i=0;i<Math.min(saved.size(),SWARM_CAP);i++)if(saved.getCompound(i).containsUuid("id"))swarm.add(saved.getCompound(i).getUuid("id"));
+        escorts.read(n,getUuid());
     }
     @Override protected void writeCustomDataToNbt(NbtCompound n) {
         super.writeCustomDataToNbt(n);n.putInt("physicalUfoSchema",initialized?2:0);n.putBoolean("legacyThrusters",legacyThrusters);n.putBoolean("crashing",crashing);n.putBoolean("detonated",detonated);
         // A world save can serialize a loaded hull before its first owner-thread tick.
         if(legacyMotionPending)n.putBoolean("legacyMotionPending",true);
-        n.putDouble("cruise",cruiseYaw);n.putDouble("cruiseAltitude",cruiseAltitude);n.putBoolean("autopilot",UfoControlSystem.savedAutopilot(this,autopilot));n.putInt("crashTicks",crashTicks);n.putInt("bayCooldown",spawnCooldown);
+        n.putDouble("cruise",cruiseYaw);n.putDouble("cruiseAltitude",cruiseAltitude);n.putBoolean("autopilot",UfoControlSystem.savedAutopilot(this,autopilot));n.putInt("crashTicks",crashTicks);
         n.putInt("reactorEscapeTicks",reactorEscapeTicks);n.putString("reactorFailureCause",reactorFailureCause);
         n.putString("destructionMode",destructionMode.name());n.putInt("laserCooldown",laserCooldown);n.putInt("rocketCooldown",rocketCooldown);
         if(turret!=null)n.put("turret",turret.write());
-        var list=new NbtList();for(var id:swarm){var item=new NbtCompound();item.putUuid("id",id);list.add(item);}n.put("swarm",list);
+        escorts.write(n,getUuid());
     }
 }

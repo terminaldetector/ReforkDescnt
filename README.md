@@ -67,9 +67,16 @@ JAR Sodium и Iris, а также базовый `*-cubic-stack-local.jar`, ес
 
 ## In-game settings
 
-- **DRMD World Generation**, from Create World: world height, world template, generated-content
-  switches and the experimental cubic-snapshot recorder. See
-  [`docs/WORLDGEN_MENU.md`](docs/WORLDGEN_MENU.md) for apply timing and limits.
+- **DRMD World Generation** in Create World selects the mode, preset, seed and bonus chest for
+  that save. Vanilla uses the standard terrain generator and all three dimensions. With Better
+  Cubic Chunks, **Ungravity Continuum** and **Infinity Psychedelic** each create a single Overworld.
+- On a dedicated server, set `level-type=drmd:ungravity_continuum` or
+  `level-type=drmd:infinity_psychedelic` before creating the save. The presets and their required
+  data packs load with the matching Cubic Stack. A save retains its generator selection in
+  `level.dat` and records its active profile in `data/drmd_world_profile.dat`.
+- Continuum has a descent shaft around X=256, Z=0 and a moving asteroid near `(0, 4096, 0)`.
+  `/drmdasteroid status` shows it when its nearby volume is available. The Infinity route begins
+  at the dock and runs east from the cube chambers into the fractal tunnels.
 - **DRMD Settings**, from the pause screen or `,`: cockpit/HUD, world view, portal view, flight feel,
   ship and diagnostic controls.
 

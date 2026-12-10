@@ -1,0 +1,8 @@
+{
+  "drmd:ungravity_continuum": {
+    "generation_min_y": -64,
+    "generation_height": 384,
+    "lava_floor_height": 0,
+    "air_above_y": 320
+  }
+}

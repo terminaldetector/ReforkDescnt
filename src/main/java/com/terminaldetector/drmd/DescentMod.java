@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd;
 
+import com.terminaldetector.drmd.world.level.WorldModeAuthority;
+
 import com.terminaldetector.drmd.ai.AiCommands;
 import com.terminaldetector.drmd.command.DescentCommands;
 import com.terminaldetector.drmd.entity.ModBlocks;
@@ -59,6 +61,7 @@ public class DescentMod implements ModInitializer {
 		ServerTickEvents.START_SERVER_TICK.register(com.terminaldetector.drmd.world.level.LowerWorldRecovery::tick);
         com.terminaldetector.drmd.world.DrmdServerConfig.load();
 		com.terminaldetector.drmd.world.DrmdBuiltinPacks.register();
+		WorldModeAuthority.register();
 		ModNetworking.register();
         com.terminaldetector.drmd.world.contraption.BodyContactSystem.register();
         com.terminaldetector.drmd.world.contraption.boarding.LooseItemBodySystem.register();
@@ -96,6 +99,7 @@ public class DescentMod implements ModInitializer {
 		com.terminaldetector.drmd.world.contraption.BlockBodyCommands.register();
         com.terminaldetector.drmd.world.contraption.BodySpatialIndex.registerServer();
         com.terminaldetector.drmd.world.contraption.BodyVolumeLeases.register();
+		com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem.register();
         com.terminaldetector.drmd.world.contraption.BodyBlockInteraction.register();
         com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingSystem.register();
         com.terminaldetector.drmd.world.contraption.mechanism.HeavyOperatorSystem.register();
@@ -170,12 +174,15 @@ public class DescentMod implements ModInitializer {
 			com.terminaldetector.drmd.world.trap.MagneticAnomalySystem.clear();
 			com.terminaldetector.drmd.world.sync.DimensionSync.load(server);
 			com.terminaldetector.drmd.world.planet.PlanetSync.reset();
-			com.terminaldetector.drmd.world.store.SurfaceIngest.onServerStarted(server);
+			if (WorldModeAuthority.hasGroundBackdrop(ow)) {
+				com.terminaldetector.drmd.world.store.SurfaceIngest.onServerStarted(server);
+			}
 			com.terminaldetector.drmd.world.store.SurfaceStreamer.clear();
 			// Both halves of worldgen are kept off the join path. Seeding only queues the landmarks
 			// and spends one per tick; the CHUNK_LOAD generators stay idle until that hand-off is
 			// done, so nothing of the mod's runs while the server is still preparing spawn.
 			server.execute(() -> {
+				if (WorldModeAuthority.isVanilla(ow)) return;
 				try {
 					com.terminaldetector.drmd.world.base.DescentSession.seedWorld(server);
 				} catch (Exception e) {
@@ -190,6 +197,7 @@ public class DescentMod implements ModInitializer {
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			com.terminaldetector.drmd.world.access.CubeLifecycle.tick(server);
 			int tick = server.getTicks();
+			boolean vanillaMode = WorldModeAuthority.isVanilla(server.getOverworld());
 			// Two buckets rather than one: the world-wide systems and the per-player ones scale with
 			// different things — loaded chunks and entities on one side, player count on the other — so a
 			// single figure for "the mod" could not say which to look at. See DiagServerTick.
@@ -202,7 +210,9 @@ public class DescentMod implements ModInitializer {
 			com.terminaldetector.drmd.world.dungeon.FacilityReactorFight.tick(server);
 			com.terminaldetector.drmd.world.dungeon.ReactorAftermath.tick(server);
 			com.terminaldetector.drmd.world.sync.DimensionSync.tick(server);
-			com.terminaldetector.drmd.world.planet.PlanetSync.tick(server);
+			if (WorldModeAuthority.hasGroundBackdrop(server.getOverworld())) {
+				com.terminaldetector.drmd.world.planet.PlanetSync.tick(server);
+			}
 			com.terminaldetector.drmd.world.store.SurfaceIngest.tick(server);
 			com.terminaldetector.drmd.world.cubic.CubicWorldSystem.tick(server);
 			com.terminaldetector.drmd.world.compat.NativeCubicSkylight.tick(server);
@@ -223,7 +233,7 @@ public class DescentMod implements ModInitializer {
 			long playerStart = com.terminaldetector.drmd.diag.DiagServerTick.begin();
 			server.getPlayerManager().getPlayerList().forEach(player -> {
 				DescentPlayerData data = DescentPlayerData.get(player);
-				com.terminaldetector.drmd.world.layer.LayerBridge.tick(player);
+				if (!vanillaMode) com.terminaldetector.drmd.world.layer.LayerBridge.tick(player);
 				// Background Nether/End warm before ±10 of the parallelepiped faces.
 				if(!com.terminaldetector.drmd.world.LegacyGeneration.retired())com.terminaldetector.drmd.world.layer.SeamWarmup.tick(player);
 				if (data.isEnabled()) {
@@ -233,7 +243,7 @@ public class DescentMod implements ModInitializer {
 					EnergySystem.regenTick(player, data);
 					ShieldSystem.regenTick(player, data);
 					com.terminaldetector.drmd.pickup.LootField.tick(player, data);
-				} else {
+				} else if (!vanillaMode) {
 					com.terminaldetector.drmd.world.gravity.FootGravitySystem.tick(player);
 				}
 				// Gravity tools are hand-held physical manipulators, not a 6DoF-flight subsystem.
@@ -266,11 +276,14 @@ public class DescentMod implements ModInitializer {
 						new ModNetworking.ConstructionPayload(id, ClusterModule.listToNbt(mods)));
 			});
 			server.execute(() -> {
-				com.terminaldetector.drmd.world.base.DescentSession.onPlayerJoin(handler.player);
+				boolean vanillaMode = WorldModeAuthority.isVanilla(handler.player.getServerWorld());
+				if (!vanillaMode) com.terminaldetector.drmd.world.base.DescentSession.onPlayerJoin(handler.player);
 				ModNetworking.syncPlayer(handler.player, DescentPlayerData.get(handler.player));
 				com.terminaldetector.drmd.world.sync.DimensionSync.pushTo(handler.player);
 				com.terminaldetector.drmd.world.fate.WorldEndings.pushTo(handler.player);
-				com.terminaldetector.drmd.world.planet.PlanetSync.pushTo(handler.player);
+				if (WorldModeAuthority.hasGroundBackdrop(server.getOverworld())) {
+					com.terminaldetector.drmd.world.planet.PlanetSync.pushTo(handler.player);
+				}
 				com.terminaldetector.drmd.physics.PhysicsProfileState.sync(handler.player);
 				com.terminaldetector.drmd.world.build.ConstructScaffold.sync(handler.player);
 				unlockDrmdRecipes(handler.player);

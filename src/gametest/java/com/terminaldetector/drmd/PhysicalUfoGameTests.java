@@ -1,17 +1,24 @@
 package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
+import com.terminaldetector.drmd.entity.DroneEntity;
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
+import com.terminaldetector.drmd.entity.ProjectileEntity;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.boarding.*;
 import com.terminaldetector.drmd.world.mega.SkyUfoEntity;
+import com.terminaldetector.drmd.world.mega.SkyUfoEscorts;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
+
+import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.List;
 
 /** Real registered UFO geometry and state; not a replacement decorative fixture. */
 public final class PhysicalUfoGameTests implements FabricGameTest {
@@ -101,7 +108,7 @@ public final class PhysicalUfoGameTests implements FabricGameTest {
             b.discard();c.assertTrue(!com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p),"actual entity removal releases the pilot immediately");
         } finally {com.terminaldetector.drmd.world.mega.UfoControlSystem.release(p);p.discard();b.discard();}c.complete();
     }
-    @GameTest(templateName=EMPTY_STRUCTURE,batchId="ufo-control-bay",tickLimit=140)
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="ufo-control-bay",tickLimit=220)
     public void capturedCarrierStopsItsAutonomousHostileBayAndReleaseRestartsIt(TestContext c) {
         var b=create(c);var p=pilot(c,b);p.setNoGravity(true);b.setAutopilot(true);
         var initial=b.writeNbt(new NbtCompound());int bayCount=initial.getList("swarm",net.minecraft.nbt.NbtElement.COMPOUND_TYPE).size(),bayTimer=initial.getInt("bayCooldown");
@@ -120,10 +127,65 @@ public final class PhysicalUfoGameTests implements FabricGameTest {
             c.waitAndRun(bayTimer+3,()->{try {
                 var bay=b.writeNbt(new NbtCompound()).getList("swarm",net.minecraft.nbt.NbtElement.COMPOUND_TYPE);
                 c.assertTrue(bay.size()==bayCount+1&&c.getWorld().getEntity(bay.getCompound(bayCount).getUuid("id")) instanceof com.terminaldetector.drmd.entity.DroneEntity,"released AI deploys exactly one real registered bay drone through the normal cooldown");
-                c.complete();
-            } finally {cleanupBay(b,p);}});
+            } catch(Throwable e) {cleanupBay(b,p);throw e;}
+                c.waitAndRun(58,()->verifyEscortWing(c,b,p));
+            });
         });
     }
+
+    private void verifyEscortWing(TestContext c,SkyUfoEntity b,net.minecraft.server.network.ServerPlayerEntity p) {
+        var world=c.getWorld();
+        var ledger=b.writeNbt(new NbtCompound());
+        var bay=ledger.getList("swarm",net.minecraft.nbt.NbtElement.COMPOUND_TYPE);
+        var ids=new HashSet<java.util.UUID>();
+        var slots=EnumSet.noneOf(SkyUfoEscorts.Slot.class);
+        var wing=new java.util.ArrayList<DroneEntity>();
+        var clone=ModEntities.SKY_UFO.create(world);
+        var target=net.minecraft.entity.EntityType.ARMOR_STAND.create(world);
+        try {
+            c.assertTrue(bay.size()==4,"carrier launches one finite four-slot wing");
+            clone.readNbt(ledger);
+            c.assertTrue(bay.equals(clone.writeNbt(new NbtCompound()).get("swarm")),"carrier reload preserves all four deployment IDs");
+            var arena=b.physicsCentre().add(0,24,0);
+            for(int i=0;i<bay.size();i++) {
+                var id=bay.getCompound(i).getUuid("id");
+                var craft=world.getEntity(id);
+                c.assertTrue(ids.add(id)&&craft instanceof DroneEntity&&craft.isAlive()&&craft.age>0,"each deployed slot is a separately ticking and damageable entity");
+                var drone=(DroneEntity)craft;
+                var link=drone.ufoEscort();
+                c.assertTrue(link!=null&&link.carrierId().equals(b.getUuid())&&slots.add(link.slot()),"each entity has a distinct carrier-owned slot");
+                var restored=ModEntities.DRONE.create(world);
+                try {
+                    restored.readNbt(drone.writeNbt(new NbtCompound()));
+                    c.assertTrue(restored.getUuid().equals(id)&&restored.ufoEscort()!=null&&restored.ufoEscort().slot()==link.slot(),"child ownership survives independent entity serialization");
+                } finally {restored.discard();}
+                drone.setAiDisabled(true);
+                drone.setPosition(arena.add(i<2?-8:8,0,i%2==0?-8:8));
+                wing.add(drone);
+            }
+            target.setNoGravity(true);
+            target.setPosition(arena);
+            c.assertTrue(world.spawnEntity(target),"real living target outside the moving carrier");
+            var weapons=EnumSet.noneOf(com.terminaldetector.drmd.weapon.core.DamageClass.class);
+            for(var drone:wing) {
+                c.assertTrue(drone.tryFireAt(target),"each active escort emits its own real weapon: "+drone.ufoEscort().slot());
+                List<ProjectileEntity> rounds=world.getEntitiesByClass(ProjectileEntity.class,drone.getBoundingBox().expand(1),shot->drone.getUuid().equals(shot.getOwnerUuid()));
+                c.assertTrue(rounds.size()==1&&weapons.add(rounds.getFirst().getDamageClass()),"kinetic, explosive, energy and exotic loadouts remain distinct");
+                rounds.forEach(ProjectileEntity::discard);
+            }
+        } catch(Throwable e) {cleanupBay(b,p);throw e;}
+        finally {target.discard();clone.discard();}
+
+        var lost=wing.removeFirst();
+        lost.discard();
+        c.waitAndRun(30,()->{try {
+            c.assertTrue(world.getEntity(lost.getUuid())==null&&bay.equals(b.writeNbt(new NbtCompound()).get("swarm")),"a lost craft stays lost and its slot cannot be reused");
+            b.destroyFromCore(world,p,"escort safety fixture");
+            for(var drone:wing)c.assertTrue(drone.ufoEscort().withdrawing()&&drone.getTarget()==null,"reactor failure orders each surviving escort to withdraw and cease fire");
+            c.complete();
+        } finally {cleanupBay(b,p);}});
+    }
+
     private void cleanupBay(SkyUfoEntity b,net.minecraft.server.network.ServerPlayerEntity p) {
         var bay=b.writeNbt(new NbtCompound()).getList("swarm",net.minecraft.nbt.NbtElement.COMPOUND_TYPE);
         for(int i=0;i<bay.size();i++){if(b.getWorld() instanceof net.minecraft.server.world.ServerWorld world){var drone=world.getEntity(bay.getCompound(i).getUuid("id"));if(drone!=null)drone.discard();}}

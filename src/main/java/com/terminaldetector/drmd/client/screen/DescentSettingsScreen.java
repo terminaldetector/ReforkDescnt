@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.client.screen;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.network.ModNetworking;
+import com.terminaldetector.drmd.world.level.WorldModeAuthority;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
@@ -53,7 +54,16 @@ public class DescentSettingsScreen extends Screen {
         panelWidth=Math.min(420,width-20); panelLeft=(width-panelWidth)/2;
         int left=panelLeft;
         int right=panelLeft+(panelWidth+10)/2;
-        hintLines=textRenderer.wrapLines(Text.translatable("options.drmd.keys_hint"),Math.max(100,width-24));
+        int hintWidth = Math.max(100, width - 24);
+        hintLines = new ArrayList<>();
+        var worldProfile = WorldModeAuthority.clientProfile();
+        if (worldProfile != null) {
+            var id = worldProfile.preset();
+            var preset = Text.translatable("generator." + id.getNamespace() + "." + id.getPath());
+            hintLines.addAll(textRenderer.wrapLines(Text.translatable("screen.drmd.world_profile.active",
+                    preset, worldProfile.bottomY(), worldProfile.topY() - 1), hintWidth));
+        }
+        hintLines.addAll(textRenderer.wrapLines(Text.translatable("options.drmd.keys_hint"), hintWidth));
         contentTop=32+hintLines.size()*9+8;
         contentHeight=CONTENT_HEIGHT+(singleColumn?13*ROW:0);
 		viewBottom = this.height - 32;

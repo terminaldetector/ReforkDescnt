@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.client;
 
+import com.terminaldetector.drmd.world.level.WorldModeAuthority;
+
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.input.DescentKeybinds;
 import com.terminaldetector.drmd.client.render.ModEntityRenderers;
@@ -66,6 +68,14 @@ public class DescentClient implements ClientModInitializer {
 				com.terminaldetector.drmd.weapon.projectile.ProjectileTracerBudget.CLIENT.begin(
 						client.world == null ? null : client.gameRenderer.getCamera().getPos()));
 		DescentConfig.load();
+		ClientPlayNetworking.registerGlobalReceiver(WorldModeAuthority.ProfilePayload.ID, (payload, context) -> {
+			var connection = context.client().getNetworkHandler();
+			context.client().execute(() -> {
+				if (connection != null && connection == context.client().getNetworkHandler()) {
+					WorldModeAuthority.setClientProfile(payload);
+				}
+			});
+		});
         com.terminaldetector.drmd.client.presentation.ScenePresentation.register();
         ClientPlayNetworking.registerGlobalReceiver(ModNetworking.PhysicsProfilePayload.ID,(payload,context)->context.client().execute(()->{
             DescentClientState.physicsProfile=com.terminaldetector.drmd.physics.PhysicsProfile.parse(payload.profile());
@@ -180,6 +190,7 @@ public class DescentClient implements ClientModInitializer {
 
 		net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register(
 				(handler, client) -> {
+					WorldModeAuthority.setClientProfile(null);
 					DescentClientState.resetSession();
 					com.terminaldetector.drmd.client.planet.PlanetClientState.INSTANCE.clear();
 					userFlightChoice = false;
@@ -216,7 +227,7 @@ public class DescentClient implements ClientModInitializer {
 			// world (megacity/technogenic-sea/etc. region binding plus spawn-region prep can run past
 			// the 3s mark) that a dropped or too-early "enable" request left the pilot stuck reading
 			// disabled for the rest of the session with no further recovery attempt.
-			if (!DescentClientState.enabled && !userFlightChoice && !sawSync
+			if (!WorldModeAuthority.isVanilla(client.world) && !DescentClientState.enabled && !userFlightChoice && !sawSync
 					&& client.player.age > 60) {
 				if (enableRetryCooldown <= 0) {
 					ClientPlayNetworking.send(new ModNetworking.ActionPayload("enable"));

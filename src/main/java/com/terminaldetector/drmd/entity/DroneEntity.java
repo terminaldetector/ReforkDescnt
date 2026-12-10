@@ -7,6 +7,7 @@ import com.terminaldetector.drmd.ai.DroneAi;
 import com.terminaldetector.drmd.ai.HostileEnvironment;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
 import com.terminaldetector.drmd.weapon.core.WeaponCore;
+import com.terminaldetector.drmd.world.mega.SkyUfoEscorts;
 import com.terminaldetector.drmd.world.smoke.SmokeSystem;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
@@ -45,6 +46,7 @@ public class DroneEntity extends HostileEntity {
 	private float resistK, resistE, resistX;
 	private boolean ragdollAttempted,ragdollReplaced;
 	private long portalFrameRevision,portalHintFloor=Long.MIN_VALUE;
+	private SkyUfoEscorts.Assignment ufoEscort;
 
 	public DroneEntity(EntityType<? extends DroneEntity> type, World world) {
 		super(type, world);
@@ -78,6 +80,16 @@ public class DroneEntity extends HostileEntity {
 	}
 
 	protected AiRole defaultRole(){return AiRole.ASSAULT;}
+
+	public final SkyUfoEscorts.Assignment ufoEscort() { return ufoEscort; }
+
+	public void assignUfoEscort(SkyUfoEscorts.Assignment assignment) {
+		ufoEscort = assignment;
+		applyRole(assignment.flightRole());
+		setPersistent();
+	}
+
+	public AiRole weaponRole() { return ufoEscort == null ? role : ufoEscort.slot().weapon(); }
 
     /** Goal input before navigation; generic drones keep their existing direct steering. */
     public Vec3d steerFlightVelocity(Vec3d desired){return desired;}
@@ -153,7 +165,12 @@ public class DroneEntity extends HostileEntity {
 
 	@Override
 	public void tick() {
+		if (ufoEscort != null && !getWorld().isClient) {
+			ufoEscort.tick(this);
+			if (isRemoved()) return;
+		}
 		super.tick();
+		if (ufoEscort != null && !getWorld().isClient && !ufoEscort.engages(this, getTarget())) setTarget(null);
 		this.setNoGravity(true);
         com.terminaldetector.drmd.ai.DroneSquadCoordinator.tick(this);
 		if (!getWorld().isClient) {
@@ -239,35 +256,38 @@ public class DroneEntity extends HostileEntity {
             ||attackCooldown>0||target==null||!target.isAlive()||target.isRemoved()||target.getWorld()!=world
             ||!HostileEnvironment.isHostileTarget(this,target)||isTeammate(target)
             ||com.terminaldetector.drmd.world.threat.SurvivalThreatDirector.retreatFrom(this)!=null)return false;
-        if(!Float.isFinite(modEnergy)||modEnergy<role.weaponCost)return false;
+        var weapon=weaponRole();
+        if(!Float.isFinite(modEnergy)||modEnergy<weapon.weaponCost)return false;
         Vec3d from=getPos().add(0,getHeight()*.5,0);
         Vec3d targetCenter=target.getBoundingBox().getCenter();
         Vec3d delta=targetCenter.subtract(from);
         if(!Double.isFinite(from.lengthSquared())||!Double.isFinite(delta.lengthSquared())||delta.lengthSquared()<1e-12
             ||!com.terminaldetector.drmd.world.edit.WorldEditSafety.loadedSegment(world,from,from)
             ||SmokeSystem.obscures(world,from,targetCenter))return false;
+        if(ufoEscort!=null&&!ufoEscort.shotAllowed(this,target,from,targetCenter))return false;
         Vec3d dir=delta.normalize();
 
 		WeaponCore.FireConfig cfg = new WeaponCore.FireConfig();
 		cfg.owner = this;
 		cfg.pos = from;
 		cfg.dir = dir;
-		cfg.speed = role.weaponSpeed;
-		cfg.directDamage = role.weaponDamage;
-		cfg.splashDamage = role.weaponSplash;
-		cfg.splashRadius = role.weaponSplashRadius;
-		cfg.dmgClass = role.weaponClass;
-		cfg.homing = role.weaponHoming;
-		cfg.homeTarget = role.weaponHoming ? target : null;
+		cfg.speed = weapon.weaponSpeed;
+		cfg.directDamage = weapon.weaponDamage;
+		cfg.splashDamage = weapon.weaponSplash;
+		cfg.splashRadius = weapon.weaponSplashRadius;
+		cfg.dmgClass = weapon.weaponClass;
+		cfg.homing = weapon.weaponHoming;
+		cfg.homeTarget = weapon.weaponHoming ? target : null;
 		cfg.life = 4f;
-		cfg.worldBlast = role.villageBomber || role.weaponClass == DamageClass.EXPLOSIVE;
-		cfg.meshKind = role.weaponClass == DamageClass.EXPLOSIVE
+		cfg.worldBlast = weapon.villageBomber || weapon.weaponClass == DamageClass.EXPLOSIVE;
+		cfg.meshKind = weapon.weaponClass == DamageClass.EXPLOSIVE
 				? ProjectileEntity.MESH_ROCKET
 				: ProjectileEntity.MESH_BOLT;
+        if(ufoEscort!=null)ufoEscort.configureShot(cfg);
         cfg.dir=projectileAim(target,from,dir,cfg);
         // A refused/throwing factory cannot charge energy or start a ghost cooldown.
-        if(!withModEnergy(role.weaponCost,()->WeaponCore.fireProjectile(cfg)!=null))return false;
-        attackCooldown=role.weaponCooldown;
+        if(!withModEnergy(weapon.weaponCost,()->WeaponCore.fireProjectile(cfg)!=null))return false;
+        attackCooldown=weapon.weaponCooldown;
         return true;
 	}
 
@@ -292,6 +312,7 @@ public class DroneEntity extends HostileEntity {
 	public void writeCustomDataToNbt(NbtCompound nbt) {
 		super.writeCustomDataToNbt(nbt);
 		nbt.putString("role", role.id);
+		if (ufoEscort != null) ufoEscort.write(nbt);
         nbt.putBoolean("wreckReplaced",ragdollReplaced);
 		nbt.putFloat("shield", shield);
 		nbt.putFloat("armor", armor);
@@ -305,12 +326,14 @@ public class DroneEntity extends HostileEntity {
 	public void readCustomDataFromNbt(NbtCompound nbt) {
 		super.readCustomDataFromNbt(nbt);
 		float savedHealth=getHealth();
-		applyRole(AiRole.fromId(nbt.getString("role"),defaultRole()));
+		ufoEscort = SkyUfoEscorts.Assignment.read(nbt, getUuid());
+		if (ufoEscort != null) assignUfoEscort(ufoEscort);
+		else applyRole(AiRole.fromId(nbt.getString("role"),defaultRole()));
 		if(nbt.contains("Health",net.minecraft.nbt.NbtElement.NUMBER_TYPE))setHealth(savedHealth);
 		if(nbt.contains("shield",net.minecraft.nbt.NbtElement.NUMBER_TYPE))shield=nbt.getFloat("shield");
 		if(nbt.contains("armor",net.minecraft.nbt.NbtElement.NUMBER_TYPE))armor=nbt.getFloat("armor");
         modEnergy=stateFloat(nbt,"modEnergy",100,0,100);
-        attackCooldown=stateFloat(nbt,"attackCooldown",0,0,Math.max(0,role.weaponCooldown));
+        attackCooldown=stateFloat(nbt,"attackCooldown",0,0,Math.max(0,weaponRole().weaponCooldown));
         setFlightRoll(net.minecraft.util.math.MathHelper.wrapDegrees(stateFloat(nbt,"flightRoll",0,-Float.MAX_VALUE,Float.MAX_VALUE)));
         try{phase=DroneAi.Phase.valueOf(nbt.getString("aiPhase"));phaseTimer=stateFloat(nbt,"aiPhaseTime",0,0,Float.MAX_VALUE);}
         catch(IllegalArgumentException unknown){phase=DroneAi.Phase.ORBIT;phaseTimer=0;}

@@ -29,7 +29,7 @@ public abstract class CreateWorldScreenMixin extends Screen {
 						Text.translatable("menu.drmd.worldgen"),
 						b -> {
 							if (this.client != null) {
-								this.client.setScreen(new DrmdWorldGenScreen(this));
+								this.client.setScreen(new DrmdWorldGenScreen((CreateWorldScreen) (Object) this));
 							}
 						})
 				.dimensions(this.width - 128, 8, 120, 20)
