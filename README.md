@@ -29,9 +29,41 @@ build artifacts under **Actions → Build DRMD 6DOF**.
 
 ## Install
 
-Install Fabric Loader **1.21.1**, Fabric API for 1.21.1, and the same DRMD jar on client and server.
+Use Minecraft **1.21.1** with Fabric Loader, Fabric API for 1.21.1, and the same DRMD jar on client and server.
 Use a fresh save when testing world-generation settings; existing saves retain their generated height
 and seeded world type.
+
+### Локальная версия с Better Cubic Chunks и Distant Horizons Cubic
+
+`./gradlew packageCubicStack` соберёт отдельный файл `build/cubic-stack/*-cubic-stack-local.jar`.
+Для сборки нужен Python 3.11 или новее.
+Задача скачивает у издателей три зафиксированные зависимости, проверяет SHA-256 и помещает
+их неизменённые JAR в архив через стандартное вложение Fabric. В профиль Minecraft 1.21.1
+с Fabric Loader 0.19.5 или новее и Java 21 положи этот один файл. Если в профиле уже стоят
+Ungravity, Better Cubic Chunks, Distant Horizons или Fabric API, убери их отдельные JAR,
+чтобы загрузчик выбрал проверенный комплект.
+
+В сборку входят Better Cubic Chunks 0.1.1, неофициальный Distant Horizons Cubic 3.3.4+cubic.1
+и Fabric API 0.116.15. Обычный `remapJar` по-прежнему выдаёт самостоятельное издание Ungravity.
+Вложенный комплект предназначен для личной установки согласно условиям Better Cubic Chunks.
+Следующая сборка может использовать скачанный кэш через `./gradlew --offline packageCubicStack`.
+
+Для клиента `./gradlew packageCubicRenderStack` собирает `build/cubic-stack/*-cubic-render-stack-local.jar`
+со встроенными Sodium 0.8.13 и Iris 1.8.14-beta.1. Положи в `mods` этот файл и убери отдельные
+JAR Sodium и Iris, а также базовый `*-cubic-stack-local.jar`, если он там есть. Комплект
+поставляется без шейдерпаков. Для выделенного сервера подходит базовый комплект.
+
+Для нового лунного мира в меню создания открой «Ещё» → «Наборы данных» и включи
+«Ungravity — лунный мир». Во вкладке «Мир» выбери тип «Ungravity: лунный мир».
+Лунная поверхность находится в том же Overworld около X=2048, Y=10000, Z=0.
+На выделенном сервере при создании мира укажи `level-type=drmd:lunar` и
+`initial-enabled-packs=vanilla,drmd:lunar_column` в `server.properties`.
+
+[Better Cubic Chunks и лицензия](https://www.curseforge.com/minecraft/mc-mods/better-cubic-chunks/license) ·
+[Distant Horizons Cubic и исходники](https://github.com/falling-colud/Distant-Horizons-Cubic/releases/tag/3.3.4%2Bcubic.1) ·
+[Fabric API](https://github.com/FabricMC/fabric) ·
+[Sodium и лицензия](https://github.com/CaffeineMC/sodium) ·
+[Iris и исходники](https://github.com/IrisShaders/Iris)
 
 ## In-game settings
 
