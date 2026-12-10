@@ -19,7 +19,7 @@ class MoonGravityTest {
     private static final double MID_X = (WEST + EAST) / 2.0;
 
     @Test
-    void allSixFacesPullInwardAtOneSixthStrength() {
+    void allSixAxialPointsPullInwardAtOneSixthStrength() {
         assertEquals(70_000, TOP - LOW);
         assertEquals(70_000, EAST - WEST);
         assertEquals(70_000, SOUTH - NORTH);
@@ -32,13 +32,13 @@ class MoonGravityTest {
     }
 
     @Test
-    void pullBlendsAtAnEdgeAndFadesIntoVacuum() {
-        var exact = pull(WEST, LOW, 0);
-        assertEquals(1.0 / 6, exact.length(), 1e-12);
-        assertEquals(exact.x, exact.y, 1e-12);
-        assertTrue(exact.x > 0);
-        assertTrue(exact.distanceTo(pull(WEST - 0.001, LOW, 0)) < 1e-6);
-        assertTrue(exact.distanceTo(pull(WEST, LOW - 0.001, 0)) < 1e-6);
+    void radialSurfacePullFadesIntoSpaceAndLeavesCornersEmpty() {
+        double diagonal = (TOP - LOW) / 2.0 / Math.sqrt(2);
+        var pull = pull(MID_X - diagonal, MID_Y - diagonal, 0);
+        assertEquals(1.0 / 6, pull.length(), 1e-12);
+        assertEquals(pull.x, pull.y, 1e-12);
+        assertTrue(pull.x > 0);
+        assertEquals(Vec3d.ZERO, pull(WEST, LOW, 0));
         assertEquals(1.0 / 12, pull(WEST - 256, MID_Y, 0).length(), 1e-12);
         assertTrue(pull(WEST - 511, MID_Y, 0).length() < 1e-5);
         assertEquals(Vec3d.ZERO, pull(WEST - 512, MID_Y, 0));

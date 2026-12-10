@@ -5,6 +5,8 @@ import com.terminaldetector.drmd.client.flight.ShipAttitudeClient;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.flight.ShipAttitude;
 import com.terminaldetector.drmd.world.WorldRules;
+import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
+import com.terminaldetector.drmd.world.layer.WorldLayer;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
@@ -29,6 +31,7 @@ public final class TerrainMap3d {
 	private static final int PANEL_W = 220;
 	private static final int PANEL_H = 160;
 
+	private static final LocalTerrainSections SECTIONS = new LocalTerrainSections();
 	private static boolean open;
 	private static int[][] heights;              // relative Y to player
 	private static byte[][] kinds;               // 0 air/void, 1 solid, 2 liquid, 3 industrial
@@ -55,7 +58,16 @@ public final class TerrainMap3d {
 		}
 	}
 
-	public static void close() { open = false; }
+	public static void close() { open = false; SECTIONS.clear(); }
+
+	static boolean usesLocalSections(MinecraftClient mc) {
+		return mc.player.getY() >= ContinuumAltitudeProfile.END_START_Y && ContinuumAltitudeProfile.applies(mc.world);
+	}
+
+	static LocalTerrainSections sections(MinecraftClient mc) {
+		SECTIONS.update(mc.world, mc.player.getBlockPos(), open);
+		return SECTIONS;
+	}
 
 	/** Allowed when piloting Pyro GX, or 6DoF enabled (ship systems online). */
 	public static boolean canUse(ClientPlayerEntity player) {
@@ -65,9 +77,17 @@ public final class TerrainMap3d {
 	}
 
 	public static void tick(MinecraftClient mc) {
-		if (!open || mc.player == null || mc.world == null) return;
+		if (mc.player == null || mc.world == null) {
+			close();
+			return;
+		}
+		if (!open) return;
 		if (!canUse(mc.player)) {
 			open = false;
+			return;
+		}
+		if (usesLocalSections(mc)) {
+			sections(mc);
 			return;
 		}
 		// Live yaw every tick so the mesh turns with the hull without a full rescan.
@@ -115,7 +135,9 @@ public final class TerrainMap3d {
 	}
 
 	public static void render(DrawContext ctx, MinecraftClient mc) {
-		if (!open || mc.player == null || heights == null) return;
+		if (!open || mc.player == null) return;
+		boolean local = usesLocalSections(mc);
+		if (!local && heights == null) return;
 		int sw = mc.getWindow().getScaledWidth();
 		int sh = mc.getWindow().getScaledHeight();
 		int px = sw - PANEL_W - 10;
@@ -127,6 +149,11 @@ public final class TerrainMap3d {
 		ctx.fill(px - 2, py + PANEL_H + 1, px + PANEL_W + 2, py + PANEL_H + 2, 0xFF1AFF7A);
 		ctx.drawText(mc.textRenderer, Text.literal("PYRO GX · 3D MAP"), px, py - 11, 0xFF33FF88, false);
 		ctx.drawText(mc.textRenderer, Text.literal("Tab+H"), px + PANEL_W - 36, py - 11, 0xAA22AA55, false);
+
+		if (local) {
+			drawLocalSections(ctx, mc, px, py);
+			return;
+		}
 
 		float yaw = yawView * ((float) Math.PI / 180f);
 		float cos = MathHelper.cos(yaw);
@@ -160,6 +187,41 @@ public final class TerrainMap3d {
 		ctx.drawText(mc.textRenderer, Text.literal(WorldRules.biomeLabel(layer)), px + 4, py + PANEL_H - 10, 0xAA22AA55, false);
 		String mode = mc.player.getVehicle() instanceof PyroShipEntity ? "PILOT" : "LINK";
 		ctx.drawText(mc.textRenderer, Text.literal(mode), px + PANEL_W - 28, py + PANEL_H - 10, 0xFF33FF88, false);
+	}
+
+	private static void drawLocalSections(DrawContext ctx, MinecraftClient mc, int x, int y) {
+		var scan = sections(mc);
+		var center = mc.player.getBlockPos();
+		var pos = new BlockPos.Mutable();
+		int pixel = 4;
+		int side = LocalTerrainSections.SIDE;
+		var layer = WorldLayer.display(mc.world, mc.player.getPos());
+		ctx.drawText(mc.textRenderer, layer.title(), x + 4, y + 7, 0xff99ffbb, false);
+		for (var plane : LocalTerrainSections.Plane.values()) {
+			int left = x + 4 + plane.ordinal() * (side * pixel + 4);
+			int top = y + 39;
+			ctx.drawText(mc.textRenderer, Text.literal(plane.name()), left, top - 12, 0xff99ffbb, false);
+			for (int v = 0; v < side; v++) {
+				int run = 0, color = 0;
+				for (int u = 0; u <= side; u++) {
+					int next = 0;
+					if (u < side) {
+						LocalTerrainSections.samplePosition(plane, center, u, v, pos);
+						next = scan.color(plane, pos.getX(), pos.getY(), pos.getZ());
+					}
+					if (run < u && next != color) {
+						ctx.fill(left + run * pixel, top + v * pixel, left + u * pixel, top + (v + 1) * pixel, color);
+						run = u;
+					}
+					color = next;
+				}
+			}
+			int mid = side / 2 * pixel + 1;
+			ctx.fill(left + mid, top + mid, left + mid + 2, top + mid + 2, 0xffffffff);
+		}
+		ctx.drawText(mc.textRenderer, Text.translatable("hud.drmd.local_sections"), x + 4, y + 116, 0xff99ffbb, false);
+		ctx.fill(x + 4, y + 132, x + 12, y + 140, LocalTerrainSections.UNKNOWN);
+		ctx.drawText(mc.textRenderer, Text.translatable("hud.drmd.unobserved"), x + 15, y + 132, 0xffb7bfcc, false);
 	}
 
 	private static int[] project(int ix, int iz, int h, float cos, float sin, float sx, float sy, int ox, int oy) {

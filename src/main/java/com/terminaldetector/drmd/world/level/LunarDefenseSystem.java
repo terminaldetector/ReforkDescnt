@@ -36,7 +36,10 @@ public final class LunarDefenseSystem {
     private static final Map<ServerWorld,Visits> VISITS=new WeakHashMap<>();
     private static final class Visits {int playerCursor,siteCursor;boolean warned;}
     record Site(int id,int x,int z,boolean upper) {
-        Vec3d reference(){return new Vec3d(x+.5,upper?ContinuumAltitudeProfile.MOON_CUBE_SURFACE_Y+5:ContinuumAltitudeProfile.MOON_BASE_Y-4,z+.5);}
+        Vec3d reference(){
+            int pole=ArchonMoon.CENTER_Y+(upper?ArchonMoon.RADIUS:-ArchonMoon.RADIUS);
+            return new Vec3d(x+.5,pole+(upper?4:-4),z+.5);
+        }
         Quat rotation(){return upper?new Quat(0,0,0,1):UNDERSIDE;}
     }
     /** Saved physical control reference, never a per-tick pose assignment. */

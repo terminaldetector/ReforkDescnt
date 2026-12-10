@@ -192,6 +192,7 @@ public class DescentClient implements ClientModInitializer {
 		net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register(
 				(handler, client) -> {
 					WorldModeAuthority.setClientProfile(null);
+					com.terminaldetector.drmd.client.hud.TerrainMap3d.close();
 					DescentClientState.resetSession();
 					com.terminaldetector.drmd.client.planet.PlanetClientState.INSTANCE.clear();
 					userFlightChoice = false;

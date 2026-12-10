@@ -56,6 +56,7 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 	private static final CodecHolder<ContinuumTerrain> CODEC_HOLDER = CodecHolder.of(CODEC);
 
 	public static void register() {
+		ArchonRouteMaterial.register();
 		Registry.register(Registries.DENSITY_FUNCTION_TYPE, Identifier.of(DescentMod.MOD_ID, "continuum_terrain"), CODEC);
 	}
 
@@ -101,7 +102,7 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 			var moon = ContinuumAltitudeProfile.moonBounds(cubicMoon);
 			if (y >= moon.maxY() || lunarRoughness.isEmpty()
 					|| !moon.containsColumn(pos.blockX(), pos.blockZ())) return -1.0;
-			return lunarDensity(pos, y, moon);
+			return cubicMoon ? archonDensity(pos) : lunarDensity(pos, y, moon);
 		}
 		if (y >= 3_300) return -1.0;
 
@@ -109,6 +110,45 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 		for (Asteroid asteroid : ORBITAL_ASTEROIDS)
 			density = Math.max(density, asteroid.sample(pos, fault));
 		return density;
+	}
+
+	private double archonDensity(NoisePos pos) {
+		int x = pos.blockX(), y = pos.blockY(), z = pos.blockZ();
+		double depth = ArchonMoon.surfaceDepth(x, y, z);
+		if (depth <= 0) return -1.0;
+		double surface = 1.0;
+		if (depth < ArchonMoon.MAX_RELIEF + 8) {
+			double dx = x - ArchonMoon.CENTER_X, dz = z - ArchonMoon.CENTER_Z;
+			// The landing mounts at each pole sit on a naturally level patch.
+			double roughnessWeight = MathHelper.clamp((dx * dx + dz * dz - 64 * 64) / (128.0 * 128 - 64 * 64), 0, 1);
+			double cut = roughnessWeight == 0 ? 0 : roughnessWeight * ArchonMoon.MAX_RELIEF
+					* MathHelper.clamp(.5 + .5 * lunarRoughness.orElseThrow().sample(pos), 0, 1);
+			surface = (depth - cut) / 8;
+		}
+
+		double wall = ArchonMoon.routeWall(x, y, z);
+		if (wall <= -8) return -1.0;
+		double interior = 1.0;
+		boolean hatch = ArchonMoon.opensIntoCoreGallery(x, y, z);
+		if ((wall >= 10 || hatch) && depth > 36) {
+			var layer = ArchonMoon.layerAt(x, y, z, depth);
+			if (layer == ArchonMoon.Layer.REACTOR) {
+				interior = ArchonMoon.coreDensity(x, y, z);
+			} else if (layer != ArchonMoon.Layer.SHIELD) {
+				double throat = switch (layer) {
+					case CRUST -> .18;
+					case LOGISTICS -> .15;
+					case INDUSTRY -> .1;
+					case RESEARCH -> .125;
+					default -> .08;
+				};
+				double cave = (Math.abs(gallery.sample(pos)) - throat) * 10;
+				if (cave < 1) cave = Math.max(cave, (Math.abs(crosscut.sample(pos)) - throat) * 10);
+				interior = Math.max(cave, (44 - depth) / 8);
+			}
+			if (!hatch) interior = Math.max(interior, (18 - wall) / 8);
+		}
+		return MathHelper.clamp(Math.min(surface, Math.min(interior, wall / 6)), -1, 1);
 	}
 
 	private double lunarDensity(NoisePos pos, int y, ContinuumAltitudeProfile.MoonBounds moon) {

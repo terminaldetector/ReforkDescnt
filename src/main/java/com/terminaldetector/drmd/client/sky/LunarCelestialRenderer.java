@@ -6,6 +6,7 @@ import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.diag.DiagProblems;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
+import com.terminaldetector.drmd.world.level.ArchonMoon;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.level.LunarTerrain;
 import com.terminaldetector.drmd.world.level.WorldLevels;
@@ -50,7 +51,7 @@ public final class LunarCelestialRenderer {
             ContinuumAltitudeProfile.MOON_MAX_Z);
     private static final Box CUBIC_MOON_BOUNDS = box(ContinuumAltitudeProfile.moonBounds(true));
     private static final Material DEFAULT_MATERIAL = new Material(0xa6a8b1, 0x858995, 0x757883);
-    private static final long COVERAGE_REFRESH_NANOS = 100_000_000L;
+    static final long COVERAGE_REFRESH_NANOS = 100_000_000L;
     private static final double MAX_HANDOFF_DISTANCE = 96;
     private static final EnumMap<Face, Coverage> COVERAGE = new EnumMap<>(Face.class);
     private static Material material = DEFAULT_MATERIAL;
@@ -66,6 +67,7 @@ public final class LunarCelestialRenderer {
 
     public static void register() {
         EarthSurfaceProxy.register();
+        ArchonMoonRenderer.register();
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> release());
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(LunarCelestialRenderer::release));
         ResourceManagerHelper.get(ResourceType.CLIENT_RESOURCES).registerReloadListener(new SimpleSynchronousResourceReloadListener() {
@@ -114,8 +116,9 @@ public final class LunarCelestialRenderer {
         double heightAboveEarth = continuum ? ContinuumAltitudeProfile.earthRelativeHeight(eye.y) : 0;
         if (continuum) EarthSurfaceProxy.draw(world, view, projection, shader, tickDelta, eye, heightAboveEarth, exposure);
         if (failed) return;
-        Vec3d closest = closestPoint(bounds, eye);
-        double distance = eye.distanceTo(closest);
+        boolean rounded = bounds == CUBIC_MOON_BOUNDS;
+        double distance = rounded ? -ArchonMoon.surfaceDepth(eye.x, eye.y, eye.z)
+                : eye.distanceTo(closestPoint(bounds, eye));
         if (!Double.isFinite(distance) || distance <= 0 || distance >= 262_144) return;
 
         float atmosphere = exposure;
@@ -127,6 +130,7 @@ public final class LunarCelestialRenderer {
         double handoffDistance = Math.min(MAX_HANDOFF_DISTANCE, client.options.getClampedViewDistance() * 16.0);
         if (coverageWorld != world) {
             COVERAGE.clear();
+            ArchonMoonRenderer.clearCoverage();
             coverageWorld = world;
         }
 
@@ -142,6 +146,11 @@ public final class LunarCelestialRenderer {
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
             RenderSystem.setShaderColor(1, 1, 1, 1);
+            if (rounded) {
+                ArchonMoonRenderer.draw(client, world, view, projection, eye, distance, handoffDistance,
+                        sunX, sunY, alpha, material.regolith(), material.stone(), material.underside());
+                return;
+            }
             var vertices = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
             emitVisibleFaces(vertices, client, world, bounds, eye, sunX, sunY, alpha, handoffDistance);
             var geometry = vertices.endNullable();
@@ -230,9 +239,8 @@ public final class LunarCelestialRenderer {
                                          int x, int z, BlockPos.Mutable probe) {
         // The envelope can sit above craters or below raised ground in the older presets.
         // Empty sections have no mesh. Require their loaded data and every nonempty mesh across the relief.
-        int reference = plane == (int) CUBIC_MOON_BOUNDS.maxY ? ContinuumAltitudeProfile.MOON_CUBE_SURFACE_Y : plane;
-        int first = D6ChunkPos.blockToChunk(Math.max(reference - 80, world.getBottomY()));
-        int last = D6ChunkPos.blockToChunk(Math.min(reference + 31, world.getTopY() - 1));
+        int first = D6ChunkPos.blockToChunk(Math.max(plane - 80, world.getBottomY()));
+        int last = D6ChunkPos.blockToChunk(Math.min(plane + 31, world.getTopY() - 1));
         if (first > last) return false;
         for (int y = first; y <= last; y++) {
             if (!sectionReady(client, world, x, y, z, probe)) return false;
@@ -240,7 +248,7 @@ public final class LunarCelestialRenderer {
         return true;
     }
 
-    private static boolean sectionReady(MinecraftClient client, ClientWorld world, int x, int y, int z,
+    static boolean sectionReady(MinecraftClient client, ClientWorld world, int x, int y, int z,
                                         BlockPos.Mutable probe) {
         // FULL data alone cannot replace a visible patch. No loads or render builds are started here.
         var cube = new D6ChunkPos(x, y, z);
@@ -305,6 +313,7 @@ public final class LunarCelestialRenderer {
     private static void release() {
         COVERAGE.clear();
         coverageWorld = null;
+        ArchonMoonRenderer.release();
         if (buffer == null) return;
         buffer.close();
         buffer = null;

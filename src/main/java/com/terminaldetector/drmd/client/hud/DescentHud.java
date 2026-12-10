@@ -96,6 +96,7 @@ public final class DescentHud {
 			shieldCritical = false;
 			afterburnerEngaged = false;
 			mapAnchored = false;
+			lastMapTick = Long.MIN_VALUE;
 			contactStamp = targetStamp = Long.MIN_VALUE;
 			contactCache = List.of();
 			targetCache = null;
@@ -235,7 +236,7 @@ public final class DescentHud {
 		line(ctx, mc, tx, ty + 33, "DAMPENERS: " + (DescentClientState.flightAssist ? "ON" : "OFF"),
 				DescentClientState.flightAssist ? GREEN : AMBER);
 		line(ctx, mc, tx, ty + 44, String.format(Locale.ROOT, "SPEED: %.1f m/s", DescentClientState.speed * 20f), GREEN);
-		line(ctx, mc, tx, ty + 55, "LAYER: " + layer.label().toUpperCase(Locale.ROOT), layer.color() | 0xFF000000);
+		line(ctx, mc, tx, ty + 55, clip(mc, layer.title().getString().toUpperCase(Locale.ROOT), w - 8), layer.color() | 0xFF000000);
 		return y + h;
 	}
 
@@ -368,30 +369,36 @@ public final class DescentHud {
 	private static int mapCursor;
 	private static double mapOx, mapOz;
 	private static boolean mapAnchored;
-	private static final int MAP_BUDGET = 48; // heightmap samples per HUD frame
+	private static long lastMapTick = Long.MIN_VALUE;
+	private static final int MAP_BUDGET = 48; // heightmap samples per game tick
 
 	private static int drawMinimap(DrawContext ctx, MinecraftClient mc, int x, int y, List<Entity> contacts) {
 		int size = MAP_CELLS * 2;
 		panel(ctx, x, y, size + 8, size + 8);
 		int ox = x + 4, oy = y + 4;
-		pumpMapScan(mc);
+		boolean local = TerrainMap3d.usesLocalSections(mc);
+		var sections = local ? TerrainMap3d.sections(mc) : null;
+		if (local) mapAnchored = false;
+		else pumpMapScan(mc);
 		float yaw = DescentClientState.attitudeValid
 				? ShipAttitudeClient.get().yawDegrees()
 				: mc.player.getYaw();
 		float yawRad = yaw * ((float) Math.PI / 180f);
 		double sin = Math.sin(yawRad), cos = Math.cos(yawRad);
 		int half = MAP_CELLS / 2;
-		double span = MAP_CELLS * MAP_STEP / 2.0;
+		double span = local ? (LocalTerrainSections.SIDE / 2) * LocalTerrainSections.STEP : MAP_CELLS * MAP_STEP / 2.0;
+		double step = local ? span / half : MAP_STEP;
 		double py = mc.player.getY();
 
 		// Ship-up blit from the north-up cache — turning only rotates the view, not the sampler.
 		for (int gz = 0; gz < MAP_CELLS; gz++) {
 			for (int gx = 0; gx < MAP_CELLS; gx++) {
-				double lx = (gx - half) * MAP_STEP;
-				double lz = -(gz - half) * MAP_STEP;
-				double wx = mapOx + lx * cos + lz * sin;
-				double wz = mapOz - lx * sin + lz * cos;
-				int col = sampleMapColor(wx, wz, py);
+				double lx = (gx - half) * step;
+				double lz = -(gz - half) * step;
+				double wx = mc.player.getX() + lx * cos + lz * sin;
+				double wz = mc.player.getZ() - lx * sin + lz * cos;
+				int col = local ? sections.color(LocalTerrainSections.Plane.XZ, MathHelper.floor(wx),
+						mc.player.getBlockY(), MathHelper.floor(wz)) : sampleMapColor(wx, wz, py);
 				if (col == 0) continue;
 				ctx.fill(ox + gx * 2, oy + gz * 2, ox + gx * 2 + 2, oy + gz * 2 + 2, col);
 			}
@@ -431,6 +438,9 @@ public final class DescentHud {
 	 * sampling during hard barrel rolls so the cockpit stays smooth.
 	 */
 	private static void pumpMapScan(MinecraftClient mc) {
+		long now = mc.world.getTime();
+		if (mapAnchored && lastMapTick == now) return;
+		lastMapTick = now;
 		double px = mc.player.getX();
 		double pz = mc.player.getZ();
 		if (!mapAnchored) {
@@ -650,7 +660,7 @@ public final class DescentHud {
 		if (air != null) {
 			line(ctx, mc, x + 4, y + 13, "ATM: " + airName(air), GREEN);
 			// A top-of-column height is useful here only when it describes nearby ground.
-			if (layer.hasTerrainBiome()) {
+			if (layer.hasTerrainBiome() && !TerrainMap3d.usesLocalSections(mc)) {
 				int bx = mc.player.getBlockX(), bz = mc.player.getBlockZ();
 				if (mc.world.isChunkLoaded(bx >> 4, bz >> 4)) {
 					int surface = mc.world.getTopY(Heightmap.Type.WORLD_SURFACE, bx, bz);

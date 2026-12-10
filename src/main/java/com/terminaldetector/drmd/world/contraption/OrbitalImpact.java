@@ -4,11 +4,14 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.physics.PhysicsProfileState;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.terminaldetector.drmd.world.micro.BlockDamage;
-import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.BlockView;
+import net.minecraft.world.RaycastContext;
 
 import java.util.WeakHashMap;
 
@@ -16,13 +19,14 @@ import java.util.WeakHashMap;
 final class OrbitalImpact {
     private static final double MIN_CLOSING_SPEED = 8;
     private static final int EDITS_PER_WORLD_TICK = 8;
+    private static final double MAX_SCUFF_LENGTH = 2;
     private static final WeakHashMap<ServerWorld, Budget> BUDGETS = new WeakHashMap<>();
 
     final BlockPos.Mutable candidate = new BlockPos.Mutable();
     private final ServerPlayerEntity actor;
     private Contact contact;
 
-    private record Contact(BlockPos block, Vec3 point, double closingSpeed) {}
+    private record Contact(BlockPos block, Vec3d point, Vec3d normal, Vec3d tangent, double closingSpeed) {}
 
     private static final class Budget {
         long tick = Long.MIN_VALUE;
@@ -40,7 +44,8 @@ final class OrbitalImpact {
     void capture(Vec3 point, Vec3 normal, Vec3 pointVelocity) {
         double closingSpeed = -pointVelocity.dot(normal);
         if (Double.isFinite(closingSpeed) && closingSpeed >= MIN_CLOSING_SPEED) {
-            contact = new Contact(candidate.toImmutable(), point, closingSpeed);
+            var tangent = pointVelocity.plus(normal.scaled(closingSpeed));
+            contact = new Contact(candidate.toImmutable(), vector(point), vector(normal), vector(tangent), closingSpeed);
         }
     }
 
@@ -53,13 +58,51 @@ final class OrbitalImpact {
             budget.edits = 0;
         }
         if (budget.edits >= EDITS_PER_WORLD_TICK) return;
-        budget.edits++;
-        var hit = contact;
-        if (!WorldEditSafety.mayChange(world, hit.block(), actor)) return;
-        if (world.getBlockEntity(hit.block()) instanceof CarvedBlockEntity carved && carved.thermalReadOnly()) return;
 
-        var point = hit.point();
+        var hit = contact;
+        var start = hit.point();
+        var tangent = hit.tangent();
+        double length = Math.min(MAX_SCUFF_LENGTH, tangent.length() * .05);
+        var end = start.add(tangent.normalize().multiply(length));
         float damage = (float) Math.min(24, hit.closingSpeed() * 1.2);
-        BlockDamage.hit(world, hit.block(), new Vec3d(point.x(), point.y(), point.z()), damage);
+        // Every touched block clips the same capsule against the current material. A solver retry
+        // or a longer diagonal traversal never applies a second bite to the first block.
+        budget.edits++;
+        if (!WorldEditSafety.mayChange(world, hit.block(), actor)
+                || !BlockDamage.carveSurfaceStroke(world, hit.block(), start, end, damage) || length < 1e-6) return;
+
+        // A contact can lie exactly on the grid boundary. Start traversal in its known SAT block.
+        var interior = clampToBlock(start, hit.block());
+        BlockView.raycast(interior, interior.add(end.subtract(start)), hit, (ignored, pos) -> {
+            if (pos.equals(hit.block())) return null;
+            if (budget.edits >= EDITS_PER_WORLD_TICK) return Boolean.FALSE;
+            budget.edits++;
+            if (!WorldEditSafety.mayChange(world, pos, actor) || !onSurface(world, pos, hit, end)
+                    || !BlockDamage.carveSurfaceStroke(world, pos, start, end, damage)) return Boolean.FALSE;
+            return null;
+        }, ignored -> Boolean.TRUE);
+    }
+
+    private boolean onSurface(ServerWorld world, BlockPos pos, Contact hit, Vec3d end) {
+        var line = end.subtract(hit.point());
+        double t = MathHelper.clamp(Vec3d.ofCenter(pos).subtract(hit.point()).dotProduct(line) / line.lengthSquared(), 0, 1);
+        var sample = clampToBlock(hit.point().add(line.multiply(t)), pos);
+        var offset = hit.normal().multiply(.5);
+        var from = sample.add(offset);
+        var to = sample.subtract(offset);
+        if (!WorldEditSafety.loadedSegment(world, from, to)) return false;
+        var surface = world.raycast(new RaycastContext(from, to, RaycastContext.ShapeType.COLLIDER,
+                RaycastContext.FluidHandling.NONE, actor));
+        return surface.getType() == HitResult.Type.BLOCK && surface.getBlockPos().equals(pos);
+    }
+
+    private static Vec3d clampToBlock(Vec3d point, BlockPos pos) {
+        return new Vec3d(MathHelper.clamp(point.x, pos.getX() + .0001, pos.getX() + .9999),
+                MathHelper.clamp(point.y, pos.getY() + .0001, pos.getY() + .9999),
+                MathHelper.clamp(point.z, pos.getZ() + .0001, pos.getZ() + .9999));
+    }
+
+    private static Vec3d vector(Vec3 v) {
+        return new Vec3d(v.x(), v.y(), v.z());
     }
 }

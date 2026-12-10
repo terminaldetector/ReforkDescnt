@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.world.gravity;
 
+import com.terminaldetector.drmd.world.level.ArchonMoon;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
@@ -20,6 +21,19 @@ public final class MoonGravity {
     }
 
     static Vec3d relativePull(Vec3d position, ContinuumAltitudeProfile.MoonBounds moon) {
+        if (moon.equals(ContinuumAltitudeProfile.moonBounds(true))) {
+            double dx = ArchonMoon.CENTER_X - position.x;
+            double dy = ArchonMoon.CENTER_Y - position.y;
+            double dz = ArchonMoon.CENTER_Z - position.z;
+            double squared = dx * dx + dy * dy + dz * dz;
+            double limit = ArchonMoon.RADIUS + RANGE;
+            if (!(squared > 0 && squared < limit * limit)) return Vec3d.ZERO;
+            double distance = Math.sqrt(squared);
+            // Inside, pull falls continuously to zero at the centre. Outside, it fades into transit.
+            double scale = distance <= ArchonMoon.RADIUS ? SURFACE_PULL / ArchonMoon.RADIUS
+                    : SURFACE_PULL * (1 - smoothstep((distance - ArchonMoon.RADIUS) / RANGE)) / distance;
+            return new Vec3d(dx * scale, dy * scale, dz * scale);
+        }
         double x = position.x, y = position.y, z = position.z;
         int minX = moon.minX(), maxX = moon.maxX();
         int minY = moon.minY(), topY = moon.maxY();

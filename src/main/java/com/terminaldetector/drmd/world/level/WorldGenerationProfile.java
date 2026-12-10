@@ -64,7 +64,7 @@ public record WorldGenerationProfile(Preset preset, long seed, CubicAvailability
         nbt.putString("PlanetaryLayout", preset.key().getValue().toString());
         boolean cube = preset == Preset.UNGRAVITY_CUBIC_MOON;
         boolean continuum = preset == Preset.UNGRAVITY_CONTINUUM || cube;
-        nbt.putInt("WorldgenVersion", cube ? 3 : continuum ? 2 : 1);
+        nbt.putInt("WorldgenVersion", cube ? 4 : continuum ? 2 : 1);
         if (continuum) {
             var moon = ContinuumAltitudeProfile.moonBounds(cube);
             nbt.putInt("EarthReferenceY", ContinuumAltitudeProfile.EARTH_REFERENCE_Y);

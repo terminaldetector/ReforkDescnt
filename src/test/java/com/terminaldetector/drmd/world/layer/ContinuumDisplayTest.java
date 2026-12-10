@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.world.layer;
 
 import com.terminaldetector.drmd.world.atmosphere.AtmosphereColumn;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
+import com.terminaldetector.drmd.world.level.ArchonMoon;
 import net.minecraft.util.math.Vec3d;
 import org.junit.jupiter.api.Test;
 
@@ -34,9 +35,15 @@ class ContinuumDisplayTest {
     void moonIsVisibleInTheHudOnlyWithinItsThreeDimensionalBounds() {
         assertEquals("Earth-Moon transit", at(MOON.minX() - 0.1, MOON.minY()).label());
         assertEquals("Earth-Moon transit", at(MOON.minX(), MOON.minY() - 0.1).label());
-        assertEquals("Moon", at(MOON.minX(), MOON.minY()).label());
-        assertEquals("Moon", at(MOON.maxX() - 0.1, MOON.maxY() - 0.1).label());
-        assertTrue(at(MOON.minX(), MOON.minY()).hasTerrainBiome());
+        assertEquals("Earth-Moon transit", at(MOON.minX(), MOON.minY()).label());
+        assertEquals("Earth-Moon transit", at(MOON.maxX() - 0.1, MOON.maxY() - 0.1).label());
+        assertEquals("L1 · Crust", at(ArchonMoon.CENTER_X, MOON.minY() + 1).label());
+        assertEquals("L6 · Shield", at(ArchonMoon.CENTER_X, ArchonMoon.CENTER_Y - 6000).label());
+        assertEquals("L7 · Reactor", at(ArchonMoon.CENTER_X, ArchonMoon.CENTER_Y).label());
+        assertTrue(at(ArchonMoon.CENTER_X, MOON.minY() + 1).hasTerrainBiome());
+        var legacy = ContinuumAltitudeProfile.moonBounds(false);
+        assertEquals("Moon", WorldLayer.displayContinuum(BOTTOM, TOP, legacy,
+                new Vec3d(legacy.minX(), legacy.minY(), legacy.minZ())).label());
         assertEquals("Earth-Moon transit", at(MOON.maxX(), MOON.minY()).label());
         assertEquals("Earth-Moon transit", at(MOON.minX(), MOON.maxY()).label());
         assertFalse(at(MOON.minX(), TOP).insideWorld());

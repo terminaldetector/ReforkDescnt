@@ -1,9 +1,11 @@
 package com.terminaldetector.drmd.world.layer;
 
+import com.terminaldetector.drmd.world.level.ArchonMoon;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.level.WorldLevels;
 import com.terminaldetector.drmd.world.level.VerticalBounds;
 import com.terminaldetector.drmd.world.planet.PlanetaryZones;
+import net.minecraft.text.Text;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
@@ -61,7 +63,28 @@ public enum WorldLayer {
 		return at(y);
 	}
 
-    public record Display(String label, int color, boolean insideWorld, boolean hasTerrainBiome) {}
+    public record Display(String label, int color, boolean insideWorld, boolean hasTerrainBiome, String translationKey) {
+        public Display(String label, int color, boolean insideWorld, boolean hasTerrainBiome) {
+            this(label, color, insideWorld, hasTerrainBiome, null);
+        }
+
+        public Text title() {
+            return translationKey == null ? Text.literal(label) : Text.translatable(translationKey);
+        }
+    }
+
+    private static final java.util.Map<ArchonMoon.Layer, Display> ARCHON_LAYERS = java.util.Map.of(
+            ArchonMoon.Layer.CRUST, lunarLayer("L1 · Crust", "crust"),
+            ArchonMoon.Layer.LOGISTICS, lunarLayer("L2 · Logistics", "logistics"),
+            ArchonMoon.Layer.INDUSTRY, lunarLayer("L3 · Industry", "industry"),
+            ArchonMoon.Layer.RESEARCH, lunarLayer("L4 · Research", "research"),
+            ArchonMoon.Layer.COMMAND, lunarLayer("L5 · Command", "command"),
+            ArchonMoon.Layer.SHIELD, lunarLayer("L6 · Shield", "shield"),
+            ArchonMoon.Layer.REACTOR, lunarLayer("L7 · Reactor", "reactor"));
+
+    private static Display lunarLayer(String name, String key) {
+        return new Display(name, 0xffc7cddd, true, true, "hud.drmd.archon." + key);
+    }
 
     private static final Display MOON = new Display("Moon", 0xffc7cddd, true, true);
     private static final Display TRANSIT = new Display("Earth-Moon transit", 0xffa0ace0, true, false);
@@ -92,6 +115,9 @@ public enum WorldLayer {
     static Display displayContinuum(int bottom, int top, ContinuumAltitudeProfile.MoonBounds moon, Vec3d pos) {
         if (VerticalBounds.contains(pos.y, bottom, top)
                 && pos.y >= moon.minY() && pos.y < moon.maxY() && moon.containsColumn(pos.x, pos.z)) {
+            if (moon.equals(ContinuumAltitudeProfile.moonBounds(true))) {
+                return ARCHON_LAYERS.getOrDefault(ArchonMoon.layerAt(pos.x, pos.y, pos.z), TRANSIT);
+            }
             return MOON;
         }
         return displayContinuum(bottom, top, pos.y);

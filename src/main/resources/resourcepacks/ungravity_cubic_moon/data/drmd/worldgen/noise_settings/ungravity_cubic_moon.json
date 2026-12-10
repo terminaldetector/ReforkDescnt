@@ -60,6 +60,7 @@
   "surface_rule": {
     "type": "minecraft:sequence",
     "sequence": [
+      {"type": "drmd:archon_route"},
       {
         "type": "minecraft:condition",
         "if_true": {

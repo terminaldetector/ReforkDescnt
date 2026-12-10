@@ -40,41 +40,55 @@ public final class BlockDamage {
 	 * @return true when the block was destroyed by this hit
 	 */
 	public static boolean hit(ServerWorld world, BlockPos pos, Vec3d impact, float damage) {
+		return damage(world, pos, impact, null, damage) == HitResult.DESTROYED;
+	}
+
+	/** One continuous cut shared by all blocks along the contact. Returns whether this block changed. */
+	public static boolean carveSurfaceStroke(ServerWorld world, BlockPos pos, Vec3d start, Vec3d end, float damage) {
+		return damage(world, pos, start, end, damage) != HitResult.UNCHANGED;
+	}
+
+	private enum HitResult { UNCHANGED, CARVED, DESTROYED }
+
+	private static HitResult damage(ServerWorld world, BlockPos pos, Vec3d impact, Vec3d strokeEnd, float damage) {
 		if (!Float.isFinite(damage) || damage <= 0 || !CubicAvailability.onWorldThread(world)
-				|| !com.terminaldetector.drmd.physics.PhysicsProfileState.expanded(world)) return false;
+				|| !com.terminaldetector.drmd.physics.PhysicsProfileState.expanded(world)) return HitResult.UNCHANGED;
 		var loaded = loadedState(world,pos);
-		if (loaded.isEmpty()) return false;
+		if (loaded.isEmpty()) return HitResult.UNCHANGED;
 		BlockState state = loaded.get();
-		if (state.isAir()) return false;
-		if (!isDamageable(world, pos, state)) return false;
+		if (state.isAir() || !isDamageable(world, pos, state)) return HitResult.UNCHANGED;
+
+		var carved = world.getBlockEntity(pos) instanceof CarvedBlockEntity existing ? existing : null;
+		if (strokeEnd != null && carved != null && carved.thermalReadOnly()) return HitResult.UNCHANGED;
+		long before = carved != null ? carved.mask() : MicroGrid.FULL;
+		double radius = radiusFor(state, world, pos, damage);
+		if (radius <= 0) return HitResult.UNCHANGED;
+
+		long after;
+		if (strokeEnd == null) {
+			after = MicroGrid.carve(before, impact.x - pos.getX(), impact.y - pos.getY(), impact.z - pos.getZ(), radius);
+			// A repeated point hit deepens the hole if its initial cells are already gone.
+			if (after == before) after = MicroGrid.carve(before, 0.5, 0.5, 0.5, radius * 0.6);
+		} else {
+			after = before & ~MicroGrid.build((x,y,z) -> ThermalBore.distanceTo(
+					pos.getX() + (x+.5) * MicroGrid.CELL_SIZE, pos.getY() + (y+.5) * MicroGrid.CELL_SIZE,
+					pos.getZ() + (z+.5) * MicroGrid.CELL_SIZE, impact.x, impact.y, impact.z,
+					strokeEnd.x, strokeEnd.y, strokeEnd.z) <= radius);
+		}
+		if (after == before) return HitResult.UNCHANGED;
 
 		MicroStore store = MicroStore.get(world);
-		long before = world.getBlockEntity(pos) instanceof CarvedBlockEntity carved ? carved.mask() : MicroGrid.FULL;
-		double radius = radiusFor(state, world, pos, damage);
-		if (radius <= 0) return false;
-
-		long after = MicroGrid.carve(before,
-				impact.x - pos.getX(), impact.y - pos.getY(), impact.z - pos.getZ(), radius);
-		if (after == before) {
-			// The crater fell entirely on cells that were already gone. Nudge the centre inward so a
-			// stream of fire into an existing hole still deepens it instead of doing nothing.
-			after = MicroGrid.carve(before, 0.5, 0.5, 0.5, radius * 0.6);
-			if (after == before) return false;
-		}
-
-		MicroGrid.Stage was = MicroGrid.stage(before);
-		MicroGrid.Stage now = MicroGrid.stage(after);
-
 		if (MicroGrid.isEmpty(after)) {
 			destroy(world, pos, sourceOf(world, pos, state));
 			store.clear(pos);
-			return true;
+			return HitResult.DESTROYED;
 		}
 
-		if (!applyShape(world, pos, state, after)) return false;
+		if (!applyShape(world, pos, state, after)) return HitResult.UNCHANGED;
 		store.set(pos, after);
-		if (now != was) announceStage(world, pos, sourceOf(world, pos, state), now);
-		return false;
+		var stage = MicroGrid.stage(after);
+		if (stage != MicroGrid.stage(before)) announceStage(world, pos, sourceOf(world, pos, state), stage);
+		return HitResult.CARVED;
 	}
 
 	/**

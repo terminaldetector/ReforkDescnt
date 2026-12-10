@@ -2,11 +2,13 @@ package com.terminaldetector.drmd.world.level;
 
 import com.terminaldetector.drmd.ai.AiRole;
 import com.terminaldetector.drmd.ai.HostileEnvironment;
+import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.entity.mob.ShapesInfantryEntity;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
+import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.terminaldetector.drmd.world.end.EndReactorBossEntity;
 import com.terminaldetector.drmd.world.mega.ReactorKeeperEntity;
 import net.fabricmc.fabric.api.event.lifecycle.v1.*;
@@ -25,7 +27,7 @@ import net.minecraft.world.*;
 import java.lang.ref.WeakReference;
 import java.util.*;
 
-/** Finite, saved encounters on the loaded upper exterior and aerial underside of the cubic Moon.
+/** Finite, saved encounters in loaded districts and around the exterior of the Archon Moon.
  * Actors keep their registered AI, movement, damage, energy and weapon clocks.
  * No terrain edits, generation requests, tickets, proxy players or manual entity ticks.
  */
@@ -90,10 +92,8 @@ public final class LunarHostileEncounters {
     }
     private static Variant variant(String key){for(var v:ROSTER)if(v.key.equals(key))return v;return null;}
     private static boolean eligible(ServerWorld world,ServerPlayerEntity player){
-        var moon=ContinuumAltitudeProfile.moonBounds(world);
         return !player.isRemoved()&&player.getWorld()==world&&player.isAlive()&&!player.isCreative()&&!player.isSpectator()
-            &&moon.containsColumn(player.getX(),player.getZ())&&((player.getY()>=moon.surfaceY()-128&&player.getY()<=moon.maxY()+96)
-                ||(player.getY()>=moon.minY()-96&&player.getY()<=moon.minY()+8));
+            &&LunarPatrol.inRange(player.getPos());
     }
     private static boolean hasTag(Entity entity){return entity.getCommandTags().stream().anyMatch(t->t.startsWith(TAG_PREFIX));}
     private static String tag(Saved s,Lease lease){return TAG_PREFIX+s.nonce+"/"+lease.owner+"/"+lease.born+"/"+lease.until+"/"+lease.kind;}
@@ -148,25 +148,30 @@ public final class LunarHostileEncounters {
     }
     private static boolean visible(ServerWorld world,MobEntity mob,ServerPlayerEntity player){
         return HostileEnvironment.isHostileTarget(mob,player)&&mob.canTarget(player)
-            &&com.terminaldetector.drmd.world.edit.WorldEditSafety.loadedSegment(world,mob.getEyePos(),player.getEyePos())&&mob.canSee(player);
+            &&WorldEditSafety.loadedSegment(world,mob.getEyePos(),player.getEyePos())&&mob.canSee(player);
     }
     private static void attempt(ServerWorld world,Saved state,Frame frame,ServerPlayerEntity player,long now){
         var cursor=state.cursor(player.getUuid());if(cursor==null)return;
-        var choice=ROSTER.get(Math.floorMod(cursor.variant,ROSTER.size()));
-        var bounds=ContinuumAltitudeProfile.moonBounds(world);boolean underside=player.getY()<bounds.minY()+8;
-        if(underside&&!choice.flying){state.advance(player.getUuid(),true);return;}
+        var playerPos=player.getPos();
+        var district=LunarPatrol.districtRoster(playerPos);
+        var choice=district.isEmpty()?ROSTER.get(Math.floorMod(cursor.variant,ROSTER.size()))
+            :variant(district.get(Math.floorMod(cursor.variant,district.size())));
         int rareLimit=choice.special==Special.BOSS?1:choice.special==Special.KEEPER?2:MAX_WORLD;
         if(state.kindCount(choice.key)>=rareLimit){state.advance(player.getUuid(),true);return;}
         for(int n=0;n<2&&frame.sites<MAX_SITES&&frame.reads<MAX_BLOCK_READS;n++){
             frame.sites++;cursor=state.cursor(player.getUuid());int index=cursor.site;state.advance(player.getUuid(),false);
-            double angle=(index+(player.getUuid().hashCode()&31))*2.399963229728653;double distance=28+(index%3)*8;
-            int x=MathHelper.floor(player.getX()+Math.cos(angle)*distance),z=MathHelper.floor(player.getZ()+Math.sin(angle)*distance);
-            var moon=ContinuumAltitudeProfile.moonBounds(world);if(!moon.containsColumn(x,z))continue;
-            var surface=surfaceY(world,frame,moon,x,z,underside);if(surface==null)continue;
-            var mob=choice.type.create(world);if(mob==null)continue;
-            double lift=choice.flying?(choice.special==Special.BOSS||choice.special==Special.KEEPER?10:4):.02;
-            double y=underside?surface-mob.getHeight()-lift:surface+lift;
+            var candidate=LunarPatrol.candidate(playerPos,index,player.getUuid().hashCode(),choice.flying);
+            if(!LunarPatrol.inRange(candidate))continue;
+            int x=MathHelper.floor(candidate.x),z=MathHelper.floor(candidate.z);
+            double y=candidate.y;
+            if(!choice.flying){
+                var floor=floorY(world,frame,x,z,MathHelper.floor(candidate.y));
+                if(floor==null)continue;
+                y=floor+.02;
+            }
             var at=new Vec3d(x+.5,y,z+.5);
+            if(!LunarPatrol.inRange(at))continue;
+            var mob=choice.type.create(world);if(mob==null)continue;
             boolean close=false;for(var other:world.getServer().getPlayerManager().getPlayerList())if(other.getWorld()==world&&!other.isRemoved()&&other.isAlive()&&other.squaredDistanceTo(at)<20*20){close=true;break;}if(close){mob.discard();continue;}
             if(mob instanceof DroneEntity drone&&choice.role!=null)drone.applyRole(choice.role);
             if(mob instanceof ShapesInfantryEntity&&choice.special==Special.SHAPES_ROCKET)mob.equipStack(EquipmentSlot.MAINHAND,new ItemStack(ModItems.ROCKET_DUAL));
@@ -174,8 +179,8 @@ public final class LunarHostileEncounters {
             if(mob instanceof EndReactorBossEntity boss){boss.setLunarEncounter();boss.setAnchor(at);}
             mob.refreshPositionAndAngles(at.x,at.y,at.z,player.getYaw()+180,0);
             var box=mob.getBoundingBox();
-            if(!world.getWorldBorder().contains(box)||!volumeLoaded(world,frame,box.expand(1))||!world.shouldTickEntity(mob.getBlockPos())
-                ||!world.isSpaceEmpty(mob,box)||overlap(world,mob,box)||!visible(world,mob,player)){mob.discard();continue;}
+            if(!world.getWorldBorder().contains(box)||!volumeLoaded(world,box.expand(1))||!world.shouldTickEntity(mob.getBlockPos())
+                ||!world.isSpaceEmpty(mob,box)||world.containsFluid(box)||overlap(world,mob,box)||!visible(world,mob,player)){mob.discard();continue;}
             mob.setAiDisabled(false);mob.setPersistent();var follow=mob.getAttributeInstance(EntityAttributes.GENERIC_FOLLOW_RANGE);if(follow!=null)follow.setBaseValue(Math.max(96,follow.getBaseValue()));
             mob.setTarget(player);var lease=new Lease(player.getUuid(),choice.key,now,now+LIFETIME);
             if(!mob.addCommandTag(MARKER)||!mob.addCommandTag(tag(state,lease))||!state.reserve(mob.getUuid(),lease)){mob.discard();return;}
@@ -185,29 +190,38 @@ public final class LunarHostileEncounters {
         // A large actor that cannot fit at the current sites must not block the rest of the roster.
         state.advance(player.getUuid(),true);
     }
-    private static Double surfaceY(ServerWorld world,Frame frame,ContinuumAltitudeProfile.MoonBounds moon,int x,int z,boolean underside){
+    private static Double floorY(ServerWorld world,Frame frame,int x,int z,int nearY){
         var access=WorldAccess.of(world);var p=new BlockPos.Mutable();
-        // The entire outer column is known dry air before its first solid support: no cave roofs.
-        int from=underside?moon.minY()-8:moon.maxY()+8;int to=underside?moon.minY()+32:moon.surfaceY()-128;int step=underside?1:-1;
-        for(int y=from;underside?y<=to:y>=to;y+=step){
-            if(++frame.reads>MAX_BLOCK_READS)return null;p.set(x,y,z);var value=access.readIfLoaded(p);if(value.isEmpty())return null;
+        // Only a loaded floor near the players' flight path can support a walking actor.
+        for(int y=nearY+12;y>=nearY-96;y--){
+            if(frame.reads>=MAX_BLOCK_READS)return null;
+            frame.reads++;p.set(x,y,z);var value=access.readIfLoaded(p);if(value.isEmpty())return null;
             var block=value.get();if(!block.getFluidState().isEmpty())return null;
-            if(block.getCollisionShape(world,p).isEmpty())continue;
-            if(block.isSideSolidFullSquare(world,p,underside?Direction.DOWN:Direction.UP))return underside?(double)y:y+block.getCollisionShape(world,p).getMax(Direction.Axis.Y);
-            if(!underside&&block.isOf(Blocks.SNOW)){
-                if(++frame.reads>MAX_BLOCK_READS)return null;var support=access.readIfLoaded(p.down());
+            if(block.isAir())continue;
+            if(!WorldEditSafety.neighbourhoodLoaded(world,p))return null;
+            var shape=block.getCollisionShape(world,p);
+            if(shape.isEmpty())continue;
+            if(block.isSideSolidFullSquare(world,p,Direction.UP))return y+shape.getMax(Direction.Axis.Y);
+            if(block.isOf(Blocks.SNOW)){
+                if(frame.reads>=MAX_BLOCK_READS)return null;
+                frame.reads++;var support=access.readIfLoaded(p.down());
                 if(support.isPresent()&&support.get().getFluidState().isEmpty()&&support.get().isSideSolidFullSquare(world,p.down(),Direction.UP))
-                    return y+block.getCollisionShape(world,p).getMax(Direction.Axis.Y);
+                    return y+shape.getMax(Direction.Axis.Y);
             }
             return null;
         }
         return null;
     }
-    private static boolean volumeLoaded(ServerWorld world,Frame frame,Box box){
-        if(box.minY<world.getBottomY()||box.maxY>world.getTopY())return false;
-        var access=WorldAccess.of(world);long cells=(long)(MathHelper.floor(box.maxX)-MathHelper.floor(box.minX)+1)*(MathHelper.floor(box.maxY)-MathHelper.floor(box.minY)+1)*(MathHelper.floor(box.maxZ)-MathHelper.floor(box.minZ)+1);
-        if(cells>512)return false;
-        for(var p:BlockPos.iterate(BlockPos.ofFloored(box.minX,box.minY,box.minZ),BlockPos.ofFloored(box.maxX,box.maxY,box.maxZ))){if(++frame.reads>MAX_BLOCK_READS||access.readIfLoaded(p).isEmpty())return false;}
+    private static boolean volumeLoaded(ServerWorld world,Box box){
+        if(box.minY<world.getBottomY()||box.maxY>=world.getTopY())return false;
+        int x0=MathHelper.floor(box.minX),x1=MathHelper.floor(box.maxX);
+        int y0=MathHelper.floor(box.minY),y1=MathHelper.floor(box.maxY);
+        int z0=MathHelper.floor(box.minZ),z1=MathHelper.floor(box.maxZ);
+        if((long)(x1-x0+1)*(y1-y0+1)*(z1-z0+1)>512)return false;
+        var access=WorldAccess.of(world);
+        for(int x=x0>>4;x<=x1>>4;x++)for(int y=y0>>4;y<=y1>>4;y++)for(int z=z0>>4;z<=z1>>4;z++){
+            if(!access.isVolumeAvailable(new D6ChunkPos(x,y,z)))return false;
+        }
         return true;
     }
     private static boolean overlap(ServerWorld world,MobEntity mob,Box box){
@@ -228,7 +242,7 @@ public final class LunarHostileEncounters {
             if(owners.size()>=MAX_OWNER_RECORDS){var it=owners.keySet().iterator();while(it.hasNext()){if(count(it.next())==0){it.remove();break;}}}
             if(owners.size()>=MAX_OWNER_RECORDS)return null;var created=new Cursor(0,0);owners.put(owner,created);markDirty();return created;
         }
-        void advance(UUID owner,boolean kind){var c=cursor(owner);if(c!=null){owners.put(owner,new Cursor(Math.floorMod(c.variant+(kind?1:0),ROSTER.size()),(c.site+1)&65535));markDirty();}}
+        void advance(UUID owner,boolean kind){var c=cursor(owner);if(c!=null){owners.put(owner,new Cursor(Math.floorMod(c.variant+(kind?1:0),ROSTER.size()),(c.site+(kind?0:1))&65535));markDirty();}}
         boolean reserve(UUID id,Lease lease){if(!available()||actors.containsKey(id)||actors.size()>=MAX_WORLD||count(lease.owner)>=MAX_PER_PLAYER)return false;var v=variant(lease.kind);if(v==null||v.special==Special.BOSS&&kindCount(lease.kind)>=1||v.special==Special.KEEPER&&kindCount(lease.kind)>=2)return false;actors.put(id,lease);markDirty();return true;}
         void release(UUID id){if(actors.remove(id)!=null)markDirty();}
         @Override public NbtCompound writeNbt(NbtCompound nbt,RegistryWrapper.WrapperLookup lookup){
