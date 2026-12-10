@@ -35,8 +35,9 @@ public final class DroneArsenal {
   var s=STATES.computeIfAbsent(p.getUuid(),id->new Controls());
    s.received=p.getWorld().getTime();
    if(com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p)||!p.isAlive()||p.isSpectator()||p.currentScreenHandler!=p.playerScreenHandler){s.mask=0;clearEdges(s);return;}
-   int next=mask & (hasRightWeapon(p) ? 15 : 7),rising=next&~s.mask;
-   for(int i=0;i<s.holds.length;i++){
+   int banks = hasRightWeapon(p) ? 4 : 3;
+   int next=mask & ((1 << banks) - 1),rising=next&~s.mask;
+   for(int i=0;i<banks;i++){
     int bit=1<<i;var selected=weapon(p,i);
     if((s.edges&bit)!=0 && s.edgeStacks[i]!=selected){s.edges&=~bit;s.edgeStacks[i]=null;}
     if((rising&bit)!=0 && !selected.isEmpty()){s.edges|=bit;s.edgeStacks[i]=selected;}
@@ -60,11 +61,13 @@ public final class DroneArsenal {
    if(p.isAlive() && java.util.Arrays.stream(state.holds).anyMatch(java.util.Objects::nonNull))com.terminaldetector.drmd.network.ModNetworking.weaponLoad(p,0);
     state.mask=0;clearEdges(state);java.util.Arrays.fill(state.holds,null);return;
   }
-   if(!hasRightWeapon(p) && (state.mask>=8 || state.holds[3]!=null)){
+   int banks = hasRightWeapon(p) ? 4 : 3;
+   if(banks == 3 && ((state.mask & 8) != 0 || state.holds[3] != null || (state.edges & 8) != 0)){
+     if (state.holds[3] != null) com.terminaldetector.drmd.network.ModNetworking.weaponLoad(p,0);
      state.mask&=7;state.edges&=7;state.edgeStacks[3]=null;state.holds[3]=null;
    }
    int taps=state.edges;state.edges=0;
-   for(int i=0;i<state.holds.length;i++){
+   for(int i=0;i<banks;i++){
     if((taps&(1<<i))!=0 && state.edgeStacks[i]!=weapon(p,i))taps&=~(1<<i);
     state.edgeStacks[i]=null;
    }
@@ -73,20 +76,20 @@ public final class DroneArsenal {
    int requested=state.mask|taps;
    // A physical stack already charging on a held bank owns that lifecycle.
    // A fallback click on another bank must not release or restart its charge.
-   for(int i=0;i<state.holds.length;i++){
+   for(int i=0;i<banks;i++){
     var hold=state.holds[i];int bit=1<<i;
     if(hold==null || (state.mask&requested&bit)==0 || hold.stack!=weapon(p,i))continue;
-    for(int j=0;j<state.holds.length;j++)if(j!=i && weapon(p,j)==hold.stack)requested&=~(1<<j);
+    for(int j=0;j<banks;j++)if(j!=i && weapon(p,j)==hold.stack)requested&=~(1<<j);
    }
-   for(int i=1;i<state.holds.length;i++)if((requested&1)!=0 && weapon(p,i)==weapon(p,0))requested&=~(1<<i);
+   for(int i=1;i<banks;i++)if((requested&1)!=0 && weapon(p,i)==weapon(p,0))requested&=~(1<<i);
    int heldMask=state.mask&requested;
    // Finish genuinely released/replaced charges first, so their real stop
    // cooldown is visible before a new bank tries to start another use.
-   for(int i=0;i<state.holds.length;i++){
+   for(int i=0;i<banks;i++){
     var hold=state.holds[i];
     if(hold!=null && ((heldMask&(1<<i))==0 || hold.stack!=weapon(p,i)))stop(p,state,i);
    }
-  for(int i=0;i<state.holds.length;i++){
+  for(int i=0;i<banks;i++){
     var selected=weapon(p,i);var hold=state.holds[i];boolean held=(heldMask&(1<<i))!=0,pressed=(requested&(1<<i))!=0;
    if(!pressed || selected.isEmpty())continue;
    if(hold!=null){var h=hold;h.age++;withHand(p,h.stack,()->h.stack.getItem().usageTick(p.getWorld(),p,h.stack,Math.max(0,h.max-h.age)));if(h.age>=h.max)stop(p,state,i);continue;}
