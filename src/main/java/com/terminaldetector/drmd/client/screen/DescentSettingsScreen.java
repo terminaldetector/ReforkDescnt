@@ -34,12 +34,18 @@ public class DescentSettingsScreen extends Screen {
     private int panelLeft,panelWidth,contentHeight;
     private List<net.minecraft.text.OrderedText> hintLines=List.of();
 	private static final int SECTION = 14;
-	private static final int CONTENT_HEIGHT = 5 * SECTION + 19 * ROW + 3 * 6;
+    private final List<SettingRow> settings = new ArrayList<>();
+    private record SettingRow(ClickableWidget widget, int layoutY) {}
 	private static final String STOCK_HORIZON_WITH_DH = "options.drmd.planet_floor_with_dh";
 	private final Screen parent;
 	private final List<Heading> headings = new ArrayList<>();
 	private int scroll;
     private ButtonWidget physicsButton;
+    private ButtonWidget flightButton;
+    private ButtonWidget giveShip, giveKit;
+    private Boolean shownFlight;
+    private com.terminaldetector.drmd.physics.PhysicsProfile shownPhysics;
+    private Boolean shownPhysicsPermission;
 	private ButtonWidget stockHorizonButton;
 	private String stockHorizonTooltip;
 	private int viewBottom;
@@ -56,6 +62,9 @@ public class DescentSettingsScreen extends Screen {
 		DescentConfig.reload();
 		this.clearChildren();
 		headings.clear();
+        settings.clear();
+        shownFlight = null;
+        shownPhysicsPermission = null;
 
 		int cx = this.width / 2;
 		singleColumn=width<360;
@@ -73,16 +82,10 @@ public class DescentSettingsScreen extends Screen {
         }
         hintLines.addAll(textRenderer.wrapLines(Text.translatable("options.drmd.keys_hint"), hintWidth));
         contentTop=32+hintLines.size()*9+8;
-        contentHeight=CONTENT_HEIGHT+(singleColumn?13*ROW:0);
-		viewBottom = this.height - 32;
-		int contentH = contentHeight;
-		int viewH = Math.max(ROW, viewBottom - contentTop);
-		int minScroll = Math.min(0, viewH - contentH);
-		scroll = MathHelper.clamp(scroll, minScroll, 0);
-
-		int y = contentTop + scroll;
+        viewBottom = this.height - 32;
+        int y = contentTop;
 		y = section(y, "options.drmd.settings.section.cockpit");
-		y = addRow(y, viewBottom,
+		y = addRow(y,
 				toggle(left, y, "options.drmd.cockpit", DescentConfig.cockpit, v -> {
 					DescentConfig.cockpit = v;
 					DescentConfig.save();
@@ -91,7 +94,7 @@ public class DescentSettingsScreen extends Screen {
 					DescentConfig.cockpitInstruments = v;
 					DescentConfig.save();
 				}));
-		y = addRow(y, viewBottom,
+		y = addRow(y,
 				toggle(left, y, "options.drmd.hud", DescentConfig.hud, v -> {
 					DescentConfig.hud = v;
 					DescentConfig.save();
@@ -107,10 +110,10 @@ public class DescentSettingsScreen extends Screen {
                 profile==com.terminaldetector.drmd.physics.PhysicsProfile.EXPANDED?"physics_standard":"physics_expanded"));
         }).dimensions(right,y,150,20).build();
         refreshPhysicsButton();
-        y=addRow(y,viewBottom,toggle(left,y,"options.drmd.hybrid_render",DescentConfig.hybridRender,v->{
+        y=addRow(y,toggle(left,y,"options.drmd.hybrid_render",DescentConfig.hybridRender,v->{
             DescentConfig.hybridRender=v;DescentConfig.save();refreshStockHorizonButton();
         }),physicsButton);
-        y=addRow(y,viewBottom,
+        y=addRow(y,
                 ButtonWidget.builder(presentationLabel(),b->{
                     DescentConfig.presentationProfile=DescentConfig.presentationProfile.next();DescentConfig.save();b.setMessage(presentationLabel());
                 }).dimensions(left,y,150,20).tooltip(net.minecraft.client.gui.tooltip.Tooltip.of(Text.translatable("options.drmd.presentation.tip"))).build(),
@@ -118,7 +121,7 @@ public class DescentSettingsScreen extends Screen {
                     DescentConfig.ps1SceneHeight=new com.terminaldetector.drmd.client.presentation.PresentationOptions(DescentConfig.presentationProfile,DescentConfig.ps1SceneHeight).nextHeight();
                     DescentConfig.save();b.setMessage(presentationSizeLabel());
                 }).dimensions(right,y,150,20).tooltip(net.minecraft.client.gui.tooltip.Tooltip.of(Text.translatable("options.drmd.presentation_size.tip"))).build());
-        y=addRow(y,viewBottom,
+        y=addRow(y,
                 ButtonWidget.builder(presentationPaletteLabel(),b->{
                     DescentConfig.ps1ColorLevels=new com.terminaldetector.drmd.client.presentation.Ps1ColorOptions(DescentConfig.ps1ColorLevels,DescentConfig.ps1DitherStrength).nextLevels();
                     DescentConfig.save();b.setMessage(presentationPaletteLabel());
@@ -128,7 +131,7 @@ public class DescentSettingsScreen extends Screen {
                     DescentConfig.save();b.setMessage(presentationDitherLabel());
                 }).dimensions(right,y,150,20).tooltip(net.minecraft.client.gui.tooltip.Tooltip.of(Text.translatable("options.drmd.ps1_dither.tip"))).build());
 
-        y=addRow(y,viewBottom,
+        y=addRow(y,
                 ButtonWidget.builder(presentationSnapLabel(),b->{
                     var geometry=DescentConfig.ps1Geometry;
                     DescentConfig.ps1Geometry=new com.terminaldetector.drmd.client.presentation.Ps1GeometryOptions(geometry.nextSnap(),geometry.affineAmount());
@@ -140,12 +143,12 @@ public class DescentSettingsScreen extends Screen {
                     DescentConfig.save();b.setMessage(presentationAffineLabel());
                 }).dimensions(right,y,150,20).tooltip(net.minecraft.client.gui.tooltip.Tooltip.of(Text.translatable("options.drmd.ps1_affine.tip"))).build());
 
-        y=addRow(y,viewBottom,ButtonWidget.builder(presentationFarFogLabel(),b->{
+        y=addRow(y,ButtonWidget.builder(presentationFarFogLabel(),b->{
             DescentConfig.ps1FarFog=new com.terminaldetector.drmd.client.presentation.Ps1FarFogOptions(DescentConfig.ps1FarFog.nextDensity());
             DescentConfig.save();b.setMessage(presentationFarFogLabel());
         }).dimensions(left,y,310,20).tooltip(net.minecraft.client.gui.tooltip.Tooltip.of(Text.translatable("options.drmd.ps1_far_fog.tip"))).build(),null);
 
-        y=addRow(y,viewBottom,
+        y=addRow(y,
                 ButtonWidget.builder(presentationAssetsLabel(),b->{
                     DescentConfig.ps1Assets=DescentConfig.ps1Assets.next();DescentConfig.save();b.setMessage(presentationAssetsLabel());
                 }).dimensions(left,y,150,20).tooltip(net.minecraft.client.gui.tooltip.Tooltip.of(Text.translatable("options.drmd.ps1_assets.tip"))).build(),
@@ -154,7 +157,7 @@ public class DescentSettingsScreen extends Screen {
                     DescentConfig.save();b.setMessage(presentationPacingLabel());
                 }).dimensions(right,y,150,20).tooltip(net.minecraft.client.gui.tooltip.Tooltip.of(Text.translatable("options.drmd.ps1_pacing.tip"))).build());
 
-		y = addRow(y, viewBottom,
+		y = addRow(y,
 				toggle(left, y, "options.drmd.level_sky", DescentConfig.levelSky, v -> {
 					DescentConfig.levelSky = v;
 					DescentConfig.save();
@@ -166,7 +169,7 @@ public class DescentSettingsScreen extends Screen {
 		});
 		stockHorizonTooltip = null;
 		refreshStockHorizonButton();
-		y = addRow(y, viewBottom,
+		y = addRow(y,
 				toggle(left, y, "options.drmd.planet_floor", DescentConfig.planetFloor, v -> {
 					DescentConfig.planetFloor = v;
 					DescentConfig.save();
@@ -174,7 +177,7 @@ public class DescentSettingsScreen extends Screen {
 				}),
 				stockHorizonButton);
 		y = section(y, "options.drmd.settings.section.portals");
-		y = addRow(y, viewBottom,
+		y = addRow(y,
 				toggle(left, y, "options.drmd.mirror_reflection", DescentConfig.mirrorReflection, v -> {
 					DescentConfig.mirrorReflection = v;
 					DescentConfig.save();
@@ -183,7 +186,7 @@ public class DescentSettingsScreen extends Screen {
 					DescentConfig.portalSeeThrough = v;
 					DescentConfig.save();
 				}));
-		y = addRow(y, viewBottom,
+		y = addRow(y,
 				toggle(left, y, "options.drmd.camera_shake", DescentConfig.cameraShake, v -> {
 					DescentConfig.cameraShake = v;
 					DescentConfig.save();
@@ -193,7 +196,7 @@ public class DescentSettingsScreen extends Screen {
 					DescentConfig.save();
 				}));
 		y = section(y, "options.drmd.settings.section.flight");
-		y = addRow(y, viewBottom,
+		y = addRow(y,
 				new Slider(left, y, "options.drmd.cockpit_opacity",
 						DescentConfig.cockpitOpacity, 0.2f, 1.0f, "%.0f%%", 100f, v -> {
 					DescentConfig.cockpitOpacity = v;
@@ -204,25 +207,19 @@ public class DescentSettingsScreen extends Screen {
 					DescentConfig.lookGain = v;
 					DescentConfig.save();
 				}));
-		y = addRow(y, viewBottom,
+        flightButton = ButtonWidget.builder(Text.empty(),
+                button -> ClientPlayNetworking.send(new ModNetworking.ActionPayload("toggle")))
+                .dimensions(right, y, 150, 20).build();
+        y = addRow(y,
 				new Slider(left, y, "options.drmd.roll_rate",
 						DescentConfig.rollRate, 40f, 400f, "%.0f°/s", 1f, v -> {
 					DescentConfig.rollRate = v;
 					DescentConfig.save();
 				}),
-				ButtonWidget.builder(
-								Text.translatable("options.drmd.toggle_6dof",
-										Text.translatable(DescentClientState.enabled ? "options.on" : "options.off")),
-								b -> {
-									ClientPlayNetworking.send(new ModNetworking.ActionPayload("toggle"));
-									boolean next = !DescentClientState.enabled;
-									b.setMessage(Text.translatable("options.drmd.toggle_6dof",
-											Text.translatable(next ? "options.on" : "options.off")));
-								})
-						.dimensions(right, y, 150, 20).build());
+                flightButton);
 		y = section(y, "options.drmd.settings.section.tools");
 		y += 6;
-		y = addRow(y, viewBottom,
+		y = addRow(y,
 				ButtonWidget.builder(Text.translatable("options.drmd.export_diagnostics"), b -> {
 					java.nio.file.Path written = com.terminaldetector.drmd.client.diag.DiagnosticsExport.write();
 					b.setMessage(Text.literal(written == null
@@ -240,19 +237,11 @@ public class DescentSettingsScreen extends Screen {
 								Text.translatable("options.drmd.export_diagnostics_hint")))
 						.dimensions(left, y, 310, 20).build(), null);
 		y += 6;
-		y = addRow(y, viewBottom,
-				ButtonWidget.builder(Text.translatable("options.drmd.give_ship"),
-								b -> ClientPlayNetworking.send(new ModNetworking.ActionPayload("creative_ship")))
-						.tooltip(net.minecraft.client.gui.tooltip.Tooltip.of(
-								Text.translatable("options.drmd.creative_only")))
-						.dimensions(left, y, 150, 20).build(),
-				ButtonWidget.builder(Text.translatable("options.drmd.give_kit"),
-								b -> ClientPlayNetworking.send(new ModNetworking.ActionPayload("creative_kit")))
-						.tooltip(net.minecraft.client.gui.tooltip.Tooltip.of(
-								Text.translatable("options.drmd.creative_only")))
-						.dimensions(right, y, 150, 20).build());
+        giveShip = giveButton("options.drmd.give_ship", "creative_ship");
+        giveKit = giveButton("options.drmd.give_kit", "creative_kit");
+        y = addRow(y, giveShip, giveKit);
 		y += 6;
-		y = addRow(y, viewBottom,
+		y = addRow(y,
 				ButtonWidget.builder(Text.translatable("options.drmd.ship_customize"),
 								b -> {
 									if (this.client != null) {
@@ -263,7 +252,7 @@ public class DescentSettingsScreen extends Screen {
 								Text.translatable("options.drmd.ship_customize.tip")))
 						.dimensions(cx - 100, y, 200, 20).build(),
 				null);
-		y = addRow(y, viewBottom,
+		y = addRow(y,
 				ButtonWidget.builder(Text.translatable("screen.drmd.creative_tools"),
 								b -> {
 									if (this.client != null) {
@@ -274,7 +263,7 @@ public class DescentSettingsScreen extends Screen {
 								Text.translatable("options.drmd.creative_only")))
 						.dimensions(cx - 100, y, 200, 20).build(),
 				null);
-		addRow(y, viewBottom,
+		y = addRow(y,
 				ButtonWidget.builder(Text.translatable("options.drmd.controls"),
 								b -> {
 									if (this.client != null) {
@@ -287,22 +276,56 @@ public class DescentSettingsScreen extends Screen {
 						.dimensions(cx - 100, y, 200, 20).build(),
 				null);
 
+        contentHeight = y - contentTop;
+        positionSettings();
+        refreshGameplayButtons();
 		addDrawableChild(ButtonWidget.builder(Text.translatable("gui.done"), b -> close())
 				.dimensions(cx - 100, this.height - 28, 200, 20).build());
 	}
 
-    private int addRow(int y,int viewBottom,ClickableWidget a,ClickableWidget b) {
+    private int addRow(int y,ClickableWidget a,ClickableWidget b) {
         int colWidth=singleColumn||b==null?panelWidth:(panelWidth-10)/2;
         if(a!=null) {
             a.setX(panelLeft); a.setY(y); a.setWidth(colWidth);
-            if(y>=contentTop && y+20<=viewBottom) addDrawableChild(a);
+            settings.add(new SettingRow(addDrawableChild(a), y));
         }
         int secondY=singleColumn&&a!=null&&b!=null?y+ROW:y;
         if(b!=null) {
             b.setX(singleColumn?panelLeft:panelLeft+colWidth+10); b.setY(secondY); b.setWidth(colWidth);
-            if(secondY>=contentTop && secondY+20<=viewBottom) addDrawableChild(b);
+            settings.add(new SettingRow(addDrawableChild(b), secondY));
         }
         return secondY+ROW;
+    }
+
+    private void positionSettings() {
+        int visibleHeight = Math.max(ROW, viewBottom - contentTop);
+        scroll = MathHelper.clamp(scroll, Math.min(0, visibleHeight - contentHeight), 0);
+        for (var row : settings) {
+            var widget = row.widget();
+            int y = row.layoutY() + scroll;
+            widget.setY(y);
+            widget.visible = y >= contentTop && y + widget.getHeight() <= viewBottom;
+            if (!widget.visible && getFocused() == widget) setFocused(null);
+        }
+    }
+
+    private static ButtonWidget giveButton(String label, String action) {
+        return ButtonWidget.builder(Text.translatable(label),
+                button -> ClientPlayNetworking.send(new ModNetworking.ActionPayload(action)))
+                .tooltip(Tooltip.of(Text.translatable("options.drmd.creative_only"))).build();
+    }
+
+    private void refreshGameplayButtons() {
+        boolean connected = client != null && client.player != null && client.getNetworkHandler() != null
+                && ClientPlayNetworking.canSend(ModNetworking.ActionPayload.ID);
+        flightButton.active = connected;
+        boolean enabled = DescentClientState.enabled;
+        if (shownFlight == null || shownFlight != enabled) {
+            flightButton.setMessage(Text.translatable("options.drmd.toggle_6dof",
+                    Text.translatable(enabled ? "options.on" : "options.off")));
+            shownFlight = enabled;
+        }
+        giveShip.active = giveKit.active = connected && client.player.isCreative();
     }
 
     private Text physicsLabel() {
@@ -320,7 +343,12 @@ public class DescentSettingsScreen extends Screen {
     private Text presentationPacingLabel(){return Text.translatable("options.drmd.ps1_pacing",DescentConfig.ps1Pacing.fps()==0?Text.translatable("options.off"):Integer.toString(DescentConfig.ps1Pacing.fps()));}
     private Text presentationDitherLabel(){return Text.translatable("options.drmd.ps1_dither",Math.round(DescentConfig.ps1DitherStrength*100));}
     private void refreshPhysicsButton() {
-        if(physicsButton==null)return;
+        if (physicsButton == null) return;
+        var profile = DescentClientState.physicsProfile;
+        boolean permission = DescentClientState.physicsCanChange;
+        if (shownPhysics == profile && shownPhysicsPermission != null && shownPhysicsPermission == permission) return;
+        shownPhysics = profile;
+        shownPhysicsPermission = permission;
         physicsButton.setMessage(physicsLabel());
         physicsButton.active=DescentClientState.physicsProfile!=null && DescentClientState.physicsCanChange;
         physicsButton.setTooltip(net.minecraft.client.gui.tooltip.Tooltip.of(Text.translatable(
@@ -329,6 +357,7 @@ public class DescentSettingsScreen extends Screen {
 	@Override
 	public void tick() {
 		super.tick();
+        refreshGameplayButtons();
 		refreshPhysicsButton();
 		refreshStockHorizonButton();
 	}
@@ -385,14 +414,8 @@ public class DescentSettingsScreen extends Screen {
 		}
 		int before = scroll;
 		scroll += Integer.signum((int) Math.signum(verticalAmount)) * ROW;
-		int contentH = contentHeight;
-		int viewH = Math.max(ROW, viewBottom - contentTop);
-		int minScroll = Math.min(0, viewH - contentH);
-		scroll = MathHelper.clamp(scroll, minScroll, 0);
-		if (scroll != before) {
-			this.clearAndInit();
-			return true;
-		}
+        positionSettings();
+        if (scroll != before) return true;
 		return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
 	}
 
@@ -403,9 +426,9 @@ public class DescentSettingsScreen extends Screen {
 		for(int i=0;i<hintLines.size();i++)
             context.drawTextWithShadow(textRenderer,hintLines.get(i),12,28+i*9,0x7A8A80);
 		for (Heading heading : headings) {
-			if (heading.y() >= contentTop && heading.y() + 9 <= viewBottom) {
+			if (heading.y() + scroll >= contentTop && heading.y() + scroll + 9 <= viewBottom) {
 				context.drawTextWithShadow(this.textRenderer, heading.text(), panelLeft,
-						heading.y(), 0x91BFA1);
+						heading.y() + scroll, 0x91BFA1);
 			}
 		}
 	}
