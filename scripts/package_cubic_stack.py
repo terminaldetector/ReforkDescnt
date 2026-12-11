@@ -68,6 +68,28 @@ def upstream_jar(cache, dependency, offline):
     return path
 
 
+def adapt_bcc_sodium(bcc, sodium, output):
+    """Skip the legacy options-page hook if the bundled Sodium has replaced that screen."""
+    target = "net/caffeinemc/mods/sodium/client/gui/SodiumGameOptionPages.class"
+    with zipfile.ZipFile(sodium) as renderer:
+        if target in renderer.namelist():
+            return bcc
+    config_path = "bettercubicchunks.mixins.json"
+    obsolete = "compat.sodium.SodiumGameOptionPagesMixin"
+    with zipfile.ZipFile(bcc) as original:
+        config = json.loads(original.read(config_path))
+        if obsolete not in config.get("client", []):
+            return bcc
+        config["client"].remove(obsolete)
+        with zipfile.ZipFile(output, "x") as patched:
+            for entry in original.infolist():
+                data = original.read(entry)
+                if entry.filename == config_path:
+                    data = (json.dumps(config, indent=2) + "\n").encode()
+                patched.writestr(entry, data)
+    return output
+
+
 def package(base_jar, output, cache, offline, include_renderers):
     if base_jar.resolve() == output.resolve():
         raise ValueError("The cubic edition requires a different output path from the base mod")
@@ -113,6 +135,14 @@ def package(base_jar, output, cache, offline, include_renderers):
                     jar.writestr(entry, source.read(entry))
             for spec, artifact in dependencies:
                 mod_id, version, name, url, digest = spec
+                source_digest = digest
+                if include_renderers and mod_id == "bettercubicchunks":
+                    sodium = next(path for spec, path in dependencies if spec[0] == "sodium")
+                    packaged = adapt_bcc_sodium(artifact, sodium, Path(pending) / name)
+                    if packaged != artifact:
+                        artifact = packaged
+                        with artifact.open("rb") as binary:
+                            digest = hashlib.file_digest(binary, "sha256").hexdigest()
                 location = f"META-INF/jars/{name}"
                 if location in filenames:
                     raise ValueError(f"Unexpected duplicate embedded archive: {location}")
@@ -120,6 +150,9 @@ def package(base_jar, output, cache, offline, include_renderers):
                 provenance["providers"].append({
                     "id": mod_id, "version": version, "file": location, "source": url, "sha256": digest,
                 })
+                if digest != source_digest:
+                    provenance["providers"][-1]["sourceSha256"] = source_digest
+                    provenance["providers"][-1]["patch"] = "Skip the unavailable legacy Sodium options page"
                 entry = zipfile.ZipInfo(location)
                 entry.compress_type = zipfile.ZIP_STORED
                 with artifact.open("rb") as binary, jar.open(entry, "w") as embedded:
