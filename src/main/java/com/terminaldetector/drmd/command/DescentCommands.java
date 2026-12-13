@@ -551,7 +551,7 @@ public final class DescentCommands {
 										com.terminaldetector.drmd.world.scar.ScarMapState.get(ow)
 												.scarBlock(p.getBlockX(), p.getBlockZ());
 										ctx.getSource().sendFeedback(() -> Text.literal(
-												"Reactor scar recorded under you — cut in on next chunk load"), true);
+												"Reactor scar recorded for this region. Expanded physics applies new scars once when the surface is loaded."), true);
 										return 1;
 									})))
 					.then(CommandManager.literal("megacity")

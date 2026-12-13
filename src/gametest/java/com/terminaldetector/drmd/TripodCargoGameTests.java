@@ -24,9 +24,21 @@ public final class TripodCargoGameTests {
     private static final int LOAD_TICKS = 1200, CARGO_TICKS = 220;
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="tripod-cargo",tickLimit=LOAD_TICKS+CARGO_TICKS)
     public void externalClampDefersBlockedExitAndDropsOneLivingMachine(TestContext c) {
+        checkRelease(c, c.getAbsolutePos(new BlockPos(605000,148,65000)), false);
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="tripod-cargo-far",tickLimit=LOAD_TICKS+CARGO_TICKS)
+    public void farClampCrossesSectionDuringRelease(TestContext c) {
+        checkRelease(c, new BlockPos(4939215,88,13507835), true);
+    }
+
+    private static void checkRelease(TestContext c, BlockPos at, boolean requireCrossing) {
         var world=c.getWorld();
-        var at=c.getAbsolutePos(new BlockPos(605000,148,65000));
-        var chunks=AiFixtureChunks.request(world,at,1);
+        var runway = new net.minecraft.util.math.Box(at).expand(5, 24, 5);
+        if (requireCrossing)
+            c.assertTrue(!TripodCargo.releaseVolumeReady(world,runway), "unloaded release footprint accepted");
+        // Generate the isolated regression pad only in the test harness. The carrier never requests terrain.
+        var chunks=requireCrossing ? new AiFixtureChunks(world,at,1) : AiFixtureChunks.request(world,at,1);
         c.runAtEveryTick(new Runnable() {
             SkyUfoEntity ship;
             TripodEntity mob;
@@ -38,9 +50,9 @@ public final class TripodCargoGameTests {
             @Override public void run(){
                 world.resetIdleTimeout();
                 if(ship==null) {
-                    if(!chunks.entityTicking(at)){
+                    if(!chunks.entityTicking(at) || !TripodCargo.releaseVolumeReady(world,runway)){
                         if(c.getTick() >= LOAD_TICKS) {
-                            var status=chunks.readiness(at);
+                            var status=chunks.readiness(at,at.east(),at.east().south(5));
                             chunks.close();
                             c.assertTrue(false, "cargo fixture admission timeout " + status);
                         }
@@ -69,7 +81,13 @@ public final class TripodCargoGameTests {
                     c.assertTrue(TripodCargo.requestRelease(ship),"open clamp sequence");return;
                 }
                 long elapsed=world.getTime()-mounted;
-                c.assertTrue(world.getEntity(mob.getUuid())==mob&&mob.isAlive(),"identity across drop "+elapsed);
+                if(world.getEntity(mob.getUuid())!=mob || !mob.isAlive()) {
+                    var status=chunks.readiness(at,mob.getBlockPos());
+                    chunks.close();
+                    c.assertTrue(false,"identity across drop "+elapsed+" pos="+mob.getPos()+" health="+mob.getHealth()
+                            +" reason="+mob.getRemovalReason()+" linked="+(world.getEntity(mob.getUuid())==mob)+" "+status);
+                    return;
+                }
                 if(elapsed<16)return;
                 if(!opened) {
                     c.assertTrue(mob.getVehicle()==ship&&mob.isStowed(),"obstructed release waits");
@@ -86,7 +104,9 @@ public final class TripodCargoGameTests {
                 c.assertTrue(elapsed<90,"fall, deploy and land "+mob.getPos()+" "+mob.isStowed());
                 if(!mob.isOnGround()||mob.isStowed()||TripodCargo.deploying(mob))return;
                 c.assertTrue(mob.getY()<start.y-6&&mob.getHeight()>=9.99,"expanded after physical fall");
-                System.out.println("TRIPOD_CARGO_PASS ticks="+elapsed+" drop="+(start.y-mob.getY()));
+                boolean crossed=(net.minecraft.util.math.MathHelper.floor(start.x)>>4)!=(mob.getBlockX()>>4);
+                if(requireCrossing)c.assertTrue(crossed,"far release must cross a column boundary");
+                System.out.println("TRIPOD_CARGO_PASS ticks="+elapsed+" drop="+(start.y-mob.getY())+" crossed="+crossed);
                 mob.discard();ship.discard();chunks.close();c.complete();
             }
         });

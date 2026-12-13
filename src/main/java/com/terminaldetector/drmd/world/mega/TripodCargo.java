@@ -109,6 +109,24 @@ public final class TripodCargo {
             .stretch(0,mob.getHeight()-mob.tripodClass().height()-2,0));
     }
 
+    /** FULL block data may precede entity tracking. Releasing into that gap makes
+     * a live passenger disappear from the UUID index on its first section crossing. */
+    public static boolean releaseVolumeReady(ServerWorld world, Box corridor) {
+        if (!world.getServer().isOnThread() || !world.getWorldBorder().contains(corridor)
+                || corridor.minY < world.getBottomY() || corridor.maxY > world.getTopY()) return false;
+        int x0 = MathHelper.floor(corridor.minX) >> 4, x1 = MathHelper.floor(corridor.maxX) >> 4;
+        int y0 = MathHelper.floor(corridor.minY) >> 4, y1 = MathHelper.floor(corridor.maxY) >> 4;
+        int z0 = MathHelper.floor(corridor.minZ) >> 4, z1 = MathHelper.floor(corridor.maxZ) >> 4;
+        var sample = new BlockPos.Mutable();
+        for (int x = x0; x <= x1; x++) for (int z = z0; z <= z1; z++) {
+            if (!world.isChunkLoaded(x, z)) return false;
+            for (int y = y0; y <= y1; y++) {
+                if (!world.shouldTickEntity(sample.set(x << 4, y << 4, z << 4))) return false;
+            }
+        }
+        return true;
+    }
+
     /** No synchronous generation, including in the vertical bands of a cubic level. */
     private static boolean clear(TripodEntity mob,Box area) {
         var world=mob.getWorld();
@@ -167,7 +185,8 @@ public final class TripodCargo {
         var corridor=volume(mob.getPos().add(0,-drop,0),size.width(),height+1)
             .stretch(v.x*ticks,0,v.z*ticks);
         if(v.y>.1||v.lengthSquared()>4||ship.rotation().rotate(new Vec3(0,1,0)).y()<.95
-            ||!clear(mob,corridor)) {countdown=10;return;}
+            ||!(ship.getWorld() instanceof ServerWorld world)
+            ||!releaseVolumeReady(world,corridor)||!clear(mob,corridor)) {countdown=10;return;}
         mob.stopRiding();
     }
 

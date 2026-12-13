@@ -16,11 +16,8 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
  * dangerous — each step later and worse than the last. Modelling that as separate flags would allow
  * "dangerous but not attacked", which is not a state the world can be in.
  *
- * <p><b>What this is not.</b> Not the blocks. Burning the ground still goes through
- * {@code ScarApplier} and {@code ScarMapState}; those say <em>that</em> a place is scarred, for the
- * planet map. This says <em>why</em>, <em>when</em> and <em>how badly</em>, which is what a player
- * piecing a story together and an NPC with something to mention both need, and what neither of those
- * stores.
+ * <p>{@code ScarMapState} stores the regional marker and {@code MeteorLanding} applies
+ * the ground edit. This record keeps the cause, time and severity for players and NPCs.
  */
 public record D6Consequence(
 		Severity severity,

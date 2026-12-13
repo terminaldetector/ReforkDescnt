@@ -11,7 +11,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.Heightmap;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -64,7 +63,7 @@ public final class ReactorAftermath {
 				int ox = x + (host.getRandom().nextInt(97) - 48);
 				int oz = z + (host.getRandom().nextInt(97) - 48);
 				FALLS.add(new FallEvent(ox, oz, 20 * (8 + i * 3), intensity));
-				map.scarBlock(ox, oz);
+				map.recordLanding(ox, oz);
 			}
 			DescentMod.LOGGER.info("Orbital detonation — 5 meteor falls queued toward surface");
 		}
@@ -81,32 +80,30 @@ public final class ReactorAftermath {
 			int ox = pad.getX() + (endOrHost.getRandom().nextInt(161) - 80);
 			int oz = pad.getZ() + (endOrHost.getRandom().nextInt(161) - 80);
 			FALLS.add(new FallEvent(ox, oz, 20 * (6 + i * 2), 3));
-			map.scarBlock(ox, oz);
+			map.recordLanding(ox, oz);
 		}
 	}
 
 	public static void tick(MinecraftServer server) {
-		if (FALLS.isEmpty()) return;
-		ServerWorld ow = server.getOverworld();
-		if (ow == null) return;
-		for (int i = FALLS.size() - 1; i >= 0; i--) {
-			FallEvent e = FALLS.get(i);
-			e.ticksLeft--;
-			if (e.ticksLeft > 0) continue;
-			SmokeSystem.emit(ow, new Vec3d(e.blockX + 0.5, 120, e.blockZ + 0.5),
-					SmokeSystem.Source.REACTOR, 5f, 0.7f, 120);
-			if (ow.isChunkLoaded(e.blockX >> 4, e.blockZ >> 4)) {
-				BlockPos at = ow.getTopPosition(Heightmap.Type.MOTION_BLOCKING,
-						new BlockPos(e.blockX, 0, e.blockZ));
-				FireSystem.igniteBlast(ow, at, 5, 3);
-				SmokeSystem.emitExplosion(ow, Vec3d.ofCenter(at), 4f);
-				ow.spawnParticles(ParticleTypes.ASH,
-						at.getX() + 0.5, at.getY() + 2, at.getZ() + 0.5,
-						40, 3, 2, 3, 0.02);
-			}
-			FALLS.remove(i);
-		}
-	}
+        int phase = server.getTicks() % 5;
+        if (FALLS.isEmpty() && phase != 0 && phase != 2) return;
+        var world = server.getOverworld();
+        if (world == null) return;
+        DimensionSyncState state = null;
+        for (int i = FALLS.size() - 1; i >= 0; i--) {
+            var fall = FALLS.get(i);
+            if (fall.ticksLeft > 1) {
+                fall.ticksLeft--;
+                continue;
+            }
+            if (state == null) state = DimensionSyncState.get(world);
+            state.deferLanding(fall.blockX, fall.blockZ, fall.intensity);
+            FALLS.remove(i);
+        }
+        if (state != null) saveTo(state);
+        if (phase == 0) DimensionSyncState.get(world).resolveLandings(world);
+        if (phase == 2) ScarMapState.get(world).advance(world);
+    }
 
 	public static void clear() {
 		FALLS.clear();

@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.world.sync;
 
+import com.terminaldetector.drmd.world.dungeon.MeteorLanding;
+import java.util.ArrayDeque;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.nbt.NbtList;
@@ -91,6 +93,32 @@ public class DimensionSyncState extends PersistentState {
 
 	private final List<FacilityNbt> facilities = new ArrayList<>();
 	private final List<FallNbt> falls = new ArrayList<>();
+    // Expired falls are excluded from the countdown HUD. Keep them in this same save
+    // so a save cannot contain both the countdown and its deferred ground edit.
+    private final ArrayDeque<MeteorLanding> landings = new ArrayDeque<>();
+
+    public int pendingLandings() { return landings.size(); }
+
+    public void deferLanding(int x, int z, int intensity) {
+        landings.addLast(new MeteorLanding(x, z, Math.clamp(intensity, 1, 3)));
+        markDirty();
+    }
+
+    /** Round robin, at most two availability probes and one resolved footprint per pass. */
+    public void resolveLandings(ServerWorld world) {
+        if (!world.getServer().isOnThread()) return;
+        int limit = Math.min(2, landings.size());
+        for (int i = 0; i < limit; i++) {
+            var landing = landings.getFirst();
+            if (landing.resolve(world)) {
+                landings.removeFirst();
+                markDirty();
+                return;
+            }
+            landings.addLast(landings.removeFirst());
+        }
+    }
+
 	private long lastDetonationGameTime = -1;
 	private int lastDetonationX, lastDetonationY, lastDetonationZ;
 	private boolean lastDetonationOrbital;
@@ -111,6 +139,11 @@ public class DimensionSyncState extends PersistentState {
 		for (int i = 0; i < fac.size(); i++) s.facilities.add(FacilityNbt.read(fac.getCompound(i)));
 		NbtList fl = nbt.getList("falls", NbtElement.COMPOUND_TYPE);
 		for (int i = 0; i < fl.size(); i++) s.falls.add(FallNbt.read(fl.getCompound(i)));
+        var pending = nbt.getIntArray("groundFalls");
+        for (int i = 0; i + 2 < pending.length; i += 3) {
+            if (pending[i + 2] >= 1 && pending[i + 2] <= 3)
+                s.landings.addLast(new MeteorLanding(pending[i], pending[i + 1], pending[i + 2]));
+        }
 		if (nbt.contains("lastDet")) {
 			NbtCompound d = nbt.getCompound("lastDet");
 			s.lastDetonationGameTime = d.getLong("t");
@@ -130,6 +163,14 @@ public class DimensionSyncState extends PersistentState {
 		NbtList fl = new NbtList();
 		for (FallNbt f : falls) fl.add(f.write());
 		nbt.put("falls", fl);
+        int[] pending = new int[landings.size() * 3];
+        int index = 0;
+        for (var landing : landings) {
+            pending[index++] = landing.x();
+            pending[index++] = landing.z();
+            pending[index++] = landing.intensity();
+        }
+        nbt.putIntArray("groundFalls", pending);
 		if (lastDetonationGameTime >= 0) {
 			NbtCompound d = new NbtCompound();
 			d.putLong("t", lastDetonationGameTime);

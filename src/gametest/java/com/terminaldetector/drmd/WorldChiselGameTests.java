@@ -7,6 +7,9 @@ import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.micro.WorldChisel;
 import com.terminaldetector.drmd.world.micro.TunnelCarving;
 import net.minecraft.block.Blocks;
+import net.minecraft.nbt.NbtCompound;
+import com.terminaldetector.drmd.world.sync.DimensionSyncState;
+import com.terminaldetector.drmd.world.scar.ScarMapState;
 import net.minecraft.item.Items;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
@@ -19,6 +22,69 @@ import net.minecraftforge.gametest.GameTestPrefix;
 
 @GameTestPrefix("drmd.supportlossgametests")
 public final class WorldChiselGameTests {
+    @GameTest(templateName=ForgeGameTests.EMPTY_STRUCTURE, batchId="hyrender-fall", tickLimit=1250)
+    public void unloadedMeteorWaitsAcrossSaveThenCutsOneSeam(TestContext c) {
+        var world = c.getWorld();
+        var at = new BlockPos(-144,160,1564080);
+        var state = new DimensionSyncState();
+        var registries = world.getRegistryManager();
+        state.deferLanding(at.getX(), at.getZ(), 3);
+        c.assertTrue(!world.isChunkLoaded(at.getX() >> 4, at.getZ() >> 4), "cold landing column");
+        state.resolveLandings(world);
+        c.assertTrue(state.pendingLandings() == 1 && !world.isChunkLoaded(at.getX() >> 4, at.getZ() >> 4),
+                "no load and no consumption while missing");
+        var saved = DimensionSyncState.fromNbt(state.writeNbt(new NbtCompound(), registries), registries);
+        var lease = AiFixtureChunks.request(world,at,1);
+        c.runAtEveryTick(() -> {
+            world.resetIdleTimeout();
+            if (!lease.entityTicking(at, at.north().west()) && c.getTick()<1200) return;
+            var physics = PhysicsProfileState.get(world);
+            var old = physics.profile();
+            try {
+                c.assertTrue(lease.entityTicking(at, at.north().west()), "landing fixture not loaded");
+                physics.set(PhysicsProfile.EXPANDED);
+                for (var pos : BlockPos.iterate(at.add(-1,-1,-1), at.add(1,0,1)))
+                    world.setBlockState(pos.toImmutable(), Blocks.DIRT.getDefaultState(), 2);
+                world.setBlockState(at.east(), Blocks.BEDROCK.getDefaultState(), 2);
+                saved.resolveLandings(world);
+                c.assertTrue(saved.pendingLandings()==0 && world.getBlockState(at).isAir(), "missing crater");
+                c.assertTrue(world.getBlockState(at.east()).isOf(Blocks.BEDROCK), "protected cell");
+                for (var pos : new BlockPos[]{at.west(), at.north(), at.down()})
+                    c.assertTrue(world.getBlockEntity(pos) instanceof CarvedBlockEntity b
+                            && b.mask()!=0 && Long.bitCount(b.mask())<64, "missing cut at "+pos);
+                var after = DimensionSyncState.fromNbt(saved.writeNbt(new NbtCompound(), registries), registries);
+                world.setBlockState(at, Blocks.DIRT.getDefaultState(), 2);
+                after.resolveLandings(world);
+                c.assertTrue(after.pendingLandings()==0 && world.getBlockState(at).isOf(Blocks.DIRT),
+                        "replayed into rebuilt cell");
+                var markers = new ScarMapState();
+                markers.recordLanding(at.getX(), at.getZ());
+                c.assertTrue(markers.pendingCount()==0 && markers.size()==1, "coarse duplicate");
+                var legacy = ScarMapState.fromNbt(markers.writeNbt(new NbtCompound(), registries), registries);
+                legacy.advance(world);
+                c.assertTrue(legacy.pendingCount()==0 && world.getBlockState(at).isOf(Blocks.DIRT), "legacy replay");
+                var fresh = new ScarMapState();
+                fresh.scarBlock(at.getX(), at.getZ());
+                var next = ScarMapState.fromNbt(fresh.writeNbt(new NbtCompound(), registries), registries);
+                c.assertTrue(next.pendingCount()==1, "missing new ground scar");
+                next.advance(world);
+                c.assertTrue(next.pendingCount()==0 && world.getBlockState(at).isAir(), "scar did not cut");
+                world.setBlockState(at, Blocks.DIRT.getDefaultState(), 2);
+                var repaired = ScarMapState.fromNbt(next.writeNbt(new NbtCompound(), registries), registries);
+                repaired.scarBlock(at.getX(), at.getZ());
+                repaired.advance(world);
+                c.assertTrue(repaired.pendingCount()==0 && world.getBlockState(at).isOf(Blocks.DIRT), "repair lost");
+                System.out.println("HYRENDER_METEOR_PASS cold=true loadForced=false reload=true xyz=true replay=false repairs=true");
+                c.complete();
+            } finally {
+                physics.set(old);
+                for (var pos : BlockPos.iterate(at.add(-1,-1,-1), at.add(1,1,1)))
+                    world.setBlockState(pos.toImmutable(), Blocks.AIR.getDefaultState(), 2);
+                lease.close();
+            }
+        });
+    }
+
     @GameTest(templateName=ForgeGameTests.EMPTY_STRUCTURE, batchId="hyrender-world-chisel", tickLimit=1250)
     public void survivalToolUsesWarpedFaceAndOriginalMaterial(TestContext c) {
         var world = c.getWorld();

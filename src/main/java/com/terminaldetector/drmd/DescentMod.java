@@ -272,7 +272,6 @@ public class DescentMod {
 
 		com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerChunkEvents.CHUNK_LOAD.register(
 				(world, chunk) -> {
-					com.terminaldetector.drmd.world.scar.ScarApplier.onChunkLoad(world, chunk);
 					com.terminaldetector.drmd.world.compat.NativeCubicSkylight.loaded(chunk);
 					com.terminaldetector.drmd.world.store.SurfaceIngest.queueChunkLoad(world, chunk);
 				});

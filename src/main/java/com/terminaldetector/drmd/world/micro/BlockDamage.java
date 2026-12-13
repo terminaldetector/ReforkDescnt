@@ -140,6 +140,33 @@ public final class BlockDamage {
 		return true;
 	}
 
+    /** A shared world-space sphere. The same landing cannot deepen a previously removed cell. */
+    public static boolean meteorCut(ServerWorld world, BlockPos pos, Vec3d centre, int intensity) {
+        if (!CubicAvailability.onWorldThread(world)
+                || !com.terminaldetector.drmd.physics.PhysicsProfileState.expanded(world)
+                || !WorldEditSafety.permitsNaturalDebris(world, pos)) return false;
+        var state = loadedState(world, pos).orElse(null);
+        if (state == null || state.isAir() || !state.getFluidState().isEmpty() || !isDamageable(world, pos, state))
+            return false;
+        var owner = world.getBlockEntity(pos) instanceof CarvedBlockEntity c ? c : null;
+        if (owner != null && owner.thermal() != null) return false;
+        var material = sourceOf(world, pos, state);
+        if (!CarvedBlock.rigidMaterial(material)
+                && !com.terminaldetector.drmd.world.geometry.NaturalGeometry.applies(material)) return false;
+        float hardness = material.getHardness(world, pos);
+        if (hardness < 0 || hardness > TOUGH) return false;
+        double resistance = Math.max(.5, hardness * CarvedBlock.materialProfile(material).resistance());
+        double radius = Math.min(1.48, (.85 + .2 * Math.clamp(intensity, 1, 3)) / Math.cbrt(resistance));
+        long before = owner == null ? MicroGrid.FULL : owner.mask();
+        long after = MicroGrid.carve(before, centre.x - pos.getX(), centre.y - pos.getY(), centre.z - pos.getZ(), radius);
+        if (after == before) return false;
+        if (!MicroGrid.isEmpty(after)) return applyShape(world, pos, state, after);
+        if (!world.breakBlock(pos, false)) return false;
+        world.setBlockBreakingInfo(breakerId(pos), pos, -1);
+        com.terminaldetector.drmd.world.store.SurfaceIngest.onGroundChanged(world, pos);
+        return true;
+    }
+
 	/** Spherical damage — an explosion, a reactor going up. */
 	public static void blast(ServerWorld world, Vec3d centre, double radius, float damage) {
 		if (!CubicAvailability.onWorldThread(world) || !Double.isFinite(radius) || radius <= 0

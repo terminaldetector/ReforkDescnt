@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.world.scar;
 
+import com.terminaldetector.drmd.world.dungeon.MeteorLanding;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.nbt.NbtList;
@@ -13,11 +14,9 @@ import java.util.LinkedHashSet;
 /**
  * Where reactor detonations burned the planet, in 32-block cells on the Overworld.
  *
- * <p>This is what is left of the planet voxel map. That map carried a height and a biome tint for
- * every cell a pilot had ever flown over, because the client drew the whole surface back as a floor
- * of voxels when you looked down from orbit — the far-view pipeline that is now Distant Horizons'
- * job. The scars were the one part of it the world itself reads: {@link ScarApplier} turns them into
- * real craters when the chunk loads, so orbital damage is still there when you descend.
+ * <p>A marker is permanent history. Only a new, explicitly pending marker can
+ * modify the ground. Historical saves lack a completion marker, so migrating
+ * them must never cut through a player's repairs.
  *
  * <p>The state ID and NBT shape are inherited rather than fresh, so a world saved by an earlier
  * build keeps the scars it already has. Cells that were merely explored are dropped on read.
@@ -38,6 +37,7 @@ public class ScarMapState extends PersistentState {
 	private static final int F_EXPLORED_SCAR = 3;
 
 	private final LinkedHashSet<Long> scars = new LinkedHashSet<>();
+    private final LinkedHashSet<Long> pending = new LinkedHashSet<>();
 
 	public static ScarMapState get(ServerWorld overworld) {
 		PersistentStateManager mgr = overworld.getPersistentStateManager();
@@ -53,8 +53,10 @@ public class ScarMapState extends PersistentState {
 			NbtCompound c = list.getCompound(i);
 			// Absent flags means a cell written by this build, which only ever writes scars.
 			if (c.contains("f") && (c.getInt("f") & F_SCAR) == 0) continue;
-			s.scars.add(key(c.getInt("cx"), c.getInt("cz")));
+			long key = key(c.getInt("cx"), c.getInt("cz"));
+            if (s.scars.add(key) && c.getBoolean("pending")) s.pending.add(key);
 		}
+        s.trim();
 		return s;
 	}
 
@@ -66,6 +68,7 @@ public class ScarMapState extends PersistentState {
 			c.putInt("cx", cx(key));
 			c.putInt("cz", cz(key));
 			c.putInt("f", F_EXPLORED_SCAR);
+            if (pending.contains(key)) c.putBoolean("pending", true);
 			list.add(c);
 		}
 		nbt.put("cells", list);
@@ -76,11 +79,37 @@ public class ScarMapState extends PersistentState {
 		return scars.contains(key(cellX, cellZ));
 	}
 
-	public void scar(int cellX, int cellZ) {
-		if (!scars.add(key(cellX, cellZ))) return;
-		trim();
-		markDirty();
-	}
+    public void scar(int cellX, int cellZ) {
+        record(key(cellX, cellZ), true);
+    }
+
+    /** An exact landing owns the edit. Its coarse map marker must not cut a second crater. */
+    public void recordLanding(int blockX, int blockZ) {
+        record(key(cellOf(blockX), cellOf(blockZ)), false);
+    }
+
+    private void record(long key, boolean schedule) {
+        if (!scars.add(key)) return;
+        if (schedule) pending.add(key);
+        trim();
+        markDirty();
+    }
+
+    public int pendingCount() { return pending.size(); }
+
+    public void advance(ServerWorld world) {
+        if (pending.isEmpty() || !world.getServer().isOnThread()) return;
+        long key = pending.getFirst();
+        long x = (long)cx(key) * CELL + CELL / 2;
+        long z = (long)cz(key) * CELL + CELL / 2;
+        if (Math.abs(x) > 29_999_980 || Math.abs(z) > 29_999_980
+                || new MeteorLanding((int)x, (int)z, 2).resolveScar(world)) {
+            pending.remove(key);
+            markDirty();
+        } else {
+            pending.addLast(key);
+        }
+    }
 
 	public void scarBlock(int blockX, int blockZ) {
 		scar(cellOf(blockX), cellOf(blockZ));
@@ -114,7 +143,7 @@ public class ScarMapState extends PersistentState {
 	private void trim() {
 		while (scars.size() > MAX_CELLS) {
 			var it = scars.iterator();
-			it.next();
+			pending.remove(it.next());
 			it.remove();
 		}
 	}
