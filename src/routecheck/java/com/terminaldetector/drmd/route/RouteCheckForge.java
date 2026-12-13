@@ -10,7 +10,11 @@ import net.minecraftforge.fml.loading.FMLEnvironment;
 @Mod("drmd_routecheck")
 public final class RouteCheckForge {
     public RouteCheckForge(FMLJavaModLoadingContext context) {
-        if (FMLEnvironment.dist == Dist.CLIENT && Boolean.getBoolean("drmd.test.orbitRoute")) {
+        if (FMLEnvironment.dist != Dist.CLIENT) return;
+        if (Boolean.getBoolean("drmd.test.skyPhases")) {
+            context.getModEventBus().addListener((FMLCommonSetupEvent event) ->
+                    event.enqueueWork(() -> new SkyPhaseRoute().register()));
+        } else if (Boolean.getBoolean("drmd.test.orbitRoute")) {
             context.getModEventBus().addListener((FMLCommonSetupEvent event) ->
                     event.enqueueWork(() -> new AltitudeSkyRoute().onInitializeClient()));
         }

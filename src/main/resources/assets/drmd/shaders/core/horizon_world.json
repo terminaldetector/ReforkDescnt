@@ -8,6 +8,7 @@
   ],
   "samplers": [],
   "uniforms": [
+    {"name": "EarthLimb", "type": "float", "count": 3, "values": [0, 0, 0]},
     {
       "name": "ModelViewMat",
       "type": "matrix4x4",

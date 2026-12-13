@@ -135,11 +135,9 @@ public final class LunarCelestialRenderer {
         LunarShaftPreview.release();
         if (distance <= 0 || distance >= 262_144) return;
 
-        float atmosphere = exposure;
-        if (continuum) atmosphere *= (float) smoothstep(ContinuumAltitudeProfile.MOON_FAR_START - 400.0,
-                ContinuumAltitudeProfile.MOON_FAR_START + 800.0, heightAboveEarth);
-        else atmosphere *= 1 - 0.8f * world.getRainGradient(tickDelta);
-        float alpha = atmosphere * (float) (1 - smoothstep(196_608, 262_144, distance));
+        var lighting = LunarLighting.sample(world.getMoonPhase(), world.getLunarTime(), world.getSkyAngle(tickDelta),
+                SkyContinuum.sample(world, eye).density(), world.getRainGradient(tickDelta));
+        float alpha = exposure * lighting.transmission() * (float) (1 - smoothstep(196_608, 262_144, distance));
         if (alpha < 1 / 255f) return;
         double handoffDistance = Math.min(MAX_HANDOFF_DISTANCE, client.options.getClampedViewDistance() * 16.0);
         if (coverageWorld != world) {
@@ -148,10 +146,6 @@ public final class LunarCelestialRenderer {
             coverageWorld = world;
         }
 
-        // Vanilla's sun begins in +Y, then rotates by sky angle around X and -90 degrees around Y.
-        double angle = world.getSkyAngle(tickDelta) * Math.PI * 2;
-        float sunX = (float) -Math.sin(angle);
-        float sunY = (float) Math.cos(angle);
         try (var state = new DrawState()) {
             RenderSystem.enableDepthTest();
             RenderSystem.depthFunc(GL11.GL_LEQUAL);
@@ -162,11 +156,11 @@ public final class LunarCelestialRenderer {
             RenderSystem.setShaderColor(1, 1, 1, 1);
             if (rounded) {
                 ArchonMoonRenderer.draw(client, world, view, projection, eye, distance, handoffDistance,
-                        sunX, sunY, alpha, material.regolith(), material.stone(), material.underside());
+                        lighting, alpha, material.regolith(), material.stone(), material.underside());
                 return;
             }
             var vertices = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
-            emitVisibleFaces(vertices, client, world, bounds, eye, sunX, sunY, alpha, handoffDistance);
+            emitVisibleFaces(vertices, client, world, bounds, eye, lighting, alpha, handoffDistance);
             var geometry = vertices.endNullable();
             if (geometry == null) return;
             if (buffer == null) buffer = new VertexBuffer(VertexBuffer.Usage.DYNAMIC);
@@ -192,7 +186,7 @@ public final class LunarCelestialRenderer {
     }
 
     private static void emitVisibleFaces(BufferBuilder out, MinecraftClient client, ClientWorld world,
-                                         Box bounds, Vec3d eye, float sunX, float sunY, float alpha, double range) {
+                                         Box bounds, Vec3d eye, LunarLighting lighting, float alpha, double range) {
         long now = System.nanoTime();
         var yz = new LunarFaceHandoff.Rect((int) bounds.minY, (int) bounds.minZ, (int) bounds.maxY, (int) bounds.maxZ);
         var xz = new LunarFaceHandoff.Rect((int) bounds.minX, (int) bounds.minZ, (int) bounds.maxX, (int) bounds.maxZ);
@@ -200,17 +194,17 @@ public final class LunarCelestialRenderer {
         for (Face face : Face.ALL) {
             switch (face) {
                 case WEST -> emitFace(out, client, world, face, (int) bounds.minX, eye.x, yz, eye.y, eye.z,
-                        range, now, material.stone(), -sunX, alpha);
+                        range, now, material.stone(), -lighting.x(), alpha);
                 case EAST -> emitFace(out, client, world, face, (int) bounds.maxX, eye.x, yz, eye.y, eye.z,
-                        range, now, material.stone(), sunX, alpha);
+                        range, now, material.stone(), lighting.x(), alpha);
                 case BOTTOM -> emitFace(out, client, world, face, (int) bounds.minY, eye.y, xz, eye.x, eye.z,
-                        range, now, material.underside(), -sunY, alpha);
+                        range, now, material.underside(), -lighting.y(), alpha);
                 case TOP -> emitFace(out, client, world, face, (int) bounds.maxY, eye.y, xz, eye.x, eye.z,
-                        range, now, material.regolith(), sunY, alpha);
+                        range, now, material.regolith(), lighting.y(), alpha);
                 case NORTH -> emitFace(out, client, world, face, (int) bounds.minZ, eye.z, xy, eye.x, eye.y,
-                        range, now, material.stone(), 0, alpha);
+                        range, now, material.stone(), -lighting.z(), alpha);
                 case SOUTH -> emitFace(out, client, world, face, (int) bounds.maxZ, eye.z, xy, eye.x, eye.y,
-                        range, now, material.stone(), 0, alpha);
+                        range, now, material.stone(), lighting.z(), alpha);
             }
         }
     }

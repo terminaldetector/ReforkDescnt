@@ -32,17 +32,19 @@ final class ArchonMoonRenderer {
     }
 
     static void draw(MinecraftClient client, ClientWorld world, Matrix4f view, Matrix4f projection, Vec3d eye,
-                     double surfaceDistance, double range, float sunX, float sunY, float alpha,
+                     double surfaceDistance, double range, LunarLighting lighting, float alpha,
                      int regolith, int stone, int underside) {
         if (shader == null) return;
         // |eye-center|^2 - R^2 in double precision; subtracting these large squares on the GPU loses sub-block contact.
         double distance = surfaceDistance + ArchonMoon.RADIUS;
-        double gap = surfaceDistance * (distance + ArchonMoon.RADIUS);
+        double radius = LunarLighting.projectedRadius(eye.y);
+        double gap = (distance - radius) * (distance + radius);
         shader.getUniform("CenterDelta").set((float) (ArchonMoon.CENTER_X - eye.x),
                 (float) (ArchonMoon.CENTER_Y - eye.y), (float) (ArchonMoon.CENTER_Z - eye.z));
         shader.getUniform("ShellTerms").set((float) gap, (float) (Math.sqrt(gap) / distance),
-                (float) (ArchonMoon.RADIUS / distance));
-        shader.getUniform("SunAndAlpha").set(sunX, sunY, alpha);
+                (float) (radius / distance));
+        shader.getUniform("SunAndAlpha").set(lighting.x(), lighting.y(), lighting.z(), alpha);
+        shader.getUniform("LunarAir").set(lighting.daylight(), lighting.shadowOpacity());
         setColor("Regolith", regolith);
         setColor("Stone", stone);
         setColor("Underside", underside);

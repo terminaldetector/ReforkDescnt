@@ -5,6 +5,7 @@ in float sourceScale;
 flat in int authoredOrbital;
 uniform float InnerRadius;
 uniform float FieldOuterRadius;
+uniform vec3 EarthLimb;
 uniform vec4 ColorModulator;
 uniform vec4 FogColor;
 uniform float Ps1FarFogDensity;
@@ -31,6 +32,17 @@ void main() {
         float amount = smoothstep(Ps1FogStart, Ps1FogEnd, distance) * FogColor.a;
         vec3 haze = mix(FogColor.rgb, Ps1SkyFogColor, Ps1SkyFogMix);
         colour.rgb = mix(colour.rgb, haze, amount);
+    }
+    // Only actual ground fragments get atmospheric scattering. No full-screen
+    // fog, no lunar outline and no tint on orbital stations or asteroids.
+    if (authoredOrbital == 0 && EarthLimb.x > 0.0 && sourceEyeVector.y < 0.0) {
+        float facing = EarthLimb.z + 0.48 * EarthLimb.y * sourceEyeVector.x / max(horizontal, 1.0);
+        float day = smoothstep(-0.38, 0.4, facing);
+        float rim = 4.0 * nearFade * (1.0 - nearFade);
+        float scattering = EarthLimb.x * rim * (0.35 + 0.65 * rim);
+        vec3 air = mix(vec3(.08, .23, .54), vec3(.31, .67, 1.0), day);
+        colour.rgb = mix(colour.rgb, air, 0.82 * scattering);
+        colour.a += (ColorModulator.a - colour.a) * scattering * .48;
     }
     // Real scene geometry owns every depth except the sky background.
     gl_FragDepth = 0.999999;

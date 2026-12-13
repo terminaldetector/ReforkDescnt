@@ -98,10 +98,8 @@ public final class PlanetFloorRenderer {
         HorizonShader.orbitalPixelShift(HorizonShader.program(),orbitalShift);
         HorizonShader.position((float)(mesh.originX-cam.x),endDim?0f:(float)(mesh.originY-cam.y),
                 (float)(mesh.originZ-cam.z),(float)inner,(float)reach);
-        // This is the same getSkyColor result used by vanilla fog and the existing orbital
-        // envelope. Its LevelSky interpolation is continuous across the asteroid/orbit bands.
-        var sky=mc.world.getSkyColor(cam,ctx.tickCounter().getTickDelta(false));
-        HorizonShader.atmosphere(cam.y,(float)sky.x,(float)sky.y,(float)sky.z,overworld);
+        HorizonShader.atmosphere(cam.y, mc.world.getSkyAngle(ctx.tickCounter().getTickDelta(false)),
+                observedOnly && com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile.applies(mc.world));
 
 		boolean depth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST), write = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
 		boolean cull = GL11.glIsEnabled(GL11.GL_CULL_FACE), blend = GL11.glIsEnabled(GL11.GL_BLEND);

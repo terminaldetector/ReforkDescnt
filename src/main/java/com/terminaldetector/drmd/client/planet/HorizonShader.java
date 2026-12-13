@@ -43,9 +43,11 @@ public final class HorizonShader {
         }
     }
 
-    /** Use the actual column sky colour for terrain and catalogue objects alike, never a second sky overlay. */
-    public static void atmosphere(double eyeY,float skyR,float skyG,float skyB,boolean column) {
-        if(program==null)return;
-        com.terminaldetector.drmd.client.presentation.Ps1WorldFog.uniforms(program);
+    /** The limb is evaluated only on the Earth geometry, in source coordinates. */
+    public static void atmosphere(double eyeY, float skyAngle, boolean continuum) {
+        if (program == null) return;
+        float strength = continuum ? HorizonExtent.airglow(eyeY) : 0f;
+        double angle = skyAngle * 2 * Math.PI;
+        program.getUniform("EarthLimb").set(strength, (float) -Math.sin(angle), (float) Math.cos(angle));
     }
 }

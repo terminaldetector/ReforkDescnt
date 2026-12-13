@@ -20,6 +20,7 @@ import net.minecraft.client.render.VertexFormat;
 import net.minecraft.client.render.VertexFormats;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.util.math.MathHelper;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 
@@ -158,8 +159,13 @@ final class EarthSurfaceProxy {
         // A presentation curve at sky depth leaves the saved terrain and physics untouched.
         float drop = (x * x + z * z) / 32_768f;
         float opacity = (float) (1 - LunarCelestialRenderer.smoothstep(RADIUS * 0.85, RADIUS, Math.hypot(x, z)));
+        // Keep the same air colour on the surveyed projection outside the local LOD footprint.
+        float rim = 2.6f * opacity * (1 - opacity);
+        int red = Math.round(MathHelper.lerp(rim, (float)(rgb >> 16 & 255), 78f));
+        int green = Math.round(MathHelper.lerp(rim, (float)(rgb >> 8 & 255), 165f));
+        int blue = Math.round(MathHelper.lerp(rim, (float)(rgb & 255), 255f));
         out.vertex(x, y - ContinuumAltitudeProfile.EARTH_REFERENCE_Y - drop, z)
-                .color(rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, Math.round(opacity * 255));
+                .color(red, green, blue, Math.round(opacity * 255));
     }
 
     private static void release() {

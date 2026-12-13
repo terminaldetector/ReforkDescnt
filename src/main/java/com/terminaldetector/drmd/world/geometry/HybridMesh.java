@@ -54,6 +54,9 @@ public final class HybridMesh {
     private Point[] vertices;
     private Point[] cornerOffsets;
     private Point[] cornerNormals;
+    private record Bend(int start, int axis, Point from, Point to) {}
+    private Bend[] bends;
+    private int bendCount;
 
     public HybridMesh(Neighbourhood neighbours) {
         this.neighbours = neighbours;
@@ -77,8 +80,49 @@ public final class HybridMesh {
         cornerOffsets = new Point[8];
         if (smoothLighting) cornerNormals = new Point[8];
         for (int y=0;y<2;y++) for (int z=0;z<2;z++) for (int x=0;x<2;x++) {
-            cornerOffsets[(y*2+z)*2+x] = self.organic && self.bores.isEmpty() ? cornerOffset(x,y,z) : ZERO;
+            int i = (y*2+z)*2+x;
+            if (smoothLighting) cornerNormals[i] = ZERO;
+            cornerOffsets[i] = self.organic && self.bores.isEmpty() ? cornerOffset(x,y,z) : ZERO;
         }
+        if (!smoothLighting) return;
+        for (int i=0;i<8;i++) for (int axis=1;axis<=4;axis<<=1) {
+            if ((i & axis) == 0) prepareBend(i, axis);
+        }
+    }
+
+    /** Blend a level patch into a ledge along the shared lattice edge. Each endpoint
+     * projects the edge onto its tangent plane. The same cubic is used by every owner,
+     * including across material and section boundaries. No interpolation through cuts,
+     * anchors or disconnected tips. A planar slope needs no extra tessellation. */
+    private void prepareBend(int start, int axis) {
+        int end = start | axis;
+        Point n = cornerNormals[start], m = cornerNormals[end];
+        double nn = squared(n,ZERO), mm = squared(m,ZERO);
+        // Exactly four occupied neighbours on one side form a level endpoint.
+        if ((nn == 16) == (mm == 16) || n.x*m.x+n.y*m.y+n.z*m.z <= 0) return;
+        Point a = cornerOffsets[start], b = cornerOffsets[end];
+        double dx = b.x-a.x+(axis==1?1:0), dy = b.y-a.y+(axis==4?1:0), dz = b.z-a.z+(axis==2?1:0);
+        double d0 = -(dx*n.x+dy*n.y+dz*n.z)/nn, d1 = (dx*m.x+dy*m.y+dz*m.z)/mm;
+        if (Math.abs(d0)+Math.abs(d1)<1e-10) return;
+        if (bends == null) bends = new Bend[12];
+        bends[bendCount++] = new Bend(start,axis,n.times(d0),m.times(d1));
+    }
+
+    private Point curved(Point p, Point grid) {
+        double x=p.x,y=p.y,z=p.z;
+        for (int i=0;i<bendCount;i++) {
+            Bend bend=bends[i];
+            double u=(bend.start&1)==0?1-grid.x:grid.x;
+            double v=(bend.start&4)==0?1-grid.y:grid.y;
+            double w=(bend.start&2)==0?1-grid.z:grid.z;
+            double t=bend.axis==1?grid.x:bend.axis==4?grid.y:grid.z;
+            double weight=t*(1-t)*(bend.axis==1?v*w:bend.axis==4?u*w:u*v);
+            if (weight==0) continue;
+            x+=weight*((1-t)*bend.from.x+t*bend.to.x);
+            y+=weight*((1-t)*bend.from.y+t*bend.to.y);
+            z+=weight*((1-t)*bend.from.z+t*bend.to.z);
+        }
+        return new Point(x,y,z);
     }
 
     private static Point interpolate(Point[] corners, double x, double y, double z) {
@@ -257,6 +301,7 @@ public final class HybridMesh {
         prepareCorners();
         var grid = new Point(x*.25,y*.25,z*.25);
         point = grid.plus(interpolate(cornerOffsets,grid.x,grid.y,grid.z));
+        if (bendCount != 0) point = curved(point,grid);
         var rounded = axisAware ? logVertex(grid,x,y,z) : null;
         if (rounded != null) point = rounded;
         else if (fracture) point = point.plus(cavityOffset(x,y,z));
@@ -280,29 +325,39 @@ public final class HybridMesh {
             }
             if (buried) return List.of();
         }
+        prepareCorners();
+        boolean featureAware=axisAware||thermal||fracture||bendCount!=0;
         List<Face> out=new ArrayList<>();
         for (int d=0;d<6;d++) for (int slice=0;slice<4;slice++) {
-            boolean[][] visible=new boolean[4][4];
+            int plane=slice+(d%2==1?1:0);
+            if (self.mask==MicroGrid.FULL) {
+                if (plane!=0 && plane!=4) continue;
+                var side = neighbours.at(STEPS[d][0],STEPS[d][1],STEPS[d][2]);
+                if (side.occludes && side.mask==MicroGrid.FULL) continue;
+            }
+            int visible=0;
             for (int v=0;v<4;v++) for (int u=0;u<4;u++) {
                 int x=d<4?u:slice, y=d<2?slice:v, z=d<2?v:d<4?slice:u;
-                visible[v][u]=MicroGrid.get(self.mask,x,y,z) && !occupied(x+STEPS[d][0],y+STEPS[d][1],z+STEPS[d][2]);
+                if (MicroGrid.get(self.mask,x,y,z) && !occupied(x+STEPS[d][0],y+STEPS[d][1],z+STEPS[d][2]))
+                    visible |= 1 << (v*4+u);
             }
-            for (int v=0;v<4;v++) for (int u=0;u<4;u++) if (visible[v][u]) {
-                int width=1,height=1;
-                int plane=slice+(d%2==1?1:0);
+            if (visible==0) continue;
+            boolean merge = featureAware || !self.organic || planar(d,slice);
+            while (visible!=0) {
+                int first=Integer.numberOfTrailingZeros(visible);
+                int u=first&3,v=first>>2,width=1,height=1;
                 // Thermal projection is nonlinear even on engineered material: never replace its
                 // actual rim/crease with a large quad whose interior skips the shared vertices.
-                boolean featureAware=axisAware||thermal||fracture;
-                if (!self.organic || planar(d,slice) || featureAware) {
-                    while (u+width<4 && visible[v][u+width]
+                if (merge) {
+                    while (u+width<4 && (visible & (1 << (first+width)))!=0
                         &&(!featureAware||mergePatch(d,plane,u,v,width+1,height))) width++;
                     outer: while (v+height<4) {
-                        for (int i=0;i<width;i++) if (!visible[v+height][u+i]) break outer;
+                        for (int i=0;i<width;i++) if ((visible & (1 << (first+height*4+i)))==0) break outer;
                         if(featureAware&&!mergePatch(d,plane,u,v,width,height+1))break;
                         height++;
                     }
                 }
-                for (int j=0;j<height;j++) for (int i=0;i<width;i++) visible[v+j][u+i]=false;
+                for (int j=0;j<height;j++) visible &= ~(((1 << width)-1) << (first+j*4));
                 int[][] p=switch(d) {
                     case 0 -> new int[][]{{u,plane,v+height},{u,plane,v},{u+width,plane,v},{u+width,plane,v+height}};
                     case 1 -> new int[][]{{u,plane,v},{u,plane,v+height},{u+width,plane,v+height},{u+width,plane,v}};
@@ -331,8 +386,12 @@ public final class HybridMesh {
         if(nx*nx+ny*ny+nz*nz<1e-16||Math.abs(nx*(e.x-a.x)+ny*(e.y-a.y)+nz*(e.z-a.z))>1e-10)return false;
         for(int j=0;j<=height;j++)for(int i=0;i<=width;i++) {
             double s=(double)i/width,t=(double)j/height;
-            Point expected=a.times((1-s)*(1-t)).plus(b.times(s*(1-t))).plus(c.times((1-s)*t)).plus(e.times(s*t));
-            if(squared(expected,facePoint(d,plane,u+i,v+j))>1e-20)return false;
+            Point p=facePoint(d,plane,u+i,v+j);
+            double wa=(1-s)*(1-t),wb=s*(1-t),wc=(1-s)*t,we=s*t;
+            double dx=a.x*wa+b.x*wb+c.x*wc+e.x*we-p.x;
+            double dy=a.y*wa+b.y*wb+c.y*wc+e.y*we-p.y;
+            double dz=a.z*wa+b.z*wb+c.z*wc+e.z*we-p.z;
+            if(dx*dx+dy*dy+dz*dz>1e-20)return false;
         }
         return true;
     }

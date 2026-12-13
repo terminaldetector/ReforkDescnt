@@ -19,6 +19,9 @@ public final class NaturalGeometry {
         Blocks.COARSE_DIRT,Blocks.ROOTED_DIRT,Blocks.PODZOL,Blocks.MYCELIUM,Blocks.CLAY,
         Blocks.SAND,Blocks.RED_SAND,Blocks.GRAVEL,Blocks.NETHERRACK,Blocks.END_STONE,
         Blocks.BASALT,Blocks.SMOOTH_BASALT,Blocks.BLACKSTONE,
+        Blocks.SANDSTONE,Blocks.RED_SANDSTONE,Blocks.BEDROCK,Blocks.MAGMA_BLOCK,
+        Blocks.WARPED_NYLIUM,Blocks.CRIMSON_NYLIUM,Blocks.SCULK,
+        Blocks.AMETHYST_BLOCK,Blocks.BUDDING_AMETHYST,Blocks.GLOWSTONE,Blocks.SHROOMLIGHT,
         Blocks.TERRACOTTA,Blocks.SNOW_BLOCK,Blocks.MOSS_BLOCK,
         // Explicit block identities work before server tags arrive at model bake.
         Blocks.DRIPSTONE_BLOCK, Blocks.SOUL_SOIL, Blocks.ICE, Blocks.PACKED_ICE, Blocks.BLUE_ICE,

@@ -112,6 +112,7 @@ public class DescentSettingsScreen extends Screen {
         refreshPhysicsButton();
         y=addRow(y,toggle(left,y,"options.drmd.hybrid_render",DescentConfig.hybridRender,v->{
             DescentConfig.hybridRender=v;DescentConfig.save();refreshStockHorizonButton();
+            if (client!=null && client.world!=null) client.worldRenderer.reload();
         }),physicsButton);
         y=addRow(y,
                 ButtonWidget.builder(presentationLabel(),b->{

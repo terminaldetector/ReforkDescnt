@@ -170,7 +170,7 @@ public final class BeltCatalogueRenderer {
             shader.getUniform("MoonDelta").set((float) (ArchonMoon.CENTER_X - eye.x),
                     (float) (ArchonMoon.CENTER_Y - eye.y), (float) (ArchonMoon.CENTER_Z - eye.z));
             // At/below the macro radius, place the tangent to the occulting sphere just below the eye.
-            double horizonGap = Math.max(.001, height);
+            double horizonGap = Math.max(.001, height + (ArchonMoon.RADIUS - LunarLighting.projectedRadius(eye.y)));
             shader.getUniform("MoonGap").set(archon ? (float)(horizonGap * (2 * (ArchonMoon.RADIUS + height) - horizonGap)) : -1f);
             if (oldMoon != null) {
                 shader.getUniform("LegacyMin").set((float)(oldMoon.minX-eye.x), (float)(oldMoon.minY-eye.y), (float)(oldMoon.minZ-eye.z));

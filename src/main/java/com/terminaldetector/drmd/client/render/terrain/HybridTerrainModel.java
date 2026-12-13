@@ -1,6 +1,8 @@
 package com.terminaldetector.drmd.client.render.terrain;
 
+import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.forge.client.model.ForgeModels;
+import net.minecraft.client.render.WorldRenderer;
 import com.terminaldetector.drmd.world.geometry.ForgeTerrainData;
 import com.terminaldetector.drmd.world.geometry.HybridMesh;
 import com.terminaldetector.drmd.world.geometry.HybridTerrain;
@@ -12,6 +14,7 @@ import com.terminaldetector.drmd.world.micro.MicroGrid;
 import com.terminaldetector.drmd.world.micro.ThermalDrillCell;
 import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
 import net.minecraft.block.LeavesBlock;
 import net.minecraft.block.PillarBlock;
 import net.minecraft.client.MinecraftClient;
@@ -127,6 +130,15 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
     }
 
     @Override
+    public boolean useAmbientOcclusion(BlockState state, RenderLayer layer) {
+        // Vanilla AO probes the interior of the original cube on inset slopes.
+        if (DescentConfig.hybridRender && state != null && (state.getBlock() instanceof OrganicBlock
+                || NaturalGeometry.applies(state) && !WorldModeAuthority.isVanilla(MinecraftClient.getInstance().world)))
+            return false;
+        return super.useAmbientOcclusion(state, layer);
+    }
+
+    @Override
     public ChunkRenderTypeSet getRenderTypes(BlockState state, Random random, ModelData data) {
         var batch = data.get(GEOMETRY);
         return batch == null ? super.getRenderTypes(state, random, data) : batch.layers();
@@ -173,6 +185,12 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         var unculled = source.getQuads(data.source(), null, random, extra, layer);
         var out = new ArrayList<BakedQuad>(faces.size() * 2);
         var client = MinecraftClient.getInstance();
+        HybridLighting lighting=null;
+        if (DescentConfig.hybridRender && data.organic() && data.heat()==0 && data.mask()==MicroGrid.FULL) {
+            var probe = new BlockPos.Mutable();
+            lighting = new HybridLighting((x,y,z) -> WorldRenderer.getLightmapCoordinates(world,
+                    probe.set(pos.getX()+x,pos.getY()+y,pos.getZ()+z)));
+        }
         // HybridMesh groups faces by direction. Resolve template quads only for visible sides.
         int last = -1;
         var templates = new ArrayList<BakedQuad>();
@@ -182,8 +200,17 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
                 var direction = DIRECTIONS[last];
                 random.setSeed(seed);
                 templates.clear();
-                templates.addAll(source.getQuads(data.source(), direction, random, extra, layer));
-                for (var quad : unculled) if (quad.getFace() == direction) templates.add(quad);
+                // A one-block grass-to-grass ramp carries the turf over the former
+                // vertical face. Actual cliffs and snow keep their side material.
+                if (lighting != null && last >= 2 && data.source() == Blocks.GRASS_BLOCK.getDefaultState()
+                        && world.getBlockState(pos.offset(direction).down()) == data.source()) {
+                    templates.addAll(source.getQuads(data.source(), Direction.UP, random, extra, layer));
+                    random.setSeed(seed);
+                }
+                if (templates.isEmpty()) {
+                    templates.addAll(source.getQuads(data.source(), direction, random, extra, layer));
+                    for (var quad : unculled) if (quad.getFace() == direction) templates.add(quad);
+                }
                 if (templates.isEmpty() && baseLayer) templates.add(null);
             }
             for (var template : templates) {
@@ -191,10 +218,10 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
                         ? client.getBlockColors().getColor(data.source(), world, pos, template.getColorIndex()) : -1;
                 colour = ThermalDrillCell.tint(colour, data.heat());
                 if (data.organic() || data.mask() != MicroGrid.FULL) {
-                    emit(out, face, TRIANGLE_A, template, colour, source, data.heat() > 0);
-                    emit(out, face, TRIANGLE_B, template, colour, source, data.heat() > 0);
+                    emit(out, face, TRIANGLE_A, template, colour, source, data.heat() > 0, lighting);
+                    emit(out, face, TRIANGLE_B, template, colour, source, data.heat() > 0, lighting);
                 } else {
-                    emit(out, face, QUAD, template, colour, source, data.heat() > 0);
+                    emit(out, face, QUAD, template, colour, source, data.heat() > 0, lighting);
                 }
             }
         }
@@ -202,7 +229,7 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
     }
 
     private static void emit(List<BakedQuad> out, HybridMesh.Face face, int[] order, BakedQuad template,
-                             int colour, BakedModel source, boolean emissive) {
+                             int colour, BakedModel source, boolean emissive, HybridLighting lighting) {
         var a = face.vertices().get(order[0]).position();
         var b = face.vertices().get(order[1]).position();
         var c = face.vertices().get(order[2]).position();
@@ -221,7 +248,11 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
             packed[offset] = Float.floatToRawIntBits((float)p.x());
             packed[offset+1] = Float.floatToRawIntBits((float)p.y());
             packed[offset+2] = Float.floatToRawIntBits((float)p.z());
-            packed[offset+3] = Integer.reverseBytes((colour << 8) | 255);
+            var n = vertex.normal();
+            boolean smooth = n.x()*nx + n.y()*ny + n.z()*nz > length * .15;
+            double ax=smooth?n.x():nx/length, ay=smooth?n.y():ny/length, az=smooth?n.z():nz/length;
+            int rgb = lighting==null ? colour : HybridLighting.shade(colour,ax,ay,az);
+            packed[offset+3] = Integer.reverseBytes((rgb << 8) | 255);
             double u = face.direction() < 4 ? t.x() : t.z();
             double v = face.direction() < 2 ? t.z() : t.y();
             double texU = 0, texV = 0;
@@ -229,9 +260,12 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
                 // Resample the original UVs so neighbouring fragments retain their texture phase.
                 int[] original = template.getVertexData();
                 int stride = original.length / 4;
+                boolean turf = face.direction() >= 2 && template.getFace() == Direction.UP;
+                int uAxis = turf || face.direction() < 4 ? 0 : 2;
+                int vAxis = turf || face.direction() < 2 ? 2 : 1;
                 for (int j = 0; j < 4; j++) {
-                    double ju = Float.intBitsToFloat(original[j*stride + (face.direction() < 4 ? 0 : 2)]);
-                    double jv = Float.intBitsToFloat(original[j*stride + (face.direction() < 2 ? 2 : 1)]);
+                    double ju = Float.intBitsToFloat(original[j*stride + uAxis]);
+                    double jv = Float.intBitsToFloat(original[j*stride + vAxis]);
                     double weight = (ju > .5 ? u : 1-u) * (jv > .5 ? v : 1-v);
                     texU += weight * Float.intBitsToFloat(original[j*stride+4]);
                     texV += weight * Float.intBitsToFloat(original[j*stride+5]);
@@ -242,12 +276,10 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
             }
             packed[offset+4] = Float.floatToRawIntBits((float)texU);
             packed[offset+5] = Float.floatToRawIntBits((float)texV);
-            packed[offset+6] = emissive ? 0x00f000f0 : 0;
-            var n = vertex.normal();
-            packed[offset+7] = n.x()*nx + n.y()*ny + n.z()*nz > length * .15
-                    ? normal(n.x(), n.y(), n.z()) : normal(nx/length, ny/length, nz/length);
+            packed[offset+6] = emissive ? 0x00f000f0 : lighting==null ? 0 : lighting.light(t);
+            packed[offset+7] = normal(ax,ay,az);
         }
-        out.add(new BakedQuad(packed, -1, DIRECTIONS[face.direction()], sprite, !emissive, !emissive));
+        out.add(new BakedQuad(packed, -1, DIRECTIONS[face.direction()], sprite, !emissive && lighting==null, !emissive && lighting==null));
     }
 
     private static int normal(double x, double y, double z) {

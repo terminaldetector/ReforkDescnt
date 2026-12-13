@@ -153,6 +153,21 @@ class HybridMeshTest {
         }
     }
 
+    @Test void theShelfCurvesIntoTheStepOnBothSidesOfASectionAndInTheCollider() {
+        Field slope=(x,y,z)->y<=(z<0?0:1)?SOFT:HybridMesh.Block.AIR;
+        var left=mesh(slope,-1,1,0);
+        var right=mesh(slope,0,1,0);
+        var middle=left.vertex(4,4,2);
+        double chord=(left.vertex(4,4,0).y()+left.vertex(4,4,4).y())*.5;
+        assertTrue(middle.y()>chord+.02 && middle.y()<1);
+        assertEquals(middle.y(),right.vertex(0,4,2).y(),1e-12);
+        assertEquals(middle.z(),right.vertex(0,4,2).z(),1e-12);
+        assertTrue(left.faces().stream().flatMap(f->f.vertices().stream()).anyMatch(v->v.position().equals(middle)));
+        assertTrue(left.collisionCells().stream().anyMatch(c->c.vertices().contains(middle)));
+        assertTrue(left.faces().stream().filter(f->f.direction()==1).count()<=4,
+                "strip merging keeps the flat direction cheap");
+    }
+
     private static HybridMesh.Point normalAt(HybridMesh mesh, int x) {
         return mesh.faces().stream().filter(face -> face.direction() == 1)
                 .flatMap(face -> face.vertices().stream())
