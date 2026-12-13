@@ -79,6 +79,7 @@
     "client.AltitudeCloudSodiumMixin",
     "client.CubicDhCloudMixin",
     "client.CubicDhSecondaryViewMixin",
+    "client.VoxyRenderSystemMixin",
     "client.CubicDhCloudOptionsMixin",
     "client.InGameHudMixin",
     "client.LivingEntityRendererMixin",

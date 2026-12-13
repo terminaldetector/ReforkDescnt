@@ -576,3 +576,22 @@ tasks.register('prepareJointcheckWorld', Sync) {
     doLast {file('build/jointcheck/options.txt').text='onboardAccessibility:false\npauseOnLostFocus:false\nmaxFps:30\nrenderDistance:8\nsimulationDistance:8\n'}
 }
 tasks.named('runJointcheck') {dependsOn prepareJointcheckWorld}
+
+// The Forge target reuses Yarn names only while compiling. Its game and event APIs
+// come from Forge's patched client. No Fabric API/Loader is on its javac classpath.
+tasks.register('packageForge', Exec) {
+    group = 'distribution'
+    description = 'Build the native Forge 52.1.2 jar for Minecraft 1.21.1'
+    dependsOn processResources
+    def edition = "${project.version}-forge.1"
+    def output = layout.buildDirectory.file("libs/${project.archives_base_name}-${edition}-mc1.21.1.jar")
+    inputs.files(fileTree('src/forge'), fileTree('src/main/java'), fileTree('scripts/forge'),
+            fileTree('scripts') { include 'forge_*.py' }, processResources.outputs, file('LICENSE'))
+    inputs.property('forgeEdition', edition)
+    outputs.file(output)
+    doFirst {
+        def work = project.findProperty('forgeWorkDir') ?: layout.buildDirectory.dir('forge').get().asFile
+        commandLine 'python3', 'scripts/forge/build.py', file(work), gradle.gradleUserHomeDir,
+                processResources.destinationDir, output.get().asFile, edition, gradle.startParameter.offline
+    }
+}

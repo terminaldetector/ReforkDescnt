@@ -1,0 +1,257 @@
+package com.terminaldetector.drmd.client.render.terrain;
+
+import com.terminaldetector.drmd.forge.client.model.ForgeModels;
+import com.terminaldetector.drmd.world.geometry.ForgeTerrainData;
+import com.terminaldetector.drmd.world.geometry.HybridMesh;
+import com.terminaldetector.drmd.world.geometry.HybridTerrain;
+import com.terminaldetector.drmd.world.geometry.NaturalGeometry;
+import com.terminaldetector.drmd.world.geometry.OrganicBlock;
+import com.terminaldetector.drmd.world.level.WorldModeAuthority;
+import com.terminaldetector.drmd.world.micro.CarvedBlock;
+import com.terminaldetector.drmd.world.micro.MicroGrid;
+import com.terminaldetector.drmd.world.micro.ThermalDrillCell;
+import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.LeavesBlock;
+import net.minecraft.block.PillarBlock;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.render.RenderLayer;
+import net.minecraft.client.render.VertexFormats;
+import net.minecraft.client.render.model.BakedModel;
+import net.minecraft.client.render.model.BakedQuad;
+import net.minecraft.client.util.ModelIdentifier;
+import net.minecraft.registry.Registries;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.random.Random;
+import net.minecraft.world.BlockRenderView;
+import net.minecraftforge.client.ChunkRenderTypeSet;
+import net.minecraftforge.client.model.BakedModelWrapper;
+import net.minecraftforge.client.model.data.ModelData;
+import net.minecraftforge.client.model.data.ModelProperty;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Compile the shared collision surface into Forge chunk layers. No world reference escapes the bake. */
+public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
+    private static final Direction[] DIRECTIONS = {Direction.DOWN, Direction.UP, Direction.NORTH,
+            Direction.SOUTH, Direction.WEST, Direction.EAST};
+    private static final int[] QUAD = {0,1,2,3}, TRIANGLE_A = {0,1,2,2}, TRIANGLE_B = {0,2,3,3};
+    private static final int STRIDE = VertexFormats.POSITION_COLOR_TEXTURE_LIGHT_NORMAL.getVertexSizeByte() / 4;
+    private record Batch(ChunkRenderTypeSet layers, Map<RenderLayer, List<BakedQuad>> quads) {}
+    private static final ModelProperty<Batch> GEOMETRY = new ModelProperty<>();
+    private static final ModelData BURIED = ModelData.builder()
+            .with(GEOMETRY, new Batch(ChunkRenderTypeSet.none(), Map.of())).build();
+
+    private HybridTerrainModel(BakedModel delegate) {
+        super(delegate);
+    }
+
+    public static void register() {
+        ForgeModels.onBake(event -> event.getModels().replaceAll((id, model) ->
+                model != null && !(model instanceof HybridTerrainModel) && manages(id)
+                        ? new HybridTerrainModel(model) : model));
+    }
+
+    private static boolean manages(ModelIdentifier model) {
+        if (model.getVariant().equals(ModelIdentifier.INVENTORY_VARIANT)) return false;
+        var id = model.id();
+        if (!Registries.BLOCK.containsId(id)) return false;
+        // Multiplayer tags can mark modded blocks as leaves/logs after model baking.
+        if (!id.getNamespace().equals("minecraft") && !id.getNamespace().equals("drmd")) return true;
+        var block = Registries.BLOCK.get(id);
+        return block instanceof PortalPanelBlock || block instanceof CarvedBlock || block instanceof OrganicBlock
+                || block instanceof LeavesBlock || block instanceof PillarBlock || NaturalGeometry.applies(block.getDefaultState());
+    }
+
+    @Override
+    public ModelData getModelData(BlockRenderView world, BlockPos pos, BlockState state, ModelData incoming) {
+        var client = MinecraftClient.getInstance();
+        HybridTerrain.Data data;
+        if (state.getBlock() instanceof OrganicBlock organic) {
+            data = new HybridTerrain.Data(organic.source(), MicroGrid.FULL, true);
+        } else if (state.getBlock() instanceof CarvedBlock) {
+            data = ForgeTerrainData.read(incoming);
+            if (data == null) data = ForgeTerrainData.at(world, pos);
+            if (data == null) return super.getModelData(world, pos, state, incoming);
+        } else if (NaturalGeometry.applies(state) && !WorldModeAuthority.isVanilla(client.world)) {
+            // A sealed cell cannot contribute to the surface. Avoid the 27-block snapshot underground.
+            if (buried(world, pos)) return BURIED;
+            data = new HybridTerrain.Data(state, MicroGrid.FULL, true);
+        } else {
+            return super.getModelData(world, pos, state, incoming);
+        }
+
+        if (data.mask() == 0) return BURIED;
+        var faces = new HybridMesh(HybridTerrain.snapshot(world, pos, data)).faces();
+        if (faces.isEmpty()) return BURIED;
+
+        var source = data.source() == state ? originalModel : client.getBlockRenderManager().getModel(data.source());
+        if (source instanceof HybridTerrainModel wrapper) source = wrapper.originalModel;
+        var extra = source.getModelData(world, pos, data.source(), incoming);
+        var random = Random.create(data.source().getRenderingSeed(pos));
+        var layers = source.getRenderTypes(data.source(), random, extra);
+        var iterator = layers.iterator();
+        if (!iterator.hasNext()) return BURIED;
+        var base = iterator.next();
+        var baseQuads = bake(world, pos, data, faces, source, extra, base, random, true);
+        Map<RenderLayer, List<BakedQuad>> batches;
+        if (!iterator.hasNext()) {
+            batches = Map.of(base, baseQuads);
+        } else {
+            var all = new LinkedHashMap<RenderLayer, List<BakedQuad>>();
+            all.put(base, baseQuads);
+            while (iterator.hasNext()) {
+                var layer = iterator.next();
+                all.put(layer, bake(world, pos, data, faces, source, extra, layer, random, false));
+            }
+            batches = java.util.Collections.unmodifiableMap(all);
+        }
+        return incoming.derive().with(GEOMETRY, new Batch(layers, batches)).build();
+    }
+
+    private static boolean buried(BlockRenderView world, BlockPos pos) {
+        var neighbour = new BlockPos.Mutable();
+        for (Direction side : DIRECTIONS) {
+            neighbour.set(pos, side);
+            var state = world.getBlockState(neighbour);
+            if (state.getBlock() instanceof CarvedBlock || state.getBlock() instanceof OrganicBlock) return false;
+            if (NaturalGeometry.applies(state) ? !state.isOpaque() : !state.isOpaqueFullCube(world, neighbour)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    @Override
+    public ChunkRenderTypeSet getRenderTypes(BlockState state, Random random, ModelData data) {
+        var batch = data.get(GEOMETRY);
+        return batch == null ? super.getRenderTypes(state, random, data) : batch.layers();
+    }
+
+    @Override
+    public List<BakedQuad> getQuads(BlockState state, Direction side, Random random, ModelData data, RenderLayer layer) {
+        if (state != null && state.getBlock() instanceof PortalPanelBlock) {
+            return side == null ? panel(state, random, data, layer) : List.of();
+        }
+        var batch = data.get(GEOMETRY);
+        if (batch == null) return super.getQuads(state, side, random, data, layer);
+        // Every smoothed face has already been culled against the true shape of its neighbours.
+        if (side != null) return List.of();
+        if (layer != null) return batch.quads().getOrDefault(layer, List.of());
+        return batch.quads().values().stream().flatMap(List::stream).toList();
+    }
+
+    private List<BakedQuad> panel(BlockState state, Random random, ModelData data, RenderLayer layer) {
+        var out = new ArrayList<BakedQuad>();
+        int normal = state.get(PortalPanelBlock.FACING).getAxis().ordinal();
+        for (int index = 0; index <= DIRECTIONS.length; index++) {
+            var side = index == DIRECTIONS.length ? null : DIRECTIONS[index];
+            for (var quad : super.getQuads(state, side, random, data, layer)) {
+                int[] packed = quad.getVertexData().clone();
+                for (int i = 0; i < 4; i++) for (int axis = 0; axis < 3; axis++) {
+                    if (axis == normal) continue;
+                    int offset = i * (packed.length / 4) + axis;
+                    float p = Float.intBitsToFloat(packed[offset]);
+                    packed[offset] = Float.floatToRawIntBits(.5f + (p - .5f) * (float)(2 * PortalPanelBlock.HALF_SPAN));
+                }
+                out.add(new BakedQuad(packed, quad.getColorIndex(), quad.getFace(), quad.getSprite(),
+                        quad.hasShade(), quad.hasAmbientOcclusion()));
+            }
+        }
+        return out;
+    }
+
+    private static List<BakedQuad> bake(BlockRenderView world, BlockPos pos, HybridTerrain.Data data,
+                                        List<HybridMesh.Face> faces, BakedModel source, ModelData extra,
+                                        RenderLayer layer, Random random, boolean baseLayer) {
+        long seed = data.source().getRenderingSeed(pos);
+        random.setSeed(seed);
+        var unculled = source.getQuads(data.source(), null, random, extra, layer);
+        var out = new ArrayList<BakedQuad>(faces.size() * 2);
+        var client = MinecraftClient.getInstance();
+        // HybridMesh groups faces by direction. Resolve template quads only for visible sides.
+        int last = -1;
+        var templates = new ArrayList<BakedQuad>();
+        for (var face : faces) {
+            if (face.direction() != last) {
+                last = face.direction();
+                var direction = DIRECTIONS[last];
+                random.setSeed(seed);
+                templates.clear();
+                templates.addAll(source.getQuads(data.source(), direction, random, extra, layer));
+                for (var quad : unculled) if (quad.getFace() == direction) templates.add(quad);
+                if (templates.isEmpty() && baseLayer) templates.add(null);
+            }
+            for (var template : templates) {
+                int colour = template != null && template.hasColor()
+                        ? client.getBlockColors().getColor(data.source(), world, pos, template.getColorIndex()) : -1;
+                colour = ThermalDrillCell.tint(colour, data.heat());
+                if (data.organic() || data.mask() != MicroGrid.FULL) {
+                    emit(out, face, TRIANGLE_A, template, colour, source, data.heat() > 0);
+                    emit(out, face, TRIANGLE_B, template, colour, source, data.heat() > 0);
+                } else {
+                    emit(out, face, QUAD, template, colour, source, data.heat() > 0);
+                }
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    private static void emit(List<BakedQuad> out, HybridMesh.Face face, int[] order, BakedQuad template,
+                             int colour, BakedModel source, boolean emissive) {
+        var a = face.vertices().get(order[0]).position();
+        var b = face.vertices().get(order[1]).position();
+        var c = face.vertices().get(order[2]).position();
+        double ux = b.x()-a.x(), uy = b.y()-a.y(), uz = b.z()-a.z();
+        double vx = c.x()-a.x(), vy = c.y()-a.y(), vz = c.z()-a.z();
+        double nx = uy*vz-uz*vy, ny = uz*vx-ux*vz, nz = ux*vy-uy*vx;
+        double length = Math.sqrt(nx*nx + ny*ny + nz*nz);
+        if (length < 1e-10) return;
+        var sprite = template != null ? template.getSprite() : source.getParticleSprite();
+        int[] packed = new int[STRIDE * 4];
+        for (int i = 0; i < 4; i++) {
+            var vertex = face.vertices().get(order[i]);
+            var p = vertex.position();
+            var t = vertex.texturePosition();
+            int offset = i * STRIDE;
+            packed[offset] = Float.floatToRawIntBits((float)p.x());
+            packed[offset+1] = Float.floatToRawIntBits((float)p.y());
+            packed[offset+2] = Float.floatToRawIntBits((float)p.z());
+            packed[offset+3] = Integer.reverseBytes((colour << 8) | 255);
+            double u = face.direction() < 4 ? t.x() : t.z();
+            double v = face.direction() < 2 ? t.z() : t.y();
+            double texU = 0, texV = 0;
+            if (template != null) {
+                // Resample the original UVs so neighbouring fragments retain their texture phase.
+                int[] original = template.getVertexData();
+                int stride = original.length / 4;
+                for (int j = 0; j < 4; j++) {
+                    double ju = Float.intBitsToFloat(original[j*stride + (face.direction() < 4 ? 0 : 2)]);
+                    double jv = Float.intBitsToFloat(original[j*stride + (face.direction() < 2 ? 2 : 1)]);
+                    double weight = (ju > .5 ? u : 1-u) * (jv > .5 ? v : 1-v);
+                    texU += weight * Float.intBitsToFloat(original[j*stride+4]);
+                    texV += weight * Float.intBitsToFloat(original[j*stride+5]);
+                }
+            } else {
+                texU = sprite.getFrameU((float)u);
+                texV = sprite.getFrameV((float)(face.direction() < 2 ? v : 1-v));
+            }
+            packed[offset+4] = Float.floatToRawIntBits((float)texU);
+            packed[offset+5] = Float.floatToRawIntBits((float)texV);
+            packed[offset+6] = emissive ? 0x00f000f0 : 0;
+            var n = vertex.normal();
+            packed[offset+7] = n.x()*nx + n.y()*ny + n.z()*nz > length * .15
+                    ? normal(n.x(), n.y(), n.z()) : normal(nx/length, ny/length, nz/length);
+        }
+        out.add(new BakedQuad(packed, -1, DIRECTIONS[face.direction()], sprite, !emissive, !emissive));
+    }
+
+    private static int normal(double x, double y, double z) {
+        return (Math.round((float)x * 127) & 255) | ((Math.round((float)y * 127) & 255) << 8)
+                | ((Math.round((float)z * 127) & 255) << 16);
+    }
+}

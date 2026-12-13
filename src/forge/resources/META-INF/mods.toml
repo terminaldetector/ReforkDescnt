@@ -1,0 +1,24 @@
+modLoader="javafml"
+loaderVersion="[52,53)"
+license="MIT"
+
+[[mods]]
+modId="drmd"
+version="${file.jarVersion}"
+displayName="Ungravity Sol"
+authors="Terminal, DRMD Team"
+description='''Inertial 6DoF flight, destructible BlockBody structures, drones and orbital exploration.'''
+
+[[dependencies.drmd]]
+modId="forge"
+mandatory=true
+versionRange="[52.1.2,53)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.drmd]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.21.1,1.21.2)"
+ordering="NONE"
+side="BOTH"

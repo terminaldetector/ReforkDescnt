@@ -71,6 +71,7 @@ public final class AltitudeCloudRenderer {
     private static boolean eligible(MinecraftClient c){
         if(OffscreenWorldView.busy()||c.world==null||c.world.getRegistryKey()!=World.OVERWORLD||!DescentConfig.cloudPolicy.enabled()
                 ||suspended||SkyContinuum.shaderPackActive()
+                ||VoxyCoverage.covers(c.world)
                 ||DistantHorizonsCompat.coverage(c.world)
                     !=DistantHorizonsCompat.Coverage.NONE
                 ||WorldModeAuthority.isVanilla(c.world))return false;

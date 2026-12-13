@@ -29,6 +29,7 @@ public final class PlanetFloorRenderer {
 
 	public static void register() {
 		HorizonShader.register();
+        VoxyCoverage.register();
         com.terminaldetector.drmd.client.cloud.AltitudeCloudRenderer.register();
         WorldRenderEvents.BEFORE_ENTITIES.register(PlanetFloorRenderer::render);
 	}
@@ -49,6 +50,7 @@ public final class PlanetFloorRenderer {
 		boolean endDim = mc.world.getRegistryKey() == World.END;
 		boolean overworld = mc.world.getRegistryKey() == World.OVERWORLD;
 		if (!endDim && !overworld) return;
+		if (VoxyCoverage.covers(mc.world)) return;
 		boolean observedOnly = overworld && CubicAvailability.backend(mc.world) != CubicAvailability.Backend.STOCK;
 		if (overworld && DistantHorizonsCompat.coverage(mc.world) != DistantHorizonsCompat.Coverage.NONE
 				&& (observedOnly || !DescentConfig.planetFloorWithDistantHorizons)) return;
