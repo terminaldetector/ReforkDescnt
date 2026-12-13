@@ -116,7 +116,9 @@ public final class FlightSystem {
 				|| Math.abs(vertical) > 0.01f || Math.abs(rollInput) > 0.01f
 				|| in.dash || player.handSwinging;
 
-		if (hasInput) {
+		// A pilot reading the map must not start falling after the idle timeout.
+		boolean subspace = com.terminaldetector.drmd.world.subspace.SubspaceSystem.insideOrigin(player) != null;
+		if (subspace || hasInput) {
 			data.setIdleTimer(0f);
 			data.setGravityFactor(0f);
 		} else {
@@ -185,7 +187,7 @@ public final class FlightSystem {
 		float speedMult = afterburner ? AfterburnerTiers.speedMult(abTier, engAlloc) : 1f;
 
 		// Atmospheric bands: thin air / near-space / End vacuum → less drag, more thrust
-		double ambientGravity = FlightEnvironment.ambientGravity(player.getWorld(), player.getY());
+		double ambientGravity = subspace ? 0 : FlightEnvironment.ambientGravity(player.getWorld(), player.getY());
 		boolean endVacuum = ambientGravity == 0;
 		var environment=FlightEnvironment.resolve(player.getWorld(),player.getPos(),accelMult,speedMult,effDrag);
 		accelMult=environment.accelerationMultiplier();
@@ -228,10 +230,12 @@ public final class FlightSystem {
 			}
 		}
 		if (g > 0) vel = vel.add(gravDir.multiply(g * dt));
-		Vec3d lunarImpulse = FlightEnvironment.lunarImpulse(player.getWorld(), player.getPos(), dt);
-		if (lunarImpulse != Vec3d.ZERO) vel = vel.add(lunarImpulse);
-		Vec3d wind = FlightEnvironment.windImpulse(player.getWorld(), player.getPos(), vel, dt);
-		if (wind != Vec3d.ZERO) vel = vel.add(wind);
+		if (!subspace) {
+			Vec3d lunarImpulse = FlightEnvironment.lunarImpulse(player.getWorld(), player.getPos(), dt);
+			if (lunarImpulse != Vec3d.ZERO) vel = vel.add(lunarImpulse);
+			Vec3d wind = FlightEnvironment.windImpulse(player.getWorld(), player.getPos(), vel, dt);
+			if (wind != Vec3d.ZERO) vel = vel.add(wind);
+		}
 
 		// Dash
 		if (in.dash && data.getDashCooldown() <= 0 && EnergySystem.tryConsume(data, "engines", EnergySystem.DASH_COST)) {

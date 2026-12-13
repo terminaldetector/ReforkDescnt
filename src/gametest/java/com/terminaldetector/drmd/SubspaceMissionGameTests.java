@@ -174,7 +174,7 @@ public final class SubspaceMissionGameTests {
                     throw failure;
                 }
                 close();
-                System.out.println("SUBSPACE_MISSION_PASS survival=1 calibrator=true edgeFlight=true lattice=true sparse=true shortcut=true rejoin=flight,walk cache=true boss=1 retries=2 guards=2 repair=true artifacts=1 returned=true ticks="+ticks);
+                System.out.println("SUBSPACE_MISSION_PASS survival=1 calibrator=true edgeFlight=true lattice=true sparse=true shortcut=true idleZeroG=true rejoin=flight,walk cache=true boss=1 retries=2 guards=2 repair=true artifacts=1 returned=true ticks="+ticks);
                 c.complete();
             }
 
@@ -221,6 +221,12 @@ public final class SubspaceMissionGameTests {
         c.assertTrue(Math.abs(player.getX()-EXIT.getX()-.5)<1e-6 && Math.abs(player.getY()-(EXIT.getY()+.5-2.2))<1e-6
                 && player.getZ()>EXIT.getZ()+1 && SubspaceSystem.freeFlightInside(player),
                 "a lower-edge crossing preserves the pilot's actual vertical offset");
+        data.setFlightVelocity(Vec3d.ZERO);
+        data.setIdleTimer(FlightSystem.IDLE_GRAV_SEC+FlightSystem.IDLE_GRAV_RAMP);
+        data.setGravityFactor(1f);
+        FlightSystem.tick(player,data);
+        c.assertTrue(data.getIdleTimer()==0 && data.getGravityFactor()==0 && data.getFlightVelocity().lengthSquared()<1e-12,
+                "reading the map in subspace must not trigger terrestrial gravity or wind");
         var arrival = SubspaceSystem.view(player);
         SupporterGameTests.checkExpeditionGuide(c,player,EXIT,ENERGY);
         c.assertTrue(arrival.objective()==2 && ENERGY.equals(arrival.target()) && arrival.entered()

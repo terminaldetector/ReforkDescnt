@@ -4,6 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.client.compat.OptiFineBridge;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
+import com.terminaldetector.drmd.client.portal.MirrorReflectionRenderer;
 import com.terminaldetector.drmd.client.presentation.ScenePresentation;
 import com.terminaldetector.drmd.forge.client.rendering.v1.CoreShaderRegistrationCallback;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderContext;
@@ -96,6 +97,7 @@ public final class SubspacePrism {
             RenderSystem.depthMask(sceneDepth==0 && !preview);
             RenderSystem.setShader(()->shader);
             RenderSystem.setShaderTexture(0,sceneDepth);
+            shader.getUniform("RayScale").set(1f,1f,1f);
             shader.getUniform("SkyMatrix").set(new Matrix4f(projection).mul(view));
             shader.getUniform("Dynamics").set(clock,phase,fold,calm?0f:1f);
             var main=mc.getFramebuffer();
@@ -105,6 +107,24 @@ public final class SubspacePrism {
             var mesh=Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS,VertexFormats.POSITION);
             for (int i:FACES) mesh.vertex(x+((i&1)==0?-20:20),y+((i&2)==0?-16:16),z+((i&4)==0?-28:28));
             BufferRenderer.drawWithGlobalProgram(mesh.end());
+            // The last bounce on a chamber wall reflects the environment. Full views
+            // composite over it later. No recursive world render or additional FBO.
+            if (!preview && DescentConfig.mirrorReflection) {
+                RenderSystem.depthMask(false);
+                for (var surface : MirrorReflectionRenderer.surfaces()) {
+                    var face=surface.anchor();
+                    var pos=face.pos();
+                    if (!SubspaceSkyState.chamber(pos.getX()-o.getX(),pos.getY()-o.getY(),pos.getZ()-o.getZ())) continue;
+                    var normal=face.normal();
+                    if (eye.subtract(face.planePoint()).dotProduct(normal)<=0) continue;
+                    // Vanilla block normals are axial, so reflection flips exactly one coordinate.
+                    shader.getUniform("RayScale").set(normal.x==0?1f:-1f,normal.y==0?1f:-1f,normal.z==0?1f:-1f);
+                    var panes=Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS,VertexFormats.POSITION);
+                    for (var polygon:surface.apertures()) for (var p:polygon)
+                        panes.vertex((float)(p.x()-eye.x),(float)(p.y()-eye.y),(float)(p.z()-eye.z));
+                    BufferRenderer.drawWithGlobalProgram(panes.end());
+                }
+            }
         } finally {
             RenderSystem.depthMask(write);
             RenderSystem.depthFunc(func);

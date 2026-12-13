@@ -4,6 +4,16 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SubspaceSkyStateTest {
+    @Test void onlyTheThreeWallsReflectTheEnvironment() {
+        int count=0;
+        for (var cell:com.terminaldetector.drmd.world.subspace.SubspaceLayout.cells()) {
+            boolean chamber=SubspaceSkyState.chamber(cell.x(),cell.y(),cell.z());
+            assertEquals(cell.kind().mirror(),chamber);
+            if (chamber) count++;
+        }
+        assertEquals(75,count);
+    }
+
     @Test void mirrorsAndPausesDoNotSpeedUpTheTransition() {
         var sky=new SubspaceSkyState();
         assertEquals(0f,sky.update(15,0));

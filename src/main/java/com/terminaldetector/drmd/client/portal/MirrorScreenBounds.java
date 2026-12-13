@@ -13,7 +13,14 @@ public final class MirrorScreenBounds {
 	 *              part that is.
 	 */
 	public record Box(int x, int y, int width, int height, boolean valid) {
-		public static final Box INVALID = new Box(0, 0, 0, 0, false);
+		/** The pilot's sightline takes priority over an oblique wall at the edge. */
+        public long priority(int screenWidth, int screenHeight) {
+            if (!valid) return -1;
+            int cx=screenWidth/2, cy=screenHeight/2;
+            boolean centered=x<=cx && cx<x+width && y<=cy && cy<y+height;
+            return (centered ? (long)screenWidth*screenHeight : 0L) + (long)width*height;
+        }
+        public static final Box INVALID = new Box(0, 0, 0, 0, false);
 	}
 
 	/**

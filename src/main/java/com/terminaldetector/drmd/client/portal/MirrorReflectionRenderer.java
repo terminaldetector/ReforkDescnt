@@ -40,7 +40,10 @@ public final class MirrorReflectionRenderer {
 		return cachedMirrors.size();
 	}
 
-	public static void register() {
+	/** Read-only snapshot for the sky pass, shared with the nested view without another scan. */
+    public static List<MirrorSurface> surfaces() { return cachedMirrors; }
+
+    public static void register() {
 		ClientTickEvents.END_CLIENT_TICK.register(MirrorReflectionRenderer::onClientTick);
 	}
 
@@ -55,7 +58,7 @@ public final class MirrorReflectionRenderer {
 		}
 		if (++scanAge < SCAN_PERIOD_TICKS) return;
 		scanAge = 0;
-		cachedMirrors = MirrorSurface.join(MirrorScanner.findNearby(mc.world, mc.player.getBlockPos(), SCAN_CHUNK_RADIUS));
+		cachedMirrors = List.copyOf(MirrorSurface.join(MirrorScanner.findNearby(mc.world, mc.player.getBlockPos(), SCAN_CHUNK_RADIUS)));
 	}
 
 	static void renderFrame(OffscreenWorldView.Frame frame) {
@@ -74,31 +77,28 @@ public final class MirrorReflectionRenderer {
 		Matrix4f outerProjection = frame.projection();
 		Matrix4f outerPosition = frame.position();
 
-		// Several mirrors can now be on screen at once — each composite is masked by its depth-tested apertures, so
-		// they no longer overwrite each other the way full-screen draws did. Nearest first, capped:
-		// every mirror costs a full world render, so the cap is the real budget, not the range gate.
-		Vec3d cameraPos = camera.getPos();
-		int inRange = 0;
-		List<MirrorSurface> visible = new ArrayList<>();
-		for (MirrorSurface mirror : cachedMirrors) {
-			double distance = Math.sqrt(mirror.squaredDistance(cameraPos));
-			if (!MirrorRenderGate.shouldRender(OffscreenWorldView.depth(), MirrorRenderGate.DEFAULT_MAX_RECURSION_DEPTH,
-					distance, BASE_RENDER_RANGE)) {
-				continue;
-			}
-			inRange++;
-			if (!hasLineOfSight(camera, mirror)) continue;
-			visible.add(mirror);
-		}
-		visible.sort(Comparator.comparingDouble(m -> m.squaredDistance(cameraPos)));
-
-		int drawn = 0;
-		for (MirrorSurface mirror : visible) {
-			if (drawn >= MAX_MIRRORS_PER_FRAME) break;
-			// Counts only mirrors that actually rendered: one whose box is off-screen costs nothing and
-			// must not use up a slot a visible one behind it could have had.
-			if (renderReflection(frame, accessor, camera, outerProjection, outerPosition, mirror)) drawn++;
-		}
+	    // Project once. A pair of nearby side walls must not starve the mirror under the reticle.
+        Vec3d cameraPos = camera.getPos();
+        int inRange = 0;
+        record Candidate(MirrorSurface surface, MirrorScreenBounds.Box box, double distance) {}
+        List<Candidate> visible = new ArrayList<>();
+        for (var mirror : cachedMirrors) {
+            double distance = Math.sqrt(mirror.squaredDistance(cameraPos));
+            if (!MirrorRenderGate.shouldRender(OffscreenWorldView.depth(), MirrorRenderGate.DEFAULT_MAX_RECURSION_DEPTH,
+                    distance, BASE_RENDER_RANGE)) continue;
+            inRange++;
+            var box = screenBox(outerProjection, outerPosition, mirror, cameraPos);
+            if (box.valid() && hasLineOfSight(camera, mirror)) visible.add(new Candidate(mirror,box,distance));
+        }
+        int w=MirrorFramebuffer.width(),h=MirrorFramebuffer.height();
+        visible.sort(Comparator.<Candidate>comparingLong(c->c.box().priority(w,h)).reversed()
+                .thenComparingDouble(Candidate::distance));
+        int drawn = 0;
+        for (var candidate : visible) {
+            if (drawn >= MAX_MIRRORS_PER_FRAME) break;
+            if (renderReflection(frame, accessor, camera, outerProjection, outerPosition,
+                    candidate.surface(), candidate.box())) drawn++;
+        }
 
 		// A mirror is seen from either side, so the facing stage does not apply here and is reported as
 		// passed rather than invented: the found count is handed in for it.
@@ -111,7 +111,7 @@ public final class MirrorReflectionRenderer {
 	/** @return true when the reflection actually reached the screen, false when it was skipped. */
 	private static boolean renderReflection(OffscreenWorldView.Frame frame, CameraAccessor accessor, Camera camera,
 			Matrix4f outerProjection, Matrix4f outerPosition,
-			MirrorSurface surface) {
+			MirrorSurface surface, MirrorScreenBounds.Box box) {
         var mirror=surface.anchor();
 		Vec3d originalPos = camera.getPos();
 
@@ -125,12 +125,6 @@ public final class MirrorReflectionRenderer {
 		PortalTransform.Vec3 reflectedPos = PortalTransform.reflectPoint(toPure(originalPos), planePoint, normal);
 		PortalTransform.Vec3 reflectedLook = PortalTransform.reflectVector(lookDirection, normal);
 		PortalTransform.YawPitch reflectedAngles = PortalTransform.vectorToYawPitch(reflectedLook);
-
-		// Where the mirror's own face lands on screen, measured with the OUTER camera and its matrices,
-		// before anything is reflected. Computed up front rather than after the render: an invalid box
-		// means there is nowhere to put the result, so bailing here also skips a whole world render.
-		MirrorScreenBounds.Box box = screenBox(outerProjection, outerPosition, surface, originalPos);
-		if (!box.valid()) return false;
 
 		// The mirror's own plane is also the clip plane: the reflected camera stands behind it, so
 		// without this the reflection is a picture of the wall the mirror is mounted on. Keeping the

@@ -19,6 +19,11 @@ public final class SubspaceSkyState {
 
     public void reset() { previous = Double.NaN; }
 
+    public static boolean chamber(int x,int y,int z) {
+        if (y < -2 || y > 2) return false;
+        return ((x==7 || x==13) && z>=26 && z<=30) || (z==31 && x>=8 && x<=12);
+    }
+
     // Smoothly fold the pattern around the three reflecting walls. No change to pilot pose.
     public static float fold(double x, double y, double z) {
         double dx=x-10.5, dy=y-.5, dz=z-28.5;

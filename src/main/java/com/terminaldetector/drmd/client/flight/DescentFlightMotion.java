@@ -165,7 +165,9 @@ public final class DescentFlightMotion {
 		}
 
 		// Match server micro-g + idle gravity ramp so the predictor does not fight SyncPayload sink.
-		double ambientGravity = FlightEnvironment.ambientGravity(mc.world, mc.player.getY());
+		boolean subspace = com.terminaldetector.drmd.network.SubspaceSync.inside(mc.world.getRegistryKey().getValue(),
+				mc.player.getX(), mc.player.getY(), mc.player.getZ());
+		double ambientGravity = subspace ? 0 : FlightEnvironment.ambientGravity(mc.world, mc.player.getY());
 		if (ambientGravity > 0) {
 			// Only the idle factor is synced, so the predictor uses the default gravity tuning.
 			double g = DescentMod.su(FlightSystem.MICRO_GRAV)
@@ -174,10 +176,12 @@ public final class DescentFlightMotion {
 				vel = vel.add(0, -g * dt * ambientGravity, 0);
 			}
 		}
-		Vec3d lunarImpulse = FlightEnvironment.lunarImpulse(mc.world, mc.player.getPos(), dt);
-		if (lunarImpulse != Vec3d.ZERO) vel = vel.add(lunarImpulse);
-		Vec3d wind = FlightEnvironment.windImpulse(mc.world, mc.player.getPos(), vel, dt);
-		if (wind != Vec3d.ZERO) vel = vel.add(wind);
+		if (!subspace) {
+			Vec3d lunarImpulse = FlightEnvironment.lunarImpulse(mc.world, mc.player.getPos(), dt);
+			if (lunarImpulse != Vec3d.ZERO) vel = vel.add(lunarImpulse);
+			Vec3d wind = FlightEnvironment.windImpulse(mc.world, mc.player.getPos(), vel, dt);
+			if (wind != Vec3d.ZERO) vel = vel.add(wind);
+		}
 
 		double speed = vel.length();
 		if (speed > 1e-4) {
