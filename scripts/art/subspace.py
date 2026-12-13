@@ -67,6 +67,14 @@ def frame(kind,phase,aurora=False):
                 line([(32+q*cos(v),32+q*sin(v)) for q in (1,3)],violet,.8)
     # Half-beams touch on tile boundaries. Adjacent faces become a single edge.
     square(.45,c,1.5)
+    if kind=='dark':
+        # A faint rotating hypercube inside each membrane. Long cycle, no flashes.
+        a=phase*pi/2
+        outer=polygon(4,26,pi/4+a)
+        inner=polygon(4,10+2*sin(4*a),pi/4-a)
+        loop(outer,dim(blue,.29),.85)
+        loop(inner,dim(violet,.48),1)
+        bridge(outer,inner,dim(pink,.28),.85)
     if kind in ('frame','dark'):
         for i in (0,1):
             for j in (0,1):
@@ -76,7 +84,7 @@ def frame(kind,phase,aurora=False):
     elif kind=='glass':
         outer=polygon(4,43,pi/4)
         for index in range(5):
-            inner=polygon(4,31*.70**index,pi/4+.18*(index+1))
+            inner=polygon(4,31*.70**index,pi/4+(.17+.19*sin(phase*2*pi))*(index+1))
             bridge(outer,inner,dim(blue,.54),.8)
             loop(inner,dim(violet if index%2==0 else pink,1-index*.13),1)
             outer=inner
@@ -126,7 +134,14 @@ def frame(kind,phase,aurora=False):
     for radius,factor in ((1.4,.53),(4.0,.25)):
         halo=lines.filter(ImageFilter.GaussianBlur(radius*S)).point(lambda x:int(x*factor))
         base=ImageChops.add(base,halo)
-    return ImageChops.add(base,lines).resize((SIZE,SIZE),Image.Resampling.LANCZOS)
+    sprite=ImageChops.add(base,lines).resize((SIZE,SIZE),Image.Resampling.LANCZOS)
+    if kind in ('dark','glass'):
+        r,g,b=sprite.split()
+        # High-opacity edges remain legible even when multiple sheets overlap.
+        low=118 if kind=='dark' else 48
+        alpha=ImageChops.lighter(ImageChops.lighter(r,g),b).point(lambda v:min(255,low+2*v))
+        sprite.putalpha(alpha)
+    return sprite
 
 def main(aurora=False):
     faces={k:{"texture":"#all","cullface":k} for k in ("north","south","east","west","up","down")}
@@ -135,15 +150,18 @@ def main(aurora=False):
         "elements":[{"from":[0,0,0],"to":[16,16,16],"shade":False,"faces":faces}]})
     for kind in ('dark','frame','glass','cyan','violet','light','gold','energy','vault','cache'):
         name='subspace_'+kind
-        count={'energy':8,'vault':16,'light':12}.get(kind,1)
-        atlas=Image.new("RGB",(SIZE,SIZE*count))
+        count={'energy':8,'vault':16,'light':12,'glass':16,'dark':16}.get(kind,1)
+        membrane=kind in ("dark","glass")
+        atlas=Image.new("RGBA" if membrane else "RGB",(SIZE,SIZE*count))
         for k in range(count):atlas.paste(frame(kind,k/count,aurora),(0,SIZE*k))
         target=ROOT/'textures/block'/f'{name}.png'
         atlas.save(target,optimize=True)
-        if count>1:save(target.with_suffix('.png.mcmeta'),{"animation":{"frametime":6,"interpolate":True}})
+        if count>1:save(target.with_suffix('.png.mcmeta'),{"animation":{"frametime":10 if membrane else 6,"interpolate":True}})
         model='drmd:block/'+name
         save(ROOT/'blockstates'/f'{name}.json',{"variants":{"":{"model":model}}})
-        save(ROOT/'models/block'/f'{name}.json',{"parent":"drmd:block/subspace_grid","textures":{"all":model}})
+        info={"parent":"drmd:block/subspace_grid","textures":{"all":model}}
+        if membrane:info["render_type"]="minecraft:translucent"
+        save(ROOT/'models/block'/f'{name}.json',info)
         save(ROOT/'models/item'/f'{name}.json',{"parent":model})
 
 if __name__=='__main__':main()
