@@ -51,6 +51,7 @@ public final class SubspaceMissionGameTests {
             Participant visitor;
             int ticks;
             boolean entered, surveying;
+            int cooldownTicks;
             int logins;
             int retries;
             SubspaceFormEntity interrupted;
@@ -66,7 +67,9 @@ public final class SubspaceMissionGameTests {
                         visitor = connect(world,UUID.randomUUID(),true);
                         var owner=visitor.player;
                         var hand=net.minecraft.util.Hand.MAIN_HAND;
-                        owner.setPosition(Vec3d.ofBottomCenter(ENTRY.north(5).down()));
+                        var footing=ENTRY.north(5).down(2);
+                        world.setBlockState(footing,Blocks.STONE.getDefaultState(),Block.NOTIFY_LISTENERS);
+                        owner.setPosition(Vec3d.ofBottomCenter(footing.up()));
                         var tool=ModItems.SUBSPACE_CALIBRATOR;
                         owner.setStackInHand(hand,new ItemStack(tool));
                         c.assertTrue(tool.use(world,owner,hand).getResult().isAccepted() && owner.isUsingItem(),
@@ -79,9 +82,14 @@ public final class SubspaceMissionGameTests {
                     }
                     var player = visitor.player;
                     c.assertTrue(player.isAlive() && !player.isCreative() && !player.isSpectator(),"Survival visitor");
+                    // EmbeddedChannel is absent from the socket tick list. Advance ordinary
+                    // item use and cooldowns through the real player connection during the survey.
+                    if (!entered && (!surveying || player.isUsingItem())) player.networkHandler.tick();
                     if (!surveying) {
+                        c.assertTrue(++cooldownTicks<=5,"cooldown must expire in five player ticks");
                         var tool=ModItems.SUBSPACE_CALIBRATOR;
                         if(player.getItemCooldownManager().isCoolingDown(tool))return;
+                        c.assertTrue(cooldownTicks==5,"holding starts five ticks after cancellation");
                         c.assertTrue(tool.use(world,player,net.minecraft.util.Hand.MAIN_HAND).getResult().isAccepted()
                                 && player.isUsingItem(),"early release leaves the site open after cooldown");
                         surveying=true;
@@ -167,7 +175,10 @@ public final class SubspaceMissionGameTests {
 
             private void close() {
                 try { if (visitor!=null) visitor.close(); }
-                finally { chunks.close(); }
+                finally {
+                    world.setBlockState(ENTRY.north(5).down(2),Blocks.AIR.getDefaultState(),Block.NOTIFY_LISTENERS);
+                    chunks.close();
+                }
             }
         });
     }

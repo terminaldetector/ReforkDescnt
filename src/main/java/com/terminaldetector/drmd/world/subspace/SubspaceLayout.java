@@ -24,6 +24,11 @@ public final class SubspaceLayout {
     private SubspaceLayout() {}
     public static List<Cell> cells() { return CELLS; }
 
+    /** Relative coordinates use the same half-open block volume as the server collision box. */
+    public static boolean contains(double x,double y,double z) {
+        return x>=-X && x<X+1 && y>=MIN_Y && y<MAX_Y+1 && z>=MIN_Z && z<MAX_Z+1;
+    }
+
     private static int index(int x,int y,int z) {
         return x+X+WIDTH*((y-MIN_Y)+HEIGHT*(z-MIN_Z));
     }

@@ -50,8 +50,8 @@ public final class ModBlocks {
     }
 
     public static final Block SUBSPACE_FRAME=register("subspace_frame",new Block(gridSettings(Blocks.POLISHED_BLACKSTONE,0)));
-    public static final Block SUBSPACE_DARK=register("subspace_dark",new Block(gridSettings(Blocks.BLACK_CONCRETE,0)));
-    public static final Block SUBSPACE_GLASS=register("subspace_glass",new Block(gridSettings(Blocks.BLUE_STAINED_GLASS,0)));
+    public static final Block SUBSPACE_DARK=register("subspace_dark",new net.minecraft.block.TransparentBlock(gridSettings(Blocks.BLACK_CONCRETE,0).nonOpaque()));
+    public static final Block SUBSPACE_GLASS=register("subspace_glass",new net.minecraft.block.TransparentBlock(gridSettings(Blocks.BLUE_STAINED_GLASS,0).nonOpaque()));
     public static final Block SUBSPACE_CYAN=register("subspace_cyan",new Block(gridSettings(Blocks.CYAN_CONCRETE,0)));
     public static final Block SUBSPACE_VIOLET=register("subspace_violet",new Block(gridSettings(Blocks.PURPLE_CONCRETE,0)));
     public static final Block SUBSPACE_GOLD=register("subspace_gold",new Block(gridSettings(Blocks.YELLOW_CONCRETE,0)));

@@ -1,6 +1,8 @@
 package com.terminaldetector.drmd.client.screen;
 
 import com.terminaldetector.drmd.client.input.DescentKeybinds;
+import com.terminaldetector.drmd.client.config.DescentConfig;
+import net.minecraft.client.gui.tooltip.Tooltip;
 import com.terminaldetector.drmd.network.SubspaceSync;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
@@ -30,11 +32,20 @@ public final class SubspaceScreen extends Screen {
     private static Text nav(String key,Object... args){return Text.translatable("drmd.babel.journal."+key,args);}
     private SubspaceSync.View view(){return SubspaceSync.current(source.getRegistryKey().getValue());}
 
+    private static Text rasterLabel(){return label(DescentConfig.subspaceWireframe?"wire.on":"wire.off");}
+
     @Override protected void init(){
         left=Math.max(8,(width-436)/2);
         right=width-left;
         split=(left+right)/2;
         top=(height-220)/2;
+        var wire=addDrawableChild(ButtonWidget.builder(rasterLabel(),button->{
+            if(!valid())return;
+            DescentConfig.subspaceWireframe=!DescentConfig.subspaceWireframe;
+            DescentConfig.save();
+            button.setMessage(rasterLabel());
+        }).dimensions(right-208,top+5,80,18).build());
+        wire.setTooltip(Tooltip.of(label("wire.hint")));
         map=addDrawableChild(ButtonWidget.builder(label("map"),button->{
             if(!valid()||!hasRoute(view()))return;
             returning=true;
@@ -87,7 +98,7 @@ public final class SubspaceScreen extends Screen {
         ctx.fill(split,top+46,right,top+156,0xff081923);
         ctx.fill(left,top+156,right,top+220,0xff172335);
         ctx.fill(left,top+156,left+2,top+220,0xff000000|accent);
-        line(ctx,title,left+10,top+10,right-left-140,WHITE);
+        line(ctx,title,left+10,top+10,right-left-222,WHITE);
         line(ctx,label("journal"),left+10,top+33,split-left-20,DIM);
         line(ctx,label("route"),split+10,top+33,right-split-20,DIM);
         entry(ctx,1,state.entered(),step);

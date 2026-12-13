@@ -111,6 +111,7 @@ public class DescentClient {
 		com.terminaldetector.drmd.client.sky.OrbitalBeltSkyRenderer.register();
 		com.terminaldetector.drmd.client.sky.CoreSkyDome.register();
 		com.terminaldetector.drmd.client.planet.PlanetFloorRenderer.register();
+        com.terminaldetector.drmd.client.render.SubspacePrism.register();
 		// Physical UFOs render through the shared BlockBody renderer.
 		com.terminaldetector.drmd.client.render.MegaBeamViewRenderer.register();
 		com.terminaldetector.drmd.client.render.ConstructScaffoldRenderer.register();
@@ -289,6 +290,8 @@ public class DescentClient {
 		com.terminaldetector.drmd.forge.blockrenderlayer.v1.BlockRenderLayerMap.INSTANCE.putBlocks(
 				net.minecraft.client.render.RenderLayer.getTranslucent(),
 				com.terminaldetector.drmd.entity.ModWorldBlocks.LASER_BARRIER,
+				com.terminaldetector.drmd.entity.ModBlocks.SUBSPACE_GLASS,
+				com.terminaldetector.drmd.entity.ModBlocks.SUBSPACE_DARK,
 				com.terminaldetector.drmd.entity.ModBlocks.COMBAT_ZONE);
 		com.terminaldetector.drmd.forge.blockrenderlayer.v1.BlockRenderLayerMap.INSTANCE.putBlocks(
 				net.minecraft.client.render.RenderLayer.getCutout(),

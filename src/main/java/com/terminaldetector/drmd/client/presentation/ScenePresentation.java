@@ -6,6 +6,7 @@ import com.mojang.blaze3d.systems.VertexSorter;
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
+import com.terminaldetector.drmd.network.SubspaceSync;
 import com.terminaldetector.drmd.mixin.client.ViewFramebufferAccess;
 import com.terminaldetector.drmd.mixin.client.WorldViewTargetsAccess;
 import com.terminaldetector.drmd.world.level.WorldModeAuthority;
@@ -63,10 +64,16 @@ public final class ScenePresentation {
     }
     public static Frame begin(WorldRenderer renderer){
         var client=MinecraftClient.getInstance();var profile=DescentConfig.presentationProfile;var output=client.getFramebuffer();
-        if(profile==PresentationProfile.HYBRID_NATIVE || WorldModeAuthority.isVanilla(client.world)){
+        if(active!=null||OffscreenWorldView.busy()||client.world==null||client.gameRenderer.isRenderingPanorama())return null;
+        var pilot=client.player;
+        boolean localWire=DescentConfig.subspaceWireframe && pilot!=null && pilot.isAlive() && !pilot.isSpectator()
+                && client.getCameraEntity()==pilot
+                && SubspaceSync.inside(client.world.getRegistryKey().getValue(),pilot.getX(),pilot.getY(),pilot.getZ());
+        // Borrow the line raster for this world pass only. Never overwrite the user's global profile.
+        if(localWire)profile=PresentationProfile.RENDER_DEBUG;
+        if(profile==PresentationProfile.HYBRID_NATIVE || (!localWire && WorldModeAuthority.isVanilla(client.world))){
             last=new Stats(PresentationProfile.HYBRID_NATIVE,output.textureWidth,output.textureHeight,output.textureWidth,output.textureHeight,0,frames,fallbackFrames,false);return null;
         }
-        if(client.world==null||client.gameRenderer.isRenderingPanorama()||active!=null||OffscreenWorldView.busy())return null;
         if(client.getWindow().getFramebufferWidth()<=0||client.getWindow().getFramebufferHeight()<=0)return null;
         if(profile==PresentationProfile.RENDER_DEBUG){active=new Frame(client,output,null,null,profile);return active;}
         var size=PresentationSize.fit(output.textureWidth,output.textureHeight,DescentConfig.ps1SceneHeight,RenderSystem.maxSupportedTextureSize());

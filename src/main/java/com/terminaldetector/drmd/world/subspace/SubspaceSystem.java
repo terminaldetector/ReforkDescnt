@@ -284,17 +284,22 @@ public final class SubspaceSystem extends PersistentState {
             }else s.retryAt=world.getTime()+20;
         }
         if(s.stage==Stage.OPEN && world.getTime()%10==0)
-            for(var player:world.getPlayers())SubspaceSync.send(player,view(player));
+            for(var player:world.getPlayers())s.sync(player);
     }
 
     private BlockPos energy(){return exit.add(ENERGY_X,ENERGY_Y,ENERGY_Z);}
     private BlockPos vault(){return exit.add(VAULT_X,VAULT_Y,VAULT_Z);}
     private BlockPos arena(){return exit.add(BOSS_X,BOSS_Y,BOSS_Z);}
     private int flags(ServerPlayerEntity p){return members.getOrDefault(p.getUuid(),0);}
+    private void sync(ServerPlayerEntity player){
+        // The journal survives a return. Only an actual gate crossing grants the local raster scope.
+        boolean inside=stage==Stage.OPEN && (flags(player)&(INSIDE|ENTERED))==(INSIDE|ENTERED);
+        SubspaceSync.send(player,view(player),inside?exit:null);
+    }
     private void update(ServerPlayerEntity p,int next){
         members.put(p.getUuid(),next);
         markDirty();
-        SubspaceSync.send(p,view(p));
+        sync(p);
     }
     private static void hint(ServerPlayerEntity player,String message){
         player.sendMessage(Text.translatable("message.drmd.subspace."+message),false);
@@ -420,7 +425,7 @@ public final class SubspaceSystem extends PersistentState {
         s.markDirty();
         for(var player:world.getPlayers())if((s.flags(player)&INSIDE)!=0){
             hint(player,victory?"victory":"retry");
-            SubspaceSync.send(player,view(player));
+            s.sync(player);
         }
     }
 }

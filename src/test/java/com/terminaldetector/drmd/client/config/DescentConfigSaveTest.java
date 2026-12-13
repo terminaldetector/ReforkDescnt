@@ -15,6 +15,26 @@ class DescentConfigSaveTest {
 	Path folder;
 
 	@Test
+	void localWireframeDoesNotChangeGlobalProfile() throws Exception {
+		var config = folder.resolve("expedition.properties");
+		var backup = folder.resolve("before.properties");
+		DescentConfig.save(backup);
+		try {
+			Files.writeString(config,"presentationProfile=PS1_HYBRID\n");
+			DescentConfig.reload(config);
+			assertFalse(DescentConfig.subspaceWireframe);
+			DescentConfig.subspaceWireframe=true;
+			DescentConfig.save(config);
+			DescentConfig.subspaceWireframe=false;
+			DescentConfig.reload(config);
+			assertEquals(true,DescentConfig.subspaceWireframe);
+			assertEquals("PS1_HYBRID",DescentConfig.presentationProfile.name());
+		} finally {
+			DescentConfig.reload(backup);
+		}
+	}
+
+	@Test
 	void savingClientOptionsPreservesUnrecognizedKeysAndUpdatesKnownValues() throws Exception {
 		Path configFile = folder.resolve("drmd.properties");
 		Files.writeString(configFile, "futureAtmosphereQuality=3\nplanetFloor=" + !DescentConfig.planetFloor + "\n");
