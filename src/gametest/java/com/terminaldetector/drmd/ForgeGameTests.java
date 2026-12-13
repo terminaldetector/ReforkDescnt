@@ -54,6 +54,8 @@ public final class ForgeGameTests {
         event.register(com.terminaldetector.drmd.world.orbit.CitadelMountGameTests.class);
         event.register(FragmentRotationGameTests.class);
         event.register(PartGripGameTests.class);
+        event.register(CreateWorkpieceGameTests.class);
+        event.register(BoardingHandoverGameTests.class);
         event.register(FlyingTripodGameTests.class);
         event.register(SupporterGameTests.class);
         event.register(UnifiedInventoryGameTests.class);

@@ -20,6 +20,8 @@ public final class MechanismWrenchItem extends Item {
     @Override public void appendTooltip(ItemStack stack,TooltipContext context,List<Text> tooltip,TooltipType type){
         tooltip.add(Text.translatable("tooltip.drmd.mechanism.world"));
         tooltip.add(Text.translatable("tooltip.drmd.mechanism.bearings"));
+        tooltip.add(Text.translatable(ShaftDrive.available() ? "tooltip.drmd.mechanism.workpiece_create"
+                : "tooltip.drmd.mechanism.workpiece"));
         tooltip.add(Text.translatable("tooltip.drmd.mechanism.drive"));
         tooltip.add(Text.translatable("tooltip.drmd.mechanism.linear"));
         if (ShaftDrive.available()) tooltip.add(Text.translatable("tooltip.drmd.mechanism.shaft"));

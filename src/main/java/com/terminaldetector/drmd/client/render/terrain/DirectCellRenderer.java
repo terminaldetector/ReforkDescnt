@@ -106,8 +106,13 @@ final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity>
         }
         var buffer = consumers.getBuffer(CellLayer.INSTANCE);
         int width = sprite.getContents().getWidth(), height = sprite.getContents().getHeight();
+        // Rasterize only the occupied extent of thin remnants. The local coordinates
+        // still refer to the original block, so DDA, UVs and depth share the mesh frame.
+        int bounds = CellLayer.ATLAS.bounds(slot);
         for (int corner : EXIT) {
-            float x = corner & 1, y = (corner >> 1) & 1, z = corner >> 2;
+            float x = CellUploads.edge(bounds, 0, corner);
+            float y = CellUploads.edge(bounds, 1, corner);
+            float z = CellUploads.edge(bounds, 2, corner);
             buffer.vertex(pose, x, y, z).color(slot & 63, slot >> 6, 255, 255)
                     .texture(sprite.getMinU(), sprite.getMinV()).overlay(width, height)
                     .light(light).normal(x, y, z);

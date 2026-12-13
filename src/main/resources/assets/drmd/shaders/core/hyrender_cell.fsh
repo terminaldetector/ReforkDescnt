@@ -29,6 +29,14 @@ vec3 face(vec3 times, float t, vec3 stepDir) {
     return vec3(0, 0, -stepDir.z);
 }
 
+// Enter the half-open quarter cell on the far side of the crossed plane. At an
+// exact boundary a negative ray enters the lower cell. Parallel axes choose the
+// positive side, matching the server's RigidCellShape raycast.
+vec3 enteredCell(float t, bvec3 positive) {
+    vec3 p = (localEye + ray * t) * 4.0;
+    return mix(ceil(p) - 1.0, floor(p), positive);
+}
+
 uint readMask(int offset) {
     uvec4 b = uvec4(round(texelFetch(Sampler1, page + ivec2(offset, 0), 0) * 255.0));
     return b.x | (b.y << 8) | (b.z << 16) | (b.w << 24);
@@ -47,7 +55,7 @@ bool traceCell(float nearT, out float t, out vec3 normal) {
     entry = mix(entry, vec3(-1e20), parallel);
     leave = mix(leave, vec3(1e20), parallel);
     float start = maxAxis(entry);
-    float end = minAxis(leave);
+    float end = min(1.0, minAxis(leave));
     t = max(nearT, start);
     if (t >= end) return false;
     normal = face(entry, start, stepDir);
@@ -55,27 +63,31 @@ bool traceCell(float nearT, out float t, out vec3 normal) {
     uint octants = uint(round(texelFetch(Sampler1, page + ivec2(2, 0), 0).r * 255.0));
     if (octants == 0u) return false;
     uvec2 bits = uvec2(readMask(0), readMask(1));
-    vec3 cell = clamp(floor((localEye + ray * t) * 4.0), 0.0, 3.0);
+    vec3 cell = clamp(enteredCell(t, positive), 0.0, 3.0);
     for (int i = 0; i < 10; ++i) {
         ivec3 c = ivec3(cell);
         int octant = (c.y >> 1) * 4 + (c.z >> 1) * 2 + (c.x >> 1);
         bool skip = (octants & (1u << octant)) == 0u;
-        if (!skip) {
-            int bit = c.y * 16 + c.z * 4 + c.x;
-            if ((bits[bit >> 5] & (1u << (bit & 31))) != 0u) return true;
-        }
-
         vec3 lo = skip ? floor(cell * 0.5) * 2.0 : cell;
         vec3 hi = lo + (skip ? 2.0 : 1.0);
         vec3 boundary = mix(lo, hi, positive);
         vec3 times = mix((boundary * 0.25 - localEye) * inv, vec3(1e20), parallel);
         float nextT = minAxis(times);
+        // A grazing corner has no interior interval. Never publish the depth of
+        // a tangential neighbour merely because its occupancy bit is set.
+        // Four FP32 epsilons cover independent interpolation and reciprocal
+        // rounding at coincident X/Y/Z crossings. Never advance the ray by this amount.
+        const float tie = 4.0 * 1.1920929e-7;
+        if (!skip && min(nextT, end) > t * (1.0 + tie)) {
+            int bit = c.y * 16 + c.z * 4 + c.x;
+            if ((bits[bit >> 5] & (1u << (bit & 31))) != 0u) return true;
+        }
         if (nextT >= end) return false;
         normal = face(times, nextT, stepDir);
         t = max(t, nextT);
         // A coarse step can cross a fine plane on a second axis. Update it
         // too, and cross all tied exit planes exactly without an epsilon.
-        if (skip) cell = clamp(floor((localEye + ray * t) * 4.0), lo, hi - 1.0);
+        if (skip) cell = clamp(enteredCell(t, positive), lo, hi - 1.0);
         cell = mix(cell, mix(lo - 1.0, hi, positive), equal(times, vec3(nextT)));
     }
     return false;

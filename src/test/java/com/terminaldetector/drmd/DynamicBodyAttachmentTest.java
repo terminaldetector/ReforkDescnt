@@ -19,6 +19,16 @@ class DynamicBodyAttachmentTest {
         return new BodyMotion(1,floor(),v(0,0,0),start,Quat.IDENTITY,end,Quat.IDENTITY,b);
     }
     private static DynamicBodyAttachment.State standing(Vec3 velocity){return new DynamicBodyAttachment.State(v(0,.5,0),velocity,true,1);}
+    @Test void steeringTimeoutStopsMotionInputButPreservesLocalAim() {
+        var look=v(.8,0,-.6);
+        var input=new DynamicBodyAttachment.Input(.5,-1,true,look);
+        assertSame(input,input.afterSilence(4));
+        var timeout=input.afterSilence(5);
+        assertEquals(new DynamicBodyAttachment.Input(0,0,false,look),timeout);
+        var spin=new Quat(0,Math.sin(.4),0,Math.cos(.4));
+        assertEquals(spin.rotate(look),spin.rotate(timeout.look()));
+        assertSame(timeout,timeout.afterSilence(100));
+    }
     @Test void frictionPicksUpMovingDeckSpeedWithoutSnappingToAnAnchor() {
         var b=rigid(0,v(0,0,0),v(3,0,0));var state=standing(v(0,0,0));Vec3 pos=v(0,0,0);
         for(int i=0;i<30;i++) {

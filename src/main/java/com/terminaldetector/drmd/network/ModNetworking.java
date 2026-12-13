@@ -798,7 +798,7 @@ public final class ModNetworking {
 	}
 
 	public static void syncPlayer(ServerPlayerEntity player, DescentPlayerData data) {
-        ServerPlayNetworking.send(player,new DroneLoadoutPayload(com.terminaldetector.drmd.inventory.DroneLoadout.save(player)));
+        DroneLoadoutSync.sync(player);
 		// Ship velocity in blocks/tick, ready for the client to move on.
 		//
 		// It rides this payload rather than vanilla's EntityVelocityUpdateS2CPacket for two reasons:

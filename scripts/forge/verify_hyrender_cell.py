@@ -126,14 +126,21 @@ def setup(program):
     require(not gl.glGetError(), "OpenGL setup failed")
 
 
-def render(eye, mask):
+def render(eye, mask, scene_depth=1.0, tight=True):
+    # Independent reference for CellUploads.boundsOf, including single-bit remnants.
+    bounds = [(0., 1.)] * 3
+    if tight and mask:
+        occupied = [(i % 4, i // 16, (i // 4) % 4) for i in range(64) if mask >> i & 1]
+        bounds = [(min(axis) * .25, (max(axis) + 1) * .25) for axis in zip(*occupied)]
     vertices = []
     for axis in range(3):
         for side, winding in enumerate(((0, 1, 3, 0, 3, 2), (0, 3, 1, 0, 2, 3))):
             for i in winding:
                 p = [0] * 3
                 p[axis], p[(axis+1) % 3], p[(axis+2) % 3] = side, i & 1, i >> 1
-                vertices.extend([a-b for a, b in zip(p, eye)] + p)
+                p = [bounds[j][side] for j, side in enumerate(p)]
+                # Minecraft stores the corner in a signed normalized normal attribute.
+                vertices.extend([a-b for a, b in zip(p, eye)] + [int(v*127)/127 for v in p])
     data = (FLOAT * len(vertices))(*vertices)
     gl.glBufferData(BUFFER, c.sizeof(data), data, 0x88E4)
     pixels = bytearray(192 * 64 * 4)
@@ -144,6 +151,7 @@ def render(eye, mask):
             x, y, z = i % 4, i // 16, (i // 4) % 4
             pixels[at+8] |= 1 << ((y//2)*4 + (z//2)*2 + x//2)
     gl.glTexImage2D(TEXTURE, 0, 0x8058, 192, 64, 0, 0x1908, 0x1401, bytes(pixels))
+    gl.glClearDepth(c.c_double(scene_depth))
     gl.glClear(0x4100)
     gl.glDrawArrays(4, 0, 36)
     depth = (FLOAT * (DIM * DIM))()
@@ -154,7 +162,7 @@ def render(eye, mask):
 
 def reference(eye, x, y, mask):
     # Intersect every occupied microbox independently, without DDA or octants.
-    ray = ((2*x+1)/DIM-1, (2*y+1)/DIM-1, -1)
+    ray = ((2*x+1-DIM)/DIM, (2*y+1-DIM)/DIM, -1)
     best = FAR
     for i in range(64):
         if not (mask >> i) & 1:
@@ -163,7 +171,8 @@ def reference(eye, x, y, mask):
         for origin, direction, cell in zip(eye, ray, (i % 4, i // 16, (i // 4) % 4)):
             edge = cell * .25 - origin
             if direction == 0:
-                if edge > 0 or edge + .25 < 0:
+                # Like RigidCellShape: a ray parallel to a shared plane owns its positive side.
+                if edge > 0 or edge + .25 <= 0:
                     hi = -1
             else:
                 t1, t2 = edge / direction, (edge + .25) / direction
@@ -173,6 +182,51 @@ def reference(eye, x, y, mask):
     return FAR * (1 - NEAR / best) / (FAR - NEAR)
 
 
+def seam_cases():
+    # Binary-exact camera offsets. Pixel 24 moves -16/65 per unit of view depth,
+    # crossing x=.5 precisely at depth 65/128. Pixel 40 is its mirrored counterpart.
+    def bit(x, y, z):
+        return 1 << (x + 4*z + 16*y)
+
+    depth = DIM / 128
+    for shift in (0, -.001, .001):
+        for sign in (-1, 1):
+            x = 32 + sign * 8
+            start = .5 - sign * .125 + shift
+            for y in (32, x):
+                eye = (start, .375 if y == 32 else start, 1 + depth)
+                for ix in (1, 2):
+                    for iy in ((1,) if y == 32 else (1, 2)):
+                        yield eye, x, y, bit(ix, iy, 3)
+    # The fine plane can also coincide with a coarse step or be parallel to the ray.
+    for ix in (1, 2):
+        for iz in range(4):
+            yield (.625, .375, .25 + depth), 24, 32, bit(ix, 1, iz)
+            yield (.5, .375, 1.5), 32, 32, bit(ix, 1, iz)
+
+
+def verify_boundaries():
+    count = 0
+    for eye, x, y, mask in seam_cases():
+        expected = reference(eye, x, y, mask)
+        for tight in (False, True):
+            actual = render(eye, mask, tight=tight)[y*DIM+x]
+            require(math.isclose(expected, actual, abs_tol=1e-5),
+                    f"Seam {tight=} {eye=} {mask=:#018x} pixel=({x},{y}) {expected=} {actual=}")
+            count += 1
+    # Existing opaque geometry between the proxy's entrance and its exit must win
+    # through a hole, but a solid wall nearer than that geometry must still occlude it.
+    eye = (.375, .375, 1.5)
+    opaque = FAR * (1 - NEAR) / (FAR - NEAR)
+    for mask in (0, 1 << 17, 1 << 29, (1 << 17) | (1 << 29)):
+        expected = min(opaque, reference(eye, 32, 32, mask))
+        actual = render(eye, mask, opaque)[32*DIM+32]
+        require(math.isclose(expected, actual, abs_tol=1e-5),
+                f"Opaque depth {mask=:#018x} {expected=} {actual=}")
+        count += 1
+    print(f"HyRender cell: {count} seam and opaque-depth comparisons passed")
+
+
 def verify():
     total = 0
     eyes = ((.415,.489,1.13), (.455,.385,.74), (-.825,.267,1.87), (1.15,-.245,2.235), (.557,.334,6.15))
@@ -180,13 +234,16 @@ def verify():
     for eye in eyes:
         for mask in masks:
             depth = render(eye, mask)
+            unit_depth = render(eye, mask, tight=False)
             for y in range(0, DIM, 2):
                 for x in range(0, DIM, 2):
                     expected, actual = reference(eye, x, y, mask), depth[y*DIM+x]
-                    if not math.isclose(expected, actual, abs_tol=1e-5):
-                        raise RuntimeError(f"{eye=} {mask=:#018x} pixel=({x},{y}) {expected=} {actual=}")
+                    unit = unit_depth[y*DIM+x]
+                    if not (math.isclose(expected, actual, abs_tol=1e-5)
+                            and math.isclose(expected, unit, abs_tol=1e-5)):
+                        raise RuntimeError(f"{eye=} {mask=:#018x} pixel=({x},{y}) {expected=} {actual=} {unit=}")
                     total += 1
-    print(f"HyRender cell: {total} depth comparisons passed (tolerance 1e-5)")
+    print(f"HyRender cell: {total} depth comparisons passed (tolerance 1e-5, unit and tight proxies)")
 
 
 if __name__ == "__main__":
@@ -200,3 +257,4 @@ if __name__ == "__main__":
     context()
     setup(link(args.client_jar))
     verify()
+    verify_boundaries()

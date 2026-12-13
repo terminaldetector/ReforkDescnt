@@ -3,6 +3,9 @@ package com.terminaldetector.drmd;
 import com.mojang.authlib.GameProfile;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.network.BoardingNetworking;
+import com.terminaldetector.drmd.flight.FlightSystem;
+import com.terminaldetector.drmd.network.FlightBodyNetworking;
+import com.terminaldetector.drmd.world.contraption.boarding.FlightBodySystem;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -32,11 +35,77 @@ public final class BoardingVelocityGameTests {
             channel.runPendingTasks();channel.flushOutbound();int confirmations=0;
             for(var packet:List.copyOf(channel.outboundMessages()))if(packet instanceof net.minecraft.network.packet.s2c.play.PlayerPositionLookS2CPacket teleport){channel.writeInbound(new net.minecraft.network.packet.c2s.play.TeleportConfirmC2SPacket(teleport.getTeleportId()));confirmations++;}
             c.assertTrue(confirmations>0,"actual initial native position packet is confirmed through ordinary inbound handling");
-            var pending=ServerPlayNetworkHandler.class.getDeclaredField("requestedTeleportPos");pending.setAccessible(true);c.assertTrue(pending.get(p.networkHandler)==null,"real teleport confirmation precedes fixture position; no pending spawn retry");
+            java.lang.reflect.Field pending;
+            try { pending=ServerPlayNetworkHandler.class.getDeclaredField("requestedTeleportPos"); }
+            catch (NoSuchFieldException production) {
+                pending=ServerPlayNetworkHandler.class.getDeclaredField("awaitingPositionFromClient");
+            }
+            pending.setAccessible(true);
+            c.assertTrue(pending.get(p.networkHandler)==null,"real teleport confirmation precedes fixture position; no pending spawn retry");
             p.changeGameMode(GameMode.SURVIVAL);DescentPlayerData.get(p).setEnabled(false);p.getAbilities().flying=false;p.setNoGravity(true);p.setPosition(position);p.setVelocity(Vec3d.ZERO);com.terminaldetector.drmd.world.gravity.FootGravitySystem.forget(p.getUuid());
             c.assertTrue(!w.getServer().getNetworkIo().getConnections().contains(connection),"no double scheduling of an actual fixture connection");w.getServer().getNetworkIo().getConnections().add(connection);return user;
         }catch(ReflectiveOperationException error){user.close();throw new RuntimeException(error);}catch(RuntimeException|Error error){user.close();throw error;}
     }
+    static void movingDeckSuitHandover(TestContext c) {
+        var w=c.getWorld();
+        var at=c.getAbsolutePos(new BlockPos(8,140,8));
+        try(var chunks=new AiFixtureChunks(w,at,2)){
+            var cells=new ArrayList<BlockBodyEntity.Cell>();
+            for(int x=0;x<5;x++)for(int z=0;z<5;z++)
+                cells.add(new BlockBodyEntity.Cell(new BlockPos(x,0,z),Blocks.IRON_BLOCK.getDefaultState()));
+            var deck=BlockBodyEntity.createLocal(w,cells,Vec3d.of(at));
+            deck.setPhysicsGravity(false);
+            deck.setPassengerGravity(new Vec3(0,-16,0));
+            deck.physics().withLinearVelocity(new Vec3(3,0,0)).withAngularVelocity(new Vec3(0,.4,0));
+            try(var user=user(c,"deck-suit",deck.localToWorld(new Vec3d(3.5,1.001,2.5)))){
+                var p=user.player();
+                var data=DescentPlayerData.get(p);
+                p.setYaw(68);p.setPitch(-21);
+                p.setVelocity(deck.surfaceVelocityAt(p.getPos()).multiply(.05));
+                BoardingSystem.ready(p,BoardingNetworking.PROTOCOL);
+                int placementsBefore=placements(user).size();
+                deck.tick();BoardingSystem.tick(w);
+                var initial=BoardingSystem.state(p);
+                c.assertTrue(initial!=null,"moving field must be acquired before flight");
+                var localLook=initial.frame().inverse().rotate(BoardingSystem.pure(Vec3d.fromPolar(p.getPitch(),p.getYaw())));
+                deck.tick();BoardingSystem.tick(w);
+                var walking=BoardingSystem.state(p);
+                c.assertTrue(walking!=null&&walking.grounded()&&walking.support()==deck.getId(),"physical deck contact before takeoff");
+                var look=walking.frame().inverse().rotate(BoardingSystem.pure(Vec3d.fromPolar(p.getPitch(),p.getYaw())));
+                c.assertTrue(look.minus(localLook).length()<5e-4,"waiting for the first steering packet keeps the passenger's local heading");
+                int old=BoardingSystem.epoch(p);
+                var walk=new BoardingNetworking.Input(old,0,1,0,true,0,0,1);
+                c.assertTrue(BoardingSystem.receive(p,walk),"pending old walking command");
+                p.addVelocity(.01,0,.02);
+                var speed=p.getVelocity().multiply(20);
+                var start=p.getPos();
+                FlightSystem.toggle(p);
+                c.assertTrue(speed.length()>1&&data.isEnabled()&&data.getFlightVelocity().distanceTo(speed)<1e-7,
+                        "takeoff inherits world velocity and the intervening impulse exactly once");
+                c.assertTrue(BoardingSystem.epoch(p)==-1&&!BoardingSystem.receive(p,walk)&&p.getPos().equals(start),
+                        "takeoff retires the deck immediately without a position transfer");
+                deck.tick();FlightBodySystem.tick(w);BoardingSystem.tick(w);
+                int flying=FlightBodySystem.epoch(p);
+                var command=new FlightBodyNetworking.Input(flying,0);
+                c.assertTrue(flying>=0&&FlightBodySystem.receive(p,command),"live queued flight input");
+                var onLanding=data.getFlightVelocity();
+                FlightSystem.toggle(p);
+                c.assertTrue(!data.isEnabled()&&p.getVelocity().multiply(20).distanceTo(onLanding)<1e-7
+                        &&FlightBodySystem.epoch(p)==-1&&!FlightBodySystem.receive(p,command),
+                        "H-off in the moving field hands momentum back and closes flight input");
+                var landed=p.getPos();
+                p.networkHandler.onPlayerMove(new net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket.PositionAndOnGround(
+                        landed.x+1,landed.y,landed.z,false));
+                c.assertTrue(BoardingSystem.drives(p)&&p.getPos().equals(landed),
+                        "a trailing vanilla flight position must not overwrite the deck before the next world tick");
+                c.assertTrue(BoardingSystem.epoch(p)>old&&!BoardingSystem.receive(p,walk)
+                        &&BoardingSystem.state(p).velocity().minus(BoardingSystem.pure(onLanding)).length()<1e-7,
+                        "reacquisition starts a fresh clock with the same world momentum");
+                c.assertTrue(placements(user).size()==placementsBefore,"neither handover teleports the passenger");
+            }finally{deck.discard();BoardingSystem.tick(w);}
+        }
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="boarding-late-ready-loaded-deck")
     public void reconnectAfterARotatedDeckLeavesTheSavedWorldPositionRestoresItsRealSupport(TestContext c){lateDeck(c,false);}
 

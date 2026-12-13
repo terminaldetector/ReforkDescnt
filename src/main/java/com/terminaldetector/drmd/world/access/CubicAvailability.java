@@ -35,6 +35,15 @@ public final class CubicAvailability {
         try{return (Boolean)isCubic.invoke(null,world)?Backend.NATIVE_CUBIC:Backend.STOCK;}
         catch(ReflectiveOperationException | LinkageError failure){fail(failure);return Backend.UNSUPPORTED;}
     }
+    public static com.terminaldetector.drmd.world.compat.CubicSaveAccess saveAccess(ServerWorld world) {
+        if (!onWorldThread(world) || backend(world) != Backend.NATIVE_CUBIC) return null;
+        try {
+            return serverCubic.invoke(world) instanceof com.terminaldetector.drmd.world.compat.CubicSaveAccess access
+                    ? access : null;
+        } catch (ReflectiveOperationException | LinkageError failure) {
+            throw new IllegalStateException("Cannot access native cube completions during save", failure);
+        }
+    }
     public static boolean available(World world,D6ChunkPos cube) {
         return state(world,cube)==CubeState.FULL;
     }

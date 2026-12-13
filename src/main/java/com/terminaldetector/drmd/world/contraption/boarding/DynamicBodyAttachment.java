@@ -16,6 +16,11 @@ public final class DynamicBodyAttachment {
             if(!Double.isFinite(strafe)||!Double.isFinite(forward)||Math.abs(strafe)>1||Math.abs(forward)>1
                 ||look.lengthSquared()<1e-8||look.lengthSquared()>4)throw new IllegalArgumentException("invalid boarding input");
         }
+        /** Steering expires on packet loss. Look remains relative to the rotating deck. */
+        public Input afterSilence(long ticks) {
+            return ticks > 4 && (strafe != 0 || forward != 0 || jump)
+                    ? new Input(0,0,false,look) : this;
+        }
         public static Input idle(){return new Input(0,0,false,new Vec3(0,0,1));}
     }
     public record State(Vec3 feet,Vec3 velocity,boolean grounded,int support,Quat frame,int gravityOwner) {

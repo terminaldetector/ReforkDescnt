@@ -4,6 +4,7 @@ import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.network.BoardingNetworking;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
+import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import com.terminaldetector.drmd.world.contraption.boarding.*;
 import com.terminaldetector.drmd.forge.client.networking.v1.*;
 import net.minecraft.client.MinecraftClient;
@@ -40,12 +41,20 @@ public final class BoardingClient {
             com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions.hamiltonProduct(anchor.rotation(),new Quat(member.qx(),member.qy(),member.qz(),member.qw())).normalized());
     }
     private static boolean matches(BlockBodyEntity body,BoardingNetworking.FixedBody member){return body!=null&&!body.cells().isEmpty()&&body.getUuid().equals(member.uuid())&&body.shapeRevision()==member.shapeRevision();}
+    private static boolean geometryReady(BoardingNetworking.State packet,int anchorId) {
+        if (packet.body()==null) return true;
+        // A large ship can span tracked cubes even when its pivot is no longer in the
+        // vanilla entity lookup. Resolve it through the same index as prediction.
+        var anchor=BodySpatialIndex.find(MinecraftClient.getInstance().world,anchorId).orElse(null);
+        return anchor!=null&&!anchor.cells().isEmpty()&&anchor.shapeRevision()==packet.body().shapeRevision()
+                &&fixedReady(packet.body(),anchorId);
+    }
     private static boolean fixedReady(){return fixedReady(bodySnapshot,snapshotId);}
     private static boolean fixedReady(BoardingNetworking.BodyState snapshot,int anchorId){
         if(snapshot==null)return true;if(snapshot.fixed()==null)return false;if(snapshot.fixed().isEmpty())return true;
         var client=MinecraftClient.getInstance();if(client.world==null)return false;boolean anchor=false;
         for(var member:snapshot.fixed()){
-            var body=com.terminaldetector.drmd.world.contraption.BodySpatialIndex.find(client.world,member.id()).orElse(null);if(!matches(body,member))return false;
+            var body=BodySpatialIndex.find(client.world,member.id()).orElse(null);if(!matches(body,member))return false;
             if(member.id()==anchorId){if(member.x()*member.x()+member.y()*member.y()+member.z()*member.z()>1e-12||Math.abs(member.qw())<1-1e-6)return false;anchor=true;}
         }return anchor;
     }
@@ -78,7 +87,7 @@ public final class BoardingClient {
         com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(c->{
             if(waitingForShape!=null&&c.world!=null) {
                 var pending=waitingForShape;int id=pending.pose().gravityOwner()>=0?pending.pose().gravityOwner():pending.support();
-                if(c.world.getEntityById(id) instanceof BlockBodyEntity b&&!b.cells().isEmpty()&&b.shapeRevision()==pending.body().shapeRevision()&&fixedReady(pending.body(),id)){waitingForShape=null;apply(pending);}
+                if(geometryReady(pending,id)){waitingForShape=null;apply(pending);}
             }
             if(c.player!=null&&c.player!=readyOwner&&ClientPlayNetworking.canSend(BoardingNetworking.Ready.ID)) {
                 ClientPlayNetworking.send(new BoardingNetworking.Ready(BoardingNetworking.PROTOCOL));readyOwner=c.player;
@@ -116,24 +125,20 @@ public final class BoardingClient {
         Vec3 feet=new Vec3(p.x(),p.y(),p.z()),velocity=new Vec3(p.vx(),p.vy(),p.vz());
         if(!Double.isFinite(feet.lengthSquared())||!Double.isFinite(velocity.lengthSquared()))return;
         var authoritative=new DynamicBodyAttachment.State(feet,velocity,p.grounded(),p.support(),p.pose().frame(),p.pose().gravityOwner());
-        TRANSFERS.observe(p.epoch());
+        if(!TRANSFERS.observe(p.epoch(),p.acknowledgment()))return;
         if(!p.active()) {
-            if(state!=null) {
+            if(state!=null||waitingForShape!=null) {
                 player.move(MovementType.SELF,BoardingSystem.mc(feet.minus(BoardingSystem.pure(player.getPos()))));
                 player.setVelocity(BoardingSystem.mc(velocity.scaled(.05)));player.setOnGround(false);
             }
             TRANSFERS.retireThrough(p.epoch());clear();return;
         }
-        if(p.body()!=null) {
-            int id=p.pose().gravityOwner()>=0?p.pose().gravityOwner():p.support();
-            if(!(mc.world.getEntityById(id) instanceof BlockBodyEntity b)||b.cells().isEmpty()||b.shapeRevision()!=p.body().shapeRevision()) {waitingForShape=p;return;}
-        }
         int proposedId=p.pose().gravityOwner()>=0?p.pose().gravityOwner():p.support();
-        if(!fixedReady(p.body(),proposedId)){waitingForShape=p;return;}
+        if(!geometryReady(p,proposedId)){waitingForShape=p;return;}
         waitingForShape=null;
         bodySnapshot=p.body();snapshotId=proposedId;
         if(state==null||epoch!=p.epoch()) {
-            world=mc.world;epoch=p.epoch();sequence=0;HISTORY.clear();correction=new Vec3(0,0,0);
+            world=mc.world;epoch=p.epoch();sequence=p.acknowledgment()+1;HISTORY.clear();correction=new Vec3(0,0,0);
             var origin=new DynamicBodyAttachment.State(BoardingSystem.pure(player.getPos()),velocity,p.grounded(),p.support(),authoritative.frame(),authoritative.gravityOwner());
             BoardingWorldMotion.capture(player,origin,false).move(origin.feet(),origin.frame(),feet.minus(origin.feet()));
             state=new DynamicBodyAttachment.State(BoardingSystem.pure(player.getPos()),velocity,p.grounded(),p.support(),authoritative.frame(),authoritative.gravityOwner());
@@ -188,13 +193,13 @@ public final class BoardingClient {
     private static java.util.List<BodyMotion> nearby(ClientPlayerEntity player,DynamicBodyAttachment.State at,int lead) {
         var bodies=new ArrayList<BodyMotion>();
         Vec3d shift=BoardingSystem.mc(at.feet()).subtract(player.getPos());
-        var entities=new ArrayList<>(com.terminaldetector.drmd.world.contraption.BodySpatialIndex.query(player.getWorld(),player.getBoundingBox().offset(shift)
+        var entities=new ArrayList<>(BodySpatialIndex.query(player.getWorld(),player.getBoundingBox().offset(shift)
             .expand(4+Math.min(8,at.velocity().length()*.05))));
         if(bodySnapshot!=null&&bodySnapshot.fixed()!=null)for(var member:bodySnapshot.fixed()){
-            var body=com.terminaldetector.drmd.world.contraption.BodySpatialIndex.find(player.getWorld(),member.id()).orElse(null);
+            var body=BodySpatialIndex.find(player.getWorld(),member.id()).orElse(null);
             if(matches(body,member)&&!entities.contains(body))entities.add(body);
         }
-        boolean complete=fixedReady();var anchor=complete?com.terminaldetector.drmd.world.contraption.BodySpatialIndex.find(player.getWorld(),snapshotId).orElse(null):null;
+        boolean complete=fixedReady();var anchor=complete?BodySpatialIndex.find(player.getWorld(),snapshotId).orElse(null):null;
         var trajectory=anchor==null?null:predictedMotion(anchor,lead);
         var members=new HashMap<Integer,BoardingNetworking.FixedBody>();if(complete&&bodySnapshot!=null&&bodySnapshot.fixed()!=null)for(var member:bodySnapshot.fixed())members.put(member.id(),member);
         entities.sort(Comparator.comparingInt(BlockBodyEntity::getId));for(var body:entities){

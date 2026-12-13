@@ -7,6 +7,7 @@ import com.terminaldetector.drmd.energy.EnergySystem;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.world.gravity.GravityFields;
+import com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.util.math.MathHelper;
@@ -356,6 +357,9 @@ public final class FlightSystem {
             if(plan.isEmpty())return;
             approvedExit=plan.get();
         }
+        boolean canLand = ordinaryExit && data.isEnabled() && exitHull == null
+                && !com.terminaldetector.drmd.world.gravity.FootGravitySystem.isActive(player);
+        Vec3d flightVelocity = data.getFlightVelocity();
         // Clear authority before dismount: the passenger callback must observe an explicit stop,
         // rather than re-enabling free flight while H is trying to turn it off.
         data.setEnabled(false);
@@ -390,13 +394,14 @@ public final class FlightSystem {
 			player.sendAbilitiesUpdate();
 		}
 		ModNetworking.syncPlayer(player, data);
+        if(canLand) BoardingSystem.land(player,flightVelocity);
 	}
 
 	public static void toggle(ServerPlayerEntity player) {
 		DescentPlayerData data = DescentPlayerData.get(player);
 		if (data.isEnabled()) {
 			disable(player, data);
-            if(data.isEnabled())return; // ordinary exit was refused; native flight still owns this player
+            if(data.isEnabled() || BoardingSystem.drives(player))return; // refused exit or direct deck handover
 			// Re-enter foot gravity if standing in a torch/generator field
 			com.terminaldetector.drmd.world.gravity.FootGravitySystem.adoptAt(player, player.getPos());
 			com.terminaldetector.drmd.world.gravity.FootGravitySystem.tick(player);
@@ -422,6 +427,7 @@ public final class FlightSystem {
 		DiagTrace.record("flight", "6DoF on for " + player.getGameProfile().getName() + " (free flight)");
         if(!com.terminaldetector.drmd.world.gravity.FootGravitySystem.releaseSafely(player))return;
         if(!data.isEnabled()) {
+            BoardingSystem.takeOff(player, data);
             clearInput(player.getUuid());
             com.terminaldetector.drmd.world.LocalOrientation.setUp(player.getUuid(),new Vec3d(0,1,0));
         }

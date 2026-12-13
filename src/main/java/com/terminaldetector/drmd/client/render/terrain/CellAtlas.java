@@ -27,6 +27,7 @@ final class CellAtlas implements BrickPages.Uploader {
     }
 
     int acquire(long mask) { return pages == null ? -1 : pages.acquire(mask, this); }
+    int bounds(int slot) { return pending.bounds(slot); }
     int texture() { return texture; }
     int size() { return pages == null ? 0 : pages.size(); }
 

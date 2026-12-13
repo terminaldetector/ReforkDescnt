@@ -171,7 +171,7 @@ public final class FlightBodyClient {
         if(packet.epoch()<epoch||!TRANSFERS.accepts(packet.epoch()))return;
         var velocity=new Vec3(packet.vx(),packet.vy(),packet.vz());var feet=new Vec3(packet.x(),packet.y(),packet.z());
         if(!finite(packet))return;
-        TRANSFERS.observe(packet.epoch());
+        if(!TRANSFERS.observe(packet.epoch(),packet.acknowledgment()))return;
         if(packet.active()&&!ready(packet)){waitingForShape=packet;return;}
         waitingForShape=null;
         lastSnapshotHadNoBodies = packet.geometry().isEmpty();
@@ -192,6 +192,6 @@ public final class FlightBodyClient {
         }
         correction=replay.feet().minus(BoardingSystem.pure(p.getPos()));lastVelocity=replay.velocity();
         DescentFlightMotion.contactVelocity(BoardingSystem.mc(lastVelocity));
-        if(!active()){HISTORY.clear();lastVelocity=null;correction=new Vec3(0,0,0);}
+        if(!active()){TRANSFERS.retireThrough(packet.epoch());HISTORY.clear();lastVelocity=null;correction=new Vec3(0,0,0);}
     }
 }

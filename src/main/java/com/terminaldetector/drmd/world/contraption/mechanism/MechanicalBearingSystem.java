@@ -10,6 +10,7 @@ import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerLifecycleEvents;
 import com.terminaldetector.drmd.forge.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.block.BlockState;
+import net.minecraft.item.Items;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
@@ -85,6 +86,18 @@ public final class MechanicalBearingSystem {
         var registry=BodyJointRegistry.get(player.getServerWorld());
         if(player.isSneaking()){
             SELECTIONS.remove(player.getUuid());
+            if (workpieceSelected(player)) {
+                var result = CreateWorkpiece.dock(player,body,cell);
+                message(player,switch (result) {
+                    case LANDED -> "workpiece_landed";
+                    case UNSUPPORTED -> "workpiece_unsupported";
+                    case BUSY -> "workpiece_busy";
+                    case ALIGN -> "workpiece_align";
+                    case BLOCKED -> "workpiece_blocked";
+                    case GLUE -> "create_glue";
+                });
+                return result == CreateWorkpiece.Result.LANDED;
+            }
             for(var link:registry.forBody(body.getUuid()))if(link.blockDriven()&&owns(link,body,cell))registry.remove(link.id());
             message(player,"unlinked");return true;
         }
@@ -134,9 +147,51 @@ public final class MechanicalBearingSystem {
             message(player,"selection_blocked");
             return false;
         }
-        try{BlockBodyEntity.assembleSelection(world,cells);message(player,"assembled");return true;}
+        boolean mounting = hasCuts && workpieceSelected(player);
+        if (mounting && !CreateWorkpiece.supportsSelection(cells.values())) {
+            message(player,"workpiece_selection");
+            return false;
+        }
+        BlockBodyEntity body;
+        try{body=BlockBodyEntity.assembleSelection(world,cells);}
         catch(CreateAssembly.GlueConflict glue){message(player,"create_glue");return false;}
         catch(IllegalArgumentException|IllegalStateException invalid){message(player,"selection_blocked");return false;}
+        if (mounting) {
+            message(player, mountWorkpiece(player,body) ? "workpiece_mounted" : "workpiece_free");
+        } else message(player,"assembled");
+        return true;
+    }
+
+    private static boolean workpieceSelected(ServerPlayerEntity player) {
+        var item = player.getOffHandStack();
+        return item.isOf(Items.SLIME_BALL) || ShaftDrive.selected(item);
+    }
+
+    /** Attach in the assembly tick, before the two bodies can drift apart. A single
+     * workpiece bearing must meet exactly one compatible socket. Never move the
+     * workpiece to fit, alter the base's power settings or guess between sockets. */
+    private static boolean mountWorkpiece(ServerPlayerEntity player, BlockBodyEntity body) {
+        BlockPos bearing = null;
+        for (var cell : body.cells()) {
+            if (!usable(cell.state()) || isDrive(cell.state())) continue;
+            if (bearing != null) return false;
+            bearing = cell.pos();
+        }
+        if (bearing == null || !editable(player,body,bearing)) return false;
+        var state = body.getLocalBlock(bearing);
+        var other = body.localToWorld(Vec3d.ofCenter(bearing.offset(state.get(MechanicalBearingBlock.FACING))));
+        BlockBodyEntity base = null;
+        BlockPos socket = null;
+        var world = player.getServerWorld();
+        for (var candidate : BodySpatialIndex.query(world,new Box(other,other).expand(.1))) {
+            if (candidate == body) continue;
+            var cell = BlockPos.ofFloored(candidate.worldToLocal(other));
+            if (!candidate.getLocalBlock(cell).isOf(state.getBlock())) continue;
+            if (base != null || !editable(player,candidate,cell)) return false;
+            base = candidate;
+            socket = cell;
+        }
+        return base != null && connect(world,base,socket,body,bearing);
     }
     /** Public assembly primitive: material anchors must already meet; never move either body. */
     public static boolean connect(ServerWorld world,BlockBodyEntity a,BlockPos ca,BlockBodyEntity b,BlockPos cb){

@@ -22,8 +22,11 @@ out vec4 clipExit;
 void main() {
     // Position is camera relative. Include view bob's residual translation.
     vec3 eye = -transpose(mat3(ModelViewMat)) * ModelViewMat[3].xyz;
-    localEye = eye - (Position - Normal);
-    ray = Normal - localEye;
+    // Normal transports a block-local corner in signed normalized bytes.
+    // Recover exact quarter coordinates before reconstructing the block origin.
+    vec3 corner = round(Normal * 4.0) * 0.25;
+    localEye = eye - (Position - corner);
+    ray = corner - localEye;
     clipEye = ProjMat[3];
     clipExit = ProjMat * ModelViewMat * vec4(Position, 1.0);
     gl_Position = clipExit;

@@ -12,6 +12,35 @@ import static org.junit.jupiter.api.Assertions.*;
 class CellUploadsTest {
     private record Rect(int x, int y, int width, int height) {}
 
+    @Test void proxyFollowsOccupiedQuarterCellsAndReusedSlots() {
+        var staging = new CellUploads(2);
+        var random = new Random(34);
+        staging.upload(1, -1, 255);
+        for (int i = 0; i < 512; ++i) {
+            long mask = i < 64 ? 1L << i : (1L << random.nextInt(64)) | (1L << random.nextInt(64));
+            staging.upload(0, mask, 0);
+            int bounds = staging.bounds(0);
+            for (int axis = 0; axis < 3; ++axis) {
+                int lo = 4, hi = 0;
+                for (int bit = 0; bit < 64; ++bit) {
+                    if ((mask & (1L << bit)) == 0) continue;
+                    int cell = switch (axis) {
+                        case 0 -> bit % 4;
+                        case 1 -> bit / 16;
+                        default -> bit / 4 % 4;
+                    };
+                    lo = Math.min(lo, cell);
+                    hi = Math.max(hi, cell + 1);
+                }
+                for (int corner = 0; corner < 8; ++corner) {
+                    boolean upper = (corner & (1 << axis)) != 0;
+                    assertEquals((upper ? hi : lo) * .25f, CellUploads.edge(bounds, axis, corner));
+                    assertEquals(upper ? 1f : 0f, CellUploads.edge(staging.bounds(1), axis, corner));
+                }
+            }
+        }
+    }
+
     @Test void consecutivePagesShareOneTransferWithExactShaderPacking() {
         var staging = new CellUploads(256);
         for (int slot = 255; slot >= 0; --slot) staging.upload(slot, Long.MIN_VALUE | slot, slot);

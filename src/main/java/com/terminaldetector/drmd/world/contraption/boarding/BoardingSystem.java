@@ -22,10 +22,15 @@ public final class BoardingSystem {
         final ServerWorld world;
         final int epoch;
         DynamicBodyAttachment.State state;
-        DynamicBodyAttachment.Input input=DynamicBodyAttachment.Input.idle();
+        DynamicBodyAttachment.Input input;
         int sequence=-1,acceptedSequence=-1;long inputTick;
         final ArrayDeque<Command> pending=new ArrayDeque<>();
-        Lease(ServerPlayerEntity p,DynamicBodyAttachment.State s,int e){owner=new WeakReference<>(p);world=p.getServerWorld();state=s;epoch=e;}
+        Lease(ServerPlayerEntity p,DynamicBodyAttachment.State s,int e){
+            owner=new WeakReference<>(p);world=p.getServerWorld();state=s;epoch=e;
+            // Waiting for the first packet must leave the player's view in this passenger frame.
+            var look=s.frame().inverse().rotate(pure(Vec3d.fromPolar(p.getPitch(),p.getYaw())));
+            input=new DynamicBodyAttachment.Input(0,0,false,look);
+        }
     }
     private static final Map<UUID,Lease> LEASES=new HashMap<>();
     private static final Map<UUID,Previous> PREVIOUS=new HashMap<>();
@@ -94,7 +99,7 @@ public final class BoardingSystem {
             if(!l.pending.isEmpty()) {
                 var next=l.pending.removeFirst();l.sequence=next.sequence();l.input=next.input();l.inputTick=world.getTime();
             }
-            var command=world.getTime()-l.inputTick<=4?l.input:DynamicBodyAttachment.Input.idle();
+            var command=l.input.afterSilence(world.getTime()-l.inputTick);
             if(com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p))command=new DynamicBodyAttachment.Input(0,0,false,command.look());
             Quat beforeFrame=l.state.frame();
             // Preserve external impulses (knockback/explosions); the contact motor owns gravity.
@@ -192,6 +197,43 @@ public final class BoardingSystem {
         p.setOnGround(true);p.setVelocity(mc(l.state.velocity().scaled(.05)));p.fallDistance=0;
         if(p.networkHandler instanceof BoardingConnection connection)connection.drmd$bodyMovementOwned();return l;
     }
+    /** The passenger motor already publishes v_surface + v_relative in world axes.
+     * Consume it once, including any intervening world impulse, before enabling the suit. */
+    public static void takeOff(ServerPlayerEntity player, DescentPlayerData data) {
+        if (!drives(player)) return;
+        Vec3d velocity = player.getVelocity().multiply(20);
+        data.setFlightVelocity(velocity);
+        release(player, LEASES.get(player.getUuid()), pure(velocity));
+    }
+
+    /** Run after the suit-off sync, before another position packet can enter the
+     * vanilla movement handler. Only genuine deck contact or its field can take over. */
+    public static void land(ServerPlayerEntity player, Vec3d flightVelocity) {
+        if (!ready(player) || !eligible(player) || drives(player)) return;
+        var feet = pure(player.getPos());
+        var box = DynamicBodyAttachment.box(feet,player.getWidth(),player.getHeight());
+        var nearby = new ArrayList<BodyMotion>();
+        for (var body : com.terminaldetector.drmd.world.contraption.BodySpatialIndex.query(
+                player.getWorld(),player.getBoundingBox().expand(.002))) {
+            if (body.cells().isEmpty()) continue;
+            var motion = body.boardingMotion();
+            if (motion.gravity(box.centre(),1).isPresent() || motion.query(1).contacts(box,.002).stream()
+                    .anyMatch(c -> c.normal().y()>.6 && c.penetration()<.15)) nearby.add(motion);
+        }
+        if (nearby.isEmpty()) return;
+        nearby.sort(Comparator.comparingInt(m -> m.id));
+        // A flight displacement may include a streaming correction. The contact solver
+        // must use actual velocity here, never the last two reported positions.
+        PREVIOUS.put(player.getUuid(),new Previous(new WeakReference<>(player.getServerWorld()),feet));
+        player.setVelocity(flightVelocity.multiply(.05));
+        var lease=acquire(player,nearby);
+        if (lease==null) return;
+        LEASES.put(player.getUuid(),lease);
+        BoardingRestore.remember(player,lease.state);
+        if (player.networkHandler instanceof BoardingConnection c) c.drmd$bodyMovementOwned();
+        sync(player,lease,true);
+    }
+
     /** End old input authority before vanilla sends an external position transfer. Pending
      * saved-world admission is untouched; it does not yet have an active lease. */
     public static void externalTeleport(ServerPlayerEntity p) {

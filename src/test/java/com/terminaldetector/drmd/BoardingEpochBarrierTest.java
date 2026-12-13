@@ -13,6 +13,22 @@ class BoardingEpochBarrierTest {
         gate.observe(13);gate.retireThrough(13);
         assertFalse(gate.accepts(13),"late active state cannot reopen a released lease");assertTrue(gate.accepts(14));
     }
+    @Test void delayedAcksCannotRewindADeckOrItsPendingGeometry(){
+        var gate=new BoardingEpochBarrier();
+        assertTrue(gate.observe(3,-1));
+        assertTrue(gate.observe(3,7));
+        assertTrue(gate.observe(3,7),"same command can carry the deck's next physical pose");
+        assertFalse(gate.observe(3,6));
+        assertFalse(gate.observe(3,-1));
+        assertFalse(gate.observe(4,-2),"malformed data must not advance the lease");
+        assertTrue(gate.observe(3,8));
+        gate.retireThrough(3);
+        assertFalse(gate.observe(3,9));
+        assertTrue(gate.observe(4,-1));
+        assertFalse(gate.observe(3,99));
+        gate.reset();
+        assertTrue(gate.observe(3,-1));
+    }
     @Test void aNewConnectionMayStartItsServerClockAgain(){
         var gate=new BoardingEpochBarrier();gate.observe(100);gate.retireSeen();gate.reset();
         assertTrue(gate.accepts(0));gate.observe(0);assertTrue(gate.accepts(0));assertTrue(gate.accepts(1));

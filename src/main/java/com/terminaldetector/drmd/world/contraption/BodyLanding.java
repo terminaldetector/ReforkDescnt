@@ -11,6 +11,7 @@ import com.terminaldetector.drmd.physics.collision.OrientedBox;
 import com.terminaldetector.drmd.physics.PhysicsProfileState;
 import com.terminaldetector.drmd.world.DrmdServerConfig;
 import com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem;
+import com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingBlock;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlAARotation;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
@@ -39,7 +40,7 @@ import java.util.List;
 final class BodyLanding {
     private BodyLanding() {}
 
-    private record Grid(ImmPtlAARotation turn, BlockPos origin) {
+    record Grid(ImmPtlAARotation turn, BlockPos origin) {
         static Grid nearest(BlockBodyEntity body) {
             var pose = body.rotation();
             var turn = Arrays.stream(ImmPtlAARotation.values()).max(Comparator.comparingDouble(r -> {
@@ -50,9 +51,17 @@ final class BodyLanding {
             return new Grid(turn, BlockPos.ofFloored(pivot.x(), pivot.y(), pivot.z()));
         }
 
-        Destination destination(BlockBodyEntity.Cell cell) {
-            var pos = origin.add(turn.transform(cell.pos()));
-            return new Destination(pos, cell.state(), cell.cut() == null ? null : rotate(cell.cut(), turn));
+        BlockPos at(BlockPos local) {
+            return origin.add(turn.transform(local));
+        }
+
+        private Destination destination(BlockBodyEntity.Cell cell) {
+            var material = cell.state();
+            if (material.getBlock() instanceof MechanicalBearingBlock) {
+                var facing = MechanicalBearingBlock.FACING;
+                material = material.with(facing, turn.transformDirection(material.get(facing)));
+            }
+            return new Destination(at(cell.pos()), material, cell.cut() == null ? null : rotate(cell.cut(), turn));
         }
     }
 

@@ -104,6 +104,7 @@ public class DescentMod {
 		com.terminaldetector.drmd.world.contraption.BlockBodyCommands.register();
         com.terminaldetector.drmd.world.contraption.BodySpatialIndex.registerServer();
         com.terminaldetector.drmd.world.contraption.BodyVolumeLeases.register();
+        com.terminaldetector.drmd.world.compat.NativeForcedColumns.register();
 		com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem.register();
         com.terminaldetector.drmd.network.BeltCatalogueSync.register();
         com.terminaldetector.drmd.world.contraption.BodyBlockInteraction.register();
