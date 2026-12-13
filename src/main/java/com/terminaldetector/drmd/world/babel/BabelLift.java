@@ -44,6 +44,14 @@ public final class BabelLift {
     public static void register() {
         ServerTickEvents.END_WORLD_TICK.register(BabelLift::tick);
         ServerWorldEvents.UNLOAD.register((server,world) -> { release(world); FALLS.remove(world); });
+        ServerPlayConnectionEvents.JOIN.register((handler,sender,server) -> {
+            // A ride is session-local. A passenger saved in midair still needs
+            // the shaft brake when rejoining, even after a server restart.
+            var player=handler.player;
+            var world=player.getServerWorld();
+            var site=BabelSystem.site(world);
+            if (site!=null) arrest(world,player,at(site,BabelComplex.LIFT_CENTER),at(site,BabelComplex.LIFT_BOTTOM).getY());
+        });
         ServerPlayConnectionEvents.DISCONNECT.register((handler,server) -> {
             if (active(handler.player)) release(handler.player.getServerWorld());
         });
@@ -219,19 +227,43 @@ public final class BabelLift {
                 player.setVelocity(Vec3d.ZERO);
                 player.velocityModified=true;
             }
-            var arrest = new Arrest(ride.shaft,Math.min(ride.from.getY(),ride.to.getY()),world.getTime()+1400);
-            if (arrest.protect(world,player)) FALLS.computeIfAbsent(world,w -> new WeakHashMap<>()).put(player,arrest);
+            arrest(world,player,ride.shaft,Math.min(ride.from.getY(),ride.to.getY()));
         }
         hint(player,key);
     }
 
+    private static void arrest(ServerWorld world, ServerPlayerEntity player, BlockPos shaft, int floor) {
+        var brake = new Arrest(shaft,floor,world.getTime()+1400,player.getPos());
+        if (brake.protect(world,player)) FALLS.computeIfAbsent(world,w -> new WeakHashMap<>()).put(player,brake);
+    }
+
     /** Brief vanilla pulses on an aborted drop. Stepping out of the shaft ends renewal. */
-    private record Arrest(BlockPos center, int floor, long until) {
+    private static final class Arrest {
+        private final BlockPos center;
+        private final int floor;
+        private final long until;
+        private Vec3d previous;
+
+        Arrest(BlockPos center,int floor,long until,Vec3d previous) {
+            this.center=center;
+            this.floor=floor;
+            this.until=until;
+            this.previous=previous;
+        }
+
         boolean protect(ServerWorld world, ServerPlayerEntity player) {
             if (player==null || player.getWorld()!=world || !eligible(player) || active(player)
                     || world.getTime()>=until || player.getY()<floor || player.getY()>center.getY()+3
                     || Math.abs(player.getX()-center.getX()-.5)>3.5 || Math.abs(player.getZ()-center.getZ()-.5)>3.5
                     || player.isOnGround()) return false;
+            // A controlled descent can outlast the floating timeout, especially
+            // when slow frames group several steps. Only acknowledge downward
+            // progress inside this shaft, never a hover, ascent or teleport.
+            Vec3d pos=player.getPos();
+            if (pos.y<previous.y-.001 && pos.squaredDistanceTo(previous)<=36
+                    && player.networkHandler instanceof BoardingConnection connection)
+                connection.drmd$bodyMovementOwned();
+            previous=pos;
             player.fallDistance=0;
             var effect = player.getStatusEffect(StatusEffects.SLOW_FALLING);
             if (effect==null || effect.getDuration()<=4 && !effect.isInfinite())
