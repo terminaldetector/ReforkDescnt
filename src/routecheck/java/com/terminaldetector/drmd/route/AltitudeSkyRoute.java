@@ -46,7 +46,7 @@ public final class AltitudeSkyRoute {
         new Leg("surface-return",84,new View[]{side})};
     final Path pictures=Path.of("route-frames");
     volatile boolean active,ready,done,full,lunarWall;
-    volatile double sy,sx,sz; volatile int leg,startFloor=Integer.MIN_VALUE,returnFloor=Integer.MIN_VALUE;volatile String wallId="unknown",endIsland="unknown",fatal;
+    volatile double sy,sx,sz; volatile int leg,startFloor=Integer.MIN_VALUE,returnFloor=Integer.MIN_VALUE;volatile BlockPos wallWitness;volatile String wallId="unknown",endIsland="unknown",fatal;
     World origin;boolean capturing,oriented,bankPressed,bankObserved;int view,frames,serverSamples,serverMissing,clientMissing,placements,seq0;
     double lastY=Double.NaN,lastX=Double.NaN,maxStep,min=Double.POSITIVE_INFINITY,max=Double.NEGATIVE_INFINITY,lastClientX=Double.NaN;
     long start,captureSince,progressAt; double progress=Double.NaN;
@@ -96,9 +96,10 @@ public final class AltitudeSkyRoute {
                 if(rock!=null&&!rock.isAir())endIsland=rock.toString();
             }
             if(leg==4&&sy>10094 && Math.abs(sx-2048.5)<16 && Math.abs(sz)<16){
-                var wall=WorldAccess.of(w).readIfLoaded(new BlockPos(2078,(int)Math.floor(sy),8)).orElse(null);
+                var witness=new BlockPos(2078,(int)Math.floor(sy),8);
+                var wall=access.readIfLoaded(witness).orElse(null);
                 var hollow=WorldAccess.of(w).readIfLoaded(new BlockPos((int)Math.floor(sx),(int)Math.floor(sy),(int)Math.floor(sz))).orElse(null);
-                if(wall!=null&&hollow!=null&&!wall.isAir()&&hollow.isAir()){lunarWall=true;wallId=wall.toString();}
+                if(wall!=null&&hollow!=null&&!wall.isAir()&&hollow.isAir()){wallId=wall.toString();wallWitness=witness;lunarWall=true;}
             }
             if(serverSamples%100==0)System.out.printf("SKY_ROUTE_SERVER|%s|x=%.3f|y=%.3f|z=%.3f|full=%s|ack=%d|wall=%s%n",itinerary[leg].name,sx,sy,sz,full,FlightBodySystem.acknowledgment(p),wallId);
         });
@@ -138,21 +139,51 @@ public final class AltitudeSkyRoute {
             if(now-progressAt>85_000_000_000L){finish(c,"stopped-"+target.name);}
             return;
         }
-        stopKeys(c);capturing=true;oriented=false;view=0;beginView(c);
+        stopKeys(c);capturing=true;oriented=false;view=0;lastGeometry=null;beginView(c);
     }
     void original(MinecraftClient c){origin=c.world;start=System.nanoTime();seq0=FlightBodyClient.sequence();DescentClient.markUserFlightChoice();DescentConfig.hud=false;DescentConfig.cockpit=false;DescentConfig.weaponView=false;active=true;System.out.println("SKY_ROUTE_START|continuous|0 world edits|0 forced cubes|creative accel=8000 speed=4000");}
-    void beginView(MinecraftClient c){var selected=itinerary[leg].views[view];orient(c,selected);frames=0;captureSince=System.nanoTime();if(selected.bank>0){bankPressed=true;DescentKeybinds.rollRight.setPressed(true);}}
+    void beginView(MinecraftClient c){var selected=itinerary[leg].views[view];orient(c,selected);frames=0;readyFrames=0;captureSince=System.nanoTime();if(selected.bank>0){bankPressed=true;DescentKeybinds.rollRight.setPressed(true);}}
+    private int readyFrames;
+    private boolean geometryTimedOut;
+    private String lastGeometry;
+    private String geometry(MinecraftClient c) {
+        // The air cube containing the eye may arrive well before the blocks in the picture.
+        // Track a real solid on both sides, without requesting a chunk or forcing a render build.
+        BlockPos witness = switch (leg) {
+            case 0 -> new BlockPos(8,startFloor,8);
+            case 2,6 -> new BlockPos(8,ContinuumAltitudeProfile.END_START_Y+25,-28);
+            case 4 -> wallWitness;
+            case 8 -> new BlockPos((int)Math.floor(sx),returnFloor,(int)Math.floor(sz));
+            default -> null;
+        };
+        if(witness==null)return "sky";
+        var state = WorldAccess.of(c.world).readIfLoaded(witness).orElse(null);
+        if(state==null)return "pending-data";
+        if(state.isAir() || (leg==4 && !state.toString().equals(wallId)))return "pending-solid";
+        return c.worldRenderer.isRenderingReady(witness) ? "ready" : "pending-mesh";
+    }
     void rendered(WorldRenderContext ctx){
         if(OffscreenWorldView.busy())return;
         var earth=EarthDrawWitness.finishFrame();int moon=EarthDrawWitness.finishMoon();
         if(!capturing||bankPressed||done||System.nanoTime()-captureSince<1_000_000_000L||++frames<3)return;
         var c=MinecraftClient.getInstance();var eye=ctx.camera().getPos();var v=itinerary[leg].views[view];
         String label=itinerary[leg].name+"-"+v.name;
+        var geometry=geometry(c);
+        long waited=(System.nanoTime()-captureSince)/1_000_000;
+        if(!geometry.equals(lastGeometry)){
+            System.out.println("SKY_ROUTE_GEOMETRY|"+label+"|"+geometry+"|ms="+waited);
+            lastGeometry=geometry;
+        }
+        if(geometry.startsWith("pending"))readyFrames=0;else readyFrames++;
+        if(!geometry.equals("sky")&&readyFrames<3){
+            if(waited<45_000)return;
+            geometryTimedOut=true;
+        }
         try(var im=ScreenshotRecorder.takeScreenshot(c.getFramebuffer())){Files.createDirectories(pictures);im.writeTo(pictures.resolve(label+".png"));}catch(Exception e){finish(c,"screenshot-"+e);return;}
-        String line=String.format(Locale.ROOT,"%s|x=%.3f y=%.3f z=%.3f|server=%.3f/%.3f/%.3f|world=%s|earthIndices=%d|moonCalls=%d|DH=%s|clientCube=%s|serverCube=%s|wall=%s|bank=%.2f",label,eye.x,eye.y,eye.z,sx,sy,sz,c.world.getRegistryKey().getValue(),earth.indices(),moon,DistantHorizonsCompat.coverage(c.world),resident(c.world,eye),full,wallId,ShipAttitudeClient.get().bankDegrees())+"|end="+endIsland+"|startFloor="+startFloor+"|returnFloor="+returnFloor;
+        String line=String.format(Locale.ROOT,"%s|x=%.3f y=%.3f z=%.3f|server=%.3f/%.3f/%.3f|world=%s|earthIndices=%d|moonCalls=%d|DH=%s|clientCube=%s|serverCube=%s|wall=%s|bank=%.2f",label,eye.x,eye.y,eye.z,sx,sy,sz,c.world.getRegistryKey().getValue(),earth.indices(),moon,DistantHorizonsCompat.coverage(c.world),resident(c.world,eye),full,wallId,ShipAttitudeClient.get().bankDegrees())+"|geometry="+geometry+"|waitMs="+waited+"|end="+endIsland+"|startFloor="+startFloor+"|returnFloor="+returnFloor;
         captures.add(line);System.out.println("SKY_ROUTE_FRAME|"+line);
         if(++view<itinerary[leg].views.length){beginView(c);return;}
-        if(leg==itinerary.length-1){finish(c,bankObserved&&lunarWall&&placements==1&&max>10064&&min<100&&FlightBodyClient.sequence()>seq0?"complete":"unproven");return;}
+        if(leg==itinerary.length-1){finish(c,bankObserved&&lunarWall&&placements==1&&max>10064&&min<100&&FlightBodyClient.sequence()>seq0?(geometryTimedOut?"geometry-timeout":"complete"):"unproven");return;}
         leg++;capturing=false;progress=Double.NaN;lastClientX=Double.NaN;
     }
     void finish(MinecraftClient c,String outcome){if(done)return;done=true;stopKeys(c);String summary=String.format(Locale.ROOT,"SKY_ROUTE_DONE|%s|placements=%d|samples=%d|serverUnavailable=%d|clientUnavailable=%d|maxStep=%.2f|minY=%.2f|maxY=%.2f|wall=%s|leg=%s",outcome,placements,serverSamples,serverMissing,clientMissing,maxStep,min,max,wallId,itinerary[leg].name);System.out.println(summary);try{Files.createDirectories(pictures);Files.write(pictures.resolve("result.txt"),captures);Files.writeString(pictures.resolve("summary.txt"),summary);}catch(Exception e){System.out.println(e);}c.scheduleStop();}
