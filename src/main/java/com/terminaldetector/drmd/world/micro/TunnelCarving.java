@@ -27,12 +27,8 @@ import net.minecraft.util.math.Vec3d;
  * <p>Only the boundary is ever touched this way. Cells a true shape still fully contains are left to
  * whichever fast path already clears whole blocks ({@code cutDescentShaft}'s own loop, or the plain
  * {@code breakBlock} call in {@link #carveCapsule} for a block the capsule swallows entirely) —
- * {@link CarvedBlock} only appears where a block is genuinely partial. Rendering is real geometry, not
- * a texture cheat, but it is still the source block's own model stretched over the merged shape
- * ({@link com.terminaldetector.drmd.client.render.CarvedBlockRenderer}) — true diagonal faces are not
- * what this buys, a finer staircase is. That reads as a chamfered, quarter-block-precision edge at
- * these radii; it is not yet the sloped/polygonal face a much wider bore would need to look
- * convincingly round, which is future work, not silently dropped scope.
+ * {@link CarvedBlock} only appears where a block is genuinely partial. Both rendering paths
+ * and collision read the same quarter-cell occupancy.
  */
 public final class TunnelCarving {
 	/** Half a unit cube's space diagonal — how far a corner can sit from the block's own centre. */

@@ -53,6 +53,7 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
     }
 
     public static void register() {
+        DirectCellRenderer.register();
         ForgeModels.onBake(event -> {
             var models = event.getModels();
             // Only actual block-state variants. Never replace an inventory, partial or
@@ -84,6 +85,7 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
             data = ForgeTerrainData.read(incoming);
             if (data == null) data = ForgeTerrainData.at(world, pos);
             if (data == null) return super.getModelData(world, pos, state, incoming);
+            if (DirectCellRenderer.owns(data, state) && !HybridOwnership.virtualAssembly(world)) return BURIED;
         } else if (NaturalGeometry.applies(state) && !HybridOwnership.virtualAssembly(world)
                 && !WorldModeAuthority.isVanilla(client.world)) {
             // A sealed cell cannot contribute to the surface. Avoid the 27-block snapshot underground.

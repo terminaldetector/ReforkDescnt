@@ -15,6 +15,44 @@ class DescentConfigSaveTest {
 	Path folder;
 
 	@Test
+	void directVoxelsAreOptInAndLimitsSurviveReload() throws Exception {
+		Path config = folder.resolve("drmd.properties");
+		Path previous = folder.resolve("previous.properties");
+		DescentConfig.save(previous);
+		try {
+			Files.writeString(config, "hybridRender=false\nvoxelDirect=true\nvoxelDirectRange=200\n"
+					+ "voxelPageBudget=0\nvoxelCachePages=65536\n");
+			DescentConfig.reload(config);
+			assertVoxels(true, 96, 1, 4096);
+			assertFalse(DescentConfig.hybridRender);
+			DescentConfig.voxelDirectRange = 35;
+			DescentConfig.voxelPageBudget = 42;
+			DescentConfig.voxelCachePages = 720;
+			DescentConfig.save(config);
+			DescentConfig.reload(folder.resolve("missing.properties"));
+			assertVoxels(false, 32, 64, 1024);
+			DescentConfig.reload(config);
+			assertVoxels(true, 35, 42, 720);
+
+			Files.writeString(config, "voxelDirectRange=-1\nvoxelPageBudget=997\nvoxelCachePages=0\n");
+			DescentConfig.reload(config);
+			assertVoxels(false, 8, 256, 64);
+			Files.writeString(config, "voxelDirect=unknown\nvoxelDirectRange=NaN\nvoxelPageBudget=2.2\nvoxelCachePages=\n");
+			DescentConfig.reload(config);
+			assertVoxels(false, 32, 64, 1024);
+		} finally {
+			DescentConfig.reload(previous);
+		}
+	}
+
+	private static void assertVoxels(boolean enabled, int range, int uploads, int pages) {
+		assertEquals(enabled, DescentConfig.voxelDirect);
+		assertEquals(range, DescentConfig.voxelDirectRange);
+		assertEquals(uploads, DescentConfig.voxelPageBudget);
+		assertEquals(pages, DescentConfig.voxelCachePages);
+	}
+
+	@Test
 	void localWireframeDoesNotChangeGlobalProfile() throws Exception {
 		var config = folder.resolve("expedition.properties");
 		var backup = folder.resolve("before.properties");

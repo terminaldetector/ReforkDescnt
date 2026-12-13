@@ -21,6 +21,14 @@ import java.util.Properties;
 public final class DescentConfig {
     /** Compose optional far terrain and level-sky passes; essential near geometry stays present. */
     public static volatile boolean hybridRender=true;
+    private static final VoxelLimit VOXEL_RANGE = new VoxelLimit("voxelDirectRange", 32, 8, 96);
+    private static final VoxelLimit VOXEL_UPLOADS = new VoxelLimit("voxelPageBudget", 64, 1, 256);
+    private static final VoxelLimit VOXEL_CACHE = new VoxelLimit("voxelCachePages", 1024, 64, 4096);
+    /** Preference for the next client launch. The renderer captures the mode once at registration. */
+    public static volatile boolean voxelDirect = false;
+    public static volatile int voxelDirectRange = VOXEL_RANGE.initial();
+    public static volatile int voxelPageBudget = VOXEL_UPLOADS.initial();
+    public static volatile int voxelCachePages = VOXEL_CACHE.initial();
     /** Optional Cubism planet view. World and shader compatibility never overwrite this preference. */
     public static volatile boolean cubismFarView = false;
     /** Use the existing line raster only within a committed expedition. */
@@ -141,6 +149,7 @@ public final class DescentConfig {
 			props = readProperties(configFile);
 		} catch (NoSuchFileException e) {
 			hybridRender = true;
+			readVoxelOptions(new Properties());
 			cubismFarView = false;
             subspaceWireframe=false;
             subspaceCalm=false;
@@ -151,6 +160,7 @@ public final class DescentConfig {
 			return;
 		}
 		hybridRender=com.terminaldetector.drmd.config.ProfileDefaults.hybrid(props);
+		readVoxelOptions(props);
 		cubismFarView = bool(props, "cubismFarView", false);
         subspaceWireframe=bool(props,"subspaceWireframe",false);
         subspaceCalm=bool(props,"subspaceCalm",false);
@@ -197,6 +207,10 @@ public final class DescentConfig {
 			return;
 		}
 		props.setProperty("hybridRender",Boolean.toString(hybridRender));
+		props.setProperty("voxelDirect", Boolean.toString(voxelDirect));
+		VOXEL_RANGE.write(props, voxelDirectRange);
+		VOXEL_UPLOADS.write(props, voxelPageBudget);
+		VOXEL_CACHE.write(props, voxelCachePages);
 		props.setProperty("cubismFarView", Boolean.toString(cubismFarView));
         props.setProperty("subspaceWireframe",Boolean.toString(subspaceWireframe));
         props.setProperty("subspaceCalm",Boolean.toString(subspaceCalm));
@@ -252,6 +266,29 @@ public final class DescentConfig {
 			props.load(in);
 		}
 		return props;
+	}
+
+	private static void readVoxelOptions(Properties props) {
+		voxelDirect = bool(props, "voxelDirect", false);
+		voxelDirectRange = VOXEL_RANGE.read(props);
+		voxelPageBudget = VOXEL_UPLOADS.read(props);
+		voxelCachePages = VOXEL_CACHE.read(props);
+	}
+
+	private record VoxelLimit(String key, int initial, int min, int max) {
+		int read(Properties props) {
+			String raw = props.getProperty(key);
+			if (raw == null) return initial;
+			try {
+				return Math.clamp(Integer.parseInt(raw.trim()), min, max);
+			} catch (NumberFormatException ignored) {
+				return initial;
+			}
+		}
+
+		void write(Properties props, int value) {
+			props.setProperty(key, Integer.toString(Math.clamp(value, min, max)));
+		}
 	}
 
 	private static boolean bool(Properties p, String key, boolean def) {

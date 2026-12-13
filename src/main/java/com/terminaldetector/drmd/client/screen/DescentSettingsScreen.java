@@ -23,6 +23,8 @@ import net.minecraft.world.World;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntConsumer;
+import java.util.function.IntSupplier;
 
 /**
  * DRMD options — pause menu button, {@code ,} keybind, or Controls category.
@@ -125,6 +127,19 @@ public class DescentSettingsScreen extends Screen {
             refreshCubismButton();
             if (client!=null && client.world!=null) client.worldRenderer.reload();
         }),physicsButton);
+        var direct = toggle(left, y, "options.drmd.voxel_direct", DescentConfig.voxelDirect, enabled -> {
+            DescentConfig.voxelDirect = enabled;
+            DescentConfig.save();
+        });
+        direct.setTooltip(Tooltip.of(Text.translatable("options.drmd.voxel_direct.tip")));
+        y = addRow(y, direct,
+                voxelLimit("options.drmd.voxel_range", () -> DescentConfig.voxelDirectRange,
+                        value -> DescentConfig.voxelDirectRange = value, 8, 16, 24, 32, 48, 64, 80, 96));
+        y = addRow(y,
+                voxelLimit("options.drmd.voxel_uploads", () -> DescentConfig.voxelPageBudget,
+                        value -> DescentConfig.voxelPageBudget = value, 1, 4, 8, 16, 32, 64, 128, 256),
+                voxelLimit("options.drmd.voxel_cache", () -> DescentConfig.voxelCachePages,
+                        value -> DescentConfig.voxelCachePages = value, 64, 128, 256, 512, 1024, 2048, 4096));
         y=addRow(y,
                 ButtonWidget.builder(presentationLabel(),b->{
                     DescentConfig.presentationProfile=DescentConfig.presentationProfile.next();DescentConfig.save();b.setMessage(presentationLabel());
@@ -419,6 +434,22 @@ public class DescentSettingsScreen extends Screen {
 		headings.add(new Heading(y, Text.translatable(key)));
 		return y + SECTION;
 	}
+
+    private static ButtonWidget voxelLimit(String key, IntSupplier current, IntConsumer set, int... values) {
+        return ButtonWidget.builder(Text.translatable(key, current.getAsInt()), button -> {
+            int value = current.getAsInt();
+            int next = values[0];
+            for (int preset : values) {
+                if (preset > value) {
+                    next = preset;
+                    break;
+                }
+            }
+            set.accept(next);
+            DescentConfig.save();
+            button.setMessage(Text.translatable(key, next));
+        }).tooltip(Tooltip.of(Text.translatable(key + ".tip"))).build();
+    }
 
 	private ButtonWidget toggle(int x, int y, String key, boolean initial,
 								java.util.function.Consumer<Boolean> setter) {
