@@ -13,7 +13,7 @@ import neoforge
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from package_cubic_stack import STACK
 
-def package(forge, neo, target):
+def package(forge, neo, target, gson):
     files = {}
     rows = []
     for kind, source in [('forge', forge), ('neoforge', neo)]:
@@ -57,9 +57,17 @@ def package(forge, neo, target):
     rows.append(('dh', 'mods/'+name, digest, url))
     files['stack/index.tsv'] = ''.join('\t'.join(row)+'\n' for row in rows).encode()
     files['META-INF/MANIFEST.MF'] = b'Manifest-Version: 1.0\r\nMain-Class: UngravitySetup\r\n\r\n'
+    if sha256(gson.read_bytes()).hexdigest() != '4241c14a7727c34feea6507ec801318a3d4a90f070e4525681079fb94ee4c593':
+        raise ValueError('Expected Gson 2.10.1 from Minecraft 1.21.1')
+    with ZipFile(gson) as lib:
+        for name in lib.namelist():
+            if name.startswith('com/google/gson/') and name.endswith('.class'):
+                files[name] = lib.read(name)
+    files['META-INF/gson-LICENSE.txt'] = Path(__file__).with_name('Apache-2.0.txt').read_bytes()
+    files['META-INF/gson-NOTICE.txt'] = b'Gson 2.10.1 - Copyright Google Inc. - https://github.com/google/gson\n'
     with TemporaryDirectory() as classes:
         subprocess.run(['javac', '--release','21','-encoding','UTF-8','-d',classes,
-                        str(Path(__file__).with_name('UngravitySetup.java'))],check=True)
+                        '-cp', gson, *sorted(Path(__file__).parent.glob('*.java'))],check=True)
         for f in Path(classes).glob('*.class'):
             files[f.name] = f.read_bytes()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -70,7 +78,7 @@ def package(forge, neo, target):
     archive = target.with_suffix('.zip')
     with ZipFile(archive, 'w') as result:
         result.writestr(ZipInfo('Ungravity-Setup.jar'), target.read_bytes())
-        for name, encoding in [('README.txt', 'utf-8-sig'), ('Install.cmd', 'ascii')]:
+        for name, encoding in [('README.txt', 'utf-8-sig'), ('Install.cmd', 'ascii'), ('TLauncher.cmd', 'ascii')]:
             text = Path(__file__).with_name(name).read_text(encoding='utf-8')
             result.writestr(ZipInfo(name), text.replace('\n', '\r\n').encode(encoding))
     for path in [target, archive]:

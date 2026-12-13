@@ -176,8 +176,9 @@ tasks.register('packageStackSetup', Exec) {
     def forge = new File(artifact.parent, "${releaseName}-cubic.zip")
     def neo = new File(artifact.parent, releaseName.replace('-forge.', '-neoforge.') + '-create.zip')
     def setup = new File(artifact.parent, releaseName.replace('-forge.', '-setup.') + '.jar')
-    inputs.files(forge, neo, fileTree('scripts/forge/stack') { include '*.java', 'package_setup.py', '*.txt', '*.cmd' },
+    def gson = new File(work, 'libraries/com/google/code/gson/gson/2.10.1/gson-2.10.1.jar')
+    inputs.files(forge, neo, gson, fileTree('scripts/forge/stack') { include '*.java', 'package_setup.py', '*.txt', '*.cmd' },
             file('scripts/forge/cubic.py'), file('scripts/forge/neoforge.py'), file('scripts/package_cubic_stack.py'))
     outputs.files(setup, new File(setup.parent, setup.name.replace('.jar', '.zip')))
-    commandLine python, 'scripts/forge/stack/package_setup.py', forge, neo, setup
+    commandLine python, 'scripts/forge/stack/package_setup.py', forge, neo, setup, gson
 }

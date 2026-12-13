@@ -182,6 +182,11 @@ public final class UngravitySetup {
 
     static void install(String loader, Path folder, boolean dh, boolean offline, Consumer<String> status)
             throws IOException, InterruptedException {
+        install(loader, folder, dh, offline, status, null);
+    }
+
+    static void install(String loader, Path folder, boolean dh, boolean offline, Consumer<String> status,
+                        TLauncher activation) throws IOException, InterruptedException {
         var entries = plan(loader, dh);
         Path root = folder.toAbsolutePath().normalize();
         checkProfile(root, entries);
@@ -193,7 +198,13 @@ public final class UngravitySetup {
             for (var e : entries) {
                 if (!Files.exists(root.resolve(e.name), NOFOLLOW_LINKS)) {
                     status.accept("Подготовка  ·  " + e.name);
-                    prepare(e, staging.resolve(e.name), offline, status);
+                    var disabled = root.resolve(e.name + ".deactivation");
+                    if (activation != null && e.name.endsWith(".jar") && matches(disabled, e)) {
+                        var target = staging.resolve(e.name);
+                        Files.createDirectories(target.getParent());
+                        Files.copy(disabled, target);
+                        if (!matches(target, e)) throw new IOException("Ошибка SHA-256 для " + e.name);
+                    } else prepare(e, staging.resolve(e.name), offline, status);
                     pending.add(e);
                 }
             }
@@ -204,6 +215,7 @@ public final class UngravitySetup {
                 Files.move(staging.resolve(e.name), to);
                 added.add(e);
             }
+            if (activation != null) activation.activate();
             status.accept("Установлено файлов " + added.size() + ". Проверено " + entries.size() + ".");
         } catch (IOException | RuntimeException failure) {
             for (var e : added.reversed()) {
@@ -325,6 +337,10 @@ public final class UngravitySetup {
         }
         if (args.length == 1 && args[0].equals("--help")) { System.out.println(USAGE); return; }
         try {
+            if (args.length > 0 && args[0].equals("--tlauncher")) {
+                TLauncher.run(Arrays.copyOfRange(args, 1, args.length));
+                return;
+            }
             if (args.length < 2 || args[1].isBlank() || !Set.of("forge", "neoforge").contains(args[0])
                     || Arrays.stream(args).skip(2).anyMatch(a -> !a.equals("--dh") && !a.equals("--offline")))
                 throw new IOException(USAGE);

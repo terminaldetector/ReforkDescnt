@@ -1,0 +1,243 @@
+import com.google.gson.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.regex.Pattern;
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+
+/** Activate one isolated TL MODS pack. No account files or shared Minecraft mods directories. */
+final class TLauncher {
+    private static final String EXTRA = "TLauncherAdditional.json";
+    private static final String HELP = "Создайте в TL MODS отдельную сборку Minecraft 1.21.1 с NeoForge 21.1.219 или Forge 52.1.2. Закройте игру и лаунчер. Можно перетащить папку сборки на TLauncher.cmd.";
+    private static final String OFF = ".deactivation";
+    private static final Gson JSON = new GsonBuilder().disableHtmlEscaping().serializeNulls().setPrettyPrinting().create();
+
+    private record Pack(Path root, String loader, Path descriptor, String raw, JsonObject data) {
+        @Override public String toString() { return root.getFileName() + "  ·  " + loader + "  ·  " + root; }
+    }
+
+    private static String read(Path file) throws IOException {
+        if (!Files.isRegularFile(file, NOFOLLOW_LINKS) || Files.size(file) > 16 * 1024 * 1024)
+            throw new IOException("Проверьте файл " + file);
+        return Files.readString(file);
+    }
+
+    private static JsonObject object(JsonObject parent, String name) {
+        return parent.has(name) && parent.get(name).isJsonObject() ? parent.getAsJsonObject(name) : new JsonObject();
+    }
+
+    private static String value(JsonObject parent, String name) {
+        return parent.has(name) && parent.get(name).isJsonPrimitive() ? parent.get(name).getAsString() : "";
+    }
+
+    private static JsonObject version(JsonObject data) { return object(object(data, "modpack"), "version"); }
+
+    private static Pack inspect(Path dir) throws IOException {
+        if (!Files.isDirectory(dir, NOFOLLOW_LINKS) || dir.getFileName() == null) return null;
+        var main = dir.resolve(dir.getFileName() + ".json");
+        var file = dir.resolve(EXTRA);
+        if (!Files.exists(file)) file = main;
+        if (!Files.exists(file)) return null;
+        var raw = read(file);
+        var data = JsonParser.parseString(raw).getAsJsonObject();
+        var pack = version(data);
+        if (pack.size() == 0) return null;
+        var base = file.equals(main) || !Files.exists(main) ? data : JsonParser.parseString(read(main)).getAsJsonObject();
+        String game = value(pack, "gameVersion");
+        if (game.isEmpty()) game = value(object(pack, "gameVersionDTO"), "name");
+        if (!game.equals("1.21.1")) return null;
+        String build = value(pack, "forgeVersion");
+        if (build.isEmpty()) build = value(object(pack, "forgeVersionDTO"), "name");
+        String hint = (value(base, "inheritsFrom") + " " + build + " " +
+                pack.get("minecraftVersionName") + " " + pack.get("minecraftVersionTypes")).toLowerCase(Locale.ROOT);
+        if (hint.contains("fabric") || hint.contains("quilt")) return null;
+        var libs = base.get("libraries");
+        if (libs != null && libs.isJsonArray()) {
+            for (var lib : libs.getAsJsonArray()) {
+                if (!lib.isJsonObject()) continue;
+                var name = value(lib.getAsJsonObject(), "name").split(":");
+                if (name.length < 3) continue;
+                if (name[1].equals("fabric-loader") || name[1].equals("quilt-loader")) return null;
+                if (name[0].equals("net.neoforged") && name[1].equals("neoforge")) {
+                    if (!name[2].equals("21.1.219")) return null;
+                    hint += " neoforge " + name[2];
+                }
+                if (name[0].equals("net.minecraftforge") && name[1].equals("forge")) {
+                    if (!name[2].equals("1.21.1-52.1.2")) return null;
+                    hint += " forge " + name[2];
+                }
+            }
+        }
+        boolean neo = Pattern.compile("(?<![0-9.])21\\.1\\.219(?![0-9.])").matcher(hint).find();
+        boolean forge = Pattern.compile("(?<![0-9.])52\\.1\\.2(?![0-9.])").matcher(hint).find();
+        if (neo == forge || (forge && hint.contains("neoforge"))) return null;
+        if (build.matches("[0-9.]+") && !build.equals(neo ? "21.1.219" : "52.1.2")) return null;
+        return new Pack(dir, neo ? "neoforge" : "forge", file, raw, data);
+    }
+
+    private static Set<Path> roots() {
+        Path home = Path.of(System.getProperty("user.home"));
+        Path app = Path.of(System.getenv().getOrDefault("APPDATA", home.toString()));
+        var roots = new LinkedHashSet<Path>();
+        roots.add(app.resolve(".minecraft"));
+        for (Path settings : List.of(app.resolve(".tlauncher/tlauncher-2.0.properties"),
+                app.resolve(".minecraft/tlauncher/tlauncher-2.0.properties"), home.resolve(".tlauncher/tlauncher-2.0.properties"))) {
+            if (!Files.isRegularFile(settings, NOFOLLOW_LINKS)) continue;
+            Properties props = new Properties();
+            try (var in = Files.newInputStream(settings)) {
+                props.load(in);
+                var game = Path.of(props.getProperty("minecraft.gamedir", ""));
+                if (game.isAbsolute()) roots.add(game.normalize());
+            } catch (IOException | IllegalArgumentException ignored) { /* Manual folder selection remains available. */ }
+        }
+        return roots;
+    }
+
+    private static Pack select(Path chosen) throws IOException {
+        var packs = new ArrayList<Pack>();
+        for (Path base : chosen == null ? roots() : Set.of(chosen)) {
+            if (chosen != null && !Files.isDirectory(base.resolve("versions")) &&
+                    !base.endsWith("versions")) {
+                var pack = inspect(base);
+                if (pack != null) return pack;
+                throw new IOException("Несовместимая сборка " + base + ". " + HELP);
+            }
+            var versions = base.endsWith("versions") ? base : base.resolve("versions");
+            if (!Files.isDirectory(versions, NOFOLLOW_LINKS)) continue;
+            try (var list = Files.list(versions)) {
+                for (Path dir : list.sorted().toList()) {
+                    try {
+                        var pack = inspect(dir);
+                        if (pack != null) packs.add(pack);
+                    } catch (IOException | JsonParseException | IllegalStateException ex) {
+                        System.err.println("Пропущен профиль " + dir.getFileName() + " — не удалось прочитать настройки.");
+                    }
+                }
+            }
+        }
+        if (packs.isEmpty()) throw new IOException(HELP);
+        if (packs.size() == 1) return packs.getFirst();
+        for (int i = 0; i < packs.size(); i++) System.out.println((i + 1) + ". " + packs.get(i));
+        System.out.println("Введите номер сборки. Для отмены нажмите Enter.");
+        String line = new BufferedReader(new InputStreamReader(System.in)).readLine();
+        if (line != null && line.matches("[1-9][0-9]{0,4}") && Integer.parseInt(line) <= packs.size())
+            return packs.get(Integer.parseInt(line) - 1);
+        throw new IOException("Выбор отменён.");
+    }
+
+    private record Edit(Path file, String before, String after) {}
+    private final List<Edit> changes = new ArrayList<>();
+    private final Set<Path> disabled = new LinkedHashSet<>();
+    private final Pack pack;
+
+    private TLauncher(Pack pack, List<UngravitySetup.Entry> entries) throws IOException {
+        this.pack = pack;
+        var targets = new HashSet<String>();
+        for (var item : entries) {
+            if (!item.name().endsWith(".jar")) continue;
+            targets.add(item.name().toLowerCase(Locale.ROOT));
+            Path off = pack.root.resolve(item.name() + OFF);
+            if (Files.exists(off, NOFOLLOW_LINKS)) {
+                if (!UngravitySetup.matches(off, item)) throw new IOException("Другая версия отключённого файла " + off);
+                disabled.add(off);
+            }
+        }
+        var mods = version(pack.data).get("mods");
+        boolean edited = false;
+        if (mods != null && !mods.isJsonNull()) {
+            for (var element : mods.getAsJsonArray()) {
+                var mod = element.getAsJsonObject();
+                var meta = object(object(mod, "version"), "metadata");
+                var path = value(meta, "path").replace('\\','/').toLowerCase(Locale.ROOT);
+                if (path.endsWith(OFF)) path = path.substring(0, path.length() - OFF.length());
+                if (!path.contains("/")) path = "mods/" + path;
+                if (!targets.contains(path)) continue;
+                String state = value(mod, "stateGameElement");
+                if (state.equalsIgnoreCase("NO_ACTIVE")) {
+                    mod.addProperty("stateGameElement", state.equals("no_active") ? "active" : "ACTIVE");
+                    edited = true;
+                } else if (!state.isEmpty() && !state.equalsIgnoreCase("ACTIVE")) {
+                    throw new IOException("TL MODS блокирует " + path + ". Проверьте совместимость сборки.");
+                }
+            }
+        }
+        if (edited) changes.add(new Edit(pack.descriptor, pack.raw, JSON.toJson(pack.data) + "\n"));
+        Path config = pack.root.resolve("config/drmd.properties");
+        String old = Files.exists(config, NOFOLLOW_LINKS) ? read(config) : null;
+        String next = old == null ? "" : old;
+        for (String key : List.of("hybridRender","levelSky","cubismFarView")) {
+            var property = Pattern.compile("(?m)^[ \\t]*" + key + "(?:[ \\t]*[:=]|[ \\t]+)[^\\r\\n]*").matcher(next);
+            if (property.find()) next = property.replaceAll(key + "=true");
+            else next += (next.isEmpty() || next.endsWith("\n") ? "" : "\n") + key + "=true\n";
+        }
+        if (!next.equals(old)) changes.add(new Edit(config, old, next));
+        Path dh = pack.root.resolve("config/DistantHorizons.toml");
+        if (pack.loader.equals("neoforge") && Files.exists(dh, NOFOLLOW_LINKS)) {
+            String toml = read(dh);
+            String active = toml.replaceAll("(?m)^([ \\t]*rendererMode[ \\t]*=[ \\t]*)\"DISABLED\"", "$1\"DEFAULT\"");
+            if (!active.equals(toml)) changes.add(new Edit(dh, toml, active));
+        }
+    }
+
+    private static void replace(Path file, String text) throws IOException {
+        var temp = Files.createTempFile(file.getParent(), ".ug-", ".tmp");
+        try {
+            Files.writeString(temp, text, StandardCharsets.UTF_8);
+            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally { Files.deleteIfExists(temp); }
+    }
+
+    void activate() throws IOException {
+        if (changes.isEmpty() && disabled.isEmpty()) return;
+        var saved = Files.createTempDirectory(pack.root, ".ug-backup-");
+        System.out.println("Резервная копия — " + saved);
+        var changed = new ArrayList<Edit>();
+        var moved = new ArrayList<Path>();
+        try {
+            for (var edit : changes) {
+                if (edit.before == null ? Files.exists(edit.file, NOFOLLOW_LINKS) : !read(edit.file).equals(edit.before))
+                    throw new IOException("Настройки изменились. Закройте игру и TLauncher.");
+                if (edit.before != null) Files.copy(edit.file, saved.resolve(edit.file.getFileName()));
+                replace(edit.file, edit.after);
+                changed.add(edit);
+            }
+            for (Path off : disabled) {
+                Files.move(off, saved.resolve(off.getFileName()));
+                moved.add(off);
+            }
+        } catch (IOException error) {
+            for (Path off : moved.reversed()) {
+                try { Files.move(saved.resolve(off.getFileName()), off); }
+                catch (IOException rollback) { error.addSuppressed(rollback); }
+            }
+            for (Edit edit : changed.reversed()) {
+                try {
+                    if (edit.before == null) Files.delete(edit.file);
+                    else replace(edit.file, edit.before);
+                } catch (IOException rollback) { error.addSuppressed(rollback); }
+            }
+            throw error;
+        }
+    }
+
+    static void run(String[] args) throws Exception {
+        Path chosen = null;
+        boolean offline = false;
+        for (String arg : args) {
+            if (arg.equals("--offline")) offline = true;
+            else if (chosen == null && !arg.isBlank()) chosen = Path.of(arg).toAbsolutePath().normalize();
+            else throw new IOException(HELP);
+        }
+        Pack pack = select(chosen);
+        System.out.println("TL MODS  ·  " + pack);
+        boolean dh = pack.loader.equals("neoforge");
+        var entries = UngravitySetup.plan(pack.loader, dh);
+        UngravitySetup.checkProfile(pack.root, entries);
+        var activation = new TLauncher(pack, entries);
+        UngravitySetup.install(pack.loader, pack.root, dh, offline, System.out::println, activation);
+        System.out.println("Готово. В TLauncher выберите «" + pack.root.getFileName() + "» и запустите игру.");
+        System.out.println("Включены гибридный рендер, небо по уровням и обзор Cubism. Для Cubism отключите внешний шейдерпак.");
+    }
+
+}
