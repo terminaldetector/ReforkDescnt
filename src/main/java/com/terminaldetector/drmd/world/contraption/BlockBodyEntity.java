@@ -10,6 +10,7 @@ import com.terminaldetector.drmd.physics.PhysicsTarget;
 import com.terminaldetector.drmd.physics.collision.*;
 import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
 import com.terminaldetector.drmd.hyrender.core.EditRequest;
+import com.terminaldetector.drmd.hyrender.core.RigidMaterial;
 import com.terminaldetector.drmd.world.geometry.OrganicMaterials;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
@@ -133,6 +134,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     private long physicsTick = Long.MIN_VALUE;
     private boolean simulatedPhysics;
     private boolean materialTransfer;
+    private int rubbleRest;
     public boolean hasSimulatedPhysics(){return simulatedPhysics;}
     private boolean remoteMotionPaused=true;
     private boolean publishingPhysicsPosition;
@@ -243,6 +245,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     public Vec3 localCentre() { return centre; }
     public Vec3 localPivot(){return pivot;}
     public long shapeRevision(){return shapeRevision;}
+    public long portalEpoch(){return portalEpoch;}
     public Vec3 massPosition(){return pure(getPos()).plus(body.rotation().rotate(centre.minus(pivot)));}
     public Vec3 renderMassPosition(float delta){return pure(getLerpedPos(delta)).plus(renderRotation(delta).rotate(centre.minus(pivot)));}
     private void positionFromPhysics(){
@@ -878,7 +881,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         }
         setBoundingBox(new Box(getPos(),getPos()).expand(radius));BodySpatialIndex.update(this);clientShapeListener.accept(this,before);
     }
-    private static double blockMass(BlockState state){return state.isIn(BlockTags.LEAVES)?.08:1;}
+    private static double blockMass(BlockState state){return state.isIn(BlockTags.LEAVES) ? .08 : CarvedBlock.materialProfile(state).density();}
     @Override public void onTrackedDataSet(TrackedData<?> data) {
         super.onTrackedDataSet(data);
         if (getWorld().isClient && body != null) {
@@ -929,8 +932,30 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         if (!Double.isFinite(q.x()*q.x()+q.y()*q.y()+q.z()*q.z()+q.w()*q.w())) throw new IllegalArgumentException("non-finite rotation");
         body.withRotation(q).withLinearVelocity(vector(n, "v")).withAngularMomentum(vector(n, "l")).withPosition(massPosition());
     }
+    /** Sol 33 used unit masses except for leaves. Recover the old angular velocity
+     * with the old tensor, then transport the linear velocity to the new COM. The
+     * saved pivot (also the Minecraft position) and the grid stay in place. */
+    private void migrateUnitMassPose(NbtCompound shape) {
+        if (cells.stream().noneMatch(cell -> CarvedBlock.materialProfile(cell.state()).density() != 1)) return;
+        var old = new D6MassProperties();
+        for (var cell : cells) {
+            var pos = cell.pos();
+            var point = new Vec3(pos.getX()+.5, pos.getY()+.5, pos.getZ()+.5);
+            double mass = cell.state().isIn(BlockTags.LEAVES) ? .08 : 1;
+            if (cell.cut() == null) old.addBlock(point, mass);
+            else old.addPartial(point, mass, cell.cut().mask());
+        }
+        if (!shape.contains("pivotx")) pivot = old.centreOfMass();
+        var spin = new D6PhysicsBody().withMassProperties(old).withRotation(body.rotation())
+                .withAngularMomentum(body.angularMomentum()).angularVelocity();
+        var shift = body.rotation().rotate(centre.minus(old.centreOfMass()));
+        body.withAngularVelocity(spin).withLinearVelocity(body.linearVelocity().plus(spin.cross(shift)));
+    }
+
     @Override protected void readCustomDataFromNbt(NbtCompound n) {
-        loadShape(n.getCompound("shape")); readPose(n.getCompound("body"));
+        var shape = n.getCompound("shape");
+        loadShape(shape); readPose(n.getCompound("body"));
+        if (!n.contains("materialMassVersion")) migrateUnitMassPose(shape);
         var thermal = n.getCompound("orbitalThermal");
         orbitalThermal = orbitalConstruction
                 ? new OrbitalReentryThermal.State(thermal.getDouble("heat"), thermal.getDouble("wear"))
@@ -949,6 +974,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         resetShapeBaseline(); dataTracker.set(POSE, pose());BodySpatialIndex.update(this);
     }
     @Override protected void writeCustomDataToNbt(NbtCompound n) {
+        n.putInt("materialMassVersion", 1);
         n.put("shape", shapeTag()); n.put("body", pose());n.put("mountedWeapons",mountedWeapons.write(this));
         if (orbitalThermal.heat() > 0 || orbitalThermal.wear() > 0) {
             var thermal = new NbtCompound();
@@ -1200,7 +1226,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         world.updateListeners(pos,before,after,Block.NOTIFY_ALL);
         world.updateNeighbors(pos,before.getBlock());
         world.getChunkManager().markForUpdate(pos);
-        com.terminaldetector.drmd.world.store.SurfaceIngest.onGroundChanged(world,pos);
+        if (before == after) com.terminaldetector.drmd.world.store.SurfaceIngest.onCarvedChanged(world,pos);
+        else com.terminaldetector.drmd.world.store.SurfaceIngest.onGroundChanged(world,pos);
     }
     /** Snap to the nearest of the donor's 24 proper cube rotations. No reflections. */
     public void disassemble() {
@@ -1244,6 +1271,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             }
         }
         // Substeps bound corner travel to about 0.15 blocks, including rotation. Inelastic contact.
+        boolean rubbleContact = false;
         int steps=BodyStepBudget.steps(body,pendingTorque,radius,gravity || continuumOrbitalBody());
         double seconds = .05 / steps;
         Vec3 externalTorque=pendingTorque;pendingTorque=new Vec3(0,0,0);
@@ -1275,6 +1303,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                 body.withPosition(before).withRotation(rotation).withLinearVelocity(velocityBefore).withAngularMomentum(momentumBefore);
                 physicsTick=Long.MIN_VALUE;controlCore.discardFrame();break;
             }
+            if (collision && gravityAcceleration.y() < 0 && gravityAcceleration.x() == 0 && gravityAcceleration.z() == 0)
+                rubbleContact = true;
             if (collision && !gravityContacts(before,rotation,gravityAcceleration)) {
                 body.withPosition(before).withRotation(rotation)
                     .withLinearVelocity(new Vec3(0,0,0)).withAngularMomentum(new Vec3(0,0,0));
@@ -1286,6 +1316,14 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         if (terrainImpact != null && !collisionUnavailable) terrainImpact.apply(world, this);
         finishReentryFrame();
         if (isRemoved()) return;
+        rubbleRest = BodyLanding.restTicks(this, rubbleRest, rubbleContact && !collisionUnavailable && !materialTransfer);
+        if (rubbleRest >= BodyLanding.REST_TICKS) {
+            rubbleRest = 0;
+            materialTransfer = true;
+            try { BodyLanding.settle(this, world); }
+            finally { materialTransfer = false; }
+            if (isRemoved()) return;
+        }
         Vec3 v = pure(surfaceVelocityAt(getPos())); setVelocity(v.x()/20, v.y()/20, v.z()/20);
         setBoundingBox(new Box(getPos(), getPos()).expand(radius));
         dataTracker.set(POSE, pose()); velocityModified = true;
@@ -1492,7 +1530,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         Vec3 up = acceleration.scaled(-1 / gravityMagnitude);
         int axis=dominantAxis(up);double sign=component(up,axis)>=0?1:-1;
         Vec3 normal=axisVector(axis,sign);
-        List<Vec3> contacts=new ArrayList<>();double lift=0;
+        record FloorContact(Vec3 point, RigidMaterial material) {}
+        List<FloorContact> contacts=new ArrayList<>();double lift=0;
         double plane=supportPlane(axis,sign);
         if(plane==Double.NEGATIVE_INFINITY)return false;
         boolean bounded=Double.isFinite(plane);
@@ -1521,10 +1560,19 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                     if((sign>0 && previousNear<surface-.06)||(sign<0 && previousNear>surface+.06)
                         || penetration<0 || penetration>.2)return false;
                     lift=Math.max(lift,penetration);
+                    // A small flat chip on a matching crest can cycle between opposite
+                    // corners forever. Start with the zero-torque reaction through its COM
+                    // when the actual lower face spans the centre. No support over holes.
+                    if (cells.size()==1 && cell.cut()!=null && count==1 && contacts.isEmpty()
+                            && insideTangents(body.position(),obstacle,axis)
+                            && Math.abs(component(localNormal,dominantAxis(localNormal))) >= 1-1e-12) {
+                        contacts.add(new FloorContact(withComponent(body.position(),axis,surface),
+                                CarvedBlock.materialProfile(cell.state())));
+                    }
                     for(Vec3 corner:currentCorners) {
                         double near=component(corner,axis);
                         if((sign>0?near<=surface+.001:near>=surface-.001) && insideTangents(corner,obstacle,axis))
-                            contacts.add(withComponent(corner,axis,surface));
+                            contacts.add(new FloorContact(withComponent(corner,axis,surface), CarvedBlock.materialProfile(cell.state())));
                     }
                 }
             }
@@ -1534,7 +1582,11 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         // The same two-sided constraint will serve moving supports. Terrain is one immovable
         // participant, never one RigidBody per block; keep accumulated impulses within this step.
         var terrain=new D6PhysicsBody();
-        var constraints=contacts.stream().map(point->new BodyContactConstraint(body,terrain,point,normal,.65)).toList();
+        // The collider already identifies the moving block. Reuse that material instead
+        // of guessing from the hull centre or reading live neighbours under a corner.
+        var constraints=contacts.stream().map(c -> new BodyContactConstraint(body,terrain,c.point(),normal,
+                c.material().frictionAgainst(RigidMaterial.DEFAULT),
+                c.material().restitutionAgainst(RigidMaterial.DEFAULT))).toList();
         for(int pass=0;pass<4;pass++)for(var contact:constraints)contact.solve();
         return !blocked();
     }

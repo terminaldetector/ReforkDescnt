@@ -49,7 +49,8 @@ public final class DroneCombatInput {
  }
  public static void tick(MinecraftClient c){
   if(c.player==null){last=age=0;return;}
-  int mask=ownsMouse(c)?(c.options.attackKey.isPressed()?1:0)|(c.options.useKey.isPressed()&&ownsUse(c)?2:0):0;
+  boolean attack=c.options.attackKey.isPressed() && !com.terminaldetector.drmd.client.flight.BodyEditClient.cutting(c);
+  int mask=ownsMouse(c)?(attack?1:0)|(c.options.useKey.isPressed()&&ownsUse(c)?2:0):0;
   if(c.currentScreen==null && DescentClientState.enabled && DescentKeybinds.auxiliary.isPressed())mask|=4;
   if(c.currentScreen==null && DescentClientState.enabled && !c.player.isSpectator()
     && com.terminaldetector.drmd.inventory.DroneArsenal.hasRightWeapon(c.player) && DescentKeybinds.solRightWeapon.isPressed())mask|=8;

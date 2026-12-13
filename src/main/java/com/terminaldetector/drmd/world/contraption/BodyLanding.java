@@ -3,6 +3,14 @@ package com.terminaldetector.drmd.world.contraption;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
+import com.terminaldetector.drmd.hyrender.core.RigidMaterial;
+import com.terminaldetector.drmd.hyrender.core.RubblePile;
+import com.terminaldetector.drmd.physics.GravyPhysics;
+import com.terminaldetector.drmd.physics.collision.BodyBounds;
+import com.terminaldetector.drmd.physics.collision.OrientedBox;
+import com.terminaldetector.drmd.physics.PhysicsProfileState;
+import com.terminaldetector.drmd.world.DrmdServerConfig;
+import com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlAARotation;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
@@ -104,6 +112,11 @@ final class BodyLanding {
                 || !BodySpatialIndex.otherEntities(world, body, new Box(pos).contract(1e-6),
                         entity -> entity.isAlive() && !entity.isSpectator()).isEmpty()) return false;
 
+        return supportAt(world, target);
+    }
+
+    private static boolean supportAt(ServerWorld world, Destination target) {
+        var pos = target.pos();
         // Do not create a floating anchor even when the snapped cell is above solid terrain.
         // Both pieces must meet at the same part of the horizontal boundary.
         var below = pos.down();
@@ -115,7 +128,7 @@ final class BodyLanding {
                     || piece.getCachedState() != substrate || piece.isRemoved() || piece.thermalReadOnly()) return false;
             if (BlockBodyEntity.supportsCarved(piece)) {
                 return MasonryContact.bonded(target.cut().mask(), piece.mask(), 0, -1, 0,
-                        target.material().isOf(piece.source().getBlock()));
+                        CarvedBlock.materialProfile(target.material()), target.material().isOf(piece.source().getBlock()));
             }
         }
         // An exposed terrain edge is rounded down. Snapping a rigid neighbour pins its
@@ -128,11 +141,16 @@ final class BodyLanding {
         }
         var support = substrate.getCollisionShape(world, below);
         return supported(target.cut().mask(), support.getBoundingBoxes(),
+                CarvedBlock.materialProfile(target.material()),
                 target.material().isOf(OrganicMaterials.materialSource(substrate).getBlock()));
     }
 
     /** Compare the bottom of the rotated fragment with the actual support footprint. */
     static boolean supported(long mask, List<Box> boxes, boolean sameMaterial) {
+        return supported(mask, boxes, RigidMaterial.MASONRY, sameMaterial);
+    }
+
+    static boolean supported(long mask, List<Box> boxes, RigidMaterial material, boolean sameMaterial) {
         int face = MasonryContact.face(mask, 0, -1, 0);
         if (face == 0) return false;
         double area = 0, footprint = 0;
@@ -142,9 +160,124 @@ final class BodyLanding {
                     * Math.max(0, Math.min(1, box.maxZ) - Math.max(0, box.minZ));
             area += MasonryContact.clipped(face, box.minX, box.minZ, box.maxX, box.maxZ);
         }
-        return MasonryContact.holds(area, footprint, sameMaterial);
+        return MasonryContact.holds(area, footprint, material, sameMaterial);
     }
 
+
+    // 40–55 consecutive ground contacts. Stagger neighbours after a simultaneous
+    // collapse; denied admissions keep their bodies and retry on the next tick.
+    static final int REST_TICKS = 55;
+    private static final java.util.Map<ServerWorld, Budget> BUDGETS = new java.util.WeakHashMap<>();
+    private static final class Budget {
+        long tick;
+        int used;
+        boolean claim(long now) {
+            if (tick != now) {
+                tick = now;
+                used = 0;
+            }
+            if (used >= DrmdServerConfig.rubbleBudget) return false;
+            used++;
+            return true;
+        }
+    }
+
+    static int restTicks(BlockBodyEntity body, int previous, boolean support) {
+        if (!support || !body.physicsGravity() || body.cells().size() != 1 || DrmdServerConfig.rubbleBudget == 0)
+            return 0;
+        var piece = body.cells().getFirst();
+        if (piece.cut() == null || Long.bitCount(piece.cut().mask()) > RubblePile.MAX_FRAGMENT
+                || body.physics().linearVelocity().lengthSquared() > .0064
+                || body.physics().angularVelocity().lengthSquared() > .0144
+                || FragmentCarry.held(body.getUuid())) return 0;
+        if (previous == 0) return 1 + (body.getId() & 15);
+        if (previous < REST_TICKS - 1) return previous + 1;
+        var world = (ServerWorld) body.getWorld();
+        if (!PhysicsProfileState.expanded(world) || !FragmentCarry.candidate(body)
+                || body.materialDamage(piece.pos()) != 0 || GravyPhysics.held(body.getUuid())
+                || BodyJointRegistry.get(world).containsBody(body.getUuid())) return 0;
+        return BUDGETS.computeIfAbsent(world, ignored -> new Budget()).claim(world.getTime())
+                ? REST_TICKS : REST_TICKS - 1;
+    }
+
+    /** Automatic settlement under BlockBodyEntity's material guard. Unlike explicit
+     * disassembly, small loose pieces compact into a floor-supported heap. */
+    static void settle(BlockBodyEntity body, ServerWorld world) {
+        if (world.restoringBlockSnapshots || BodySpatialIndex.find(world, body.getId()).orElse(null) != body) return;
+        for (var player : world.getPlayers()) {
+            var state = BoardingSystem.state(player);
+            if (state != null && (state.support() == body.getId() || state.gravityOwner() == body.getId())) return;
+        }
+        var cell = body.cells().getFirst();
+        var incoming = cell.cut();
+        var p = BlockPos.ofFloored(body.physicsCentre());
+        if (!mayDeposit(world, p)) return;
+        // A rounded crest may sit below the top of its palette block. A thin shard's
+        // centre then lies in the substrate. Occupy only the cell above it, and still
+        // require actual upward contact with this substrate before publishing.
+        var ground = world.getBlockState(p);
+        if (!(ground.getBlock() instanceof CarvedBlock) && (ground.getBlock() instanceof OrganicBlock
+                || NaturalGeometry.usesLiveShape(ground, world))) {
+            p = p.up();
+            if (!mayDeposit(world,p)) return;
+        }
+        // The centre of a piece resting on the crest can be in the air cell above it.
+        if (world.getBlockState(p).isAir() && mayDeposit(world, p.down())
+                && world.getBlockEntity(p.down()) instanceof CarvedBlockEntity below && below.rubble())
+            p = p.down();
+
+        var existing = world.getBlockState(p);
+        CarvedBlockEntity pile = null;
+        if (!existing.isAir()) {
+            if (!(existing.getBlock() instanceof CarvedBlock)
+                    || !(world.getBlockEntity(p) instanceof CarvedBlockEntity found)
+                    || found.getCachedState() != existing || !found.rubble() || found.source() != cell.state()) return;
+            pile = found;
+        }
+
+        var before = pile == null ? incoming : pile.geometry();
+        long combined = RubblePile.combine(pile == null ? 0 : before.mask(), incoming.mask());
+        if (combined == 0 || before.revision() >= Long.MAX_VALUE - 1) return;
+        var target = new Destination(p, cell.state(), before.replace(combined));
+        if (!supportAt(world, target) || !restingOn(world, body, pile == null ? p.down() : p)
+                || !BodySpatialIndex.otherEntities(world, body,
+                new Box(p).contract(1e-6), entity -> entity.isAlive() && !entity.isSpectator()).isEmpty()) return;
+
+        if (pile != null) {
+            if (!pile.appendRubble(world, before, cell.state(), incoming.mask())) return;
+            body.discard();
+            SupportLossQueue.carved(world, p);
+            world.updateListeners(p, existing, existing, Block.NOTIFY_ALL);
+            world.updateNeighbors(p, existing.getBlock());
+            world.getChunkManager().markForUpdate(p);
+            SurfaceIngest.onCarvedChanged(world, p);
+            return;
+        }
+        try {
+            place(body, world, WorldAccess.of(world), List.of(target), true);
+        } catch (IllegalStateException refused) {
+            // A machine changed the destination. Only an intact rollback is recoverable.
+            if (body.isRemoved() || refused.getSuppressed().length != 0) throw refused;
+        }
+    }
+
+    // The solver can roll a flat shard back over a narrow support with no hull
+    // corner in contact. Confirm support at the accepted pose, excluding walls.
+    private static boolean restingOn(ServerWorld world, BlockBodyEntity body, BlockPos floor) {
+        var query = body.collisionQuery();
+        for (var box : world.getBlockState(floor).getCollisionShape(world, floor).getBoundingBoxes()) {
+            var b = box.offset(floor);
+            var obstacle = OrientedBox.axisAligned(new BodyBounds(
+                    new Vec3(b.minX, b.minY, b.minZ), new Vec3(b.maxX, b.maxY, b.maxZ)));
+            // One tick of free fall from rest is just under .025 blocks.
+            for (var hit : query.contacts(obstacle, .03)) if (hit.normal().y() < -.7) return true;
+        }
+        return false;
+    }
+
+    private static boolean mayDeposit(ServerWorld world, BlockPos at) {
+        return WorldEditSafety.mayChange(world, at, null) && WorldEditSafety.permitsNaturalDebris(world, at);
+    }
 
     /** Called only while BlockBodyEntity holds its material transfer guard. */
     static void land(BlockBodyEntity body, ServerWorld world) {
@@ -160,6 +293,11 @@ final class BodyLanding {
             targets.add(target);
         }
 
+        place(body, world, access, targets, false);
+    }
+
+    private static void place(BlockBodyEntity body, ServerWorld world, WorldAccess access,
+                              List<Destination> targets, boolean rubble) {
         int attempted = 0;
         try {
             for (var target : targets) {
@@ -168,6 +306,9 @@ final class BodyLanding {
                     throw new IllegalStateException("Landing site changed at " + p);
                 attempted++;
                 if (!target.write(world)) throw new IllegalStateException("Landing failed at " + p);
+                if (rubble && (!(world.getBlockEntity(p) instanceof CarvedBlockEntity piece)
+                        || !piece.markRubble(world, target.cut())))
+                    throw new IllegalStateException("Rubble owner changed at " + p);
             }
             if (body.isRemoved()) throw new IllegalStateException("Body removed during landing");
             for (var target : targets)

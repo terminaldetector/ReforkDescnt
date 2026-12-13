@@ -4,7 +4,7 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.d6.D6PhysicsBody;
 
 /**
- * Unilateral, inelastic contact between two existing D6 bodies. Units are seconds and world axes.
+ * Unilateral contact between two existing D6 bodies. Units are seconds and world axes.
  * A constraint belongs to one solver step; accumulated impulses must not survive a contact change.
  * This does not integrate either body, move Minecraft entities or impose a welded attachment.
  */
@@ -13,7 +13,7 @@ public final class BodyContactConstraint {
     private final D6PhysicsBody a, b;
     private final Vec3 ra, rb, normal;
     private final Vec3 tangentTarget;
-    private final double friction, normalMass;
+    private final double friction, normalMass, rebound;
     private double normalImpulse;
     private Vec3 tangentImpulse = ZERO;
 
@@ -23,6 +23,17 @@ public final class BodyContactConstraint {
     }
     /** Optional powered tangential contact (walking feet); still bounded by the normal reaction. */
     public BodyContactConstraint(D6PhysicsBody a, D6PhysicsBody b, Vec3 point, Vec3 normal, double friction, Vec3 tangentTarget) {
+        this(a, b, point, normal, friction, tangentTarget, 0);
+    }
+
+    public BodyContactConstraint(D6PhysicsBody a, D6PhysicsBody b, Vec3 point, Vec3 normal, double friction, double restitution) {
+        this(a, b, point, normal, friction, ZERO, restitution);
+    }
+
+    private BodyContactConstraint(D6PhysicsBody a, D6PhysicsBody b, Vec3 point, Vec3 normal,
+                                  double friction, Vec3 tangentTarget, double restitution) {
+        if (!Double.isFinite(restitution) || restitution < 0 || restitution > 1)
+            throw new IllegalArgumentException("invalid restitution");
         if (a == null || b == null || a == b) throw new IllegalArgumentException("distinct contact bodies required");
         BodyBounds.finite(point); BodyBounds.finite(normal);
         if (!Double.isFinite(normal.length()) || normal.length() < 1e-10
@@ -33,6 +44,10 @@ public final class BodyContactConstraint {
         BodyBounds.finite(tangentTarget);
         this.tangentTarget=tangentTarget.minus(this.normal.scaled(tangentTarget.dot(this.normal)));
         normalMass = denominator(this.normal);
+        // Sample once before any constraint in the island runs. A settling fragment
+        // should not bounce again from the gravitational step (about .49 m/s).
+        double approach = restitution == 0 ? 0 : -relativeVelocity().dot(this.normal);
+        rebound = approach > 1 ? approach * restitution : 0;
     }
 
     public Vec3 relativeVelocity() { return a.velocityAtPoint(ra).minus(b.velocityAtPoint(rb)); }
@@ -42,7 +57,7 @@ public final class BodyContactConstraint {
     /** One sequential-impulse iteration. Call repeatedly when contacts share bodies. */
     public void solve() {
         if (normalMass <= 1e-12) return;
-        double next = Math.max(0, normalImpulse - relativeVelocity().dot(normal) / normalMass);
+        double next = Math.max(0, normalImpulse + (rebound - relativeVelocity().dot(normal)) / normalMass);
         apply(normal.scaled(next - normalImpulse)); normalImpulse = next;
 
         Vec3 relative = relativeVelocity();

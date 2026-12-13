@@ -1,5 +1,14 @@
 package com.terminaldetector.drmd.world.micro;
 
+import com.terminaldetector.drmd.hyrender.core.BoreStroke;
+import com.terminaldetector.drmd.hyrender.core.EditRequest;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.hit.HitResult;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.WeakHashMap;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.LivingEntity;
@@ -31,9 +40,6 @@ import net.minecraft.util.math.Vec3d;
  * and collision read the same quarter-cell occupancy.
  */
 public final class TunnelCarving {
-	/** Half a unit cube's space diagonal — how far a corner can sit from the block's own centre. */
-	private static final double HALF_DIAGONAL = Math.sqrt(3.0) / 2.0;
-
 	private TunnelCarving() {}
 
 	/**
@@ -112,57 +118,119 @@ public final class TunnelCarving {
             LivingEntity breaker,boolean compactDrops) {
         if(!com.terminaldetector.drmd.world.access.CubicAvailability.onWorldThread(world)
                 ||!Double.isFinite(segStart.lengthSquared()) || !Double.isFinite(segEnd.lengthSquared())
+                || Math.abs(segStart.x)>30_999_970 || Math.abs(segStart.y)>30_999_970 || Math.abs(segStart.z)>30_999_970
                 || !Double.isFinite(radius) || radius<=0 || radius>4 || segStart.squaredDistanceTo(segEnd)>144)return 0;
-		int minX = (int) Math.floor(Math.min(segStart.x, segEnd.x) - radius - 1);
-		int maxX = (int) Math.floor(Math.max(segStart.x, segEnd.x) + radius + 1);
-		int minY = (int) Math.floor(Math.min(segStart.y, segEnd.y) - radius - 1);
-		int maxY = (int) Math.floor(Math.max(segStart.y, segEnd.y) + radius + 1);
-		int minZ = (int) Math.floor(Math.min(segStart.z, segEnd.z) - radius - 1);
-		int maxZ = (int) Math.floor(Math.max(segStart.z, segEnd.z) + radius + 1);
+        var stroke = new BoreStroke(point(segStart),point(segEnd),radius,null);
+        return work(world,breaker,segStart,stroke,compactDrops,new Budget());
+    }
 
-		double r2 = radius * radius;
-		int carved = 0;
-		BlockPos.Mutable pos = new BlockPos.Mutable();
-        try(var drops=compactDrops?new com.terminaldetector.drmd.world.engineer.HeavyDrillDrops(world,breaker,segStart):null) {
-		for (int x = minX; x <= maxX; x++) {
-			for (int y = minY; y <= maxY; y++) {
-				for (int z = minZ; z <= maxZ; z++) {
-                    if(carved>=128)return carved;
-					double centerDist = Math.sqrt(distSqToSegment(x + 0.5, y + 0.5, z + 0.5, segStart, segEnd));
-					if (centerDist > radius + HALF_DIAGONAL) continue; // no corner can reach the capsule
+    private static BoreStroke.Point point(Vec3d p) { return new BoreStroke.Point(p.x,p.y,p.z); }
+    private static final class Budget {
+        int writes, reads, scans;
+        boolean available() { return writes < 128 && reads < 512 && scans < 4096; }
+    }
+    private static final class Active {
+        final Map<UUID,Contact> contacts = new HashMap<>();
+        long tick = Long.MIN_VALUE;
+        Budget budget;
+        void start(long now) {
+            if (tick == now) return;
+            tick = now;
+            budget = new Budget();
+            contacts.values().removeIf(c -> now < c.tick || now-c.tick > 5);
+        }
+    }
+    private record Contact(long tick,int epoch,Vec3d face,Vec3d axis,double radius,double depth,BoreStroke stroke) {}
+    private static final Map<ServerWorld,Active> ACTIVE = new WeakHashMap<>();
 
-					pos.set(x, y, z);
-					if (!canBore(world, pos, breaker)) continue;
+    public record Pulse(int changes, Vec3d surface, boolean pending) {}
 
-					if (centerDist < radius - HALF_DIAGONAL) {
-						if (drops==null?world.breakBlock(pos.toImmutable(),true,breaker):drops.breakBlock(pos.toImmutable())) carved++;
-						continue;
-					}
+    public static void stop(ServerWorld world, LivingEntity user) {
+        var active = ACTIVE.get(world);
+        if (active != null) active.contacts.remove(user.getUuid());
+    }
 
-					long mask = capsuleMask(x, y, z, segStart, segEnd, r2);
-					if (mask == MicroGrid.FULL) continue;
-					if (mask == MicroGrid.EMPTY) {
-						if (drops==null?world.breakBlock(pos.toImmutable(),true,breaker):drops.breakBlock(pos.toImmutable())) carved++;
-						continue;
-					}
-					BlockState state = world.getBlockState(pos);
-                    if(world.getBlockEntity(pos) instanceof CarvedBlockEntity existing) {
-                        long remaining=existing.mask() & mask;
-                        if(remaining==existing.mask())continue;
-                        if(remaining==MicroGrid.EMPTY) {
-                            if(drops==null?world.breakBlock(pos.toImmutable(),true,breaker):drops.breakBlock(pos.toImmutable()))carved++;
-                            continue;
-                        }
-                    }
-					if (CarvedBlock.replace(world, pos, state, mask) != null) {
-						carved++;
-						com.terminaldetector.drmd.world.store.SurfaceIngest.onGroundChanged(world, pos);
-					}
-				}
-			}
-		}
-		return carved;
-	}
+    /** Keep exactly one bounded cursor per active operator, only while the tool remains on target.
+     * An already opened centre can expose a wall behind a still-unfinished rim. Finish the rim
+     * before admitting that next contact. Never hold the world, a chunk or an entity in the cursor. */
+    public static Pulse held(ServerWorld world,PlayerEntity user,Vec3d eye,Vec3d axis,BlockHitResult hit,
+                             double radius,double depth) {
+        Vec3d face = hit.getPos();
+        if (!world.getServer().isOnThread() || user.getWorld()!=world || !user.isAlive() || user.isSpectator()
+                || !user.getAbilities().allowModifyWorld || !(radius > 0 && radius <= 4 && depth > 0 && depth <= 12)
+                || !(Math.abs(axis.lengthSquared()-1)<1e-6) || !Double.isFinite(face.squaredDistanceTo(eye)))
+            return new Pulse(0,face,false);
+        var active = ACTIVE.computeIfAbsent(world,w -> new Active());
+        long now = world.getTime();
+        active.start(now);
+        var id = user.getUuid();
+        int epoch = com.terminaldetector.drmd.DescentPlayerData.get(user).portalEpoch();
+        var prev = active.contacts.get(id);
+        if (prev != null && (prev.epoch!=epoch || prev.radius!=radius || prev.depth!=depth
+                || prev.axis.dotProduct(axis)<.965)) prev = null;
+        // A duplicate use in the same tick still points at the block the first
+        // pulse just removed. It must neither reset the cursor nor charge a second pulse.
+        if (prev != null && prev.tick == now) return new Pulse(0,prev.face,!prev.stroke.complete());
+        if (prev == null && !active.contacts.containsKey(id) && active.contacts.size()>=32)
+            return new Pulse(0,face,false);
+        boolean hitBlock = hit.getType()==HitResult.Type.BLOCK;
+        if (hitBlock && !canBore(world,hit.getBlockPos(),user)) {
+            active.contacts.remove(id);
+            return new Pulse(0,face,false);
+        }
+        BoreStroke stroke = null;
+        if (prev!=null && !prev.stroke.complete()) {
+            var toFace = prev.face.subtract(eye);
+            double t = toFace.dotProduct(axis);
+            if (t>=0 && t<=face.distanceTo(eye)+.05 && toFace.crossProduct(axis).lengthSquared()<radius*radius/4) {
+                stroke=prev.stroke;
+                face=prev.face;
+                axis=prev.axis;
+            }
+        }
+        if (stroke==null && !hitBlock) {
+            active.contacts.remove(id);
+            return new Pulse(0,face,false);
+        }
+        var start=face.add(axis.multiply(.5));
+        if (stroke==null) stroke=new BoreStroke(point(start),point(start.add(axis.multiply(depth))),radius,
+                prev==null ? null : prev.stroke);
+        int changes=work(world,user,start,stroke,true,active.budget);
+        active.contacts.put(id,new Contact(now,epoch,face,axis,radius,depth,stroke));
+        return new Pulse(changes,face,!stroke.complete());
+    }
+
+    private static int work(ServerWorld world,LivingEntity user,Vec3d start,BoreStroke stroke,
+                            boolean compactDrops,Budget budget) {
+        int initial=budget.writes;
+        var pos=new BlockPos.Mutable();
+        try (var drops=compactDrops ? new com.terminaldetector.drmd.world.engineer.HeavyDrillDrops(world,user,start) : null) {
+            while (!stroke.complete() && budget.available()) {
+                pos.set(stroke.coordinate(0),stroke.coordinate(1),stroke.coordinate(2));
+                stroke.advance();
+                budget.scans++;
+                long keep=stroke.keep(pos.getX(),pos.getY(),pos.getZ());
+                if (keep==MicroGrid.FULL) continue;
+                budget.reads++;
+                if (!canBore(world,pos,user)) continue;
+                var existing=world.getBlockEntity(pos) instanceof CarvedBlockEntity c ? c : null;
+                long current=existing==null ? MicroGrid.FULL : existing.mask();
+                long next=current & keep;
+                if (current==next) continue;
+                boolean changed;
+                if (next==MicroGrid.EMPTY) {
+                    changed=drops==null ? world.breakBlock(pos.toImmutable(),true,user) : drops.breakBlock(pos.toImmutable());
+                } else if (existing!=null) {
+                    var before=existing.geometry();
+                    changed=existing.submit(existing.address(),before,new EditRequest(
+                            before.nextOperation(),before.revision(),current & ~next,0));
+                } else {
+                    changed=CarvedBlock.replace(world,pos,world.getBlockState(pos),next)!=null;
+                }
+                if (changed) budget.writes++;
+            }
+        }
+        return budget.writes-initial;
     }
 
 	/** A loaded, editable solid that can participate in the same capsule as the initial hit. */
@@ -179,24 +247,4 @@ public final class TunnelCarving {
 		return Float.isFinite(hardness) && hardness >= 0 && hardness < 50 && !state.isOf(Blocks.BEDROCK);
 	}
 
-	private static long capsuleMask(int blockX, int blockY, int blockZ, Vec3d segStart, Vec3d segEnd, double r2) {
-		return MicroGrid.build((cx, cy, cz) -> {
-			double wx = blockX + (cx + 0.5) * MicroGrid.CELL_SIZE;
-			double wy = blockY + (cy + 0.5) * MicroGrid.CELL_SIZE;
-			double wz = blockZ + (cz + 0.5) * MicroGrid.CELL_SIZE;
-			return distSqToSegment(wx, wy, wz, segStart, segEnd) > r2; // kept solid: outside the capsule
-		});
-	}
-
-	/** Squared distance from a world point to the segment {@code a}→{@code b}, clamped to its ends. */
-	private static double distSqToSegment(double px, double py, double pz, Vec3d a, Vec3d b) {
-		double abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z;
-		double abLenSq = abx * abx + aby * aby + abz * abz;
-		double t = abLenSq < 1e-9 ? 0.0
-				: ((px - a.x) * abx + (py - a.y) * aby + (pz - a.z) * abz) / abLenSq;
-		t = Math.max(0.0, Math.min(1.0, t));
-		double cx = a.x + abx * t, cy = a.y + aby * t, cz = a.z + abz * t;
-		double dx = px - cx, dy = py - cy, dz = pz - cz;
-		return dx * dx + dy * dy + dz * dz;
-	}
 }

@@ -191,7 +191,7 @@ public final class BlockDamage {
 		// A carved shell is soft by itself; what resists is the material it is standing in for.
 		BlockState material = sourceOf(world, pos, state);
 		float hardness = Math.max(0.2f, material.getHardness(world, pos));
-		float resistance = Math.min(hardness, TOUGH);
+		double resistance = Math.min(hardness, TOUGH) * CarvedBlock.materialProfile(material).resistance();
 		double cells = damage / (DAMAGE_PER_CELL * resistance);
 		if (cells < 0.35) return 0;
 		// A sphere of n cells has radius (3n / 4pi)^(1/3), in cells; convert to block fractions.

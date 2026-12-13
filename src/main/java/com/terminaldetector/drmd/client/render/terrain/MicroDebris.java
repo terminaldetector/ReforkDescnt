@@ -20,12 +20,13 @@ import java.util.SplittableRandom;
 public final class MicroDebris {
     private static final ChipBudget BUDGET = new ChipBudget();
     private static final Chip[] LIVE = new Chip[ChipBudget.CAPACITY];
-    private static int size;
+    private static final ChipBursts<CarvedBlockEntity> BURSTS = new ChipBursts<>(CarvedBlockEntity[]::new);
+    private static int size, contacts;
 
     private MicroDebris() {}
 
     public static void register() {
-        CarvedDebris.bindClient(MicroDebris::emit);
+        CarvedDebris.bindClient(MicroDebris::queue);
         ClientTickEvents.START_CLIENT_TICK.register(MicroDebris::tick);
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(MicroDebris::clear));
     }
@@ -39,11 +40,13 @@ public final class MicroDebris {
     }
 
     private static void clear() {
+        BURSTS.clear();
         while (size > 0) remove(size - 1);
         BUDGET.beginTick();
     }
 
     private static void remove(int index) {
+        if (LIVE[index].contact) --contacts;
         LIVE[index].markDead();
         LIVE[index] = LIVE[--size];
         LIVE[size] = null;
@@ -51,27 +54,56 @@ public final class MicroDebris {
 
     private static void tick(MinecraftClient client) {
         BUDGET.beginTick();
-        if (size == 0 || client.isPaused()) return;
+        if (size == 0 && BURSTS.size() == 0) return;
+        if (client.world == null || client.player == null) {
+            clear();
+            return;
+        }
+        if (client.isPaused()) {
+            BURSTS.clear();
+            return;
+        }
         int limit = limit(client);
         for (int i = size - 1; i >= 0; --i) {
             if (!LIVE[i].keep(client.world) || i >= limit) remove(i);
         }
+        if (BURSTS.size() == 0) return;
+        try {
+            var camera = client.gameRenderer.getCamera();
+            if (!camera.isReady()) return;
+            for (int i = 0; i < BURSTS.size() && size < limit; ++i) {
+                var cell = BURSTS.owner(i);
+                if (cell.getWorld() != client.world || cell.isRemoved() || cell.thermalReadOnly()) continue;
+                var pos = cell.getPos();
+                double distanceSq = camera.getPos().squaredDistanceTo(pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5);
+                long lost = BURSTS.lost(i, cell.mask());
+                int count = BUDGET.claim(lost, distanceSq, DescentConfig.microDebrisRange, limit, size);
+                if (count > 0) emit(client, cell, lost, distanceSq, count);
+            }
+        } finally {
+            BURSTS.clear();
+        }
     }
 
-    private static void emit(CarvedBlockEntity cell, long removed) {
+    private static void queue(CarvedBlockEntity cell, long removed) {
         var client = MinecraftClient.getInstance();
         if (!client.isOnThread() || client.world == null || cell.getWorld() != client.world
-                || client.player == null || client.isPaused() || size >= limit(client)) return;
-        var source = cell.source();
-        if (!CarvedBlock.rigidMaterial(source) && !source.isIn(BlockTags.BASE_STONE_OVERWORLD)
-                && !source.isIn(BlockTags.BASE_STONE_NETHER)) return;
+                || client.player == null || client.isPaused() || limit(client) <= 0) return;
         var camera = client.gameRenderer.getCamera();
         if (!camera.isReady()) return;
         var pos = cell.getPos();
         double distanceSq = camera.getPos().squaredDistanceTo(pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5);
-        int count = BUDGET.claim(removed, distanceSq, DescentConfig.microDebrisRange, limit(client), size);
-        if (count == 0) return;
+        int radius = DescentConfig.microDebrisRange;
+        if (!(distanceSq < radius * radius)) return;
+        var source = cell.source();
+        if (!CarvedBlock.rigidMaterial(source) && !source.isIn(BlockTags.BASE_STONE_OVERWORLD)
+                && !source.isIn(BlockTags.BASE_STONE_NETHER) && !source.isIn(BlockTags.DIRT)
+                && !source.isIn(BlockTags.SHOVEL_MINEABLE)) return;
+        BURSTS.offer(cell, removed, distanceSq);
+    }
 
+    private static void emit(MinecraftClient client, CarvedBlockEntity cell, long removed, double distanceSq, int count) {
+        var pos = cell.getPos();
         // Sample the shared field once per burst. Mix full XYZ explicitly for high cubic worlds.
         Vec3d acceleration = gravity(client.world, Vec3d.ofCenter(pos));
         long seed = 31L * (31L * pos.getX() + pos.getY()) + pos.getZ();
@@ -79,7 +111,10 @@ public final class MicroDebris {
         for (int i = 0; i < count; ++i) {
             int bit = ChipBudget.sample(removed, i, count);
             int x = bit & 3, y = bit >> 4, z = bit >> 2 & 3;
-            var chip = new Chip(client.world, cell, x, y, z, acceleration, random, (i & 1) != 0);
+            boolean dust = (i & 1) != 0;
+            boolean contact = ChipBudget.contact(distanceSq, DescentConfig.microDebrisRange, contacts, dust);
+            var chip = new Chip(client.world, cell, x, y, z, acceleration, random, dust, contact);
+            if (contact) ++contacts;
             LIVE[size++] = chip;
             client.particleManager.addParticle(chip);
         }
@@ -95,17 +130,18 @@ public final class MicroDebris {
 
     private static final class Chip extends BlockDustParticle {
         private final Vec3d acceleration;
+        private final boolean contact;
         private int ttl;
 
         Chip(ClientWorld world, CarvedBlockEntity cell, int x, int y, int z, Vec3d acceleration,
-             SplittableRandom random, boolean dust) {
+             SplittableRandom random, boolean dust, boolean contact) {
             super(world, cell.getPos().getX() + .125 + x * .25,
                     cell.getPos().getY() + .125 + y * .25, cell.getPos().getZ() + .125 + z * .25,
                     0, 0, 0, cell.source(), cell.getPos());
             this.acceleration = dust ? acceleration.multiply(.1) : acceleration;
             gravityStrength = 0;
             velocityMultiplier = dust ? .82f : .96f;
-            collidesWithWorld = !dust;
+            collidesWithWorld = this.contact = contact;
             scale = dust ? .018f : .038f;
             setBoundingBoxSpacing(.04f, .04f);
             setVelocity((x - 1.5) * .045 + random.nextDouble(-.05, .05),

@@ -96,6 +96,14 @@ public final class GravyPhysics {
 
 	private GravyPhysics() {}
 
+	/** Called only at a potential sleep transition, never while solving contacts. */
+	public static boolean held(UUID target) {
+		for (var grab : GRABS.values())
+			for (var part : grab.targets())
+				if (part.targetId().equals(target)) return true;
+		return false;
+	}
+
 	public static boolean isHolding(ServerPlayerEntity player) {
 		return player != null && GRABS.containsKey(player.getUuid());
 	}

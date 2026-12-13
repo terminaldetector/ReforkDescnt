@@ -55,7 +55,7 @@ public final class PlanetFloorRenderer {
 		if (overworld && DistantHorizonsCompat.coverage(mc.world) != DistantHorizonsCompat.Coverage.NONE
 				&& (observedOnly || !DescentConfig.planetFloorWithDistantHorizons)) return;
 		Vec3d cam = ctx.camera().getPos();
-		short observedGround = PlanetClientState.INSTANCE.observedHeight(cam.x, cam.z, 0);
+		float observedGround = PlanetClientState.INSTANCE.observedSurfaceY(cam.x, cam.z, 0);
 		double altitude = observedOnly && observedGround != SurfaceSection.NO_HEIGHT
 				? cam.y - observedGround + PlanetMap.SEA_LEVEL : cam.y;
 		float alpha = overworld ? HorizonProjection.groundOpacity(altitude) : 1f;
@@ -144,7 +144,7 @@ public final class PlanetFloorRenderer {
 	 * are drawn at their true distance and continue the real ground rather than stepping off it.
 	 */
 	private static double innerRadius(boolean endDim, double viewBlocks, double clip,
-									  double eyeY, long seed, Vec3d cam, boolean observedOnly, short observedGround) {
+									  double eyeY, long seed, Vec3d cam, boolean observedOnly, float observedGround) {
 		if (endDim) return 0.0; // no Overworld ground below the End to collide with
 		if (observedOnly && observedGround == SurfaceSection.NO_HEIGHT) return viewBlocks;
 		double ground = observedOnly ? observedGround : PlanetMap.height(seed, cam.x, cam.z);

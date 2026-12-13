@@ -111,4 +111,22 @@ class SmokeBudgetTest {
         assertEquals(ORIGIN, first.getFirst().position());
         assertTrue(first.getFirst().conceals());
     }
+
+    @Test
+    void coverFollowsWindAndCosmeticEvictionEvenBetweenTicks() {
+        var clouds = new SmokeSystem.Clouds();
+        Vec3d from = ORIGIN.add(0, -5, 0), to = ORIGIN.add(0, 5, 0);
+        clouds.emit(0, ORIGIN, SmokeSystem.Source.FIRE, 2, .8f, 80, new Vec3d(10, 0, 0));
+        assertTrue(clouds.obscures(from, to));
+        assertFalse(clouds.obscures(from.add(10,0,0), to.add(10,0,0)));
+        clouds.tick();
+        assertFalse(clouds.obscures(from, to));
+        assertTrue(clouds.obscures(from.add(10,0,0), to.add(10,0,0)));
+        for (int i = 1; i <= SmokeSystem.Clouds.MAX_PUFFS; ++i) {
+            clouds.emit(i, ORIGIN.add(i,0,0), SmokeSystem.Source.ENGINE, 3, 1, 80, Vec3d.ZERO);
+        }
+        assertFalse(clouds.obscures(from.add(10,0,0), to.add(10,0,0)));
+        clouds.emit(80, ORIGIN, SmokeSystem.Source.FIRE, 2, .8f, 80, Vec3d.ZERO);
+        assertTrue(clouds.obscures(from, to));
+    }
 }

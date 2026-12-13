@@ -18,7 +18,9 @@ sourceSets.main.java.exclude '**/drmd/hyrender/core/**', '**/drmd/world/micro/Mi
         '**/drmd/hyrender/physics/MaskIslands.java'
 sourceSets.test.java.exclude '**/drmd/hyrender/core/**', '**/drmd/hyrender/physics/MaskIslandsTest.java'
 dependencies {
-    implementation project(':hyrender-core')
+    // HyRender is embedded by the loader packagers. Compile and test against
+    // its JDK-only class directories without creating a throwaway core JAR.
+    implementation files(core.output)
     implementation files(providers.provider {
         def cp = new File(work, 'compile.cp')
         cp.exists() ? cp.readLines() : []

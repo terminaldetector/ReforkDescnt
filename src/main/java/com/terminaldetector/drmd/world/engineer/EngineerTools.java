@@ -187,6 +187,7 @@ public final class EngineerTools {
 
 		@Override
 		public TypedActionResult<ItemStack> use(World world, PlayerEntity user, Hand hand) {
+			if (world instanceof ServerWorld server) TunnelCarving.stop(server,user);
 			user.setCurrentHand(hand);
 			return TypedActionResult.consume(user.getStackInHand(hand));
 		}
@@ -212,23 +213,21 @@ public final class EngineerTools {
 			if (eye.squaredDistanceTo(end) < 1e-12) return;
 			var hit = world.raycast(new RaycastContext(eye, end, RaycastContext.ShapeType.OUTLINE,
 					RaycastContext.FluidHandling.NONE, player));
-			int changed = hit.getType() == HitResult.Type.BLOCK
-					? cut(sw, player, hit, direction, extended) : 0;
-			WeaponFx.beamColdDrill(sw, eye, hit.getPos(), profile == Profile.PILOT, changed > 0);
-		}
+            var pulse = TunnelCarving.held(sw, player, eye, direction, hit,
+                    extended ? profile.wideRadius : profile.radius, extended ? profile.extendedDepth : profile.depth);
+            WeaponFx.beamColdDrill(sw, eye, pulse.surface(), profile == Profile.PILOT, pulse.changes() > 0);
+        }
 
-		private int cut(ServerWorld world, PlayerEntity player, BlockHitResult hit, Vec3d direction, boolean extended) {
-			if (!TunnelCarving.canBore(world, hit.getBlockPos(), player)) return 0;
-			var start = hit.getPos().add(direction.multiply(.5));
-			double radius = extended ? profile.wideRadius : profile.radius;
-			double depth = extended ? profile.extendedDepth : profile.depth;
-			return TunnelCarving.carveCapsule(world, start, start.add(direction.multiply(depth)), radius, player, true);
-		}
+        @Override
+        public void onStoppedUsing(ItemStack stack, World world, LivingEntity user, int remainingUseTicks) {
+            if (world instanceof ServerWorld server) TunnelCarving.stop(server,user);
+        }
 
 		@Override
 		public ActionResult useOnBlock(ItemUsageContext context) {
 			PlayerEntity user = context.getPlayer();
 			if (user == null) return ActionResult.PASS;
+			if (context.getWorld() instanceof ServerWorld server) TunnelCarving.stop(server,user);
 			user.setCurrentHand(context.getHand());
 			return ActionResult.CONSUME;
 		}

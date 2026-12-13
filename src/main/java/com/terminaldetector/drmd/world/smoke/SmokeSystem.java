@@ -121,6 +121,13 @@ public final class SmokeSystem {
         private long sequence, budgetTick = Long.MIN_VALUE;
         private int plumeBirths, puffBirths;
 
+        // All sight queries between simulation changes share one conservative world-space
+        // envelope and a compact list. Exhaust and steam never reach the segment solver.
+        private final Cloud[] cover = new Cloud[MAX_PLUMES + MAX_PUFFS];
+        private boolean coverDirty;
+        private int coverCount;
+        private double minX, minY, minZ, maxX, maxY, maxZ;
+
         void emit(long tick, Vec3d position, Source source, float radius, float density, int lifetime, Vec3d drift) {
             if (tick != budgetTick) {
                 budgetTick = tick;
@@ -147,6 +154,8 @@ public final class SmokeSystem {
             var cloud = clouds.size() >= (plume ? MAX_PLUMES : MAX_PUFFS)
                     ? clouds.removeFirst() : recycled.pollLast();
             if (cloud == null) cloud = new Cloud();
+            // A decorative puff can evict the oldest concealing puff before the next tick.
+            if (source.conceals || cloud.source != null && cloud.source.conceals) coverDirty = true;
             cloud.reset(++sequence, source, position, initialDrift, boundedRadius, density, life);
             clouds.addLast(cloud);
             if (!source.conceals) freshDecorations[decorationCount++] = cloud;
@@ -155,6 +164,8 @@ public final class SmokeSystem {
         void tick() { tick(null); }
 
         private void tick(ServerWorld world) {
+            if (size() == 0) return;
+            if (coverCount > 0) coverDirty = true;
             var weather = com.terminaldetector.drmd.world.level.PlanetScale.of(world) == null ? null : world;
             advance(plumes, weather);
             advance(puffs, weather);
@@ -180,8 +191,34 @@ public final class SmokeSystem {
 
         int size() { return plumes.size() + puffs.size(); }
 
+        private void indexCover(ArrayDeque<Cloud> clouds) {
+            for (var cloud : clouds) {
+                if (!cloud.source.conceals) continue;
+                double r = Math.max(0, cloud.radius);
+                minX = Math.min(minX, cloud.x - r);
+                minY = Math.min(minY, cloud.y - r);
+                minZ = Math.min(minZ, cloud.z - r);
+                maxX = Math.max(maxX, cloud.x + r);
+                maxY = Math.max(maxY, cloud.y + r);
+                maxZ = Math.max(maxZ, cloud.z + r);
+                cover[coverCount++] = cloud;
+            }
+        }
+
         boolean obscures(Vec3d from, Vec3d to) {
             if (size() == 0) return false;
+            if (coverDirty) {
+                coverCount = 0;
+                minX = minY = minZ = Double.POSITIVE_INFINITY;
+                maxX = maxY = maxZ = Double.NEGATIVE_INFINITY;
+                indexCover(plumes);
+                indexCover(puffs);
+                coverDirty = false;
+            }
+            if (coverCount == 0
+                    || Math.max(from.x, to.x) < minX || Math.min(from.x, to.x) > maxX
+                    || Math.max(from.y, to.y) < minY || Math.min(from.y, to.y) > maxY
+                    || Math.max(from.z, to.z) < minZ || Math.min(from.z, to.z) > maxZ) return false;
             double dx = to.x - from.x;
             double dy = to.y - from.y;
             double dz = to.z - from.z;
@@ -191,16 +228,11 @@ public final class SmokeSystem {
             double ux = dx / length;
             double uy = dy / length;
             double uz = dz / length;
-            double depth = visibilityDepth(plumes, from, ux, uy, uz, length, 0);
-            return depth >= CONCEALMENT_THRESHOLD
-                    || visibilityDepth(puffs, from, ux, uy, uz, length, depth) >= CONCEALMENT_THRESHOLD;
-        }
-
-        private static double visibilityDepth(ArrayDeque<Cloud> clouds, Vec3d from, double ux, double uy, double uz,
-                                              double length, double depth) {
-            for (Cloud cloud : clouds) {
+            double depth = 0;
+            for (int i = 0; i < coverCount; i++) {
+                var cloud = cover[i];
                 double radius = cloud.radius;
-                if (!cloud.source.conceals || radius <= 0) continue;
+                if (radius <= 0) continue;
                 double x = cloud.x - from.x;
                 double y = cloud.y - from.y;
                 double z = cloud.z - from.z;
@@ -216,9 +248,9 @@ public final class SmokeSystem {
                 double chord = Math.min(length, along + halfChord) - Math.max(0, along - halfChord);
                 if (chord <= 0) continue;
                 depth += cloud.effectiveDensity() * (chord / (2 * radius)) * (1 - lateralSquared / radiusSquared);
-                if (depth >= CONCEALMENT_THRESHOLD) break;
+                if (depth >= CONCEALMENT_THRESHOLD) return true;
             }
-            return depth;
+            return false;
         }
 
         List<Sample> visible(Vec3d viewer) {

@@ -33,11 +33,11 @@ final class MeshSurfaceReader {
         return sections[level];
     }
 
-    short height(double worldX, double worldZ, int level) {
+    float height(double worldX, double worldZ, int level) {
         int x = (int) Math.floor(worldX), z = (int) Math.floor(worldZ);
         SurfaceSection section = section(x, z, level);
-        short h = section == null ? SurfaceSection.NO_HEIGHT
-                : section.height(SectionKey.cellInSection(x, level), SectionKey.cellInSection(z, level));
+        float h = section == null ? SurfaceSection.NO_HEIGHT
+                : section.surfaceY(SectionKey.cellInSection(x, level), SectionKey.cellInSection(z, level));
         if (h != SurfaceSection.NO_HEIGHT || relief == null) return h;
         short estimate = relief.height(x, z);
         return relief.spherical() || estimate == SurfaceSection.NO_HEIGHT ? estimate : (short) Math.max(PlanetMap.SEA_LEVEL, estimate);

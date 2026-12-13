@@ -102,6 +102,9 @@ public final class DrmdServerConfig {
 
 	public static com.terminaldetector.drmd.physics.PhysicsProfile physicsProfile=com.terminaldetector.drmd.physics.PhysicsProfile.EXPANDED;
 
+	/** Per-world automatic settlements per tick. Zero leaves all pieces mobile. */
+	public static int rubbleBudget = 4;
+
 	public static WorldKind worldKind = WorldKind.STOCK;
 
 	public static WorldModLevel worldModLevel = WorldModLevel.VANILLA;
@@ -153,6 +156,7 @@ public final class DrmdServerConfig {
 		}
 		worldModLevel = parseModLevel(props.getProperty("worldModLevel"), WorldModLevel.VANILLA);
 		cubicSnapshots = parseCubicSnapshots(props, Boolean.getBoolean("drmd.cubicSnapshots"));
+		rubbleBudget = parseRubbleBudget(props);
 		configuredFeatures = parseFeatureSettings(props, FeatureSettings.fromWorldFeatures());
 
 		// Forced here, not only at seedWorld: MultiNoiseBiomeSourceMixin reads SURFACE_DISTRICTS
@@ -207,6 +211,14 @@ public final class DrmdServerConfig {
 		return v == null ? fallback : Boolean.parseBoolean(v);
 	}
 
+	static int parseRubbleBudget(Properties props) {
+		try {
+			return Math.clamp(Integer.parseInt(props.getProperty("rubbleBudget", "4").trim()), 0, 32);
+		} catch (NumberFormatException ignored) {
+			return 4;
+		}
+	}
+
 	static boolean parseCubicSnapshots(Properties props, boolean legacyJvmFallback) {
 		return parseBool(props, "cubicSnapshots", legacyJvmFallback);
 	}
@@ -237,6 +249,7 @@ public final class DrmdServerConfig {
 		props.setProperty("worldKind", WorldKind.STOCK.name());
 		props.setProperty("worldModLevel", WorldModLevel.VANILLA.name());
 		props.setProperty("cubicSnapshots", String.valueOf(cubicSnapshots));
+		props.setProperty("rubbleBudget", String.valueOf(rubbleBudget));
 		props.setProperty("psychedelicWorlds", "false");
 		props.setProperty("netherBand", String.valueOf(configuredFeatures.netherBand()));
 		props.setProperty("endBand", String.valueOf(configuredFeatures.endBand()));
@@ -274,6 +287,7 @@ public final class DrmdServerConfig {
 		props.setProperty("worldKind", worldKind.name());
 		props.setProperty("worldModLevel", worldModLevel.name());
 		props.setProperty("cubicSnapshots", String.valueOf(cubicSnapshots));
+		props.setProperty("rubbleBudget", String.valueOf(rubbleBudget));
 		props.setProperty("psychedelicWorlds", String.valueOf(psychedelicWorlds));
 		props.setProperty("netherBand", String.valueOf(configuredFeatures.netherBand()));
 		props.setProperty("endBand", String.valueOf(configuredFeatures.endBand()));

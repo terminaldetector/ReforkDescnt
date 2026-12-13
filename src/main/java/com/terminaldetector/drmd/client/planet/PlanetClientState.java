@@ -146,6 +146,10 @@ public final class PlanetClientState {
 		return observed.heightAt((int) Math.floor(worldX), (int) Math.floor(worldZ), level);
 	}
 
+	public float observedSurfaceY(double worldX, double worldZ, int level) {
+		return observed.surfaceY((int) Math.floor(worldX), (int) Math.floor(worldZ), level);
+	}
+
 	public int observedColour(double worldX, double worldZ, int level) {
 		return observed.colourAt((int) Math.floor(worldX), (int) Math.floor(worldZ), level);
 	}
@@ -259,10 +263,6 @@ public final class PlanetClientState {
                         if (generation.get() == startedGeneration) {
                             mesh = built;
                             dirty = false;
-                        } else if (mesh == null) {
-                            // Bootstrap while the first sections arrive; later stale
-                            // workers cannot replace the currently displayed field.
-                            mesh = built;
                         }
                     }
                 }

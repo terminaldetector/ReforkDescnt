@@ -15,7 +15,10 @@ public final class CarvedDebris {
 
     static void updated(CarvedBlockEntity cell, CellSnapshot before) {
         var sink = client;
-        if (sink == null) return;
+        if (sink == null || cell.isRemoved()) return;
+        // A settled pile arrives as a partial carrier. Its missing volume was never
+        // present here and must not trigger a burst for a nearly empty block.
+        if (before.mask() == MicroGrid.FULL && cell.rubble()) return;
         long lost = removed(before, cell.geometry());
         if (lost != 0) sink.accept(cell, lost);
     }

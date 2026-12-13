@@ -21,11 +21,15 @@ public final class SurfaceSection {
 	/** Height of a cell nothing has been observed over. */
 	public static final short NO_HEIGHT = Short.MIN_VALUE;
 
-	/** Bumped when the layout changes; older sections are then dropped rather than misread. */
+	/** Integral tiles retain the original on-disk and network representation. */
 	private static final byte FORMAT = 1;
+	// Optional two bits per cell give the drop from the integral top in quarters. Keep
+	// writing the original format for entire sections with no lowered silhouettes.
+	private static final byte QUARTERS = 2;
 	private static final int BYTES = 1 + AREA * 2 + AREA * 3;
 
 	private final short[] height = new short[AREA];
+	// Low 24 bits are RGB. Bits 24 and 25 store the drop, avoiding a second resident array.
 	private final int[] colour = new int[AREA];
 	private boolean dirty;
 
@@ -48,7 +52,12 @@ public final class SurfaceSection {
 	}
 
 	public int colour(int cellX, int cellZ) {
-		return colour[index(cellX, cellZ)];
+		return colour[index(cellX, cellZ)] & 0xffffff;
+	}
+
+	public float surfaceY(int cellX, int cellZ) {
+		int i = index(cellX, cellZ);
+		return height[i] - (colour[i] >>> 24) * 0.25f;
 	}
 
 	public boolean known(int cellX, int cellZ) {
@@ -70,11 +79,17 @@ public final class SurfaceSection {
 	 * A version that kept the taller of old and new could never let the world get shorter.
 	 */
 	public boolean set(int cellX, int cellZ, int worldHeight, int rgb) {
+		return set(cellX, cellZ, worldHeight, rgb, 0);
+	}
+
+	boolean set(int cellX, int cellZ, int worldHeight, int rgb, int drop) {
+		if (drop < 0 || drop > 3) throw new IllegalArgumentException("Invalid quarter drop");
 		int i = index(cellX, cellZ);
 		short h = encodeHeight(worldHeight);
-		if (height[i] == h && colour[i] == (rgb & 0xFFFFFF)) return false;
+		int packed = (drop << 24) | (rgb & 0xffffff);
+		if (height[i] == h && colour[i] == packed) return false;
 		height[i] = h;
-		colour[i] = rgb & 0xFFFFFF;
+		colour[i] = packed;
 		dirty = true;
 		return true;
 	}
@@ -127,7 +142,7 @@ public final class SurfaceSection {
 						int ci = index(cx * 2 + dx, cz * 2 + dz);
 						short h = child.height[ci];
 						if (h == NO_HEIGHT) continue;
-						if (best == NO_HEIGHT || h > best) {
+						if (h > best || h == best && (child.colour[ci] >>> 24) < (bestColour >>> 24)) {
 							best = h;
 							bestColour = child.colour[ci];
 						}
@@ -144,8 +159,11 @@ public final class SurfaceSection {
 	}
 
 	public byte[] toBytes() {
-		byte[] out = new byte[BYTES];
-		out[0] = FORMAT;
+		int flags = 0;
+		for (int c : colour) flags |= c;
+		boolean fractional = (flags >>> 24) != 0;
+		byte[] out = new byte[fractional ? BYTES + AREA / 4 : BYTES];
+		out[0] = fractional ? QUARTERS : FORMAT;
 		int p = 1;
 		for (short h : height) {
 			out[p++] = (byte) (h >> 8);
@@ -156,12 +174,19 @@ public final class SurfaceSection {
 			out[p++] = (byte) (c >> 8);
 			out[p++] = (byte) c;
 		}
+		if (fractional) {
+			for (int i = 0; i < AREA; i++) {
+				out[BYTES + (i >> 2)] |= (byte) ((colour[i] >>> 24) << ((i & 3) * 2));
+			}
+		}
 		return out;
 	}
 
 	/** Reads a stored section, or {@code null} for anything this build cannot make sense of. */
 	public static SurfaceSection fromBytes(byte[] data) {
-		if (data == null || data.length != BYTES || data[0] != FORMAT) return null;
+		if (data == null || data.length < BYTES) return null;
+		boolean fractional = data[0] == QUARTERS && data.length == BYTES + AREA / 4;
+		if (!fractional && (data[0] != FORMAT || data.length != BYTES)) return null;
 		SurfaceSection s = new SurfaceSection();
 		int p = 1;
 		for (int i = 0; i < AREA; i++) {
@@ -170,9 +195,17 @@ public final class SurfaceSection {
 		for (int i = 0; i < AREA; i++) {
 			s.colour[i] = ((data[p++] & 0xFF) << 16) | ((data[p++] & 0xFF) << 8) | (data[p++] & 0xFF);
 		}
+		if (fractional) {
+			for (int i = 0; i < AREA; i++) {
+				int drop = (data[BYTES + (i >> 2)] >>> ((i & 3) * 2)) & 3;
+				if (drop != 0 && s.height[i] == NO_HEIGHT) return null;
+				s.colour[i] |= drop << 24;
+			}
+		}
 		return s;
 	}
 
+	/** Byte size of a legacy, integral section. */
 	public static int byteSize() {
 		return BYTES;
 	}

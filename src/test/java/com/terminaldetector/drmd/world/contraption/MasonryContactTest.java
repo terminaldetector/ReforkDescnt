@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.contraption;
 
 import com.terminaldetector.drmd.world.micro.MicroGrid;
+import com.terminaldetector.drmd.hyrender.core.RigidMaterial;
 import org.junit.jupiter.api.Test;
 import com.terminaldetector.drmd.physics.collision.BodyTopology;
 import com.terminaldetector.drmd.physics.collision.BodyTopology.Cell;
@@ -34,6 +35,21 @@ class MasonryContactTest {
         assertFalse(MasonryContact.holds(2.0/16,1,false));
         assertFalse(MasonryContact.holds(1.0/16,1,true));
         assertFalse(MasonryContact.holds(0,0,true));
+    }
+
+    @Test void timberSplintersBeforeMasonryWhileContinuousConcreteBondsWithOnePatch() {
+        long one = MicroGrid.set(0,0,3,0);
+        long two = MicroGrid.set(one,1,3,0);
+        long three = MicroGrid.set(two,2,3,0);
+        long full = MicroGrid.FULL;
+        assertTrue(MasonryContact.bonded(one,full,0,1,0,RigidMaterial.CONCRETE,true));
+        assertFalse(MasonryContact.bonded(one,full,0,1,0,RigidMaterial.MASONRY,true));
+        assertFalse(MasonryContact.bonded(two,full,0,1,0,RigidMaterial.TIMBER,true));
+        assertTrue(MasonryContact.bonded(three,full,0,1,0,RigidMaterial.TIMBER,true));
+        for (var material : RigidMaterial.values()) {
+            assertFalse(MasonryContact.bonded(three,full,0,1,0,material,false));
+            assertFalse(MasonryContact.bonded(full,three,0,-1,0,material,false));
+        }
     }
 
     @Test void partialFootprintIsClippedWithoutRoundingToWholePatches() {

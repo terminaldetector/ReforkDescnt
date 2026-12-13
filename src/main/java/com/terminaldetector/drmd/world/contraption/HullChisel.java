@@ -4,12 +4,12 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
 
 /** Maps the exact server ray entry to one occupied quarter-cell in the block's own frame. */
-final class HullChisel {
+public final class HullChisel {
     private static final double EPS = 1e-7;
 
     private HullChisel() {}
 
-    static long select(Vec3 point, Vec3 normal, Vec3 direction, long occupied) {
+    public static long select(Vec3 point, Vec3 normal, Vec3 direction, long occupied) {
         if (!Double.isFinite(point.lengthSquared()) || !Double.isFinite(direction.lengthSquared())
                 || normal.lengthSquared() != 1 || normal.dot(direction) >= 0) return 0;
         int x = quarter(point.x(), normal.x(), direction.x());

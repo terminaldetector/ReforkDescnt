@@ -4,7 +4,7 @@ package com.terminaldetector.drmd.client.planet;
 public final class SurfaceInterpolation {
     private SurfaceInterpolation() {}
     @FunctionalInterface public interface Sampler { double height(double x,double z); }
-    @FunctionalInterface public interface ObservedSampler { short height(double x,double z,int level); }
+    @FunctionalInterface public interface ObservedSampler { float height(double x,double z,int level); }
 
     /**
      * Reconstruct a local surface only from measured finest cells. Coarser store levels are
@@ -14,7 +14,7 @@ public final class SurfaceInterpolation {
      */
     public static double groundHeight(double x,double z,int pitch,ObservedSampler observed,Sampler fallback) {
         return height(x,z,pitch,(sx,sz) -> {
-            short measured=observed.height(sx,sz,0);
+            float measured=observed.height(sx,sz,0);
             return measured==Short.MIN_VALUE ? fallback.height(sx,sz) : measured;
         });
     }

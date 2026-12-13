@@ -2,8 +2,12 @@ package com.terminaldetector.drmd.world.store;
 
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
+import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.access.WorldAccess;
+import com.terminaldetector.drmd.world.compat.CubicTerrainEdits;
+import com.terminaldetector.drmd.world.micro.CarvedBlock;
+import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.fixture.city.CityBlueprint;
 import com.terminaldetector.drmd.world.fixture.city.CityManifest;
 import com.terminaldetector.drmd.world.fixture.city.OrbitalFieldBlueprint.ObjectSpec;
@@ -13,7 +17,11 @@ import com.terminaldetector.drmd.world.level.LunarTerrain;
 import com.terminaldetector.drmd.world.level.WorldLevels;
 import com.terminaldetector.drmd.world.planet.AuthoredOrbitalCatalogue;
 import com.terminaldetector.drmd.world.planet.OrbitalObjectGeometry;
+import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.nbt.NbtElement;
+import net.minecraft.nbt.NbtHelper;
 import net.minecraft.registry.Registries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.world.ServerWorld;
@@ -56,7 +64,7 @@ public final class SurfaceIngest {
 
 	private static SurfaceStore store;
 	private static ServerWorld storeWorld;
-	private static final java.util.Set<Long> dirtyChunks = new java.util.LinkedHashSet<>();
+	private static final java.util.LinkedHashMap<Long, Integer> dirtyChunks = new java.util.LinkedHashMap<>();
 	private static final NativeRefreshQueue nativePending = new NativeRefreshQueue();
 	private static List<ObjectSpec> orbitalFootprints = List.of();
 	private static Map<Long, OrbitalGroundColumns> orbitalColumns = Map.of();
@@ -134,6 +142,11 @@ public final class SurfaceIngest {
 	public static void close() {
 		storeWorld = null;
 		nativePending.clear();
+		if (store != null) {
+			// Shutdown may follow a world edit before the next tick. No world reads here:
+			// revoke only observations the unsampled edits could actually have changed.
+			dirtyChunks.forEach((key, y) -> revokeStalePeak(store, new ChunkPos(key), y));
+		}
 		dirtyChunks.clear();
 		orbitalFootprints = List.of();
 		orbitalColumns = Map.of();
@@ -223,8 +236,9 @@ public final class SurfaceIngest {
 			ingestEarthGround(world, chunk, live, ContinuumTerrain.SURFACE_LIMIT_Y);
 			return;
 		}
-		int rgb = colourAt(world, chunk, top);
-		if (live.set(baseX, baseZ, storedSurfaceHeight(bestY, world.getBottomY()), rgb))
+		var peak = peakAt(chunk, top, orbital);
+		int rgb = colourAt(world, chunk, peak.pos());
+		if (live.set(baseX, baseZ, storedSurfaceHeight(bestY, world.getBottomY()), rgb, peak.drop()))
 			SurfaceStreamer.invalidate(SectionKey.of(0,SectionKey.sectionOf(baseX,0),SectionKey.sectionOf(baseZ,0)));
 		if (world == storeWorld) nativePending.acknowledge(chunk.getPos().toLong());
 	}
@@ -274,19 +288,84 @@ public final class SurfaceIngest {
 		}
 		int x = pos.getStartX(), z = pos.getStartZ();
 		BlockPos top = sample.top();
-		boolean changed = top == null ? live.forget(x, z)
-				: live.set(x, z, storedSurfaceHeight(top.getY(), world.getBottomY()), residentColourAt(chunk, top));
+		var peak = top == null ? null : peakAt(chunk, top, null);
+		boolean changed = peak == null ? live.forget(x, z)
+				: live.set(x, z, storedSurfaceHeight(top.getY(), world.getBottomY()),
+						residentColourAt(chunk, peak.pos()), peak.drop());
 		if (changed) SurfaceStreamer.invalidate(SectionKey.of(0, SectionKey.sectionOf(x, 0), SectionKey.sectionOf(z, 0)));
 		if (world == storeWorld) nativePending.acknowledge(pos.toLong());
 	}
 
-	private static int residentColourAt(WorldChunk chunk, BlockPos pos) {
-		var state = chunk.getBlockState(pos);
-		// The normal getBlockEntity accessor may hydrate pending NBT even in CHECK mode.
-		if (chunk.getBlockEntities().get(pos) instanceof com.terminaldetector.drmd.world.micro.CarvedBlockEntity carved) {
-			state = carved.source();
+	private record Peak(BlockPos pos, int drop) {}
+
+	/** Only a lowered winner requires looking at the rest of the same, already FULL layer.
+	 * A taller neighbour at the same integral Y must keep both the silhouette and its tint. */
+	private static Peak peakAt(WorldChunk chunk, BlockPos top, OrbitalGroundColumns orbital) {
+		int best = topDrop(chunk, top);
+		if (best == 0) return new Peak(top, 0);
+		var pos = chunk.getPos();
+		var at = new BlockPos.Mutable();
+		BlockPos winner = top;
+		for (int x = pos.getStartX(); x < pos.getStartX() + 16; x++) {
+			for (int z = pos.getStartZ(); z < pos.getStartZ() + 16; z++) {
+				at.set(x, top.getY(), z);
+				if (chunk.getBlockState(at).isAir() || orbital != null && orbital.contains(x, top.getY(), z)) continue;
+				int drop = topDrop(chunk, at);
+				if (drop < best) {
+					best = drop;
+					winner = at.toImmutable();
+					if (best == 0) return new Peak(winner, 0);
+				}
+			}
 		}
-		var colour = state.getMapColor(EmptyBlockView.INSTANCE, pos);
+		return new Peak(winner, best);
+	}
+
+	private static int topDrop(WorldChunk chunk, BlockPos pos) {
+		var state = chunk.getBlockState(pos);
+		if (!(state.getBlock() instanceof CarvedBlock) || !state.getFluidState().isEmpty()) return 0;
+		// Never hydrate a pending block entity during sparse cube observation.
+		if (chunk.getBlockEntities().get(pos) instanceof CarvedBlockEntity carved)
+			return carved.geometryReadOnly() ? 0 : missingLayers(carved.mask());
+		return pendingDrop(chunk.getBlockEntityNbt(pos));
+	}
+
+	static int pendingDrop(NbtCompound pending) {
+		if (pending == null || !"drmd:carved".equals(pending.getString("id"))
+				|| !pending.contains("mask", NbtElement.LONG_TYPE)) return 0;
+		if (pending.contains("hyRender")) {
+			var info = pending.getCompound("hyRender");
+			if (!info.contains("schema", NbtElement.INT_TYPE) || info.getInt("schema") != CellSnapshot.SCHEMA
+					|| !info.contains("revision", NbtElement.LONG_TYPE) || info.getLong("revision") < 0
+					|| info.getLong("revision") == Long.MAX_VALUE || !info.contains("operation", NbtElement.LONG_TYPE)) return 0;
+		}
+		return missingLayers(pending.getLong("mask"));
+	}
+
+	/** MicroGrid stores 16 contiguous bits per Y layer. Zero is an absent/invalid owner,
+	 * never a claim that the block below us is loaded. */
+	static int missingLayers(long mask) {
+		return mask == 0 ? 0 : Long.numberOfLeadingZeros(mask) / 16;
+	}
+
+	private static BlockState surfaceMaterial(WorldChunk chunk, BlockPos pos) {
+		var state = chunk.getBlockState(pos);
+		if (!(state.getBlock() instanceof CarvedBlock)) return state;
+		if (chunk.getBlockEntities().get(pos) instanceof CarvedBlockEntity carved) return carved.source();
+		// A column can arrive before its block entities tick. Read only the already
+		// resident tag and leave materialisation to the actual chunk lifecycle.
+		var pending = chunk.getBlockEntityNbt(pos);
+		if (pending != null && "drmd:carved".equals(pending.getString("id"))
+				&& pending.contains("source", NbtElement.COMPOUND_TYPE)) {
+			var material = NbtHelper.toBlockState(chunk.getWorld().getRegistryManager()
+					.getWrapperOrThrow(net.minecraft.registry.RegistryKeys.BLOCK), pending.getCompound("source"));
+			if (!(material.getBlock() instanceof CarvedBlock) && !material.isAir()) return material;
+		}
+		return state;
+	}
+
+	private static int residentColourAt(WorldChunk chunk, BlockPos pos) {
+		var colour = surfaceMaterial(chunk, pos).getMapColor(EmptyBlockView.INSTANCE, pos);
 		return colour == null ? 0x4C7638 : colour.color;
 	}
 
@@ -386,10 +465,7 @@ public final class SurfaceIngest {
 
 	private static int colourAt(ServerWorld world, WorldChunk chunk, BlockPos pos) {
 		try {
-			var state = chunk.getBlockState(pos);
-			if (chunk.getBlockEntity(pos) instanceof com.terminaldetector.drmd.world.micro.CarvedBlockEntity carved)
-				state = carved.source();
-			var mapColour = state.getMapColor(world, pos);
+			var mapColour = surfaceMaterial(chunk, pos).getMapColor(world, pos);
 			return mapColour == null ? 0x4C7638 : mapColour.color;
 		} catch (Exception e) {
 			// getMapColor can reach for neighbours; a chunk edge during load is not worth a crash.
@@ -405,13 +481,27 @@ public final class SurfaceIngest {
 	 * the streamer's queue for everyone who had already been given the old one.
 	 */
 	public static void onGroundChanged(ServerWorld world, BlockPos pos) {
+		if (!CubicAvailability.onWorldThread(world)) return;
         com.terminaldetector.drmd.world.planet.AuthoredOrbitalCatalogue.changed(world,pos);
 		SurfaceStore live = store;
-		if (live == null) return;
-		if (world.getRegistryKey() != World.OVERWORLD) return;
+		if (live == null || world != storeWorld) return;
 		if (ContinuumAltitudeProfile.applies(world) && !intersectsContinuumGround(pos.getY(), pos.getY() + 1)) return;
 		if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) return;
-        dirtyChunks.add(net.minecraft.util.math.ChunkPos.toLong(pos.getX() >> 4,pos.getZ() >> 4));
+		dirtyChunks.merge(ChunkPos.toLong(pos.getX() >> 4, pos.getZ() >> 4), pos.getY(), Math::max);
+	}
+
+	/** Mask-only commits bypass BCC's block-state listener. Notify the exact XYZ cube
+	 * even on the Moon and even if the optional Earth observation store is unavailable. */
+	public static void onCarvedChanged(ServerWorld world, BlockPos pos) {
+		if (!CubicAvailability.onWorldThread(world)) return;
+		CubicTerrainEdits.changed(world, D6ChunkPos.ofBlock(pos.getX(), pos.getY(), pos.getZ()));
+		onGroundChanged(world, pos);
+	}
+
+	private static void revokeStalePeak(SurfaceStore live, ChunkPos pos, int changedY) {
+		int x = pos.getStartX(), z = pos.getStartZ();
+		if (live.forgetAffectedPeak(x, z, changedY))
+			SurfaceStreamer.invalidate(SectionKey.of(0, SectionKey.sectionOf(x, 0), SectionKey.sectionOf(z, 0)));
 	}
 
 	/** Server tick: climb the levels a little, and write back now and then. */
@@ -420,17 +510,17 @@ public final class SurfaceIngest {
 		if (live == null) return;
         ServerWorld world=server.getOverworld();
 		syncOrbitalFootprints(world, live);
-        var dirty=dirtyChunks.iterator();
-        int remaining=REBUILD_PER_TICK;
-        // Edits under an active player get processed before scanning newly loaded terrain.
-        while(world!=null && remaining>0 && dirty.hasNext()) {
-            long key=dirty.next();dirty.remove();
-            remaining--;
-            var pos=new net.minecraft.util.math.ChunkPos(key);
-            var loaded=CubicAvailability.loadedColumn(world,pos.x,pos.z);
-            if(loaded==null) continue; // Parent reopen/native arrivals can schedule later refreshes.
-            onChunkLoad(world,loaded);
-        }
+		int remaining = REBUILD_PER_TICK;
+		// Edits under an active player take priority. Never retain a chunk or request
+		// a ticket just to refresh an observation after the column has gone away.
+		while (world != null && remaining > 0 && !dirtyChunks.isEmpty()) {
+			var edit = dirtyChunks.pollFirstEntry();
+			remaining--;
+			var pos = new ChunkPos(edit.getKey());
+			var loaded = CubicAvailability.loadedColumn(world, pos.x, pos.z);
+			if (loaded == null) revokeStalePeak(live, pos, edit.getValue());
+			else onChunkLoad(world, loaded);
+		}
 		if(world!=null && remaining>0) refreshAvailable(world,remaining);
 		live.rebuildDirty(REBUILD_PER_TICK,SurfaceStreamer::invalidate);
 		if (server.getTicks() % FLUSH_INTERVAL == 0) live.flush();

@@ -254,16 +254,18 @@ public final class BlastStructuralCollapse {
         boolean touching(BlockState first, CellSnapshot a, BlockState second, CellSnapshot b,
                          int dx, int dy, int dz) {
             if (a == null && b == null) return touching(first,second,dx,dy,dz);
-            if (a == null) return cutAgainst(b, second.getBlock(), first, -dx, -dy, -dz);
-            if (b == null) return cutAgainst(a, first.getBlock(), second, dx, dy, dz);
-            return MasonryContact.bonded(a.mask(), b.mask(), dx, dy, dz, first.getBlock() == second.getBlock());
+            if (a == null) return cutAgainst(b, second, first, -dx, -dy, -dz);
+            if (b == null) return cutAgainst(a, first, second, dx, dy, dz);
+            return MasonryContact.bonded(a.mask(), b.mask(), dx, dy, dz,
+                    CarvedBlock.materialProfile(first), first.getBlock() == second.getBlock());
         }
 
-        private boolean cutAgainst(CellSnapshot cut, Block material, BlockState other, int dx, int dy, int dz) {
+        private boolean cutAgainst(CellSnapshot cut, BlockState material, BlockState other, int dx, int dy, int dz) {
             int patches = MasonryContact.face(cut.mask(),dx,dy,dz);
             if (patches == 0) return false;
-            boolean same = material == OrganicMaterials.materialSource(other).getBlock();
-            if (!partialMaterial(other)) return MasonryContact.holds(Integer.bitCount(patches)/16.0, 1, same);
+            boolean same = material.getBlock() == OrganicMaterials.materialSource(other).getBlock();
+            var profile = CarvedBlock.materialProfile(material);
+            if (!partialMaterial(other)) return MasonryContact.holds(Integer.bitCount(patches)/16.0, 1, profile, same);
             double area = 0, footprint = 0;
             for (Box box : shape(other)) {
                 // Only rectangles whose normal extent reaches the shared plane can carry load.
@@ -275,7 +277,7 @@ public final class BlastStructuralCollapse {
                 area += MasonryContact.clipped(patches, u0,v0,u1,v1);
                 footprint += Math.max(0,Math.min(1,u1)-Math.max(0,u0)) * Math.max(0,Math.min(1,v1)-Math.max(0,v0));
             }
-            return MasonryContact.holds(area, footprint, same);
+            return MasonryContact.holds(area, footprint, profile, same);
         }
 
         boolean touching(BlockState first,BlockState second,int dx,int dy,int dz) {

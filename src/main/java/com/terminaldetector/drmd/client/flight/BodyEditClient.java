@@ -1,6 +1,8 @@
 package com.terminaldetector.drmd.client.flight;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.input.DroneCombatInput;
+import com.terminaldetector.drmd.client.input.DescentKeybinds;
+import com.terminaldetector.drmd.world.micro.WorldChisel;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodyBlockInteraction;
 import com.terminaldetector.drmd.world.contraption.FragmentCarry;
@@ -56,38 +58,89 @@ public final class BodyEditClient {
    ClientPlayNetworking.send(new BodyBlockInteraction.Edit(carrying.body(),carrying.revision(),carrying.local(),setDown?BodyBlockInteraction.SET_DOWN:BodyBlockInteraction.RELEASE));
   carrying=null;
  }
- private static boolean eligible(MinecraftClient c){return c.player!=null&&c.world!=null&&c.currentScreen==null&&!c.player.isSpectator()
-  &&!DescentClientState.enabled&&!DroneCombatInput.ownsMouse(c)&&!(c.player.getMainHandStack().getItem() instanceof PortalProjectorItem)
-  &&ClientPlayNetworking.canSend(BodyBlockInteraction.Edit.ID);}
+ /** A broken tool can leave an empty hand, which otherwise activates the drone on the same press. */
+ public static boolean cutting(MinecraftClient c){return precisionHeld && c.player!=null && owner==c.player;}
+
+ private static boolean freeHandInput(MinecraftClient c){
+  return c.player!=null && c.world!=null && c.currentScreen==null && !c.player.isSpectator()
+      && !UfoControlClient.active() && !DroneCombatInput.ownsMouse(c)
+      && !(c.player.getMainHandStack().getItem() instanceof PortalProjectorItem)
+      && ClientPlayNetworking.canSend(BodyBlockInteraction.Edit.ID);
+ }
+ private static boolean eligible(MinecraftClient c){return !DescentClientState.enabled && freeHandInput(c);}
+
+ private static BodyBlockInteraction.BodyPose pose(BlockBodyEntity b){
+  var predicted=BoardingClient.bodyView(b,1);
+  return predicted==null ? new BodyBlockInteraction.BodyPose(b.massPosition(),b.rotation())
+      : new BodyBlockInteraction.BodyPose(predicted.position(),predicted.rotation());
+ }
  private static BodyBlockInteraction.Target target(MinecraftClient c){
   if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;precisionHeld=false;}
-  return eligible(c)?BodyBlockInteraction.target(c.player,c.player.getEyePos(),BodyBlockInteraction.viewDirection(c.player),Math.min(16,c.player.getBlockInteractionRange()),b->{
-   var predicted=BoardingClient.bodyView(b,1);return predicted==null?new BodyBlockInteraction.BodyPose(b.massPosition(),b.rotation()):new BodyBlockInteraction.BodyPose(predicted.position(),predicted.rotation());
-  }).orElse(null):null;
+  return eligible(c)?BodyBlockInteraction.target(c.player,c.player.getEyePos(),BodyBlockInteraction.viewDirection(c.player),
+      Math.min(16,c.player.getBlockInteractionRange()),BodyEditClient::pose).orElse(null):null;
  }
  public static boolean mine(MinecraftClient c,boolean held){
   if(!held){stop();return false;}
+  if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;precisionHeld=false;}
   release(c);
-  var target=target(c);
-  if(target==null){stop();return precisionHeld && eligible(c);}
-  var hit=target.hit();
-  boolean cut=(c.player.isSneaking() || c.options.sneakKey.isPressed())
-      && BodyBlockInteraction.precisionTool(c.player.getMainHandStack())
-      && BlockBodyEntity.canCutMaterial(target.body().getLocalBlock(hit.localBlock()));
-  if(cut){
-   stop();
-   precisionHeld=true;
+  if(!freeHandInput(c)){stop();return cutting(c);}
+  var player=c.player;
+  boolean flight=DescentClientState.enabled;
+  // Shift already owns dash in personal flight. Keep this gesture separate and rebindable.
+  boolean modifier=flight ? DescentKeybinds.flightPrecision.isPressed()
+      : player.isSneaking() || c.options.sneakKey.isPressed();
+  boolean precision=modifier && !player.isUsingItem() && !player.hasVehicle()
+      && BodyBlockInteraction.precisionTool(player.getMainHandStack())
+      && ClientPlayNetworking.canSend(BodyBlockInteraction.Precision.ID);
+  // Releasing the modifier, wearing out the tool or crossing a hole while still holding
+  // attack must not convert the next frame into a full creative break.
+  if(precisionHeld && (!precision || player.age-lastMine<4))return true;
+  if(flight && !precision){stop();return false;}
+  if(flight && !ShipAttitudeClient.isPrimed()){stop();return true;}
+
+  var ray=flight ? ShipAttitudeClient.get().forward() : BodyBlockInteraction.viewDirection(player);
+  var sight=BodyBlockInteraction.sight(player,player.getEyePos(),ray,Math.min(16,player.getBlockInteractionRange()),
+      BodyEditClient::pose,precision && DescentClientState.physicsProfile==PhysicsProfile.EXPANDED);
+  var target=sight.body();
+  if(precision){
+   BodyBlockInteraction.Precision intent=null;
+   var dimension=c.world.getRegistryKey().getValue();
+   int epoch=ShipAttitudeClient.portalEpoch;
+   boolean supported=false;
+   if(target!=null && BlockBodyEntity.canCutMaterial(target.body().getLocalBlock(target.hit().localBlock()))){
+    supported=true;
+    if(BodyBlockInteraction.precisionTarget(player,target)){
+     var hit=target.hit();
+     intent=new BodyBlockInteraction.Precision(dimension,flight,epoch,target.body().getUuid(),hit.localBlock(),hit.revision());
+    }
+   }else if(sight.terrain()!=null){
+    var pos=sight.terrain().getBlockPos();
+    long revision=WorldChisel.revision(c.world,pos);
+    supported=revision>=0;
+    if(supported && WorldChisel.toolMatches(player,pos))
+     intent=new BodyBlockInteraction.Precision(dimension,flight,epoch,null,pos,revision);
+   }
+   // A wrong tool on an editable surface must not turn a chip into a whole block break.
+   if(supported){
+    stop();
+    precisionHeld=true;
+    if(intent!=null && player.age-lastMine>=4){
+     lastMine=player.age;
+     // Deliver any changed attitude first, through the usual portal-epoch checked input path.
+     if(flight)DescentKeybinds.sendInput(c);
+     ClientPlayNetworking.send(intent);
+     player.swingHand(Hand.MAIN_HAND);
+    }
+    return true;
+   }
   }
-  // Do not turn a held chisel into a full creative break when Shift is released,
-  // a tool wears out, or the crosshair passes through the new opening.
-  if(precisionHeld && !cut)return true;
-  if(c.player.age-lastMine<(cut?4:2))return true;
-  lastMine=c.player.age;
-  var packet=new BodyBlockInteraction.Edit(target.body().getUuid(),hit.revision(),hit.localBlock(),
-      cut?BodyBlockInteraction.CUT:BodyBlockInteraction.MINE);
-  ClientPlayNetworking.send(packet);
-  if(!cut)mining=packet;
-  c.player.swingHand(Hand.MAIN_HAND);return true;
+  if(precisionHeld || flight || target==null){stop();return precisionHeld || flight;}
+  if(player.age-lastMine<2)return true;
+  lastMine=player.age;
+  var hit=target.hit();
+  mining=new BodyBlockInteraction.Edit(target.body().getUuid(),hit.revision(),hit.localBlock(),BodyBlockInteraction.MINE);
+  ClientPlayNetworking.send(mining);
+  player.swingHand(Hand.MAIN_HAND);return true;
  }
  public static boolean place(MinecraftClient c){
   if(carrying!=null&&owner==c.player&&eligible(c)&&emptyHand(c))return true;

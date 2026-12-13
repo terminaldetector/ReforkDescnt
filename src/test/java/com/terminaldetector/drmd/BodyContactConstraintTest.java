@@ -2,6 +2,7 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.d6.*;
+import com.terminaldetector.drmd.hyrender.core.RigidMaterial;
 import com.terminaldetector.drmd.physics.collision.*;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -29,6 +30,29 @@ class BodyContactConstraintTest {
         var c=new BodyContactConstraint(a,b,v(0,0,0),v(-1,0,0),0);solve(c);
         same(before,momentum(a,b));same(v(-.5,0,0),a.linearVelocity());same(a.linearVelocity(),b.linearVelocity());
         assertTrue(energy(a)+energy(b)<energy);assertEquals(9,c.normalImpulse(),1e-9);
+    }
+    @Test void materialReboundUsesIncomingVelocityOnlyAndSleepsAtLowSpeed() {
+        var wood = RigidMaterial.TIMBER;
+        var concrete = RigidMaterial.CONCRETE;
+        double restitution = wood.restitutionAgainst(concrete);
+        double friction = wood.frictionAgainst(concrete);
+        assertEquals(friction, concrete.frictionAgainst(wood));
+        assertEquals(restitution, concrete.restitutionAgainst(wood));
+        assertTrue(wood.frictionAgainst(wood) < friction && friction < concrete.frictionAgainst(concrete));
+        assertTrue(wood.restitutionAgainst(wood) > restitution && restitution > 0);
+        var a = body(wood.density(),v(-1,0,0),v(4,0,0));
+        var b = body(concrete.density(),v(1,0,0),v(-2,0,0));
+        var p = momentum(a,b);
+        var c = new BodyContactConstraint(a,b,v(0,0,0),v(-1,0,0),friction,restitution);
+        solve(c);
+        same(p,momentum(a,b));
+        assertEquals(6 * restitution, b.linearVelocity().x() - a.linearVelocity().x(), 1e-9);
+        a.withLinearVelocity(v(.49,0,0));
+        b.withLinearVelocity(v(0,0,0));
+        solve(new BodyContactConstraint(a,b,v(0,0,0),v(-1,0,0),friction,restitution));
+        same(a.linearVelocity(),b.linearVelocity());
+        assertThrows(IllegalArgumentException.class, () -> new BodyContactConstraint(
+                a,b,v(0,0,0),v(1,0,0),friction,1.01));
     }
     @Test void offCentreContactConservesTotalWorldAngularAndLinearMomentum() {
         var a=body(3,v(-1,0,0),v(5,2,0));var b=body(8,v(1,0,0),v(-1,0,1));

@@ -17,6 +17,7 @@ import org.lwjgl.glfw.GLFW;
 public final class DescentKeybinds {
 	public static KeyBinding toggle;
 	public static KeyBinding dash;
+	public static KeyBinding flightPrecision;
 	public static KeyBinding alwaysRun;
 	public static KeyBinding flightAssist;
 	public static KeyBinding radar;
@@ -83,6 +84,7 @@ public final class DescentKeybinds {
         turretLeft=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.turret_left",InputUtil.Type.KEYSYM,GLFW.GLFW_KEY_LEFT,"key.category.drmd"));
         turretRight=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.turret_right",InputUtil.Type.KEYSYM,GLFW.GLFW_KEY_RIGHT,"key.category.drmd"));
         toggle = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_H, "key.category.drmd"));
+		flightPrecision = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.flight_precision", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_ALT, "key.category.drmd"));
 		dash = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.dash", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_SHIFT, "key.category.drmd"));
 		alwaysRun = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.alwaysrun", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_R, "key.category.drmd"));
 		flightAssist = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.flightassist", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F, "key.category.drmd"));

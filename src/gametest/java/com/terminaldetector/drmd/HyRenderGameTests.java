@@ -7,6 +7,8 @@ import com.terminaldetector.drmd.hyrender.core.EditRequest;
 import com.terminaldetector.drmd.physics.PhysicsProfileState;
 import com.terminaldetector.drmd.physics.collision.OrientedBox;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
+import com.terminaldetector.drmd.world.contraption.BodyShapeCodec;
+import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.world.contraption.CreateAssembly;
 import com.terminaldetector.drmd.world.contraption.BlockBodyWorldAccess;
 import com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingSystem;
@@ -322,6 +324,112 @@ public final class HyRenderGameTests {
                 chunks.close();
             }
         });
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE, batchId="hyrender-construction", tickLimit=200)
+    public void timberAndConcreteShareAChannelAcrossOwners(TestContext c) {
+        var world = c.getWorld();
+        var plank = new BlockPos(-1, 176, 1536086);
+        var concrete = plank.east();
+        var chunks = new AiFixtureChunks(world, plank, 1);
+        c.runAtEveryTick(() -> {
+            try {
+                c.assertTrue(c.getTick() < 190, "waiting for both construction cells");
+                if (!chunks.entityTicking(plank, concrete)) return;
+                var timber = Blocks.SPRUCE_PLANKS.getDefaultState();
+                var shell = Blocks.LIGHT_GRAY_CONCRETE.getDefaultState();
+                c.assertTrue(CarvedBlock.timber(timber) && !CarvedBlock.timber(shell)
+                        && CarvedBlock.timber(Blocks.BAMBOO_PLANKS.getDefaultState())
+                        && CarvedBlock.constructionMaterial(Blocks.DEEPSLATE_TILES.getDefaultState())
+                        && !CarvedBlock.constructionMaterial(Blocks.STONE.getDefaultState())
+                        && !CarvedBlock.rigidMaterial(Blocks.GRAY_CONCRETE_POWDER.getDefaultState())
+                        && !CarvedBlock.rigidMaterial(Blocks.OAK_SLAB.getDefaultState())
+                        && !CarvedBlock.rigidMaterial(Blocks.OAK_LOG.getDefaultState()),
+                        "only inert standard sprites; no powder, partial forms or oriented logs");
+                for (var p : java.util.List.of(plank, concrete)) {
+                    world.setBlockState(p.down(), Blocks.BEDROCK.getDefaultState(), 2);
+                    world.setBlockState(p, p.equals(plank) ? timber : shell, 2);
+                }
+                var piece = CarvedBlock.replace(world, plank, timber, ~TUNNEL);
+                c.assertTrue(piece != null && piece.transferableRigid(), "plank accepts a rigid partial shape");
+                assertSnapshot(c, plank, piece);
+                assertPassage(c, plank, concrete);
+
+                var body = BlockBodyEntity.assembleSelection(world, Map.of(plank, world.getBlockState(plank), concrete, shell));
+                try {
+                    c.assertTrue(Math.abs(body.physicsMass() - (0.375 * .75 + 1.125)) < 1e-8,
+                            "density measured on the actual retained material");
+                    c.assertTrue(body.cutLocalBlock(BlockPos.ORIGIN.east(), body.shapeRevision(), TUNNEL),
+                            "continue the bore into concrete in the local grid");
+                    c.assertTrue(Math.abs(body.physicsMass() - 1.125) < 1e-8
+                            && Math.abs(body.localCentre().x() - 1.25) < 1e-8, "mass and centroid follow the different densities");
+                    var origin = body.localToWorld(new Vec3d(-.5,.5,.5));
+                    var end = body.localToWorld(new Vec3d(2.5,.5,.5));
+                    c.assertTrue(new BlockBodyWorldAccess(body).raycastBlockBody(origin,end).isEmpty(), "aligned opening on board");
+                    var saved = new NbtCompound();
+                    c.assertTrue(body.saveSelfNbt(saved), "save mixed-material panel");
+                    body.remove(Entity.RemovalReason.UNLOADED_TO_CHUNK);
+                    var restored = EntityType.loadEntityWithPassengers(saved, world, entity -> entity);
+                    c.assertTrue(restored instanceof BlockBodyEntity && world.spawnEntity(restored), "reload mixed panel");
+                    body = (BlockBodyEntity) restored;
+                    c.assertTrue(Math.abs(body.physicsMass() - 1.125) < 1e-8
+                            && new BlockBodyWorldAccess(body).raycastBlockBody(origin,end).isEmpty(), "reload retains opening and mass");
+                    body.disassemble();
+                    for (var p : java.util.List.of(plank, concrete)) {
+                        c.assertTrue(world.getBlockEntity(p) instanceof CarvedBlockEntity cell
+                                && cell.transferableRigid() && cell.mask() == ~TUNNEL
+                                && cell.source().equals(p.equals(plank) ? timber : shell), "land the exact original palette");
+                        assertSnapshot(c, p, (CarvedBlockEntity) world.getBlockEntity(p));
+                    }
+                    assertPassage(c, plank, null);
+                    assertRim(c, plank, 4);
+                    assertRim(c, concrete, 5);
+                } finally {
+                    if (!body.isRemoved()) body.discard();
+                }
+                verifyLegacyMass(c);
+                System.out.println("HYRENDER_CONSTRUCTION_PASS timber=true concrete=true seamX=0 reload=true legacySpin=true mass=1.125");
+                chunks.close();
+                c.complete();
+            } catch (Throwable failure) {
+                chunks.close();
+                throw failure;
+            }
+        });
+    }
+
+    private static void verifyLegacyMass(TestContext c) {
+        var saved = new NbtCompound();
+        // In the unit-density model this pair has COM at x=1 and Izz=5/6.
+        var shape = BodyShapeCodec.write(java.util.List.of(
+                new BlockBodyEntity.Cell(BlockPos.ORIGIN, Blocks.SPRUCE_PLANKS.getDefaultState()),
+                new BlockBodyEntity.Cell(BlockPos.ORIGIN.east(), Blocks.LIGHT_GRAY_CONCRETE.getDefaultState())));
+        saved.put("shape", shape);
+        var pose = new NbtCompound();
+        pose.putDouble("qw", 1);
+        pose.putDouble("lz", 5.0 / 12);
+        pose.putDouble("vx", 2);
+        pose.putDouble("passengerGravityy", -3);
+        pose.putBoolean("gravity", true);
+        pose.putBoolean("orbitalConstruction", true);
+        saved.put("body", pose);
+        for (int pass = 0; pass < 2; pass++) {
+            var hull = ModEntities.BLOCK_BODY.create(c.getWorld());
+            try {
+                hull.readNbt(saved);
+                var oldCentre = hull.localToWorld(new Vec3d(1,.5,.5));
+                c.assertTrue(oldCentre.distanceTo(hull.getPos()) < 1e-8
+                        && hull.surfaceVelocityAt(oldCentre).distanceTo(new Vec3d(2,0,0)) < 1e-8
+                        && Math.abs(hull.physics().angularVelocity().z() - .5) < 1e-8
+                        && Math.abs(hull.localCentre().x() - 1.25) < 1e-8
+                        && hull.physicsGravity() && hull.isOrbitalConstruction() && hull.passengerGravity().y() == -3,
+                        "legacy pivot, point velocity, spin and gravity survive density migration and second load");
+                saved = hull.writeNbt(new NbtCompound());
+                c.assertTrue(saved.getInt("materialMassVersion") == 1, "do not migrate twice");
+            } finally {
+                hull.discard();
+            }
+        }
     }
 
     @GameTest(templateName=EMPTY_STRUCTURE, batchId="hyrender-masonry", tickLimit=200)

@@ -49,6 +49,8 @@ public final class FragmentCarry {
 
     private FragmentCarry() {}
 
+    static boolean held(UUID body) { return HOLDERS.containsKey(body); }
+
     /** Same cheap selection filter on both sides. Server-only links and permissions follow separately. */
     public static boolean candidate(BlockBodyEntity body) {
         if (body.getClass()!=BlockBodyEntity.class || !body.isAlive() || !body.physicsGravity()

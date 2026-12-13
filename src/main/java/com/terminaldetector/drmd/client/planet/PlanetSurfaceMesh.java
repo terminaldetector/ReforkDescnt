@@ -111,7 +111,7 @@ public final class PlanetSurfaceMesh {
 		// The sizing rule itself lives in HorizonGrid, where it is directly testable — see that class
 		// for why altitude now refines the grid instead of coarsening it.
 		var observations = PlanetClientState.INSTANCE.readForMesh(observedOnly);
-		short observed = observations.height(camX, camZ, 0);
+		float observed = observations.height(camX, camZ, 0);
 		double ground = observedOnly
 				? (observed == SurfaceSection.NO_HEIGHT ? PlanetMap.SEA_LEVEL : observed)
 				: PlanetMap.height(seed, camX, camZ);
@@ -198,7 +198,7 @@ public final class PlanetSurfaceMesh {
 					if (last && outsideCoverage(x0, z0, cell, coverage)) continue;
 					double centreX = x0 + cell * 0.5;
 					double centreZ = z0 + cell * 0.5;
-					short measured = observations.height(centreX, centreZ, level);
+					float measured = observations.height(centreX, centreZ, level);
 					if (observedOnly && measured == SurfaceSection.NO_HEIGHT) continue;
 					int rgb;
 					if (scarred(centreX, centreZ)) {
@@ -222,15 +222,16 @@ public final class PlanetSurfaceMesh {
 
 		/** Native fallbacks meet at the average of neighbouring measured cells of this pitch. */
 		private double observedCorner(int x, int z, int cell, int level) {
-			int sum = 0, count = 0;
+			double sum = 0;
+			int count = 0;
 			int half = cell / 2;
 			for (int dz = -half; dz <= half; dz += cell) for (int dx = -half; dx <= half; dx += cell) {
-				short height = observations.height(x + dx, z + dz, level);
+				float height = observations.height(x + dx, z + dz, level);
 				if (height == SurfaceSection.NO_HEIGHT) continue;
 				sum += height;
 				count++;
 			}
-			return count == 0 ? Double.NaN : sum / (double) count;
+			return count == 0 ? Double.NaN : sum / count;
 		}
 
 		/** Crop only the final patch, keeping the current eye's entire faded disc during cached drift. */
@@ -314,7 +315,7 @@ public final class PlanetSurfaceMesh {
 				if (d > HorizonProjection.MAX_TRUE_RADIUS) continue;
 
 
-				short observed = observations.height(mark.x(), mark.z(), 0);
+				float observed = observations.height(mark.x(), mark.z(), 0);
 				double base = observedOnly
 						? (observed == SurfaceSection.NO_HEIGHT ? Double.NaN : observed)
 						: Math.max(PlanetMap.height(seed, mark.x(), mark.z()), PlanetMap.SEA_LEVEL);

@@ -254,15 +254,15 @@ public final class FlightSystem {
 
 		var anchor = data.hookAnchor();
 		if (anchor != null) {
-			Vec3d to = anchor.point().subtract(player.getPos());
-			double dist = to.length();
-			double maxDist = DescentMod.su(HOOK_DIST);
-			var grip = dist < DescentMod.su(55) || dist > maxDist * 1.2 ? null
-					: anchor.refresh(player, data.portalEpoch());
-			if (grip != anchor) data.setHookAnchor(grip);
+			// The current hull pose and contact must be resolved before both range and force.
+			var grip = anchor.refresh(player, data.portalEpoch());
 			if (grip != null) {
-				vel = vel.add(to.normalize().multiply(DescentMod.su(HOOK_PULL) * dt));
+				Vec3d to = grip.point().subtract(player.getPos());
+				double dist = to.length();
+				if (dist < DescentMod.su(55) || dist > DescentMod.su(HOOK_DIST) * 1.2) grip = null;
+				else vel = vel.add(to.normalize().multiply(DescentMod.su(HOOK_PULL) * dt));
 			}
+			if (grip != anchor) data.setHookAnchor(grip);
 		}
 
 		// Drag / Flight Assist — scaled by atmosphere air density

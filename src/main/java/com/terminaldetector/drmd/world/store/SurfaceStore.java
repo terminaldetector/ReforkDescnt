@@ -81,10 +81,14 @@ public final class SurfaceStore {
 	 * {@link #rebuildDirty}, on a budget, off the path of whatever is ingesting.
 	 */
 	public boolean set(int blockX, int blockZ, int worldHeight, int rgb) {
+		return set(blockX, blockZ, worldHeight, rgb, 0);
+	}
+
+	boolean set(int blockX, int blockZ, int worldHeight, int rgb, int drop) {
 		long key = SectionKey.of(0, SectionKey.sectionOf(blockX, 0), SectionKey.sectionOf(blockZ, 0));
 		boolean changed = section(key).set(
 				SectionKey.cellInSection(blockX, 0), SectionKey.cellInSection(blockZ, 0),
-				worldHeight, rgb);
+				worldHeight, rgb, drop);
 		// Only the immediate parent. Rebuilding it marks *its* parent, so the change climbs the
 		// levels one pass at a time. Marking the whole chain at once looks equivalent and is not:
 		// the dirty set has no order, so level 2 could be rebuilt before level 1 exists, find no
@@ -92,6 +96,13 @@ public final class SurfaceStore {
 		// fixes it. That leaves the coarse rings of the horizon permanently empty.
 		if (changed) markParent(key);
 		return changed;
+	}
+
+	/** Editing below the previous winning block cannot have lowered its top face.
+	 * An unloaded replacement is unknown, never a zero-height measurement. */
+	boolean forgetAffectedPeak(int blockX, int blockZ, int highestChangedY) {
+		short old = heightAt(blockX, blockZ, 0);
+		return old != SurfaceSection.NO_HEIGHT && highestChangedY >= old - 1 && forget(blockX, blockZ);
 	}
 
 	boolean forget(int blockX, int blockZ) {
@@ -119,6 +130,14 @@ public final class SurfaceStore {
 				SectionKey.sectionOf(blockX, level), SectionKey.sectionOf(blockZ, level)));
 		if (s == null) return SurfaceSection.NO_HEIGHT;
 		return s.height(SectionKey.cellInSection(blockX, level), SectionKey.cellInSection(blockZ, level));
+	}
+
+	/** Effective top face, including sub-block losses, in blocks. */
+	public float surfaceY(int blockX, int blockZ, int level) {
+		SurfaceSection s = peek(SectionKey.of(level,
+				SectionKey.sectionOf(blockX, level), SectionKey.sectionOf(blockZ, level)));
+		if (s == null) return SurfaceSection.NO_HEIGHT;
+		return s.surfaceY(SectionKey.cellInSection(blockX, level), SectionKey.cellInSection(blockZ, level));
 	}
 
 	/** Colour at a position and level. Only meaningful where {@link #heightAt} is known. */

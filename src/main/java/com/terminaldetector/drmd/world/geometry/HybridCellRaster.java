@@ -32,6 +32,55 @@ public final class HybridCellRaster {
         }
         return result;
     }
+    /**
+     * Invert a hit on the collision raster. A curved corner can move across one or
+     * more quarter boundaries. Only a cell contributing to the actual touched
+     * 1/16 voxel may be selected. Overlapping raster shells prefer the nearest
+     * warped centre, then the lowest bit. No second world-scale shape cache.
+     */
+    public static long ownerAt(HybridMesh mesh, long occupied, double x, double y, double z) {
+        if (!(x >= MIN && x < MAX && y >= MIN && y < MAX && z >= MIN && z < MAX)) return 0;
+        int ix = lower(x), iy = lower(y), iz = lower(z);
+        double x0 = MIN + ix * PITCH, y0 = MIN + iy * PITCH, z0 = MIN + iz * PITCH;
+        double nearest = Double.POSITIVE_INFINITY;
+        long owner = 0;
+        var points = new Point[8];
+        var scratch = new Tetra();
+        for (long rest = occupied; rest != 0; rest &= rest - 1) {
+            int bit = Long.numberOfTrailingZeros(rest);
+            int bx = bit & 3, by = bit >>> 4, bz = bit >>> 2 & 3;
+            double loX = MAX, loY = MAX, loZ = MAX, hiX = MIN, hiY = MIN, hiZ = MIN;
+            double sx = 0, sy = 0, sz = 0;
+            for (int i = 0; i < 8; i++) {
+                Point p = points[i] = mesh.vertex(bx + (i & 1), by + (i >>> 2), bz + (i >>> 1 & 1));
+                loX = Math.min(loX,p.x()); loY = Math.min(loY,p.y()); loZ = Math.min(loZ,p.z());
+                hiX = Math.max(hiX,p.x()); hiY = Math.max(hiY,p.y()); hiZ = Math.max(hiZ,p.z());
+                sx += p.x(); sy += p.y(); sz += p.z();
+            }
+            if (hiX <= x0 || hiY <= y0 || hiZ <= z0
+                    || loX >= x0+PITCH || loY >= y0+PITCH || loZ >= z0+PITCH) continue;
+            var centre = new Point(sx/8,sy/8,sz/8);
+            double dx = centre.x()-x, dy = centre.y()-y, dz = centre.z()-z;
+            double distance = dx*dx + dy*dy + dz*dz;
+            if (distance >= nearest) continue;
+            boolean covers = axisAligned(java.util.Arrays.asList(points),loX,loY,loZ,hiX,hiY,hiZ);
+            if (!covers) {
+                for (var q : QUADS) {
+                    if (scratch.covers(ix,iy,iz,centre,points[q[0]],points[q[1]],points[q[2]])
+                            || scratch.covers(ix,iy,iz,centre,points[q[2]],points[q[3]],points[q[0]])) {
+                        covers = true;
+                        break;
+                    }
+                }
+            }
+            if (covers) {
+                nearest = distance;
+                owner = 1L << bit;
+            }
+        }
+        return owner;
+    }
+
     private static boolean axisAligned(List<Point> p,double x0,double y0,double z0,double x1,double y1,double z1){
         for(int y=0;y<2;y++)for(int z=0;z<2;z++)for(int x=0;x<2;x++){
             var v=p.get((y*2+z)*2+x);if(v.x()!=(x==0?x0:x1)||v.y()!=(y==0?y0:y1)||v.z()!=(z==0?z0:z1))return false;
@@ -48,16 +97,12 @@ public final class HybridCellRaster {
         private final Point[] p=new Point[4];
         private int used;
 
-        void fill(BitSet result,Point a,Point b,Point c,Point d){
+        boolean prepare(Point a,Point b,Point c,Point d){
             double volume=dot(minus(b,a),cross(minus(c,a),minus(d,a)));
-            if(Math.abs(volume)<=1e-15)return;
+            if(Math.abs(volume)<=1e-15)return false;
             p[0]=a;p[1]=b;p[2]=c;p[3]=d;
             used=0;
             axis(1,0,0);axis(0,1,0);axis(0,0,1);
-            // Reject rows outside this tetrahedron, including rows covered by a sibling.
-            int ax=lower(axes[3]),bx=upper(axes[4]);
-            int ay=lower(axes[STRIDE+3]),by=upper(axes[STRIDE+4]);
-            int az=lower(axes[2*STRIDE+3]),bz=upper(axes[2*STRIDE+4]);
             for(int i=0;i<4;i++)for(int j=i+1;j<4;j++){
                 var edge=minus(p[j],p[i]);
                 axis(0,edge.z(),-edge.y());
@@ -68,6 +113,17 @@ public final class HybridCellRaster {
                 var face=cross(minus(p[j],p[i]),minus(p[k],p[i]));
                 axis(face.x(),face.y(),face.z());
             }
+            return true;
+        }
+        boolean covers(int x,int y,int z,Point a,Point b,Point c,Point d) {
+            return prepare(a,b,c,d) && intersects(MIN+(x+.5)*PITCH,MIN+(y+.5)*PITCH,MIN+(z+.5)*PITCH);
+        }
+        void fill(BitSet result,Point a,Point b,Point c,Point d){
+            if (!prepare(a,b,c,d)) return;
+            // Reject rows outside this tetrahedron, including rows covered by a sibling.
+            int ax=lower(axes[3]),bx=upper(axes[4]);
+            int ay=lower(axes[STRIDE+3]),by=upper(axes[STRIDE+4]);
+            int az=lower(axes[2*STRIDE+3]),bz=upper(axes[2*STRIDE+4]);
             for(int y=ay;y<by;y++)for(int z=az;z<bz;z++){
                 int end=index(bx,y,z);
                 for(int bit=result.nextClearBit(index(ax,y,z));bit<end;bit=result.nextClearBit(bit+1)){

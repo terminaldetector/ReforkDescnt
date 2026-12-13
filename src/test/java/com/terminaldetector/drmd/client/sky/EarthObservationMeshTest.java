@@ -37,6 +37,16 @@ class EarthObservationMeshTest {
     }
 
     @Test
+    void adjacentCarvedPeaksKeepTheirSubBlockSharedEdge() {
+        var mesh = EarthObservationMesh.sample(0, 0, 2, -64, 320,
+                (x, z) -> z != 0 ? SurfaceSection.NO_HEIGHT : x == 0 ? 64.25f : 64.5f,
+                (x, z) -> 0x123456);
+        assertEquals(List.of(
+                new Patch(0, 0, 0x123456, 64.25f, 64.25f, 64.375f, 64.375f),
+                new Patch(16, 0, 0x123456, 64.375f, 64.375f, 64.5f, 64.5f)), patches(mesh));
+    }
+
+    @Test
     void editsAndRevokedObservationsChangeTheMesh() {
         var original = EarthObservationMesh.sample(0, 0, 1, -64, 320, (x, z) -> (short) 96, (x, z) -> 0x555555);
         var edited = EarthObservationMesh.sample(0, 0, 1, -64, 320, (x, z) -> (short) 70, (x, z) -> 0x4c7638);

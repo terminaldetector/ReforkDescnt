@@ -26,6 +26,7 @@ import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
 import com.terminaldetector.drmd.hyrender.physics.RigidCellShape;
+import com.terminaldetector.drmd.hyrender.core.RigidMaterial;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
@@ -33,6 +34,8 @@ import net.minecraft.util.shape.ArrayVoxelShape;
 import net.minecraft.util.shape.BitSetVoxelSet;
 
 import java.util.List;
+import java.util.Map;
+import java.util.IdentityHashMap;
 
 /**
  * A block with a hole in it.
@@ -152,15 +155,48 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 			&&(carved.thermalReadOnly()||carved.thermal()!=null&&carved.thermal().bores().isEmpty())?carved:null;
 	}
 
+	// These vanilla cube_all states have one opaque sprite, no facing, tint, storage,
+	// gravity or active properties. A modded tag alone cannot guarantee those invariants.
+	private static final Map<Block, RigidMaterial> MATERIALS = materialTable();
+
+	private static Map<Block, RigidMaterial> materialTable() {
+		var table = new IdentityHashMap<Block, RigidMaterial>();
+		for (var block : List.of(Blocks.STONE, Blocks.BRICKS, Blocks.STONE_BRICKS,
+				Blocks.COBBLESTONE, Blocks.MOSSY_COBBLESTONE, Blocks.MOSSY_STONE_BRICKS,
+				Blocks.CRACKED_STONE_BRICKS, Blocks.DEEPSLATE_BRICKS, Blocks.CRACKED_DEEPSLATE_BRICKS,
+				Blocks.DEEPSLATE_TILES, Blocks.CRACKED_DEEPSLATE_TILES,
+				Blocks.POLISHED_ANDESITE, Blocks.POLISHED_GRANITE, Blocks.POLISHED_DIORITE))
+			table.put(block, RigidMaterial.MASONRY);
+		for (var block : List.of(Blocks.OAK_PLANKS, Blocks.SPRUCE_PLANKS, Blocks.BIRCH_PLANKS,
+				Blocks.JUNGLE_PLANKS, Blocks.ACACIA_PLANKS, Blocks.DARK_OAK_PLANKS, Blocks.MANGROVE_PLANKS,
+				Blocks.CHERRY_PLANKS, Blocks.BAMBOO_PLANKS, Blocks.CRIMSON_PLANKS, Blocks.WARPED_PLANKS))
+			table.put(block, RigidMaterial.TIMBER);
+		for (var block : List.of(Blocks.WHITE_CONCRETE, Blocks.ORANGE_CONCRETE, Blocks.MAGENTA_CONCRETE,
+				Blocks.LIGHT_BLUE_CONCRETE, Blocks.YELLOW_CONCRETE, Blocks.LIME_CONCRETE,
+				Blocks.PINK_CONCRETE, Blocks.GRAY_CONCRETE, Blocks.LIGHT_GRAY_CONCRETE, Blocks.CYAN_CONCRETE,
+				Blocks.PURPLE_CONCRETE, Blocks.BLUE_CONCRETE, Blocks.BROWN_CONCRETE, Blocks.GREEN_CONCRETE,
+				Blocks.RED_CONCRETE, Blocks.BLACK_CONCRETE))
+			table.put(block, RigidMaterial.CONCRETE);
+		return table;
+	}
+
+	public static RigidMaterial materialProfile(BlockState source) {
+		return source == null ? RigidMaterial.DEFAULT : MATERIALS.getOrDefault(source.getBlock(), RigidMaterial.DEFAULT);
+	}
+
+	public static boolean timber(BlockState source) {
+		return materialProfile(source) == RigidMaterial.TIMBER;
+	}
+
 	/** Unwrapped materials whose flat lattice can pass between the world and a moving body.
 	 * For stone the caller must also check the authored flag: terrain stone is normally smooth. */
 	public static boolean rigidMaterial(BlockState source) {
-		return source != null && (source.isOf(Blocks.STONE) || brickwork(source));
+		return materialProfile(source) != RigidMaterial.DEFAULT;
 	}
 
-	/** Vanilla brick blocks are already construction, with no need for a second palette state. */
-	private static boolean brickwork(BlockState source) {
-		return source.isOf(Blocks.BRICKS) || source.isOf(Blocks.STONE_BRICKS);
+	/** These vanilla blocks are construction even without a second authored palette state. */
+	public static boolean constructionMaterial(BlockState source) {
+		return rigidMaterial(source) && !source.isOf(Blocks.STONE);
 	}
 
 	/** What it drops is what the block it used to be drops. */
@@ -277,7 +313,7 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 				|| com.terminaldetector.drmd.world.access.WorldAccess.of(world).readIfLoaded(pos).isEmpty()) return null;
 		var previous = world.getBlockEntity(pos);
 		if (!(previous instanceof CarvedBlockEntity) && !BlockDamage.isDamageable(world,pos,source)) return null;
-		boolean authoredRigid = source.getBlock() instanceof RigidTerrainBlock || brickwork(source);
+		boolean authoredRigid = source.getBlock() instanceof RigidTerrainBlock || constructionMaterial(source);
 		boolean organic = !authoredRigid && (source.getBlock() instanceof OrganicBlock || NaturalGeometry.applies(source));
 		BlockState trueSource = OrganicMaterials.materialSource(source);
 		long combinedMask = mask;

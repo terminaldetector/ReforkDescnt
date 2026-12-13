@@ -12,14 +12,14 @@ final class EarthObservationMesh {
     private final int originX;
     private final int originZ;
     private final int cells;
-    private final short[] heights;
+    private final float[] heights;
     private final int[] colours;
 
     private EarthObservationMesh(int originX, int originZ, int cells) {
         this.originX = originX;
         this.originZ = originZ;
         this.cells = cells;
-        this.heights = new short[cells * cells];
+        this.heights = new float[cells * cells];
         this.colours = new int[cells * cells];
         Arrays.fill(heights, SurfaceSection.NO_HEIGHT);
     }
@@ -31,7 +31,7 @@ final class EarthObservationMesh {
             int worldZ = originZ + z * CELL_SIZE;
             for (int x = 0; x < cells; x++) {
                 int worldX = originX + x * CELL_SIZE;
-                short height = heights.height(worldX, worldZ);
+                float height = heights.height(worldX, worldZ);
                 if (height == SurfaceSection.NO_HEIGHT || height < minY || height > maxY) continue;
                 int index = z * cells + x;
                 mesh.heights[index] = height;
@@ -58,11 +58,11 @@ final class EarthObservationMesh {
     }
 
     private float cornerHeight(int x, int z) {
-        int total = 0;
+        float total = 0;
         int known = 0;
         for (int j = Math.max(0, z - 1); j <= Math.min(cells - 1, z); j++) {
             for (int i = Math.max(0, x - 1); i <= Math.min(cells - 1, x); i++) {
-                short height = heights[j * cells + i];
+                float height = heights[j * cells + i];
                 if (height != SurfaceSection.NO_HEIGHT) {
                     total += height;
                     known++;
@@ -70,11 +70,11 @@ final class EarthObservationMesh {
             }
         }
         // The caller's patch belongs to this corner, so at least one sample exists.
-        return (float) total / known;
+        return total / known;
     }
 
     interface HeightSampler {
-        short height(int x, int z);
+        float height(int x, int z);
     }
 
     interface ColourSampler {

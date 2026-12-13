@@ -5,6 +5,10 @@ import com.terminaldetector.drmd.d6.D6PhysicsBody;
 import com.terminaldetector.drmd.physics.collision.*;
 import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
 import net.minecraft.server.world.ServerWorld;
+import com.terminaldetector.drmd.hyrender.core.RigidMaterial;
+import com.terminaldetector.drmd.world.micro.CarvedBlock;
+import com.terminaldetector.drmd.world.micro.MicroGrid;
+import net.minecraft.util.math.BlockPos;
 import java.util.*;
 
 /** One chronological hull/hull contact phase after free trajectories and before passengers.
@@ -84,7 +88,12 @@ public final class BodyContactSystem {
             var proxies=new IdentityHashMap<Frame,D6PhysicsBody>();
             for(var frame:participants)proxies.put(frame,frame.dynamic?frame.body.physics():new D6PhysicsBody().withPosition(frame.body.massPosition()).withRotation(frame.body.rotation()));
             var constraints=new ArrayList<BodyContactConstraint>();
-            for(var touch:touching)for(var c:touch.contacts)constraints.add(new BodyContactConstraint(proxies.get(touch.a),proxies.get(touch.b),c.point(),c.normal(),.65));
+            for (var touch : touching) for (var c : touch.contacts) {
+                var a = materialAt(touch.a, c, 1);
+                var b = materialAt(touch.b, c, -1);
+                constraints.add(new BodyContactConstraint(proxies.get(touch.a), proxies.get(touch.b),
+                        c.point(), c.normal(), a.frictionAgainst(b), a.restitutionAgainst(b)));
+            }
             var passive=new LinkedHashMap<UUID,BodyJointConstraint>();var coupled=new LinkedHashMap<UUID,BlockBodyEntity>();
             for(var link:jointLinks.values()){
                 var a=byBody.get(link.a().body());var b=byBody.get(link.b().body());if(!a.dynamic||!b.dynamic)continue;
@@ -122,6 +131,33 @@ public final class BodyContactSystem {
         }
         changed.forEach(BlockBodyEntity::publishPhysicsState);LAST.put(world,new Stats(collisions,tested,paused));return collisions;
     }
+    /** The manifold point is halfway between the two faces. Return to each surface,
+     * step into its material, then test incident quarter cells at an exact edge.
+     * This does not scan the hull, even for a mixed merged collider. */
+    private static RigidMaterial materialAt(Frame frame, BodyPairQuery.Contact contact, int side) {
+        var body = frame.body;
+        if (body.cells().size() == 1) return CarvedBlock.materialProfile(body.cells().getFirst().state());
+        var point = contact.point().plus(contact.normal().scaled(side * (1e-5 - contact.penetration() * .5)));
+        var motion = frame.motion;
+        var local = motion.before().inverse().rotate(point.minus(motion.from())).plus(motion.centre());
+        double x = local.x() * 4, y = local.y() * 4, z = local.z() * 4;
+        final double eps = 1e-6;
+        // At a boundary two cells may share a point. Use a stable lattice order,
+        // skipping carved-out bits and air outside the hull.
+        var p = new BlockPos.Mutable();
+        for (int j = (int)Math.floor(y - eps); j <= y + eps; j++)
+            for (int k = (int)Math.floor(z - eps); k <= z + eps; k++)
+                for (int i = (int)Math.floor(x - eps); i <= x + eps; i++) {
+                    p.set(i >> 2, j >> 2, k >> 2);
+                    var state = body.getLocalBlock(p);
+                    if (state.isAir()) continue;
+                    var cut = body.localCut(p);
+                    if (cut == null || MicroGrid.get(cut.mask(), i & 3, j & 3, k & 3))
+                        return CarvedBlock.materialProfile(state);
+                }
+        return RigidMaterial.DEFAULT;
+    }
+
     private static List<Frame> near(AabbTree<Frame> index,Frame a) {
         return a.motion.sweptBounds().map(bounds->{var result=new ArrayList<>(index.query(bounds).values());result.sort(Comparator.comparingInt(Frame::id));return (List<Frame>)result;}).orElse(List.of());
     }

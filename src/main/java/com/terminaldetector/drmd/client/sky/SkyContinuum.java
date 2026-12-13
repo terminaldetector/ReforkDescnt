@@ -62,7 +62,7 @@ public final class SkyContinuum {
     }
 
     private static double ground(int x, int z, double base) {
-        short observed = PlanetClientState.INSTANCE.observedHeight(x, z, 0);
+        float observed = PlanetClientState.INSTANCE.observedSurfaceY(x, z, 0);
         return observed == SurfaceSection.NO_HEIGHT || observed > base + 256 ? base : observed;
     }
 

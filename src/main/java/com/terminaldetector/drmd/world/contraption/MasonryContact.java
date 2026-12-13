@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.world.contraption;
 
+import com.terminaldetector.drmd.hyrender.core.RigidMaterial;
+
 /** Project an engineered 4³ occupancy onto a face in world-axis order, without mirroring. */
 final class MasonryContact {
     private MasonryContact() {}
@@ -12,8 +14,12 @@ final class MasonryContact {
     }
 
     static boolean bonded(long a, long b, int dx, int dy, int dz, boolean sameMaterial) {
+        return bonded(a, b, dx, dy, dz, RigidMaterial.MASONRY, sameMaterial);
+    }
+
+    static boolean bonded(long a, long b, int dx, int dy, int dz, RigidMaterial material, boolean sameMaterial) {
         int patches = face(a, dx, dy, dz) & face(b, -dx, -dy, -dz);
-        return holds(Integer.bitCount(patches) / 16.0, 1, sameMaterial);
+        return holds(Integer.bitCount(patches) / 16.0, 1, material, sameMaterial);
     }
 
     /** Overlap with a non-grid-aligned slab, post or stair rectangle, in square blocks. */
@@ -32,6 +38,10 @@ final class MasonryContact {
      * patches. A mixed joint needs a quarter of its designed contact area. A narrow
      * post is measured against its own footprint, never against an entire block. */
     static boolean holds(double remaining, double footprint, boolean sameMaterial) {
-        return remaining > 0 && footprint > 0 && remaining >= footprint * (sameMaterial ? .125 : .25);
+        return holds(remaining, footprint, RigidMaterial.MASONRY, sameMaterial);
+    }
+
+    static boolean holds(double remaining, double footprint, RigidMaterial material, boolean sameMaterial) {
+        return remaining > 0 && footprint > 0 && remaining >= footprint * material.minimumContact(sameMaterial);
     }
 }

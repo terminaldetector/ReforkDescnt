@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.world.micro;
 import com.terminaldetector.drmd.entity.ModBlockEntities;
 import com.terminaldetector.drmd.hyrender.core.CellAddress;
 import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
+import com.terminaldetector.drmd.hyrender.core.RubblePile;
 import com.terminaldetector.drmd.hyrender.core.EditRequest;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.store.SurfaceIngest;
@@ -45,6 +46,9 @@ public class CarvedBlockEntity extends BlockEntity {
     public boolean geometryReadOnly() { return opaqueGeometry != null; }
 	private boolean organic;
 	private boolean authoredRigid;
+    // Authored masonry may have exactly the same occupancy. Never use the mask
+    // alone to decide whether another fragment can be absorbed.
+    private boolean rubble;
 	private ThermalDrillCell thermal;
 	private net.minecraft.nbt.NbtElement opaqueThermal;
 	private com.terminaldetector.drmd.world.geometry.HybridMesh.Neighbourhood shapeKey;
@@ -153,6 +157,28 @@ public class CarvedBlockEntity extends BlockEntity {
         return true;
     }
 
+    public boolean rubble() { return rubble && transferableRigid() && RubblePile.isPile(mask()); }
+
+    /** Called under the body's transfer guard, after placing a fresh rigid carrier. */
+    public boolean markRubble(ServerWorld server, CellSnapshot expected) {
+        if (!currentOwner(server) || geometry != expected || !transferableRigid() || !RubblePile.isPile(mask()))
+            return false;
+        rubble = true;
+        markDirty();
+        return true;
+    }
+
+    /** Quiet compare-and-append. No writes to authored cells, stale owners or mixed palettes.
+     * The caller retires the incoming body before notifying listeners. */
+    public boolean appendRubble(ServerWorld server, CellSnapshot expected, BlockState material, long incoming) {
+        if (!currentOwner(server) || geometry != expected || !rubble() || source != material
+                || expected.revision() >= Long.MAX_VALUE - 1) return false;
+        long combined = RubblePile.combine(expected.mask(), incoming);
+        if (combined == 0) return false;
+        installGeometry(server, expected.replace(combined));
+        return true;
+    }
+
     private void installGeometry(ServerWorld server, CellSnapshot captured) {
         geometry = captured;
         MicroStore.get(server).set(pos, captured.mask());
@@ -162,6 +188,7 @@ public class CarvedBlockEntity extends BlockEntity {
 
     /** Quiet half of a material transfer. The caller publishes only after all cells have moved. */
     void restoreRigid(ServerWorld server, BlockState material, CellSnapshot captured) {
+        rubble = false;
         source = material;
         organic = false;
         authoredRigid = true;
@@ -208,13 +235,15 @@ public class CarvedBlockEntity extends BlockEntity {
 
     private void commit(CellSnapshot next) {
         boolean occupancyChanged = geometry.mask() != next.mask();
+        rubble = false;
         geometry = next;
         markDirty();
         refreshGeometry();
         if (world instanceof ServerWorld server) {
             if (occupancyChanged) MicroStore.get(server).set(pos, next.mask());
             com.terminaldetector.drmd.world.contraption.SupportLossQueue.carved(server, pos);
-            SurfaceIngest.onGroundChanged(server, pos);
+            if (occupancyChanged) SurfaceIngest.onCarvedChanged(server, pos);
+            else SurfaceIngest.onGroundChanged(server, pos);
             server.updateListeners(pos, getCachedState(), getCachedState(), 3);
         }
     }
@@ -234,6 +263,7 @@ public class CarvedBlockEntity extends BlockEntity {
         }
 		nbt.putBoolean("organic", organic);
 		if (authoredRigid) nbt.putBoolean("authoredRigid", true);
+        if (rubble) nbt.putBoolean("rubble", true);
 		if(opaqueThermal!=null)nbt.put("thermalDrill",opaqueThermal.copy());
 		else if(thermal!=null)nbt.put("thermalDrill",thermal.write());
 	}
@@ -266,6 +296,7 @@ public class CarvedBlockEntity extends BlockEntity {
             }
         }
 		authoredRigid = nbt.getBoolean("authoredRigid");
+        rubble = authoredRigid && nbt.getBoolean("rubble") && RubblePile.isPile(material);
 		organic = !authoredRigid && nbt.getBoolean("organic");
 		thermal=null;opaqueThermal=null;
 		if(nbt.contains("thermalDrill")){
