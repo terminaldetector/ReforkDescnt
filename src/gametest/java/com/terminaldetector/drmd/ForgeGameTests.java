@@ -51,6 +51,8 @@ public final class ForgeGameTests {
         event.register(FragmentRotationGameTests.class);
         event.register(FlyingTripodGameTests.class);
         event.register(SupporterGameTests.class);
+        event.register(UnifiedInventoryGameTests.class);
+        event.register(DoorGuideGameTests.class);
     }
 
     private static void registerDefault(RegisterGameTestsEvent event) {

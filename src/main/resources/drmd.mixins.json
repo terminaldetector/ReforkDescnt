@@ -4,6 +4,7 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "PlayerEntityMixin",
+    "PlayerLoadoutMixin",
     "CubicChunkMixin",
     "SupportLossMixin",
     "LazyChunkUpdatesMixin",
@@ -79,6 +80,9 @@
     "client.NativeCubicClientLightStatusMixin",
     "client.CreateWorldScreenMixin",
     "client.GameMenuScreenMixin",
+    "client.InventoryScreenMixin",
+    "client.CreativeInventoryScreenMixin",
+    "client.CreativeInventoryListenerMixin",
     "client.GameRendererMixin",
     "client.PresentationRendererMixin",
     "client.Ps1FramePacingMixin",

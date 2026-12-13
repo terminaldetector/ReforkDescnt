@@ -4,7 +4,8 @@ import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.entity.model.PyroShipModel;
 import com.terminaldetector.drmd.inventory.DroneArsenal;
 import com.terminaldetector.drmd.inventory.DroneInventory;
-import com.terminaldetector.drmd.inventory.DroneInventoryHandler;
+import net.minecraft.screen.PlayerScreenHandler;
+import com.terminaldetector.drmd.inventory.DroneSlot;
 import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
 import com.terminaldetector.drmd.workshop.ClusterModule;
 import com.terminaldetector.drmd.workshop.ConstructionRegistry;
@@ -35,7 +36,7 @@ public final class DroneLoadoutPreview {
     private record Mesh(List<Face> faces, DronePreviewProjection.Bounds bounds) {}
 
     private final List<Face> bareHull;
-    private final DroneInventoryHandler solEquipment;
+    private final PlayerScreenHandler solEquipment;
     private final ItemStack[] capturedMounts = new ItemStack[DroneInventory.ORDER.length];
     private ItemStack previous = ItemStack.EMPTY;
     private int previousBank = -1;
@@ -46,7 +47,7 @@ public final class DroneLoadoutPreview {
     public DroneLoadoutPreview() { this(null); }
 
     /** Mounted Sol reads the synchronized slots. Free flight and the original Pyro keep their own model. */
-    public DroneLoadoutPreview(DroneInventoryHandler solEquipment) {
+    public DroneLoadoutPreview(PlayerScreenHandler solEquipment) {
         this.solEquipment = solEquipment;
         if (solEquipment != null) {
             var collector = new Collector(false, true);
@@ -129,7 +130,7 @@ public final class DroneLoadoutPreview {
             var collector = new Collector(false, true);
             var matrices = new MatrixStack();
             for (int i = 0; i < capturedMounts.length; i++) {
-                ItemStack stack = solEquipment.getSlot(i).getStack();
+                ItemStack stack = solEquipment.getSlot(DroneSlot.first(solEquipment)+i).getStack();
                 capturedMounts[i] = stack.copy();
                 SolGliderModel.drawModule(matrices, layer -> collector, LIGHT, DroneInventory.ORDER[i], stack);
             }
@@ -180,7 +181,7 @@ public final class DroneLoadoutPreview {
     private boolean mountsChanged() {
         if (solEquipment == null) return false;
         for (int i = 0; i < capturedMounts.length; i++) {
-            if (!ItemStack.areItemsAndComponentsEqual(capturedMounts[i], solEquipment.getSlot(i).getStack())) return true;
+            if (!ItemStack.areItemsAndComponentsEqual(capturedMounts[i], solEquipment.getSlot(DroneSlot.first(solEquipment)+i).getStack())) return true;
         }
         return false;
     }

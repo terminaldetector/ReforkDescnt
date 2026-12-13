@@ -7,9 +7,11 @@ import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.presentation.PresentationProfile;
 import com.terminaldetector.drmd.client.presentation.ScenePresentation;
-import com.terminaldetector.drmd.client.screen.DroneInventoryScreen;
+import com.terminaldetector.drmd.client.screen.UnifiedInventoryScreen;
 import com.terminaldetector.drmd.flight.FlightSystem;
-import com.terminaldetector.drmd.inventory.DroneInventoryHandler;
+import net.minecraft.client.gui.screen.ingame.InventoryScreen;
+import net.minecraft.client.gui.tooltip.HoveredTooltipPositioner;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
 import com.terminaldetector.drmd.inventory.DroneLoadout;
 import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
@@ -35,12 +37,12 @@ public final class NativeHudReadabilityCheck {
     private static final List<String> currentHints = new ArrayList<>();
     private static final List<String> BANK_LABELS = List.of("primary", "secondary", "auxiliary", "reserve", "engine");
     private static final java.util.HashMap<String, TextBounds> labelBounds = new java.util.HashMap<>();
-    private record TextBounds(float left, float right) {}
+    private record TextBounds(float left, float right, float bottom) {}
     private static UUID playerId;
     private static int phase, frame, age, hudFrames, notices, debugPrefix, tooltipFrames;
     private static int x, y, desiredX = -1, desiredY = -1, bank;
     private static String tooltip;
-    private static volatile boolean fixtureReady, menuRequested;
+    private static volatile boolean fixtureReady, menuRequested, menuOpen;
     private static boolean configured, done;
     private static long startedAt, hoverStartedAt;
 
@@ -48,6 +50,9 @@ public final class NativeHudReadabilityCheck {
 
     public static void register() {
         startedAt = System.nanoTime();
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (menuRequested) menuOpen = UnifiedInventoryProbe.open(server.getPlayerManager().getPlayer(playerId));
+        });
         ClientTickEvents.END_CLIENT_TICK.register(NativeHudReadabilityCheck::tick);
     }
 
@@ -105,14 +110,13 @@ public final class NativeHudReadabilityCheck {
         if (phase == 0) return;
         if (!menuRequested) {
             menuRequested = true;
-            client.getServer().execute(() -> DroneInventoryHandler.open(client.getServer().getPlayerManager().getPlayer(playerId)));
+            UnifiedInventoryScreen.open();
         }
-        var menu = client.currentScreen;
-        var handler = client.player.currentScreenHandler;
-        if (menu instanceof DroneInventoryScreen && handler instanceof DroneInventoryHandler) {
-            var slot = handler.getSlot(bank);
-            desiredX = (menu.width - 176) / 2 + slot.x + 8;
-            desiredY = (menu.height - 212) / 2 + slot.y + 8;
+        if (menuOpen && UnifiedInventoryProbe.visible(client)) {
+            var menu = (InventoryScreen) client.currentScreen;
+            var slot = menu.getScreenHandler().getSlot(UnifiedInventoryProbe.BANK + bank);
+            desiredX = menu.getGuiLeft() + slot.x + 8;
+            desiredY = menu.getGuiTop() + slot.y + 8;
             if (hoverStartedAt == 0) hoverStartedAt = System.nanoTime();
             if (System.nanoTime() - hoverStartedAt > 12_000_000_000L) {
                 finish(client, "FAIL", "Tooltip did not render for the selected GUI slot in phase " + phase + " bank " + bank);
@@ -141,21 +145,22 @@ public final class NativeHudReadabilityCheck {
     public static void observeLabel(net.minecraft.client.gui.DrawContext context,
             net.minecraft.client.font.TextRenderer renderer, Text text, int x, int y) {
         if (!ENABLED || !configured || phase == 0 || done
-                || !(MinecraftClient.getInstance().currentScreen instanceof DroneInventoryScreen)) return;
+                || !(MinecraftClient.getInstance().currentScreen instanceof InventoryScreen)) return;
         for (String key : BANK_LABELS) {
             if (!text.equals(Text.translatable("container.drmd.drone_inventory." + key))) continue;
             int width = renderer.getWidth(text);
             var matrix = context.getMatrices().peek().getPositionMatrix();
             float left = new org.joml.Vector4f(x - width / 2, y, 0, 1).mul(matrix).x;
             float right = new org.joml.Vector4f(x - width / 2 + width + 1, y, 0, 1).mul(matrix).x;
-            labelBounds.put(key, new TextBounds(left, right));
+            float bottom = new org.joml.Vector4f(x, y + renderer.fontHeight, 0, 1).mul(matrix).y;
+            labelBounds.put(key, new TextBounds(left, right, bottom));
             return;
         }
     }
 
     public static void observeTooltip(Text text, int mouseX, int mouseY) {
         if (!ENABLED || !configured || phase == 0 || done || ScenePresentation.stats().inWorldPass()) return;
-        if (!(MinecraftClient.getInstance().currentScreen instanceof DroneInventoryScreen)) return;
+        if (!(MinecraftClient.getInstance().currentScreen instanceof InventoryScreen)) return;
         tooltip = text.getString();
         x = mouseX;
         y = mouseY;
@@ -175,11 +180,13 @@ public final class NativeHudReadabilityCheck {
             if (++hudFrames < HUD_FRAMES) return;
         } else {
             var menu = client.currentScreen;
-            if (!(menu instanceof DroneInventoryScreen) || desiredX < 0 || tooltip == null
+            if (!menuOpen || !UnifiedInventoryProbe.visible(client) || desiredX < 0 || tooltip == null
                     || Math.abs(x - desiredX) > 2) return;
-            int expectedAnchor = (menu.height - 212) / 2 + 79;
-            if (y != expectedAnchor) {
-                finish(client, "FAIL", "Equipment tooltip overlaps the caption row");
+            // The one-line tooltip is positioned by vanilla around its anchor, with a four-pixel frame.
+            var hint = HoveredTooltipPositioner.INSTANCE.getPosition(menu.width, menu.height, x, y,
+                    client.textRenderer.getWidth(tooltip), client.textRenderer.fontHeight);
+            if (hint.y() - 4 < desiredY + 9) {
+                finish(client, "FAIL", "Equipment tooltip overlaps the slot row");
                 return;
             }
             var options = client.options;
@@ -204,7 +211,7 @@ public final class NativeHudReadabilityCheck {
             float previousRight = 0;
             for (String label : BANK_LABELS) {
                 var bounds = labelBounds.get(label);
-                if (bounds.left() <= previousRight || bounds.right() >= menu.width) {
+                if (bounds.left() <= previousRight || bounds.right() >= menu.width || bounds.bottom() > hint.y() - 4) {
                     finish(client, "FAIL", "Overlapping rendered label " + label + " in phase " + phase);
                     return;
                 }

@@ -623,7 +623,17 @@ public final class ModNetworking {
 				case "preset_assault" -> EnergySystem.setPreset(data, EnergyPreset.ASSAULT);
 				case "preset_interceptor" -> EnergySystem.setPreset(data, EnergyPreset.INTERCEPTOR);
 				case "preset_siege" -> EnergySystem.setPreset(data, EnergyPreset.SIEGE);
-				case "drone_inventory" -> com.terminaldetector.drmd.inventory.DroneInventoryHandler.open(player);
+				case "drone_inventory" -> {
+                    if(player.currentScreenHandler==player.playerScreenHandler){
+                        com.terminaldetector.drmd.inventory.DroneLoadout.setMenuOpen(player,true);
+                        if(player.isCreative())player.playerScreenHandler.syncState();
+                    }
+                }
+                case "drone_inventory_close" -> com.terminaldetector.drmd.inventory.DroneLoadout.setMenuOpen(player,false);
+                case "guide0","guide1","guide2","guide3","guide4","guide5","guide6","guide7" -> {
+                    if(player.currentScreenHandler==player.playerScreenHandler && player.currentScreenHandler.getCursorStack().isEmpty())
+                        com.terminaldetector.drmd.entity.SupporterService.action(player,payload.action().charAt(5)-'0');
+                }
                 case "equip_propulsion" -> equipPropulsion(player);
 				case "unequip_propulsion" -> unequipPropulsion(player);
 				case "equip_slot:UPPER" -> equipSlot(player, com.terminaldetector.drmd.entity.ShipWeaponSlot.UPPER);

@@ -56,8 +56,4 @@ public final class ForgeClient {
     public static void enqueueSetup(Runnable work) {
         onModEvent(FMLClientSetupEvent.class, event -> event.enqueueWork(work));
     }
-
-    public static void registerScreens(Runnable registration) {
-        enqueueSetup(registration);
-    }
 }

@@ -26,7 +26,8 @@ public final class SupporterEntity extends PathAwareEntity {
     private WeakReference<ServerPlayerEntity> pilot=new WeakReference<>(null);
     private SupporterRoute route;
     private Vec3d anchor;
-    private int searchAfter,lightAfter,defendAfter;
+    private int searchAfter,lightAfter,defendAfter,flareAfter;
+    private boolean returning;
     private boolean waiting,trail;
     private HostileEntity threat;
 
@@ -62,7 +63,7 @@ public final class SupporterEntity extends PathAwareEntity {
         if(player!=pilot.get())return false;
         String response;
         switch(id){
-            case 0,4 -> {stopRoute();flag(8,false);response="follow";}
+            case 0,4 -> {returning=id==0 && (holding()||squaredDistanceTo(player)>9);stopRoute();flag(8,false);response="follow";}
             case 1 -> {flag(2,!lighting());response=lighting()?"lights_on":"lights_off";}
             case 2 -> {
                 if(age<searchAfter)return false;
@@ -72,6 +73,28 @@ public final class SupporterEntity extends PathAwareEntity {
                 flag(4,true);flag(8,false);response="searching";
             }
             case 3 -> {stopRoute();anchor=getPos();flag(8,true);response="hold";}
+            case 7 -> {
+                if(age<flareAfter)return false;
+                var eye=player.getEyePos();
+                // getRotationVec(1) uses LivingEntity.headYaw, which can still
+                // predate the player's latest look packet when an order arrives.
+                var data=com.terminaldetector.drmd.DescentPlayerData.get(player);
+                var aim=data.isEnabled()?data.shipForward(player)
+                    :player.getRotationVector(player.getPitch(),player.getYaw());
+                var end=WorldEditSafety.loadedEnd(getWorld(),eye,eye.add(aim.multiply(32)));
+                if(end.squaredDistanceTo(eye)<1)return false;
+                var hit=getWorld().raycast(new RaycastContext(eye,end,RaycastContext.ShapeType.COLLIDER,
+                    RaycastContext.FluidHandling.NONE,player));
+                var target=hit.getPos();
+                for(var hull:BodySpatialIndex.query(getWorld(),new Box(eye,target).expand(.01))){
+                    var contact=hull.physicsProjectileRaycast(eye,target).orElse(null);
+                    if(contact!=null && eye.squaredDistanceTo(contact.tracePoint())<eye.squaredDistanceTo(target))
+                        target=contact.tracePoint();
+                }
+                if(!SupporterFlare.launch(player,getBoundingBox().getCenter(),target))return false;
+                flareAfter=age+20;
+                response="flare";
+            }
             case 6 -> {
                 if(age<lightAfter)return false;
                 lightAfter=age+8;
@@ -128,6 +151,23 @@ public final class SupporterEntity extends PathAwareEntity {
         }
         return point;
     }
+    private static Vec3d look(ServerPlayerEntity owner){
+        var data=com.terminaldetector.drmd.DescentPlayerData.get(owner);
+        return data.isEnabled()?data.shipForward(owner):owner.getRotationVec(1);
+    }
+
+    // Signal once on a genuine return, never continuously while orbiting the player.
+    private void signalReturn(ServerPlayerEntity owner){
+        double distance=squaredDistanceTo(owner);
+        if(distance>64){returning=true;return;}
+        if(!returning || distance>16)return;
+        returning=false;
+        var origin=getBoundingBox().getCenter();
+        var toward=owner.getEyePos().subtract(origin);
+        if(age<flareAfter || toward.lengthSquared()<.25 || toward.normalize().dotProduct(look(owner))<=-.25)return;
+        if(SupporterFlare.launch(owner,origin,origin.add(toward.normalize().multiply(9))))flareAfter=age+20;
+    }
+
     private Vec3d guide(ServerPlayerEntity owner){
         if(squaredDistanceTo(owner)>100){
             if(!waiting)SupporterService.report(owner,"wait");
@@ -136,6 +176,10 @@ public final class SupporterEntity extends PathAwareEntity {
         }
         waiting=false;
         var next=route.next(getPos());
+        if(age>=flareAfter){
+            var door=route.doorTarget(getPos());
+            if(door!=null && SupporterFlare.launchGuide(owner,getBoundingBox().getCenter(),door))flareAfter=age+20;
+        }
         if(route.failed()||route.done()){
             boolean found=route.done()&&!route.failed();
             SupporterService.report(owner,!found?"no_exit":route.trailOnly()?"returned":"arrived");
@@ -151,7 +195,7 @@ public final class SupporterEntity extends PathAwareEntity {
         if(goal!=null){
             var delta=goal.subtract(getPos());
             double speed=Math.min(guiding()?.29:.76,delta.length()*.38);
-            if(delta.lengthSquared()>.006){
+            if(delta.lengthSquared()>(guiding()?.0001:.006)){
                 var wanted=delta.normalize().multiply(speed);
                 v=getVelocity().lerp(wanted,.5);
                 float heading=(float)Math.toDegrees(Math.atan2(-delta.x,delta.z));
@@ -159,7 +203,7 @@ public final class SupporterEntity extends PathAwareEntity {
                 setBodyYaw(getYaw());setHeadYaw(getYaw());
             }
         }
-        if(v.lengthSquared()>.0001&&!clearAt(getPos().add(v))){
+        if(v.lengthSquared()>(guiding()?.000001:.0001)&&!clearAt(getPos().add(v))){
             Vec3d slide=new Vec3d(v.x,0,v.z);
             if(slide.lengthSquared()>.001&&clearAt(getPos().add(slide)))v=slide;
             else if(!guiding()&&clearAt(getPos().add(0,.18,0)))v=new Vec3d(0,.18,0);
@@ -180,7 +224,10 @@ public final class SupporterEntity extends PathAwareEntity {
             if(route!=null)goal=guide(owner);
             else if(holding())goal=anchor;
             else if(hostile!=null)goal=hostile;
-            else goal=owner.getEyePos().add(Vec3d.fromPolar(0,owner.getYaw()+70).multiply(1.7)).add(0,-.2,0);
+            else {
+                signalReturn(owner);
+                goal=owner.getEyePos().add(Vec3d.fromPolar(0,owner.getYaw()+70).multiply(1.7)).add(0,-.2,0);
+            }
             approach(goal);
             if(lighting()&&age>=lightAfter&&squaredDistanceTo(owner)<25){
                 lightAfter=age+24;

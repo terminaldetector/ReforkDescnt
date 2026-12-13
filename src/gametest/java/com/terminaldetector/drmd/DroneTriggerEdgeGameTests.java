@@ -9,7 +9,6 @@ import net.minecraftforge.gametest.GameTestPrefix;
 import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.entity.Entity;
-import net.minecraft.inventory.SimpleInventory;
 import net.minecraft.item.*;
 import net.minecraft.network.*;
 import net.minecraft.server.network.*;
@@ -122,20 +121,20 @@ public final class DroneTriggerEdgeGameTests {
         }
         try(var r=new Rig(c)){
             r.equip(ModItems.FUSION);r.masks(1);r.tick();r.tick();
-            r.p.currentScreenHandler=new DroneInventoryHandler(7,r.p.getInventory(),new SimpleInventory(5));r.masks(0);r.tick();
-            r.p.currentScreenHandler=r.p.playerScreenHandler;r.tick();r.empty("GUI ownership cancels charge without an accidental release shot or revived input");
+            DroneLoadout.setMenuOpen(r.p,true);r.masks(0);r.tick();
+            DroneLoadout.setMenuOpen(r.p,false);r.tick();r.empty("GUI ownership cancels charge without an accidental release shot or revived input");
         }c.complete();
     }
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="trigger-edge-invalid-owner")
     public void invalidScreensAndSpectatorsCannotRetainOrRevivePendingClicks(TestContext c){
         for(boolean spectator:new boolean[]{false,true})try(var r=new Rig(c)){
             r.equip(ModItems.LASER);r.masks(1,0);
-            if(spectator)r.p.changeGameMode(GameMode.SPECTATOR);else r.p.currentScreenHandler=new DroneInventoryHandler(8,r.p.getInventory(),new SimpleInventory(5));
+            if(spectator)r.p.changeGameMode(GameMode.SPECTATOR);else DroneLoadout.setMenuOpen(r.p,true);
             r.masks(0); // The invalid receiver itself must discard previously accepted edges.
-            r.p.currentScreenHandler=r.p.playerScreenHandler;r.p.changeGameMode(GameMode.CREATIVE);r.tick();r.empty("invalid receiver clears older pending edges before eligibility returns");
+            DroneLoadout.setMenuOpen(r.p,false);r.p.changeGameMode(GameMode.CREATIVE);r.tick();r.empty("invalid receiver clears older pending edges before eligibility returns");
             r.masks(1,0);
-            if(spectator)r.p.changeGameMode(GameMode.SPECTATOR);else r.p.currentScreenHandler=new DroneInventoryHandler(9,r.p.getInventory(),new SimpleInventory(5));
-            r.tick();r.p.currentScreenHandler=r.p.playerScreenHandler;r.p.changeGameMode(GameMode.CREATIVE);r.tick();r.empty("invalid arsenal ownership also discards consumed edges permanently");
+            if(spectator)r.p.changeGameMode(GameMode.SPECTATOR);else DroneLoadout.setMenuOpen(r.p,true);
+            r.tick();DroneLoadout.setMenuOpen(r.p,false);r.p.changeGameMode(GameMode.CREATIVE);r.tick();r.empty("invalid arsenal ownership also discards consumed edges permanently");
             r.masks(1,0);r.tick();c.assertTrue(r.shots().size()==2,"fresh valid input works after GUI/spectator ownership ends");
         }c.complete();
     }

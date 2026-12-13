@@ -48,10 +48,10 @@ public final class SnapshotFixCheck {
     require(count>0,"actual "+NAMES[stage]+" key did not fire a projectile");verified=true;
    });
   }else if(stage==4){
-   require(c.currentScreen==null||c.currentScreen instanceof com.terminaldetector.drmd.client.screen.DroneInventoryScreen,"unexpected inventory screen");
+   require(c.currentScreen==null||c.currentScreen instanceof com.terminaldetector.drmd.client.screen.UnifiedInventoryScreen,"unexpected inventory screen");
    if(c.currentScreen instanceof net.minecraft.client.gui.screen.ingame.HandledScreen<?> screen){
-    require(screen.getScreenHandler().getSlot(0).getStack().isOf(ModItems.LASER),"primary GUI socket not synchronized");
-    require(screen.getScreenHandler().getSlot(1).getStack().isOf(ModItems.CONCUSSION),"secondary GUI socket not synchronized");verified=true;
+    require(screen.getScreenHandler().getSlot(46).getStack().isOf(ModItems.LASER),"primary GUI socket not synchronized");
+    require(screen.getScreenHandler().getSlot(47).getStack().isOf(ModItems.CONCUSSION),"secondary GUI socket not synchronized");verified=true;
    }
   }else verified=true;
  }
@@ -79,7 +79,7 @@ public final class SnapshotFixCheck {
     if(stage==2)for(var at:BlockPos.iterate(new BlockPos(-12,200,8),new BlockPos(28,240,8)))p.getServerWorld().setBlockState(at,net.minecraft.block.Blocks.WHITE_CONCRETE.getDefaultState(),2);
    });
   }
-  if(stage==4)ClientPlayNetworking.send(new com.terminaldetector.drmd.network.ModNetworking.ActionPayload("drone_inventory"));
+  if(stage==4)com.terminaldetector.drmd.client.screen.UnifiedInventoryScreen.open();
  }
  public static void rendered(){
   if(!ready||finished||age<30||!verified)return;

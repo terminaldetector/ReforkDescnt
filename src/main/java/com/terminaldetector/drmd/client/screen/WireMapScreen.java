@@ -1,0 +1,184 @@
+package com.terminaldetector.drmd.client.screen;
+
+import com.terminaldetector.drmd.client.hud.WireMapRenderer;
+import com.terminaldetector.drmd.client.hud.WireMapSurvey;
+import com.terminaldetector.drmd.client.input.DescentKeybinds;
+import com.terminaldetector.drmd.weapon.items.ModItems;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.screen.ingame.InventoryScreen;
+import net.minecraft.client.gui.tooltip.Tooltip;
+import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.text.Text;
+import net.minecraft.util.math.MathHelper;
+import org.lwjgl.glfw.GLFW;
+
+/** Local, live inventory display. No minimap task survives leaving the screen. */
+public final class WireMapScreen extends Screen {
+    private static final int ALL=Integer.MAX_VALUE;
+    private static final String[] MODES={"overview","section","contacts"};
+    private final InventoryScreen parent;
+    private final ClientWorld source;
+    private final WireMapSurvey survey=new WireMapSurvey();
+    private final WireMapRenderer renderer=new WireMapRenderer();
+    private final Tab[] tabs=new Tab[3];
+    private float yaw=35,pitch=30,zoom=1;
+    private int mode,slice=ALL;
+    private boolean returning;
+
+    public WireMapScreen(InventoryScreen parent,ClientWorld world){
+        super(label("title"));
+        this.parent=parent;
+        source=world;
+    }
+    private static Text label(String key,Object... args){return Text.translatable("drmd.map."+key,args);}
+
+    @Override protected void init(){
+        int w=Math.min(100,(width-93)/3);
+        for(int i=0;i<3;i++){
+            int index=i;
+            tabs[i]=addDrawableChild(new Tab(8+i*w,24,w-2,label(MODES[i]),b->select(index),i));
+        }
+        addDrawableChild(new Tab(width-78,24,70,label("back"),b->close(),-1));
+        addDrawableChild(new Tab(8,height-26,60,label("reset"),b->{
+            yaw=35;pitch=30;zoom=1;slice=mode==1?1:ALL;
+        },-1));
+        addDrawableChild(new Tab(71,height-26,60,label("top"),b->{yaw=0;pitch=90;},-1));
+        addDrawableChild(new Tab(134,height-26,22,Text.literal("−"),b->scale(-1),-1));
+        addDrawableChild(new Tab(159,height-26,22,Text.literal("+"),b->scale(1),-1));
+        addDrawableChild(new Tab(width-58,height-26,23,Text.literal("Y−"),b->cut(-1),-2));
+        addDrawableChild(new Tab(width-32,height-26,24,Text.literal("Y+"),b->cut(1),-2));
+        refresh();
+    }
+    private void refresh(){
+        var bag=client.player.getInventory();
+        for(int i=1;i<3;i++){
+            boolean available=bag.count(i==1?ModItems.SURVEY_MAP_MODULE:ModItems.TACTICAL_MAP_MODULE)>0;
+            var tab=tabs[i];
+            if(tab.active!=available || tab.getTooltip()==null){
+                tab.active=available;
+                tab.setTooltip(Tooltip.of(label(MODES[i]+(available?".hint":".need"))));
+            }
+        }
+        if(!tabs[mode].active)select(0);
+    }
+    private void select(int id){
+        if(!tabs[id].active)return;
+        mode=id;
+        slice=id==1?1:ALL;
+    }
+    private void cut(int step){if(mode==1)slice=MathHelper.clamp(slice+step,-12,12);}
+    private void scale(double step){zoom=MathHelper.clamp((float)(zoom*Math.pow(1.16,step)),.35f,5f);}
+
+    @Override public boolean shouldPause(){return false;}
+    @Override public void tick(){
+        if(client.player==null || client.world!=source || !client.player.isAlive()
+                || client.player.currentScreenHandler!=parent.getScreenHandler()){
+            client.setScreen(null);
+            return;
+        }
+        refresh();
+        survey.tick(client);
+    }
+    @Override public void close(){
+        returning=client.player!=null && client.world==source && client.player.isAlive()
+                && client.player.currentScreenHandler==parent.getScreenHandler();
+        client.setScreen(returning?parent:null);
+    }
+    @Override public void removed(){
+        // Only finish the original container if the map was interrupted (e.g. by another menu).
+        if(!returning)parent.removed();
+        super.removed();
+    }
+    @Override public boolean keyPressed(int key,int scan,int modifiers){
+        if(client.options.inventoryKey.matchesKey(key,scan)||DescentKeybinds.customize.matchesKey(key,scan)){
+            close();return true;
+        }
+        switch(key){
+            case GLFW.GLFW_KEY_1,GLFW.GLFW_KEY_2,GLFW.GLFW_KEY_3 -> select(key-GLFW.GLFW_KEY_1);
+            case GLFW.GLFW_KEY_PAGE_UP -> cut(1);
+            case GLFW.GLFW_KEY_PAGE_DOWN -> cut(-1);
+            case GLFW.GLFW_KEY_LEFT -> yaw-=5;
+            case GLFW.GLFW_KEY_RIGHT -> yaw+=5;
+            case GLFW.GLFW_KEY_UP -> pitch=Math.min(90,pitch+5);
+            case GLFW.GLFW_KEY_DOWN -> pitch=Math.max(-89,pitch-5);
+            default -> {return super.keyPressed(key,scan,modifiers);}
+        }
+        return true;
+    }
+    @Override public boolean mouseDragged(double x,double y,int button,double dx,double dy){
+        if(button!=0||y<46||y>height-46)return super.mouseDragged(x,y,button,dx,dy);
+        yaw=MathHelper.wrapDegrees(yaw+(float)dx*.7f);
+        pitch=MathHelper.clamp(pitch-(float)dy*.7f,-89f,90f);
+        return true;
+    }
+    @Override public boolean mouseScrolled(double x,double y,double horizontal,double amount){
+        if(mode==1 && hasShiftDown())cut((int)Math.signum(amount));else scale(amount);
+        return true;
+    }
+
+    @Override public void renderBackground(DrawContext ctx,int mouseX,int mouseY,float delta){}
+    @Override public void render(DrawContext ctx,int mx,int my,float delta){
+        if(client.player==null||client.world!=source)return;
+        ctx.fill(0,0,width,height,0xff09151e);
+        ctx.fill(8,46,width-8,height-46,0xff061019);
+        ctx.fill(8,45,width-8,46,0xff387586);
+        ctx.fill(8,height-46,width-8,height-45,0xff387586);
+        ctx.drawText(textRenderer,title,9,9,0x9cf3ff,false);
+        var p=client.player.getBlockPos();
+        String coords="X "+p.getX()+"   Y "+p.getY()+"   Z "+p.getZ();
+        right(ctx,coords,width-9,9,0xacccd2);
+        int mapHeight=height-92;
+        if(survey.origin()!=null)
+            renderer.draw(ctx,client,survey,9,46,width-18,mapHeight,yaw,pitch,zoom,slice,mode);
+        int progress=survey.progress();
+        if(progress<100){
+            ctx.fill(8,44,8+(width-16)*progress/100,46,0xff58e2ea);
+            ctx.drawTextWithShadow(textRenderer,label("scanning",progress),15,53,0x8acee9);
+        }
+        if(mode==1 && survey.origin()!=null){
+            right(ctx,"Y "+(MathHelper.floor(survey.origin().y)+slice),width-15,53,0xd4fbff);
+        }
+        String status=Math.round(zoom*100)+"%";
+        right(ctx,status,width-14,height-60,0x8ac7da);
+        legend(ctx,height-59);
+        ctx.drawText(textRenderer,label(mode==1?"cut":"controls"),9,height-40,0xa7c9d6,false);
+        super.render(ctx,mx,my,delta);
+    }
+    private void legend(DrawContext ctx,int y){
+        int x=15;
+        boolean tactical=mode==2;
+        for(int i=0;i<4;i++){
+            int color=switch(i){
+                case 0->tactical?0xffca57:0x59dbe9;
+                case 1->tactical?0x6beeb6:0x558cff;
+                case 2->tactical?0xff8070:0xffb656;
+                default->tactical?0xb1beca:0xff8062;
+            };
+            var name=label((tactical?"contact":"kind")+i);
+            ctx.fill(x,y+2,x+5,y+7,0xff000000|color);
+            ctx.drawTextWithShadow(textRenderer,name,x+8,y,color);
+            x+=textRenderer.getWidth(name)+16;
+        }
+    }
+    private void right(DrawContext ctx,String label,int x,int y,int color){
+        ctx.drawTextWithShadow(textRenderer,label,x-textRenderer.getWidth(label),y,color);
+    }
+
+    private final class Tab extends ButtonWidget {
+        final int id;
+        Tab(int x,int y,int w,Text label,PressAction action,int id){
+            super(x,y,w,17,label,action,DEFAULT_NARRATION_SUPPLIER);
+            this.id=id;
+        }
+        @Override protected void renderWidget(DrawContext ctx,int mx,int my,float delta){
+            if(id==-2){active=mode==1;if(!active)return;}
+            boolean selected=id==mode;
+            int color=selected?0x66f1ea:!active?0x80959f:isSelected()?0xf9cc73:0xb0d9e4;
+            ctx.fill(getX(),getY(),getRight(),getBottom(),selected?0xff15414e:0xff112935);
+            ctx.fill(getX(),getBottom()-1,getRight(),getBottom(),0xff000000|color);
+            ctx.drawCenteredTextWithShadow(textRenderer,getMessage(),getX()+getWidth()/2,getY()+5,color);
+        }
+    }
+}

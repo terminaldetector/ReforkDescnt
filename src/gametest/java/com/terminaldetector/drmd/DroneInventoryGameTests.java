@@ -44,19 +44,19 @@ public final class DroneInventoryGameTests {
  }c.complete();}
  @GameTest(templateName=EMPTY_STRUCTURE,batchId="drone-inventory-persistence")
  public void shiftClickMovesExactlyOneWeaponIntoHullAndNbtRestoresIt(TestContext c){try(var f=fixture(c)){
-  f.p.getInventory().setStack(9,new ItemStack(ModItems.LASER));var h=new DroneInventoryHandler(7,f.p.getInventory(),new DroneInventory(f.ship));
-  h.quickMove(f.p,5);c.assertTrue(f.p.getInventory().getStack(9).isEmpty(),"source slot consumed exactly once");
+  f.p.getInventory().setStack(9,new ItemStack(ModItems.LASER));var h=f.p.playerScreenHandler;
+  h.quickMove(f.p,9);c.assertTrue(f.p.getInventory().getStack(9).isEmpty(),"source slot consumed exactly once");
   c.assertTrue(f.ship.getWeaponSlot(ShipWeaponSlot.SIDE_LEFT).isOf(ModItems.LASER),"primary socket holds the actual item");
   var nbt=new NbtCompound();f.ship.writeCustomDataToNbt(nbt);var restored=ModEntities.PYRO_SHIP.create(c.getWorld());restored.readCustomDataFromNbt(nbt);
   c.assertTrue(restored.getWeaponSlot(ShipWeaponSlot.SIDE_LEFT).isOf(ModItems.LASER),"saved hull restores socket");
-  h.quickMove(f.p,0);c.assertTrue(f.ship.getWeaponSlot(ShipWeaponSlot.SIDE_LEFT).isEmpty(),"unequip empties socket");
+  h.quickMove(f.p,DroneSlot.first(h));c.assertTrue(f.ship.getWeaponSlot(ShipWeaponSlot.SIDE_LEFT).isEmpty(),"unequip empties socket");
   c.assertTrue(f.p.getInventory().count(ModItems.LASER)==1,"equip/unequip never duplicates an item");restored.discard();
  }c.complete();}
  @GameTest(templateName=EMPTY_STRUCTURE,batchId="drone-menu-safety")
  public void openingInventoryStopsFiringEvenWhenButtonsAreHeld(TestContext c){try(var f=fixture(c)){
-  f.ship.setWeaponSlot(ShipWeaponSlot.SIDE_LEFT,new ItemStack(ModItems.LASER));f.p.currentScreenHandler=new DroneInventoryHandler(8,f.p.getInventory(),new DroneInventory(f.ship));
+  f.ship.setWeaponSlot(ShipWeaponSlot.SIDE_LEFT,new ItemStack(ModItems.LASER));DroneLoadout.setMenuOpen(f.p,true);
   long n=shots(c,f.p);DroneArsenal.receive(f.p,7);DroneArsenal.tick(f.p);c.assertTrue(shots(c,f.p)==n,"GUI owns mouse and rejects firing");
-  f.p.currentScreenHandler=f.p.playerScreenHandler;
+  DroneLoadout.setMenuOpen(f.p,false);
  }c.complete();}
  @GameTest(templateName=EMPTY_STRUCTURE,batchId="drone-free-inventory")
  public void freeFlightHasPersistentEquipmentWithoutSpawningAHull(TestContext c){try(var f=fixture(c)){
@@ -71,16 +71,16 @@ public final class DroneInventoryGameTests {
  public void openingAMenuCancelsFusionChargeWithoutAnAccidentalShot(TestContext c){try(var f=fixture(c)){
   f.ship.setWeaponSlot(ShipWeaponSlot.SIDE_LEFT,new ItemStack(ModItems.FUSION));long n=shots(c,f.p);
   DroneArsenal.receive(f.p,1);for(int i=0;i<12;i++)DroneArsenal.tick(f.p);
-  f.p.currentScreenHandler=new DroneInventoryHandler(9,f.p.getInventory(),new DroneInventory(f.ship));DroneArsenal.receive(f.p,0);DroneArsenal.tick(f.p);
+  DroneLoadout.setMenuOpen(f.p,true);DroneArsenal.receive(f.p,0);DroneArsenal.tick(f.p);
   c.assertTrue(shots(c,f.p)==n,"opening a GUI cancels charge instead of releasing a shot");
-  f.p.currentScreenHandler=f.p.playerScreenHandler;DroneArsenal.tick(f.p);
+  DroneLoadout.setMenuOpen(f.p,false);DroneArsenal.tick(f.p);
   c.assertTrue(shots(c,f.p)==n,"closing GUI cannot revive the old trigger");
  }c.complete();}
 
  @GameTest(templateName=EMPTY_STRUCTURE,batchId="drone-secondary-mining")
  public void secondarySocketAcceptsAndRunsTheRealMiningLaser(TestContext c){try(var f=fixture(c)){
-  var stack=new ItemStack(ModWorldBlocks.MINING_LASER);var h=new DroneInventoryHandler(10,f.p.getInventory(),new DroneInventory(f.ship));
-  c.assertTrue(h.getSlot(1).canInsert(stack),"secondary socket accepts the existing engineering laser");
+  var stack=new ItemStack(ModWorldBlocks.MINING_LASER);var h=f.p.playerScreenHandler;
+  c.assertTrue(h.getSlot(DroneSlot.first(h)+1).canInsert(stack),"secondary socket accepts the existing engineering laser");
   f.ship.setWeaponSlot(ShipWeaponSlot.LOWER,stack);
   // Aim through the solid centre, rather than the chamfered upper edge of an isolated natural cell.
   double eyeY=f.p.getEyeY();f.p.setPosition(f.p.getX(),f.p.getY()+.5-(eyeY-Math.floor(eyeY)),f.p.getZ());

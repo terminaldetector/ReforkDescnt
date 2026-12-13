@@ -7,7 +7,8 @@ import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.flight.ShipAttitudeClient;
 import com.terminaldetector.drmd.client.input.*;
 import com.terminaldetector.drmd.client.presentation.PresentationProfile;
-import com.terminaldetector.drmd.client.screen.DroneInventoryScreen;
+import static com.terminaldetector.drmd.gate.UnifiedInventoryProbe.BANK;
+import static com.terminaldetector.drmd.gate.UnifiedInventoryProbe.HOTBAR;
 import com.terminaldetector.drmd.flight.FlightSystem;
 import com.terminaldetector.drmd.inventory.*;
 import com.terminaldetector.drmd.network.ModNetworking;
@@ -44,7 +45,7 @@ public final class NativeWeaponPresentationCheck {
         com.terminaldetector.drmd.entity.ModWorldBlocks.TUNNEL_LASER,com.terminaldetector.drmd.entity.ModWorldBlocks.REPAIR_LASER}
         :new Item[]{ModItems.PLASMA,ModItems.ROCKET_DUAL,ModItems.BOMB_CLUSTER};
     private static final List<Map<String,Object>> ROWS=new ArrayList<>(),INPUTS=new ArrayList<>();
-    private record View(long tick,boolean nativeWorld,boolean flight,int selected,String hand,List<String> hotbar,List<Integer> hotbarCounts,List<String> banks,List<Integer> bankCounts,String cursor){}
+    private record View(long tick,boolean nativeWorld,boolean flight,int selected,String hand,List<String> hotbar,List<Integer> hotbarCounts,List<String> banks,List<Integer> bankCounts,String cursor,boolean open){}
     private record Click(int slot,String cursor,String cell){}
     private static volatile View view;private static volatile boolean setup,background;private static volatile String serverFailure;private static UUID player;
     private static boolean done,sent,selected,rolling,focusRequested;private static long boot,entered,settled;private static int age,phase,profile,frames,previewBank,lastPointerBank=-1;
@@ -53,7 +54,7 @@ public final class NativeWeaponPresentationCheck {
     private static KeyBinding pressed;private static int pressedAt;
     private static NativeImage flightBackground,beforeHand;
     private static int[] handPixels;
-    private static final Set<String> gui=new HashSet<>(),hand=new HashSet<>(),cockpit=new HashSet<>();private static String previewItem;private static int preview=-1;
+    private static final Set<String> gui=new HashSet<>(),hand=new HashSet<>(),cockpit=new HashSet<>();private static String previewItem;private static int preview=-1,previewX,previewY;
     private static final List<double[]> projected=new ArrayList<>();private static net.minecraft.client.render.model.json.ModelTransformationMode currentMode;
     private static List<double[]> lastProjection=List.of();private static String frameFailure;
     private static int cockpitDepth;
@@ -82,21 +83,21 @@ public final class NativeWeaponPresentationCheck {
                     background=true;}
             }
             var hotbar=new ArrayList<String>();var hotbarCounts=new ArrayList<Integer>();for(int i=0;i<9;i++){var stack=p.getInventory().getStack(i);hotbar.add(id(stack));hotbarCounts.add(stack.getCount());}var banks=new ArrayList<String>();var bankCounts=new ArrayList<Integer>();var load=DroneLoadout.of(p);for(int i=0;i<5;i++){var stack=load.getStack(i);banks.add(id(stack));bankCounts.add(stack.getCount());}
-            view=new View(server.getTicks(),nativeWorld,DescentPlayerData.get(p).isEnabled(),p.getInventory().selectedSlot,id(p.getMainHandStack()),List.copyOf(hotbar),List.copyOf(hotbarCounts),List.copyOf(banks),List.copyOf(bankCounts),id(p.currentScreenHandler.getCursorStack()));
+            view=new View(server.getTicks(),nativeWorld,DescentPlayerData.get(p).isEnabled(),p.getInventory().selectedSlot,id(p.getMainHandStack()),List.copyOf(hotbar),List.copyOf(hotbarCounts),List.copyOf(banks),List.copyOf(bankCounts),id(p.currentScreenHandler.getCursorStack()),UnifiedInventoryProbe.open(p));
         }catch(Throwable e){serverFailure=e.toString();}});ClientTickEvents.START_CLIENT_TICK.register(NativeWeaponPresentationCheck::tick);}
     private static void enter(int next){phase=next;sent=selected=focusRequested=false;frames=0;settled=0;entered=age;lastPointerBank=-1;lastProjection=List.of();clicks.clear();pending=null;}
     private static void pulse(KeyBinding key){require(pressed==null,"one physical key pulse at a time");key.setPressed(true);KeyBinding.onKeyPressed(KeyBindingHelper.getBoundKeyOf(key));pressed=key;pressedAt=age;INPUTS.add(Map.of("tick",age,"phase",phase,"binding",key.getTranslationKey(),"down",true));}
     private static boolean hotbar(MinecraftClient c,int slot){if(!selected){pulse(c.options.hotbarKeys[slot]);selected=true;return false;}return c.player.getInventory().selectedSlot==slot&&view.selected==slot;}
     private static boolean flight(MinecraftClient c,boolean enabled){if(view.flight==enabled&&DescentClientState.enabled==enabled)return true;if(!sent){pulse(DescentKeybinds.toggle);sent=true;}return false;}
     private static boolean synchronizedMenu(MinecraftClient c,HandledScreen<?> menu){
-        if(!(menu.getScreenHandler() instanceof DroneInventoryHandler)||!id(menu.getScreenHandler().getCursorStack()).equals(view.cursor))return false;
-        for(int i=0;i<5;i++){var stack=menu.getScreenHandler().getSlot(i).getStack();if(!id(stack).equals(view.banks.get(i))||stack.getCount()!=view.bankCounts.get(i))return false;}
-        for(int i=0;i<9;i++){var stack=menu.getScreenHandler().getSlot(32+i).getStack();if(!id(stack).equals(view.hotbar.get(i))||stack.getCount()!=view.hotbarCounts.get(i))return false;}return true;
+        if(!view.open||!UnifiedInventoryProbe.visible(c)||c.currentScreen!=menu||!id(menu.getScreenHandler().getCursorStack()).equals(view.cursor))return false;
+        for(int i=0;i<5;i++){var stack=menu.getScreenHandler().getSlot(BANK+i).getStack();if(!id(stack).equals(view.banks.get(i))||stack.getCount()!=view.bankCounts.get(i))return false;}
+        for(int i=0;i<9;i++){var stack=menu.getScreenHandler().getSlot(HOTBAR+i).getStack();if(!id(stack).equals(view.hotbar.get(i))||stack.getCount()!=view.hotbarCounts.get(i))return false;}return true;
     }
-    private static void click(HandledScreen<?> menu,int slot){var s=menu.getScreenHandler().getSlot(slot);double x=(menu.width-176)/2.0+s.x+8,y=(menu.height-212)/2.0+s.y+8;menu.mouseClicked(x,y,0);menu.mouseReleased(x,y,0);INPUTS.add(Map.of("tick",age,"phase",phase,"slot",slot));}
+    private static void click(HandledScreen<?> menu,int slot){var s=menu.getScreenHandler().getSlot(slot);double x=menu.getGuiLeft()+s.x+8,y=menu.getGuiTop()+s.y+8;menu.mouseClicked(x,y,0);menu.mouseReleased(x,y,0);INPUTS.add(Map.of("tick",age,"phase",phase,"slot",slot));}
     private static void planClick(int slot,String cursor,String cell){clicks.add(new Click(slot,cursor,cell));}
     private static boolean operateMenu(MinecraftClient c){
-        if(!(c.currentScreen instanceof DroneInventoryScreen))return false;
+        if(!UnifiedInventoryProbe.visible(c))return false;
         HandledScreen<?> menu=(HandledScreen<?>)c.currentScreen;
         if(!synchronizedMenu(c,menu))return false;
         if(pending!=null){String actual=id(menu.getScreenHandler().getSlot(pending.slot).getStack());if(!actual.equals(pending.cell)||!view.cursor.equals(pending.cursor))return false;pending=null;}
@@ -108,9 +109,9 @@ public final class NativeWeaponPresentationCheck {
             if(!focusRequested){GLFW.glfwFocusWindow(window);focusRequested=true;}
             return;
         }
-        var menu=(HandledScreen<?>)c.currentScreen;var s=menu.getScreenHandler().getSlot(bank);
-        int x=(int)(((menu.width-176)/2.0+s.x+8)*c.getWindow().getWidth()/menu.width);
-        int y=(int)(((menu.height-212)/2.0+s.y+8)*c.getWindow().getHeight()/menu.height);
+        var menu=(HandledScreen<?>)c.currentScreen;var s=menu.getScreenHandler().getSlot(BANK+bank);
+        int x=(int)((menu.getGuiLeft()+s.x+8)*c.getWindow().getWidth()/menu.width);
+        int y=(int)((menu.getGuiTop()+s.y+8)*c.getWindow().getHeight()/menu.height);
         if(!NATIVE_POINTER){GLFW.glfwSetCursorPos(window,x,y);return;}
         if(bank==lastPointerBank)return;
         // glfwSetCursorPos can move the native cursor without delivering a MotionNotify
@@ -149,15 +150,15 @@ public final class NativeWeaponPresentationCheck {
                 if(bank>=35&&age-settled>=8&&frames>=3)enter(7);return;}
             if(phase==7||phase==9||phase==11||phase==13){
                 if(c.currentScreen==null){if(!sent){pulse(DescentKeybinds.customize);sent=true;}return;}
-                if(!(c.currentScreen instanceof DroneInventoryScreen))return;
+                if(!UnifiedInventoryProbe.visible(c))return;
                 HandledScreen<?> menu=(HandledScreen<?>)c.currentScreen;
                 if(!synchronizedMenu(c,menu))return;
                 if(!sent)sent=true;
                 if(settled==0){
                     require(menu.getScreenHandler().getCursorStack().isEmpty(),"real cursor starts empty");
-                    if(phase==7){for(int i=0;i<3;i++){require(view.hotbar.get(i).equals(expected(i))&&view.banks.get(i).equals("minecraft:air"),"declared inventory item and empty actual equipment bank");planClick(32+i,expected(i),"minecraft:air");planClick(i,"minecraft:air",expected(i));}previewBank=0;}
-                    else if(phase==9||phase==11){int other=phase==9?1:2;String old=view.banks.get(0),next=view.banks.get(other);planClick(other,next,"minecraft:air");planClick(0,old,next);planClick(other,"minecraft:air",old);previewBank=0;}
-                    else{int[] destination={2,0,1};for(int bank=0;bank<3;bank++){String item=view.banks.get(bank);require(view.hotbar.get(destination[bank]).equals("minecraft:air"),"return equipment to its genuine empty source inventory cell");planClick(bank,item,"minecraft:air");planClick(32+destination[bank],"minecraft:air",item);}}
+                    if(phase==7){for(int i=0;i<3;i++){require(view.hotbar.get(i).equals(expected(i))&&view.banks.get(i).equals("minecraft:air"),"declared inventory item and empty actual equipment bank");planClick(HOTBAR+i,expected(i),"minecraft:air");planClick(BANK+i,"minecraft:air",expected(i));}previewBank=0;}
+                    else if(phase==9||phase==11){int other=phase==9?1:2;String old=view.banks.get(0),next=view.banks.get(other);planClick(BANK+other,next,"minecraft:air");planClick(BANK,old,next);planClick(BANK+other,"minecraft:air",old);previewBank=0;}
+                    else{int[] destination={2,0,1};for(int bank=0;bank<3;bank++){String item=view.banks.get(bank);require(view.hotbar.get(destination[bank]).equals("minecraft:air"),"return equipment to its genuine empty source inventory cell");planClick(BANK+bank,item,"minecraft:air");planClick(HOTBAR+destination[bank],"minecraft:air",item);}}
                     settled=age;
                 }
                 if(!operateMenu(c))return;
@@ -274,7 +275,12 @@ public final class NativeWeaponPresentationCheck {
         cockpit.add(id(selected));int count=0;for(var part:com.terminaldetector.drmd.workshop.HybridWeaponModels.parts(module.model)){
             if(++count>64||part.faces().size()>128){frameFailure="bounded64 parts/128faces per real cockpit part overflow";return;}var vertices=part.faces().stream().flatMap(f->f.points().stream()).map(p->com.terminaldetector.drmd.workshop.HybridWeaponModels.transform(module,p,recoil,part.moving()).div(16)).toList();project(matrices,vertices);}
     }
-    public static void preview(ItemStack selected,int bank){if(ENABLED&&!done){previewItem=id(selected);preview=bank;}}
+    public static void preview(ItemStack selected,int bank,int x,int y,int width,int height){
+        if(ENABLED&&!done){
+            previewItem=id(selected);preview=bank;
+            previewX=x+(width-16)/2;previewY=y+(height-16)/2;
+        }
+    }
     private static int channel(int colour,int shift){return colour>>>shift&255;}
     private static int delta(int a,int b){return Math.max(Math.abs(channel(a,0)-channel(b,0)),Math.max(Math.abs(channel(a,8)-channel(b,8)),Math.abs(channel(a,16)-channel(b,16))));}
     private static int[] difference(NativeImage image,NativeImage base){int minX=image.getWidth(),minY=image.getHeight(),maxX=-1,maxY=-1,count=0;
@@ -305,7 +311,7 @@ public final class NativeWeaponPresentationCheck {
         if(!ENABLED||done)return;var c=MinecraftClient.getInstance();if(c.player==null||c.world==null||view==null||!background||c.getOverlay()!=null)return;
         try{
             if(frameFailure!=null)throw new IllegalStateException(frameFailure);boolean empty=phase==0||phase==6;boolean ordinary=phase>=1&&phase<=3,flight=phase==8||phase==10||phase==12;
-            boolean inventory=phase==4&&c.currentScreen instanceof InventoryScreen;boolean equipment=(phase==7||phase==9||phase==11)&&c.currentScreen instanceof DroneInventoryScreen&&pending==null&&clicks.isEmpty()&&settled>0;
+            boolean inventory=phase==4&&view.open&&UnifiedInventoryProbe.visible(c);boolean equipment=(phase==7||phase==9||phase==11)&&view.open&&UnifiedInventoryProbe.visible(c)&&pending==null&&clicks.isEmpty()&&settled>0;
             if(!empty&&!ordinary&&!flight&&!inventory&&!equipment)return;if(empty){if(c.currentScreen!=null||!c.player.getMainHandStack().isEmpty()||!view.hand.equals("minecraft:air"))return;if(phase==0&&(DescentClientState.enabled||view.flight))return;if(phase==6&&(!DescentClientState.enabled||!view.flight||rolling||Math.abs(ShipAttitudeClient.get().bankDegrees())<35||age-settled<8))return;}
             int light=c.world.getLightLevel(LightType.BLOCK,BlockPos.ofFloored(c.player.getEyePos()));
             // Compare world-space weapon frames under observed lighting. Menu previews are full-bright.
@@ -325,9 +331,9 @@ public final class NativeWeaponPresentationCheck {
                         require(!projected.isEmpty(),"actual selected model submits projected geometry");
                         require(pixels[0]>=12,"actual selected model produces foreground pixels in its world viewport");require(shift<=2,"three fresh stationary model frames keep the same screen anchor: "+shift+" pixels");}
                     lastProjection=List.copyOf(projected);}
-                if(inventory||equipment){var menu=(HandledScreen<?>)c.currentScreen;int x=(menu.width-176)/2,y=(menu.height-(equipment?212:166))/2;var counts=new LinkedHashMap<String,Integer>();
+                if(inventory||equipment){var menu=(HandledScreen<?>)c.currentScreen;int x=menu.getGuiLeft(),y=menu.getGuiTop();var counts=new LinkedHashMap<String,Integer>();
                     for(var slot:menu.getScreenHandler().slots){String item=id(slot.getStack());if(Arrays.stream(ITEMS).noneMatch(it->slot.getStack().isOf(it)))continue;require(gui.contains(item),"actual GUI draws a nonmissing item model");int pixels=icon(image,x+slot.x,y+slot.y,c);require(pixels>=6,"actual item-icon ROI contains visible sprite pixels for "+item);counts.put(item,pixels);}
-                    require(counts.size()==3,"all three actual representative item icons are visible and synchronized");row.put("icons",counts);if(equipment){int content=icon(image,x+82,y+42,c);row.put("previewProbePixels",content);}}
+                    require(counts.size()==3,"all three actual representative item icons are visible and synchronized");row.put("icons",counts);if(equipment){require(previewX>=0&&previewY>=0&&previewX+16<=menu.width&&previewY+16<=menu.height,"preview centre must be on screen");int content=icon(image,previewX,previewY,c);row.put("previewProbePixels",content);}}
                 require(ROWS.size()<256,"finite image/metric retention");ROWS.add(row);frames++;if(frames==3){Path directory=c.runDirectory.toPath().resolve("weapon-presentation-frames");Files.createDirectories(directory);String png=name+".png";image.writeTo(directory.resolve(png));row.put("png","weapon-presentation-frames/"+png);}
             }
             require(GL11.glGetError()==0,"completed final framebuffer readback");
@@ -338,11 +344,11 @@ public final class NativeWeaponPresentationCheck {
         try{var result=new LinkedHashMap<String,Object>();result.put("status",status);result.put("failure",failure);result.put("phase",phase);result.put("profile",profile);result.put("rows",ROWS);result.put("inputs",INPUTS);result.put("serverView",view);result.put("sourceBinding",System.getProperty("drmd.gate.weaponPresentationSource","UNBOUND"));result.put("glRenderer",GL11.glGetString(GL11.GL_RENDERER));result.put("equipmentCohort",ENGINEERING?"REAL_ENGINEER_PRIMARY":"WEAPON_BASELINE");result.put("scope",ENGINEERING
                 ?"Actual Mining/Tunnel/Repair item models; ordinary+real empty-hand6DoF primary socket, real hotbar/E/N/H/roll and slot packets, Native+PS1 atFOV80; no firing/construction/all-item/FOV matrix claim"
                 :"3 representative registered items; ordinary+empty-hand6DoF primary, real hotbar/E/N/H/roll and slot packets, Native+PS1 atFOV80; no new firing/per-ID/FOV/mounted matrix claim");
-            if(failure!=null&&c.currentScreen instanceof DroneInventoryScreen) {
+            if(failure!=null&&UnifiedInventoryProbe.visible(c)) {
                 var menu=(HandledScreen<?>)c.currentScreen;
                 var evidence=new LinkedHashMap<String,Object>();
                 evidence.put("expectedBank",previewBank);evidence.put("observedBank",preview);evidence.put("observedItem",previewItem);
-                evidence.put("clientBanks",menu.getScreenHandler().slots.subList(0,5).stream().map(slot->id(slot.getStack())).toList());
+                evidence.put("clientBanks",menu.getScreenHandler().slots.subList(BANK,BANK+5).stream().map(slot->id(slot.getStack())).toList());
                 evidence.put("clientCursor",id(menu.getScreenHandler().getCursorStack()));evidence.put("queuedClicks",clicks.size());
                 evidence.put("pendingClick",pending);evidence.put("settled",settled);evidence.put("acceptedBankFrames",frames);
                 evidence.put("rawMouse",List.of(c.mouse.getX(),c.mouse.getY()));

@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [" T ", "SMS", " R "],
+  "key": {
+    "T": {"item": "minecraft:copper_ingot"},
+    "S": {"item": "minecraft:glass_pane"},
+    "M": {"item": "minecraft:map"},
+    "R": {"item": "minecraft:redstone"}
+  },
+  "result": {"id": "drmd:survey_map_module", "count": 1}
+}

@@ -43,7 +43,7 @@ public final class NativeClusterInputCheck {
     private record Bomb(UUID uuid,int id,boolean child,int age,int stage,boolean armed,List<Double> position,List<Double> velocity,List<Double> forward){}
     private record View(int tick,boolean nativeWorld,boolean flight,boolean emptyHand,boolean survival,int primary,int secondary,
                         List<Double> position,List<Double> up,List<Double> forward,boolean muzzleLoaded,List<Bomb> bombs,
-                        int carriersSeen,int childrenSeen,boolean unarmedSeen,boolean armedSeen,Set<Integer> stages,int maxChildAge){}
+                        int carriersSeen,int childrenSeen,boolean unarmedSeen,boolean armedSeen,Set<Integer> stages,int maxChildAge,boolean menuOpen){}
     private static final class Counts {
         final Set<UUID> carriers=new HashSet<>(),children=new HashSet<>();final Set<Integer> stages=new TreeSet<>();
         boolean unarmed,armed;int childAge;
@@ -104,7 +104,7 @@ public final class NativeClusterInputCheck {
             }
             var up=d.shipUp(p);var fwd=d.shipForward(p);var muzzle=com.terminaldetector.drmd.weapon.core.WeaponCore.muzzle(p,phase==0?.9f:2.4f,0,phase==0?-.22f:-1.65f);
             boolean loaded=productionMuzzleLoaded(w,muzzle)&&WorldEditSafety.loadedSegment(w,p.getEyePos(),muzzle);
-            var value=new View(server.getTicks(),true,d.isEnabled(),p.getMainHandStack().isEmpty(),!p.isCreative()&&!p.isSpectator(),slots.getStack(0).getCount(),slots.getStack(1).getCount(),xyz(p.getPos()),xyz(up),xyz(fwd),loaded,List.copyOf(bombs),counts.carriers.size(),counts.children.size(),counts.unarmed,counts.armed,Set.copyOf(counts.stages),counts.childAge);
+            var value=new View(server.getTicks(),true,d.isEnabled(),p.getMainHandStack().isEmpty(),!p.isCreative()&&!p.isSpectator(),slots.getStack(0).getCount(),slots.getStack(1).getCount(),xyz(p.getPos()),xyz(up),xyz(fwd),loaded,List.copyOf(bombs),counts.carriers.size(),counts.children.size(),counts.unarmed,counts.armed,Set.copyOf(counts.stages),counts.childAge,UnifiedInventoryProbe.open(p));
             if(measuring){synchronized(ROWS){require(ROWS.size()<MAX_ROWS,"finite512 actual server rows");ROWS.add(value);}}
             live=value;
         }catch(Throwable error){serverFailure=error.toString();}
@@ -177,12 +177,16 @@ public final class NativeClusterInputCheck {
     public static void rendered(){
         if(!ENABLED||finished)return;frames++;var c=MinecraftClient.getInstance();if(live==null||c.player==null||c.world==null)return;
         try{
-            if(phase==2&&step.equals("ORDINARY_INVENTORY")&&!ordinaryInventoryFrame&&c.currentScreen instanceof net.minecraft.client.gui.screen.ingame.InventoryScreen){
-                require(!live.flight&&!DescentClientState.enabled&&c.getOverlay()==null&&c.player.getMainHandStack().isEmpty(),"actual ordinary completed inventory frame after H");
+            if(phase==2&&step.equals("ORDINARY_INVENTORY")&&!ordinaryInventoryFrame&&live.menuOpen&&c.currentScreen instanceof net.minecraft.client.gui.screen.ingame.InventoryScreen){
+                require(UnifiedInventoryProbe.visible(c)&&!live.flight&&!DescentClientState.enabled&&c.getOverlay()==null&&c.player.getMainHandStack().isEmpty(),"ordinary E frame after H must include the five real player sockets");
+                var menu=c.player.playerScreenHandler;
+                require(menu.getSlot(UnifiedInventoryProbe.BANK).getStack().getCount()==live.primary
+                        && menu.getSlot(UnifiedInventoryProbe.BANK+1).getStack().getCount()==live.secondary,
+                        "the rendered player menu must preserve both synchronized socket counts");
                 require(GL11.glGetError()==0,"ordinary inventory pre-readback GL success");var dir=c.runDirectory.toPath().resolve("cluster-input-frames");Files.createDirectories(dir);
                 try(var image=ScreenshotRecorder.takeScreenshot(c.getFramebuffer())){image.writeTo(dir.resolve("ordinary-inventory-after-H.png"));}
                 require(GL11.glGetError()==0,"ordinary inventory completed readback GL success");
-                ordinaryControl=Map.of("serverFlight",live.flight,"clientFlight",DescentClientState.enabled,"screenClass",c.currentScreen.getClass().getName(),"serverTick",live.tick,"primary",live.primary,"secondary",live.secondary,"emptyHand",live.emptyHand,"survival",live.survival,"png","ordinary-inventory-after-H.png");ordinaryInventoryFrame=true;return;
+                ordinaryControl=Map.of("serverMenuOpen",live.menuOpen,"serverFlight",live.flight,"clientFlight",DescentClientState.enabled,"screenClass",c.currentScreen.getClass().getName(),"serverTick",live.tick,"primary",live.primary,"secondary",live.secondary,"emptyHand",live.emptyHand,"survival",live.survival,"png","ordinary-inventory-after-H.png");ordinaryInventoryFrame=true;return;
             }
             for(var b:live.bombs){Entity e=c.world.getEntityById(b.id);if(e!=null&&e.getUuid().equals(b.uuid)){if(b.child)clientChildren.add(b.uuid);else clientCarriers.add(b.uuid);}}
             if(captured||!measuring||!framePod||clientCarriers.isEmpty()||!step.endsWith("_WAIT"))return;

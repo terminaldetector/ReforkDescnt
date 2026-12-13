@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [" T ", "SMS", " R "],
+  "key": {
+    "T": {"item": "minecraft:amethyst_shard"},
+    "S": {"item": "minecraft:copper_ingot"},
+    "M": {"item": "minecraft:map"},
+    "R": {"item": "minecraft:redstone"}
+  },
+  "result": {"id": "drmd:tactical_map_module", "count": 1}
+}

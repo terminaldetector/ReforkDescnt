@@ -37,7 +37,7 @@ public final class SupporterService {
 
     public static boolean action(ServerPlayerEntity owner,int action){
         var world=owner.getServerWorld();
-        if(!world.getServer().isOnThread()||!owner.isAlive()||owner.isSpectator()||action<0||action>6)return false;
+        if(!world.getServer().isOnThread()||!owner.isAlive()||owner.isSpectator()||action<0||action>7)return false;
         var bot=active(owner);
         if(action==0&&bot==null){
             var drone=ModEntities.SUPPORTER.create(world);

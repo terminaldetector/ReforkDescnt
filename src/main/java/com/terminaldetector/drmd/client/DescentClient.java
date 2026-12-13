@@ -85,7 +85,6 @@ public class DescentClient {
         }));
 		ClientPlayNetworking.registerGlobalReceiver(ModNetworking.DroneLoadoutPayload.ID,(payload,context)->context.client().execute(()->{var p=context.client().player;if(p!=null)com.terminaldetector.drmd.inventory.DroneLoadout.load(p,payload.nbt());}));
         DescentKeybinds.register();
-        com.terminaldetector.drmd.forge.client.ForgeClient.registerScreens(() -> net.minecraft.client.gui.screen.ingame.HandledScreens.register(com.terminaldetector.drmd.inventory.DroneInventoryHandler.TYPE,com.terminaldetector.drmd.client.screen.DroneInventoryScreen::new));
 		ModEntityRenderers.register();
 		com.terminaldetector.drmd.client.render.ShotRenderLayers.register();
         com.terminaldetector.drmd.client.portal.SurfaceComposite.register();
@@ -285,8 +284,7 @@ public class DescentClient {
 	}
 
 	public static void openShipCustomize() {
-		MinecraftClient mc = MinecraftClient.getInstance();
-		ClientPlayNetworking.send(new ModNetworking.ActionPayload("drone_inventory"));
+		com.terminaldetector.drmd.client.screen.UnifiedInventoryScreen.open();
 	}
 
 	/** Pause / keybind entry into client 6DoF options. */

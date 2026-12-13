@@ -5,7 +5,8 @@ import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.input.DescentKeybinds;
 import com.terminaldetector.drmd.client.render.WeaponLoadState;
-import com.terminaldetector.drmd.client.screen.DroneInventoryScreen;
+import static com.terminaldetector.drmd.gate.UnifiedInventoryProbe.BANK;
+import static com.terminaldetector.drmd.gate.UnifiedInventoryProbe.HOTBAR;
 import com.terminaldetector.drmd.flight.FlightSystem;
 import com.terminaldetector.drmd.inventory.*;
 import com.terminaldetector.drmd.network.ModNetworking;
@@ -129,9 +130,9 @@ public final class NativeGravityInputRouteCheck {
             }
             var hotbar=new ArrayList<String>();for(int i=0;i<9;i++)hotbar.add(item(p.getInventory().getStack(i)));
             var sockets=new ArrayList<String>();
-            if(DescentPlayerData.get(p).isEnabled()||p.currentScreenHandler instanceof DroneInventoryHandler){var slots=DroneLoadout.of(p);for(int i=0;i<5;i++)sockets.add(item(slots.getStack(i)));}
+            if(DescentPlayerData.get(p).isEnabled()||UnifiedInventoryProbe.open(p)){var slots=DroneLoadout.of(p);for(int i=0;i<5;i++)sockets.add(item(slots.getStack(i)));}
             else for(int i=0;i<5;i++)sockets.add("unread");
-            view=new View(serverTicks,w.getTime(),nativeBackend,configured,floorReady,DescentPlayerData.get(p).isEnabled(),p.currentScreenHandler instanceof DroneInventoryHandler,p.getInventory().selectedSlot,item(p.getMainHandStack()),List.copyOf(hotbar),List.copyOf(sockets),item(p.currentScreenHandler.getCursorStack()),DescentPlayerData.get(p).getGravyEnergy(),p.getItemCooldownManager().getCooldownProgress(current().item(),0),GravityInputRouteTrace.grab(p),GravityInputRouteTrace.targets(w),loaded);
+            view=new View(serverTicks,w.getTime(),nativeBackend,configured,floorReady,DescentPlayerData.get(p).isEnabled(),UnifiedInventoryProbe.open(p),p.getInventory().selectedSlot,item(p.getMainHandStack()),List.copyOf(hotbar),List.copyOf(sockets),item(p.currentScreenHandler.getCursorStack()),DescentPlayerData.get(p).getGravyEnergy(),p.getItemCooldownManager().getCooldownProgress(current().item(),0),GravityInputRouteTrace.grab(p),GravityInputRouteTrace.targets(w),loaded);
         }catch(Throwable error){serverFailure=error.toString();error.printStackTrace();}
     }
     private static void createFixture(MinecraftServer server,int phase){
@@ -159,14 +160,15 @@ public final class NativeGravityInputRouteCheck {
         enter(scene==3?Step.TOGGLE:Step.SELECT,scene==3?MODE:SELECT);
     }
     private static String clientSlot(HandledScreen<?> screen,int slot){return item(screen.getScreenHandler().getSlot(slot).getStack());}
-    private static String serverSlot(int slot){return slot<5?view.sockets().get(slot):view.hotbar().get(slot-32);}
+    private static String serverSlot(int slot){return slot>=BANK?view.sockets().get(slot-BANK):view.hotbar().get(slot-HOTBAR);}
     private static boolean inventorySynchronized(HandledScreen<?> screen){
         if(!view.open()||!item(screen.getScreenHandler().getCursorStack()).equals(view.cursor()))return false;
-        for(int i=0;i<5;i++)if(!clientSlot(screen,i).equals(view.sockets().get(i)))return false;
+        for(int i=0;i<5;i++)if(!clientSlot(screen,BANK+i).equals(view.sockets().get(i)))return false;
+        for(int i=0;i<9;i++)if(!clientSlot(screen,HOTBAR+i).equals(view.hotbar().get(i)))return false;
         return true;
     }
     private static void click(HandledScreen<?> screen,int slot){
-        var actual=screen.getScreenHandler().getSlot(slot);double x=(screen.width-176)/2.0+actual.x+8,y=(screen.height-212)/2.0+actual.y+8;
+        var actual=screen.getScreenHandler().getSlot(slot);double x=screen.getGuiLeft()+actual.x+8,y=screen.getGuiTop()+actual.y+8;
         screen.mouseClicked(x,y,0);screen.mouseReleased(x,y,0);
     }
     private static void select(MinecraftClient client){
@@ -182,13 +184,13 @@ public final class NativeGravityInputRouteCheck {
         if(uiStage==3){
             if(client.currentScreen==null&&!view.open()&&view.sockets().get(cfg.channel()).equals(expectedItem())){energyStart=serverTicks;enter(Step.ENERGY,ENERGY);}return;
         }
-        if(!(client.currentScreen instanceof DroneInventoryScreen)||!view.open())return;
+        if(!UnifiedInventoryProbe.visible(client)||!view.open())return;
         HandledScreen<?> screen=(HandledScreen<?>)client.currentScreen;if(!inventorySynchronized(screen))return;
         if(!uiPlanned){
             if(!require(client,screen.getScreenHandler().getCursorStack().isEmpty(),"equipment UI starts with an empty real cursor"))return;
-            int target=cfg.channel(),source=32+cfg.hotbar();String old=clientSlot(screen,target);
+            int target=BANK+cfg.channel(),source=HOTBAR+cfg.hotbar();String old=clientSlot(screen,target);
             if(!old.equals("minecraft:air")){
-                int spare=-1;for(int i=5;i<8;i++)if(clientSlot(screen,32+i).equals("minecraft:air")){spare=32+i;break;}
+                int spare=-1;for(int i=5;i<8;i++)if(clientSlot(screen,HOTBAR+i).equals("minecraft:air")){spare=HOTBAR+i;break;}
                 if(!require(client,spare>=0,"owned equipment UI needs one empty inventory destination"))return;
                 uiPlan.add(new UiClick(target,old,"minecraft:air"));uiPlan.add(new UiClick(spare,"minecraft:air",old));
             }

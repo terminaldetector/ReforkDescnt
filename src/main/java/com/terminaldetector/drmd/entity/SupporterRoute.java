@@ -8,6 +8,14 @@ import com.terminaldetector.drmd.physics.collision.OrientedBox;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import com.terminaldetector.drmd.world.dungeon.FacilityReactorFight;
+import com.terminaldetector.drmd.world.access.WorldAccess;
+import com.terminaldetector.drmd.world.edit.WorldEditSafety;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.DoorBlock;
+import net.minecraft.block.enums.DoubleBlockHalf;
+import net.minecraft.registry.Registries;
+import net.minecraft.registry.tag.BlockTags;
+import net.minecraft.state.property.Properties;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.Identifier;
@@ -63,7 +71,9 @@ public final class SupporterRoute {
         }
     }
 
-    private record Node(BlockPos pos,Node parent,int distance,int score,int order) {}
+    private record Door(BlockPos lower,BlockState state,Box panel,Vec3d approach,Vec3d departure) {}
+    private record Hop(Vec3d at,Door door) {}
+    private record Node(BlockPos pos,Node parent,int distance,int score,int order,Door door) {}
     private final ServerWorld world;
     private final ServerPlayerEntity owner;
     private final RouteWorkBudget budget;
@@ -71,7 +81,10 @@ public final class SupporterRoute {
     private final PriorityQueue<Node> open=new PriorityQueue<>(Comparator.comparingInt(Node::score).thenComparingInt(Node::order));
     private final HashSet<BlockPos> visited=new HashSet<>();
     private final HashMap<BlockPos,Integer> trail=new HashMap<>();
-    private final ArrayDeque<Vec3d> path=new ArrayDeque<>();
+    private final ArrayDeque<Hop> path=new ArrayDeque<>();
+    private final HashSet<BlockPos> denied=new HashSet<>();
+    private Door waiting;
+    private int waitingTicks;
     private final long deadline;
     private BlockPos origin;
     private FacilityReactorFight.Facility mission;
@@ -115,6 +128,8 @@ public final class SupporterRoute {
         pops=order=0;
         trailOnly=false;
         step=null;
+        waiting=null;
+        waitingTicks=0;
         origin=null;
         var base=BlockPos.ofFloored(start);
         for (var p:new BlockPos[]{base,base.down(),base.up()}) {
@@ -130,7 +145,7 @@ public final class SupporterRoute {
                     || !world.getRegistryKey().getValue().equals(f.dim) || !inRange(f.exit)) continue;
             if (mission==null || origin.getSquaredDistance(f.exit)<origin.getSquaredDistance(mission.exit)) mission=f;
         }
-        add(origin,null);
+        add(origin,null,null);
     }
 
     private boolean inRange(BlockPos p) {
@@ -138,13 +153,13 @@ public final class SupporterRoute {
                 && Math.abs(origin.getZ()-p.getZ())<=RANGE;
     }
 
-    private void add(BlockPos p, Node previous) {
-        int distance=previous==null?0:previous.distance()+1;
+    private void add(BlockPos p, Node previous, Door door) {
+        int distance=previous==null?0:previous.distance()+(door==null?1:2);
         // A mission has a known direction. For a cave the exit can be on any
         // face: prefer rising corridors, still explore horizontal forks and dips.
         int estimate=mission==null ? origin.getY()-p.getY() : 2*p.getManhattanDistance(mission.exit);
         visited.add(p);
-        open.add(new Node(p,previous,distance,distance+estimate,order++));
+        open.add(new Node(p,previous,distance,distance+estimate,order++,door));
     }
 
     private void fail() { failed=true; budget.release(request); }
@@ -160,7 +175,13 @@ public final class SupporterRoute {
         budget.release(request);
         open.clear(); visited.clear();
         trailOnly=retracing;
-        for (var n=node;n!=null;n=n.parent()) path.addFirst(waypoint(n.pos()));
+        for (var n=node;n!=null;n=n.parent()) {
+            path.addFirst(new Hop(waypoint(n.pos()),null));
+            if (n.door()!=null) {
+                path.addFirst(new Hop(n.door().departure(),null));
+                path.addFirst(new Hop(n.door().approach(),n.door()));
+            }
+        }
     }
 
     private void search() {
@@ -183,7 +204,9 @@ public final class SupporterRoute {
             for (var direction:AXES) {
                 if (visited.size()>=MAX_NODES) break;
                 var next=p.offset(direction);
-                if (inRange(next) && !visited.contains(next) && clear(waypoint(p),waypoint(next),true)) add(next,n);
+                if (!inRange(next) || visited.contains(next)) continue;
+                if (clear(waypoint(p),waypoint(next),true)) add(next,n,null);
+                else if (direction.getAxis()!=Direction.Axis.Y) tryDoor(n,next,direction);
             }
         }
         if (open.isEmpty() || pops>=MAX_POPS) {
@@ -191,6 +214,66 @@ public final class SupporterRoute {
             else if (back!=null) finish(back,true);
             else fail();
         }
+    }
+
+    /** Only an intact, matching pair of ordinary vanilla wooden door halves.
+     * The guide never writes either half. Permission to try is not permission
+     * to travel: every real movement below still tests the current collision. */
+    private BlockState woodenDoor(BlockPos lower) {
+        var access=WorldAccess.of(world);
+        var state=access.readIfLoaded(lower).orElse(null);
+        if (state==null || state.getBlock().getClass()!=DoorBlock.class
+                || !state.isIn(BlockTags.WOODEN_DOORS)
+                || !"minecraft".equals(Registries.BLOCK.getId(state.getBlock()).getNamespace())
+                || state.get(Properties.DOUBLE_BLOCK_HALF)!=DoubleBlockHalf.LOWER
+                || state.with(Properties.DOUBLE_BLOCK_HALF,DoubleBlockHalf.UPPER)
+                    !=access.readIfLoaded(lower.up()).orElse(null)) return null;
+        return state;
+    }
+
+    private boolean mayOpen(BlockPos lower) {
+        return WorldEditSafety.mayChange(world,lower,owner) && WorldEditSafety.mayChange(world,lower.up(),owner)
+                && owner.canModifyAt(world,lower) && owner.canModifyAt(world,lower.up());
+    }
+
+    /** One edge across a doorway. Shift both ends of the crossing to the
+     * centre of the actual open gap (3/32 off the normal grid for a 3/16 leaf). */
+    private void tryDoor(Node node,BlockPos lower,Direction direction) {
+        var exit=lower.offset(direction);
+        if (denied.contains(lower) || !inRange(exit) || visited.contains(exit)) return;
+        var state=woodenDoor(lower);
+        if (state==null || state.get(Properties.HORIZONTAL_FACING).getAxis()!=direction.getAxis()) return;
+        boolean closed=!state.get(Properties.OPEN);
+        if (closed && (state.get(Properties.POWERED) || !mayOpen(lower))) return;
+        var leaf=state.with(Properties.OPEN,true).getCollisionShape(world,lower).getBoundingBox();
+        double shiftX=leaf.getLengthX()<1 ? Math.copySign(leaf.getLengthX()/2,.5-leaf.getCenter().x) : 0;
+        double shiftZ=leaf.getLengthZ()<1 ? Math.copySign(leaf.getLengthZ()/2,.5-leaf.getCenter().z) : 0;
+        if (Math.max(.75,owner.getWidth())>1-Math.min(leaf.getLengthX(),leaf.getLengthZ())) return;
+        var before=waypoint(node.pos());
+        var after=waypoint(exit);
+        var enter=before.add(shiftX,0,shiftZ);
+        var leave=after.add(shiftX,0,shiftZ);
+        var panel=state.with(Properties.OPEN,false).getCollisionShape(world,lower).getBoundingBox().offset(lower);
+        if (!clear(before,enter,true) || !clear(leave,after,true)
+                || !clear(enter,leave,true,closed?panel:null)) return;
+        add(exit,node,new Door(lower,state,panel,enter,leave));
+    }
+
+    /** Called after next(). An owner must be able to interact normally and
+     * the flare implementation must revalidate all conditions on impact. */
+    public Vec3d doorTarget(Vec3d current) {
+        if (waiting==null || failed || done || !valid(current)
+                || current.squaredDistanceTo(waiting.approach())>.04
+                || !owner.getMainHandStack().isEmpty() || owner.isUsingItem() || owner.isSneaking()) return null;
+        var lower=waiting.lower();
+        if (woodenDoor(lower)!=waiting.state().with(Properties.OPEN,false) || !mayOpen(lower)
+                || !owner.canInteractWithBlockAt(lower,0)) return null;
+        return waiting.panel().getCenter();
+    }
+
+    private void reroute(Vec3d current) {
+        if (++retries>2) fail();
+        else begin(current);
     }
 
     /** null means searching, complete or unavailable. The caller owns propulsion. */
@@ -209,9 +292,32 @@ public final class SupporterRoute {
         }
         // A 0.75-wide helper needs to round a one-cell turn with less than
         // 0.125 of cross-axis error. Otherwise it can cut into the inner wall.
-        while (!path.isEmpty() && current.squaredDistanceTo(path.getFirst())<.011) path.removeFirst();
+        while (!path.isEmpty()) {
+            var hop=path.getFirst();
+            var door=hop.door();
+            if (current.squaredDistanceTo(hop.at()) >= (door==null?.011:.0004)) break;
+            if (door!=null) {
+                var state=woodenDoor(door.lower());
+                if (state==door.state().with(Properties.OPEN,false)) {
+                    if (!mayOpen(door.lower()) || ++waitingTicks>100) {
+                        denied.add(door.lower());
+                        reroute(current);
+                    } else waiting=door;
+                    return null;
+                }
+                // A stale gate, replaced door or unloaded cell must never count
+                // as a successful activation.
+                if (state!=door.state().with(Properties.OPEN,true) || !clear(door.approach(),door.departure(),true)) {
+                    reroute(current);
+                    return null;
+                }
+                waiting=null;
+                waitingTicks=0;
+            }
+            path.removeFirst();
+        }
         if (path.isEmpty()) { done=true; return null; }
-        var target=path.getFirst();
+        var target=path.getFirst().at();
         double distance=current.squaredDistanceTo(target);
         if (target!=step || distance<best-.002) {
             step=target;
@@ -220,14 +326,17 @@ public final class SupporterRoute {
         } else stalled++;
         // Recheck the next step against opened doors, moving hulls and unloaded cubes.
         if (distance>6.25 || stalled>40 || !clear(current,target,false) || !clear(target,target,true)) {
-            if (++retries>2) fail();
-            else begin(current);
+            reroute(current);
             return null;
         }
         return target;
     }
 
     private boolean clear(Vec3d a,Vec3d b,boolean passenger) {
+        return clear(a,b,passenger,null);
+    }
+
+    private boolean clear(Vec3d a,Vec3d b,boolean passenger,Box closedPanel) {
         double width=passenger?Math.max(.75,owner.getWidth()):.75;
         double height=passenger?Math.max(1.8,owner.getHeight()):.65;
         double lift=passenger?.5:0;
@@ -240,7 +349,14 @@ public final class SupporterRoute {
             for (int y=MathHelper.floor(halo.minY)>>4;y<=MathHelper.floor(halo.maxY)>>4;y++)
                 for (int z=MathHelper.floor(halo.minZ)>>4;z<=MathHelper.floor(halo.maxZ)>>4;z++)
                     if (!CubicAvailability.available(world,new D6ChunkPos(x,y,z))) return false;
-        if (world.getBlockCollisions(owner,box).iterator().hasNext() || world.containsFluid(box)) return false;
+        // Planning may discount exactly the two closed wooden slabs. Neither
+        // live movement nor the final check after activation uses this exception.
+        for (var hit:world.getBlockCollisions(owner,box)) {
+            if (closedPanel==null) return false;
+            Box bounds=hit.getBoundingBox();
+            if (!bounds.equals(closedPanel) && !bounds.equals(closedPanel.offset(0,1,0))) return false;
+        }
+        if (world.containsFluid(box)) return false;
         var bodies=BodySpatialIndex.query(world,box);
         if (bodies.size()>32) return false;
         if (!bodies.isEmpty()) {

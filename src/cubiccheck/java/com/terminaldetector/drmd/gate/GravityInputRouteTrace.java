@@ -89,12 +89,12 @@ public final class GravityInputRouteTrace {
     }
     public static void trigger(ServerPlayerEntity player,int mask){
         if(!observed(player))return;
-        boolean eligible=player.isAlive()&&!player.isSpectator()&&player.currentScreenHandler==player.playerScreenHandler&&!com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(player);
+        boolean eligible=player.isAlive()&&!player.isSpectator()&&player.currentScreenHandler==player.playerScreenHandler&&!DroneLoadout.menuOpen(player)&&!com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(player);
         add(new Trigger(next(),scene,player.getWorld().getTime(),mask,eligible,player.getInventory().selectedSlot,item(player.getMainHandStack())));
     }
     public static void selection(ServerPlayerEntity player,String kind){
         if(!observed(player))return;
-        var slots=DescentPlayerData.get(player).isEnabled()?DroneLoadout.of(player):null;
+        var slots=DescentPlayerData.get(player).isEnabled()||DroneLoadout.menuOpen(player)?DroneLoadout.of(player):null;
         add(new Selection(next(),scene,player.getWorld().getTime(),kind,player.getInventory().selectedSlot,item(player.currentScreenHandler.getCursorStack()),slots==null?"unread":item(slots.getStack(0)),slots==null?"unread":item(slots.getStack(1))));
     }
 }

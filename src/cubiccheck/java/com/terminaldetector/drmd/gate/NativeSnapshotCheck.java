@@ -4,7 +4,8 @@ import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
-import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
+import com.terminaldetector.drmd.client.screen.UnifiedInventoryScreen;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.util.ScreenshotRecorder;
 import net.minecraft.item.ItemStack;
@@ -17,7 +18,14 @@ public final class NativeSnapshotCheck {
  private static int ticks,age,stage,frames;private static int[] levelBox;
  private static final String[] NAMES={"primary-fire","secondary-fire","tool-level","tool-rolled","drone-inventory"};
  private static final List<String> RESULTS=new ArrayList<>();
- public static void register(){ClientTickEvents.END_CLIENT_TICK.register(NativeSnapshotCheck::tick);}
+ private static volatile UUID menuOwner;
+ private static volatile boolean menuOpen;
+ public static void register(){
+  ServerTickEvents.END_SERVER_TICK.register(server->{
+   if(menuOwner!=null)menuOpen=UnifiedInventoryProbe.open(server.getPlayerManager().getPlayer(menuOwner));
+  });
+  ClientTickEvents.END_CLIENT_TICK.register(NativeSnapshotCheck::tick);
+ }
  private static void require(boolean b,String why){if(!b){finished=true;throw new IllegalStateException(why);}}
  private static void tick(MinecraftClient c){
   if(finished)return;if(++ticks>2400)throw new IllegalStateException("snapshot timeout stage="+stage+" age="+age);
@@ -46,11 +54,12 @@ public final class NativeSnapshotCheck {
     require(count>0,"actual "+NAMES[stage]+" key did not fire a projectile");verified=true;
    });
   }else if(stage==4){
-   require(c.currentScreen==null||c.currentScreen instanceof com.terminaldetector.drmd.client.screen.DroneInventoryScreen,"unexpected inventory screen");
-   if(c.currentScreen instanceof net.minecraft.client.gui.screen.ingame.HandledScreen<?> screen){
-    require(screen.getScreenHandler().getSlot(0).getStack().isOf(ModItems.LASER),"primary GUI socket not synchronized");
-    require(screen.getScreenHandler().getSlot(1).getStack().isOf(ModItems.CONCUSSION),"secondary GUI socket not synchronized");verified=true;
-   }
+   require(UnifiedInventoryProbe.visible(c),"unexpected inventory screen or missing player sockets");
+   // Creative sends a full slot sync on open. Allow delivery before the first eligible screenshot frame.
+   if(!menuOpen||age<30)return;
+   var menu=c.player.playerScreenHandler;
+   require(menu.getSlot(UnifiedInventoryProbe.BANK).getStack().isOf(ModItems.LASER),"primary GUI socket not synchronized");
+   require(menu.getSlot(UnifiedInventoryProbe.BANK+1).getStack().isOf(ModItems.CONCUSSION),"secondary GUI socket not synchronized");verified=true;
   }else verified=true;
  }
  private static void setup(MinecraftClient c){
@@ -77,11 +86,11 @@ public final class NativeSnapshotCheck {
     if(stage==2)for(var at:BlockPos.iterate(new BlockPos(-12,2136,8),new BlockPos(28,2176,8)))p.getServerWorld().setBlockState(at,net.minecraft.block.Blocks.WHITE_CONCRETE.getDefaultState(),2);
    });
   }
-  if(stage==4)ClientPlayNetworking.send(new com.terminaldetector.drmd.network.ModNetworking.ActionPayload("drone_inventory"));
+  if(stage==4){menuOwner=c.player.getUuid();UnifiedInventoryScreen.open();}
  }
  public static void rendered(){
   if(!ready||finished||age<30||!verified)return;
-  if(stage<4 && MinecraftClient.getInstance().currentScreen!=null)return;if(++frames<90)return;var c=MinecraftClient.getInstance();
+  if(stage<4 ? MinecraftClient.getInstance().currentScreen!=null : !menuOpen||!UnifiedInventoryProbe.visible(MinecraftClient.getInstance()))return;if(++frames<90)return;var c=MinecraftClient.getInstance();
   try(var image=ScreenshotRecorder.takeScreenshot(c.getFramebuffer())){
    var path=c.runDirectory.toPath().resolve("snapshot-frames");Files.createDirectories(path);image.writeTo(path.resolve(NAMES[stage]+".png"));
    if(stage==2||stage==3){

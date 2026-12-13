@@ -34,7 +34,7 @@ public final class DroneArsenal {
  public static void receive(ServerPlayerEntity p,int mask){
   var s=STATES.computeIfAbsent(p.getUuid(),id->new Controls());
    s.received=p.getWorld().getTime();
-   if(com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p)||!p.isAlive()||p.isSpectator()||p.currentScreenHandler!=p.playerScreenHandler){s.mask=0;clearEdges(s);return;}
+   if(com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p)||!p.isAlive()||p.isSpectator()||DroneLoadout.menuOpen(p)||p.currentScreenHandler!=p.playerScreenHandler){s.mask=0;clearEdges(s);return;}
    int banks = hasRightWeapon(p) ? 4 : 3;
    int next=mask & ((1 << banks) - 1),rising=next&~s.mask;
    for(int i=0;i<banks;i++){
@@ -57,7 +57,7 @@ public final class DroneArsenal {
  }
  public static void tick(ServerPlayerEntity p){
   var state=STATES.get(p.getUuid());if(state==null)return;
-  if(com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p)||!p.isAlive()||p.isSpectator()||p.currentScreenHandler!=p.playerScreenHandler||p.getWorld().getTime()-state.received>6){
+  if(com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p)||!p.isAlive()||p.isSpectator()||DroneLoadout.menuOpen(p)||p.currentScreenHandler!=p.playerScreenHandler||p.getWorld().getTime()-state.received>6){
    if(p.isAlive() && java.util.Arrays.stream(state.holds).anyMatch(java.util.Objects::nonNull))com.terminaldetector.drmd.network.ModNetworking.weaponLoad(p,0);
     state.mask=0;clearEdges(state);java.util.Arrays.fill(state.holds,null);return;
   }

@@ -16,14 +16,6 @@ def transform(path, source):
         edit('import net.neoforged.neoforge.event.TickEvent;',
              'import net.neoforged.neoforge.client.event.ClientTickEvent;')
         edit('TickEvent.ClientTickEvent.', 'ClientTickEvent.', 2)
-        edit('registerScreens(Runnable registration) {\n        enqueueSetup(registration);',
-             'registerScreens(Consumer<net.neoforged.neoforge.client.event.RegisterMenuScreensEvent> registration) {\n'
-             '        onModEvent(net.neoforged.neoforge.client.event.RegisterMenuScreensEvent.class, registration);')
-
-    elif path.endswith('/DescentClient.java'):
-        # MenuScreens.register is private on NeoForge.
-        edit('ForgeClient.registerScreens(() -> net.minecraft.client.gui.screen.ingame.HandledScreens.register(',
-             'ForgeClient.registerScreens(event -> event.register(')
 
     elif path.endswith('/HudRenderCallback.java'):
         edit('AddGuiOverlayLayersEvent', 'RegisterGuiLayersEvent', 2)

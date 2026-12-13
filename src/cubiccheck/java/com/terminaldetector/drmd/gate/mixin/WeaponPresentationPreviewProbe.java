@@ -9,5 +9,5 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(value=DroneLoadoutPreview.class,remap=false)
 public class WeaponPresentationPreviewProbe {
     @Inject(method="draw",at=@At("RETURN"),remap=false)
-    private void actual(DrawContext context,ItemStack stack,int bank,int x,int y,int width,int height,CallbackInfo ci){NativeWeaponPresentationCheck.preview(stack,bank);}
+    private void actual(DrawContext context,ItemStack stack,int bank,int x,int y,int width,int height,CallbackInfo ci){NativeWeaponPresentationCheck.preview(stack,bank,x,y,width,height);}
 }
