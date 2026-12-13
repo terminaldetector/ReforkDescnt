@@ -173,6 +173,42 @@ public final class AsteroidOrbitSystem {
         return Optional.ofNullable(c.byId.get(c.stationId).station.frame);
     }
 
+    public static List<StationTrace> physicalStation(ServerWorld world){
+        if(!world.getServer().isOnThread()||!eligible(world))return List.of();
+        var c=catalogue(world);
+        var parts=new ArrayList<StationTrace>();
+        for(var e:c.entries){
+            var contact=e.contact;
+            if(!contact.belongsToStation())continue;
+            if(e.saved.record.phase()==AsteroidOrbitRecord.Phase.PHYSICAL && e.saved.part!=null)
+                parts.add(new StationTrace(contact.id,contact.member,e.saved.part,e.saved.hull.occupied));
+            if(contact.isStation() && e.saved.engineering!=null)
+                parts.add(new StationTrace(c.engineeringId,StationTrace.ENGINEERING,e.saved.engineering,e.saved.galleryHull.occupied));
+        }
+        return parts;
+    }
+
+    public static int disconnectedWings(ServerWorld world){
+        if(!world.getServer().isOnThread()||!eligible(world))return 0;
+        var c=catalogue(world);
+        return c.byId.get(c.stationId).station.powerLoss();
+    }
+
+    private static void sampleStation(ServerWorld world,BeltCatalogue c){
+        for(var e:c.entries){
+            if(!e.contact.belongsToStation()||e.saved.record.phase()!=AsteroidOrbitRecord.Phase.PHYSICAL)continue;
+            var body=BodySpatialIndex.find(world,e.contact.id).orElse(null);
+            if(body!=null&&e.saved.hull.update(body,OrbitalBeltSector.isWing(e.contact.member)))e.saved.markDirty();
+            e.saved.trace(false,body==null?StationTrace.freeze(e.saved.part):StationTrace.sample(body,world.getTime()));
+        }
+        var dock=c.byId.get(c.stationId);
+        if(dock.record.phase()!=AsteroidOrbitRecord.Phase.ORBITING){
+            var body=BodySpatialIndex.find(world,c.engineeringId).orElse(null);
+            if(body!=null&&dock.galleryHull.update(body,false))dock.markDirty();
+            dock.trace(true,body==null?StationTrace.freeze(dock.engineering):StationTrace.sample(body,world.getTime()));
+        }
+    }
+
     public record BeltStrike(long cycle, long firedAt, Vec3d origin, Vec3d end) {}
 
     public static Optional<BeltStrike> distantStrike(ServerWorld world) {
@@ -212,6 +248,7 @@ public final class AsteroidOrbitSystem {
         if (world.getTime() % 5 != 0 || !eligible(world)) return;
         var catalogue = catalogue(world);
         var station = catalogue.byId.get(catalogue.stationId);
+        sampleStation(world,catalogue);
         if (station.station.sample(world, catalogue.stationPages)) station.markDirty();
         if(station.station.updateDistricts(world,catalogue.stationPages,
             id->catalogue.byId.get(id).record.phase()==AsteroidOrbitRecord.Phase.DESTROYED))station.markDirty();
@@ -273,7 +310,12 @@ public final class AsteroidOrbitSystem {
             body = BlockBodyEntity.createLocal(world, cells.get(), pose.centre().subtract(offset),
                     pose.rotation(), pose.velocity().subtract(pose.angularVelocity().crossProduct(offset)),
                     pose.angularVelocity(), saved.record.id());
-            if (contact != null && contact.isStation()) OrbitalStationEngineering.attach(world, body);
+            if(contact!=null && contact.isStation()){
+                var gallery=OrbitalStationEngineering.attach(world,body);
+                saved.trace(true,StationTrace.sample(gallery,world.getTime()));
+            }
+            if(contact!=null && contact.belongsToStation())
+                saved.trace(false,StationTrace.sample(body,world.getTime()));
         } catch (IllegalStateException | IllegalArgumentException failure) {
             if (body != null) {
                 body.discard();
@@ -352,6 +394,18 @@ public final class AsteroidOrbitSystem {
 
     private static void observe(Entity entity, ServerWorld world, boolean unloading) {
         if (!(entity instanceof BlockBodyEntity body) || !eligible(world)) return;
+        var c=catalogue(world);
+        if(unloading){
+            var why=entity.getRemovalReason();
+            boolean engineering=body.getUuid().equals(c.engineeringId);
+            var owner=c.byId.get(engineering?c.stationId:body.getUuid());
+            int page=c.stationPages.indexOf(body.getUuid());
+            if(owner!=null && (engineering||page>=0)){
+                if((engineering?owner.galleryHull:owner.hull).update(body,page>OrbitalStationPage.COUNT))owner.markDirty();
+                owner.trace(engineering,why!=null && why.shouldDestroy()?null:StationTrace.sample(body,Long.MIN_VALUE));
+            }
+            if(engineering)return;
+        }
         var saved = saved(world);
         if (!saved.record.id().equals(entity.getUuid())) {
             saved = catalogue(world).byId.get(entity.getUuid());
@@ -460,6 +514,14 @@ public final class AsteroidOrbitSystem {
         private AsteroidOrbitRecord record;
         private boolean spawnRejected;
         private Vec3d lastSeen;
+        private BeltStationFrame part,engineering;
+        private final StationTrace.Hull hull=new StationTrace.Hull(), galleryHull=new StationTrace.Hull();
+        void trace(boolean gallery,BeltStationFrame next){
+            if(Objects.equals(gallery?engineering:part,next))return;
+            if(gallery)engineering=next;
+            else part=next;
+            markDirty();
+        }
         private final OrbitalStationState station = new OrbitalStationState();
 
         private Saved(AsteroidOrbitRecord record) {
@@ -472,6 +534,10 @@ public final class AsteroidOrbitSystem {
             if (tag.contains("LastX") && tag.contains("LastY") && tag.contains("LastZ")) {
                 state.lastSeen = new Vec3d(tag.getDouble("LastX"), tag.getDouble("LastY"), tag.getDouble("LastZ"));
             }
+            if(tag.contains("HullSlices"))state.hull.occupied=tag.getInt("HullSlices");
+            if(tag.contains("GallerySlices"))state.galleryHull.occupied=tag.getInt("GallerySlices");
+            state.part=StationTrace.read(tag,"PhysicalFrame");
+            state.engineering=StationTrace.read(tag,"GalleryFrame");
             state.station.read(tag);
             state.setDirty(false);
             return state;
@@ -488,6 +554,10 @@ public final class AsteroidOrbitSystem {
                 tag.putDouble("LastY", lastSeen.y);
                 tag.putDouble("LastZ", lastSeen.z);
             }
+            if(part!=null)tag.putInt("HullSlices",hull.occupied);
+            if(engineering!=null)tag.putInt("GallerySlices",galleryHull.occupied);
+            StationTrace.write(tag,"PhysicalFrame",part);
+            StationTrace.write(tag,"GalleryFrame",engineering);
             station.write(tag);
             return record.write(tag);
         }

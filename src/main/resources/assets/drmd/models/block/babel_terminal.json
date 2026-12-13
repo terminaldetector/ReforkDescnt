@@ -1,7 +1,7 @@
 {
   "parent": "drmd:block/babel_chassis",
   "textures": {
-    "rail": "minecraft:block/iron_block",
+    "rail": "drmd:block/babel_terminal_rail",
     "screen": "drmd:block/babel_terminal",
     "top": "drmd:block/babel_terminal_top"
   }

@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "enabled": true,
+  "entry_south": 5,
+  "exit_east": 32,
+  "exit_south": -27
+}

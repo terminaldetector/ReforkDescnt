@@ -26,7 +26,9 @@ public final class DroneCombatInput {
     !(c.crosshairTarget instanceof BlockHitResult hit) || hit.getType()!=HitResult.Type.BLOCK ||
     !c.player.canInteractWithBlockAt(hit.getBlockPos(),0))return true;
   var block=c.world.getBlockState(hit.getBlockPos()).getBlock();
-  return !(block instanceof SubspaceNode || block instanceof BabelPanel || block instanceof BarrelBlock);
+  return !(block instanceof SubspaceNode || block instanceof BabelPanel || block instanceof BarrelBlock
+      || block instanceof com.terminaldetector.drmd.world.subspace.SubspaceCache
+      || block instanceof com.terminaldetector.drmd.world.enclave.EnclaveHeraldBlock);
  }
  /** Same supported socket/fallback selection used by the server; no inventory mutation. */
  public static net.minecraft.item.ItemStack weapon(MinecraftClient c,int channel){

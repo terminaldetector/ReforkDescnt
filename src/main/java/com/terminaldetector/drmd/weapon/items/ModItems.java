@@ -129,6 +129,7 @@ public final class ModItems {
 	public static Item SKY_UFO_BEACON;
 	public static Item SUPPORTER_DEFENSE_MODULE;
 	public static Item SURVEY_MAP_MODULE;
+    public static Item SUBSPACE_CALIBRATOR;
     public static Item SECOND_ARTIFACT;
 	public static Item TACTICAL_MAP_MODULE;
 	public static Item EGG_TRIPOD;
@@ -292,6 +293,7 @@ public final class ModItems {
         EGG_SHAPES_INFANTRY = register("spawn_egg_shapes_infantry",new net.minecraft.item.SpawnEggItem(
             com.terminaldetector.drmd.entity.ModEntities.SHAPES_INFANTRY,0x161616,0xCC33CC,new Item.Settings()));
 		SUPPORTER_DEFENSE_MODULE = register("supporter_defense_module",new Item(new Item.Settings().maxCount(1)));
+        SUBSPACE_CALIBRATOR = register("subspace_calibrator", new com.terminaldetector.drmd.world.subspace.SubspaceCalibratorItem(new Item.Settings()));
         SECOND_ARTIFACT = register("second_artifact", new Item(new Item.Settings().maxCount(1)));
 		SURVEY_MAP_MODULE = register("survey_map_module", new Item(new Item.Settings().maxCount(1)));
 		TACTICAL_MAP_MODULE = register("tactical_map_module", new Item(new Item.Settings().maxCount(1)));
@@ -328,6 +330,7 @@ public final class ModItems {
 					entries.add(SUPPORTER_DEFENSE_MODULE);
 					entries.add(SURVEY_MAP_MODULE);
 					entries.add(TACTICAL_MAP_MODULE);
+					entries.add(SUBSPACE_CALIBRATOR);
 					for (Item w : ArsenalCatalog.creativeWeapons()) entries.add(w);
 					for (Item egg : creativeSpawnEggs()) entries.add(egg);
 				})
@@ -342,6 +345,7 @@ public final class ModItems {
 		ForgeRegistries.contents(ItemGroups.TOOLS, entries -> {
 			entries.add(SURVEY_MAP_MODULE);
 			entries.add(TACTICAL_MAP_MODULE);
+			entries.add(SUBSPACE_CALIBRATOR);
 		});
 		ForgeRegistries.contents(ItemGroups.COMBAT, entries -> {
 			entries.add(PYRO_GX);

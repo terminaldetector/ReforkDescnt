@@ -1,0 +1,6 @@
+{
+  "parent": "drmd:block/subspace_grid",
+  "textures": {
+    "all": "drmd:block/subspace_gold"
+  }
+}

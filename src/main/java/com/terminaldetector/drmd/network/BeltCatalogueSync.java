@@ -7,6 +7,7 @@ import com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem.BeltContact;
 import com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem.BeltStationFrame;
 import com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem.BeltStrike;
 import com.terminaldetector.drmd.world.orbit.OrbitalBeltSector;
+import com.terminaldetector.drmd.world.orbit.StationTrace;
 import com.terminaldetector.drmd.forge.entity.event.v1.ServerEntityWorldChangeEvents;
 import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
 import com.terminaldetector.drmd.forge.networking.v1.PayloadTypeRegistry;
@@ -69,29 +70,58 @@ public final class BeltCatalogueSync {
     }
 
     /** Motion of the physical reference section is independent of changes to catalogue membership. */
-    public record StationPose(Identifier world, Optional<BeltStationFrame> frame) implements CustomPayload {
-        public static final Id<StationPose> ID = new Id<>(Identifier.of("drmd", "orbital_station_pose_v1"));
+    public record StationPose(Identifier world, Optional<BeltStationFrame> frame,
+                              List<StationTrace> physical,int unpowered) implements CustomPayload {
+        public StationPose(Identifier world,Optional<BeltStationFrame> frame){this(world,frame,List.of(),0);}
+        public StationPose {
+            physical=List.copyOf(physical);
+            if(physical.size()>StationTrace.LIMIT || (unpowered&~15)!=0)
+                throw new IllegalArgumentException("Invalid station receipt");
+            int mask=0;
+            var known=new java.util.HashSet<java.util.UUID>();
+            for(var part:physical){
+                int bit=1<<(part.member()+1);
+                if((mask&bit)!=0 || !known.add(part.id()))throw new IllegalArgumentException("Duplicate station receipt");
+                mask|=bit;
+            }
+        }
+        public static final Id<StationPose> ID = new Id<>(Identifier.of("drmd", "orbital_station_pose_v2"));
         public static final PacketCodec<RegistryByteBuf, StationPose> CODEC = PacketCodec.of((packet, buf) -> {
             buf.writeIdentifier(packet.world);
             buf.writeBoolean(packet.frame.isPresent());
-            packet.frame.ifPresent(frame -> {
-                buf.writeVarLong(frame.worldTick());
-                var pose = frame.pose();
-                buf.writeVec3d(pose.centre());
-                var q = pose.rotation();
-                buf.writeDouble(q.x()); buf.writeDouble(q.y()); buf.writeDouble(q.z()); buf.writeDouble(q.w());
-                buf.writeVec3d(pose.velocity());
-                buf.writeVec3d(pose.angularVelocity());
-            });
+            packet.frame.ifPresent(frame -> writeFrame(buf,frame));
+            buf.writeByte(packet.unpowered);
+            buf.writeByte(packet.physical.size());
+            for(var part:packet.physical){
+                buf.writeUuid(part.id());
+                buf.writeByte(part.member());
+                writeFrame(buf,part.frame());
+                buf.writeInt(part.occupied());
+            }
         }, buf -> {
             var dimension = buf.readIdentifier();
-            if (!buf.readBoolean()) return new StationPose(dimension, Optional.empty());
-            long tick = buf.readVarLong();
-            var origin = buf.readVec3d();
-            var q = new Quat(buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble());
-            var pose = new AsteroidOrbitRecord.Pose(origin, q, buf.readVec3d(), buf.readVec3d());
-            return new StationPose(dimension, Optional.of(new BeltStationFrame(tick, pose)));
+            Optional<BeltStationFrame> frame=buf.readBoolean()?Optional.of(readFrame(buf)):Optional.empty();
+            int unpowered=buf.readUnsignedByte(), count=buf.readUnsignedByte();
+            if(count>StationTrace.LIMIT)throw new IllegalArgumentException("Excess station sections");
+            var sections=new ArrayList<StationTrace>(count);
+            for(int i=0;i<count;i++)sections.add(new StationTrace(buf.readUuid(),buf.readByte(),readFrame(buf),buf.readInt()));
+            return new StationPose(dimension,frame,sections,unpowered);
         });
+        private static void writeFrame(RegistryByteBuf buf,BeltStationFrame frame){
+            buf.writeVarLong(frame.worldTick());
+            var pose = frame.pose();
+            buf.writeVec3d(pose.centre());
+            var q = pose.rotation();
+            buf.writeDouble(q.x()); buf.writeDouble(q.y()); buf.writeDouble(q.z()); buf.writeDouble(q.w());
+            buf.writeVec3d(pose.velocity());
+            buf.writeVec3d(pose.angularVelocity());
+        }
+        private static BeltStationFrame readFrame(RegistryByteBuf buf){
+            long tick=buf.readVarLong();
+            var at=buf.readVec3d();
+            var q=new Quat(buf.readDouble(),buf.readDouble(),buf.readDouble(),buf.readDouble());
+            return new BeltStationFrame(tick,new AsteroidOrbitRecord.Pose(at,q,buf.readVec3d(),buf.readVec3d()));
+        }
         @Override public Id<? extends CustomPayload> getId() { return ID; }
     }
 
@@ -123,7 +153,8 @@ public final class BeltCatalogueSync {
         ServerTickEvents.END_WORLD_TICK.register(world -> {
             if (world.getTime() % 5 != 0 || world.getPlayers().isEmpty()) return;
             var payload = new Snapshot(world.getRegistryKey().getValue(), AsteroidOrbitSystem.distantBelt(world));
-            var station = new StationPose(payload.world(), AsteroidOrbitSystem.distantStationFrame(world));
+            var station = new StationPose(payload.world(), AsteroidOrbitSystem.distantStationFrame(world),
+                    AsteroidOrbitSystem.physicalStation(world),AsteroidOrbitSystem.disconnectedWings(world));
             var strike = AsteroidOrbitSystem.distantStrike(world).map(hit -> new StationStrike(payload.world(), hit));
             long strikeAt = strike.map(event -> event.event().firedAt()).orElse(Long.MIN_VALUE);
             var state = new Sent(payload, station, strikeAt);

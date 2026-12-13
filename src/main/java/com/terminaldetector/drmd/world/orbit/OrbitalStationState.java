@@ -33,18 +33,30 @@ final class OrbitalStationState {
         int severed=1<<(FIRST_WING+wing-1);
         return (broken&(severed|((1<<CitadelMount.PAGE)-1)))==0&&(offline&(1<<wing))==0;
     }
-    String districtStatus(int wing){return online(wing)?"ONLINE":"ISOLATED";}
+    private int destroyed;
+    int powerLoss(){
+        int loss=0;
+        for(int i=0;i<4;i++)if(!online(0)||!online(i))loss|=1<<i;
+        return loss;
+    }
+    String districtStatus(int wing){
+        int bit=1<<wing;
+        if((destroyed&bit)!=0)return "DESTROYED";
+        if((broken&(1<<(FIRST_WING+wing-1)))!=0)return "DETACHED";
+        if(!online(wing))return "ISOLATED";
+        return online(0)?"ONLINE":"POWER_LOSS";
+    }
 
     // Unloaded physical sections keep their last observed switch position.
     // The guard ledger is separate from the switch mask: cycling a lever does not farm mobs.
     boolean updateDistricts(ServerWorld world,List<UUID> pages,java.util.function.Predicate<UUID> destroyed){
         if(!started||pages.size()<FIRST_WING+4)return false;
-        int previous=offline,previousGuards=deployed,previousBreaks=broken;
+        int previous=offline,previousGuards=deployed,previousBreaks=broken,previousLost=this.destroyed;
         if(destroyed.test(pages.get(CitadelMount.PAGE)))broken|=1<<(CitadelMount.PAGE-1);
         for(int i=0;i<4;i++){
             int bit=1<<i;
             var id=pages.get(FIRST_WING+i);
-            if(destroyed.test(id)){offline|=bit;continue;}
+            if(destroyed.test(id)){this.destroyed|=bit;offline|=bit;continue;}
             var body=BodySpatialIndex.find(world,id).orElse(null);
             if(body==null)continue;
             var p=CitadelWing.switchPos(i);
@@ -81,7 +93,7 @@ final class OrbitalStationState {
             guard.setPersistent();
             if(world.spawnEntity(guard))deployed|=1<<i;
         }
-        return previous!=offline||previousGuards!=deployed||previousBreaks!=broken;
+        return previousLost!=this.destroyed||previous!=offline||previousGuards!=deployed||previousBreaks!=broken;
     }
 
     static AsteroidOrbitRecord.Pose physicalFrame(BlockBodyEntity body, BlockPos offset) {
@@ -164,6 +176,7 @@ final class OrbitalStationState {
         station.putInt("layout", 1);
         station.putInt("welded", welded);
         station.putInt("broken", broken);
+        station.putInt("destroyed",destroyed);
         station.putInt("offline",offline);station.putInt("deployed",deployed);
         if (frame != null) {
             var p = frame.pose();
@@ -179,6 +192,7 @@ final class OrbitalStationState {
         laser.read(outer.contains("LaserCycle") ? outer.getCompound("LaserCycle") : tag.getCompound("laser"));
         if (tag.getInt("layout") != 1) return;
         started = true;
+        destroyed=tag.getInt("destroyed")&15;
         offline=tag.getInt("offline")&15;deployed=tag.getInt("deployed")&15;
         welded = tag.getInt("welded"); broken = tag.getInt("broken");
         if (tag.contains("originX") && tag.contains("qw")) {

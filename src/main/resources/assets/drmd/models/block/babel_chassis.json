@@ -1,9 +1,8 @@
 {
   "parent": "minecraft:block/block",
   "textures": {
-    "particle": "#rim",
-    "rim": "minecraft:block/polished_deepslate",
-    "rail": "minecraft:block/iron_block"
+    "particle": "#screen",
+    "rim": "#rail"
   },
   "elements": [
     {"from": [0, 0, 0], "to": [16, 1, 16],
@@ -13,7 +12,7 @@
        "east": {"texture": "#rim", "cullface": "east"},
        "west": {"texture": "#rim", "cullface": "west"},
        "up": {"texture": "#rim"},
-       "down": {"texture": "#rim", "cullface": "down"}
+       "down": {"texture": "#top", "uv": [0, 0, 16, 16], "cullface": "down"}
      }},
     {"from": [0, 15, 0], "to": [16, 16, 16],
      "faces": {

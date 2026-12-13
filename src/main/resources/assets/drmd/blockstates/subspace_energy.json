@@ -1,5 +1,7 @@
 {
   "variants": {
-    "": { "model": "drmd:block/subspace_energy" }
+    "": {
+      "model": "drmd:block/subspace_energy"
+    }
   }
 }

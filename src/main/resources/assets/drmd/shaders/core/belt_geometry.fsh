@@ -2,6 +2,8 @@
 
 in vec3 eyeRay;
 in vec4 material;
+in float hullSlice;
+uniform int HullSlices;
 uniform vec3 MoonDelta;
 uniform float MoonGap;
 uniform vec3 LegacyMin;
@@ -25,6 +27,12 @@ bool behindLegacyMoon(vec3 point) {
 }
 
 void main() {
+    // Keep shared boundary faces when either neighbouring slice still exists.
+    if (HullSlices != -1) {
+        int lo = int(clamp(hullSlice - 0.0001, 0.0, 31.0));
+        int hi = int(clamp(hullSlice + 0.0001, 0.0, 31.0));
+        if ((HullSlices & ((1 << lo) | (1 << hi))) == 0) discard;
+    }
     // At clear depth the lunar envelope has no distance buffer. Clip individual covered fragments.
     if (MoonGap >= 0.0) {
         float distance = length(eyeRay);

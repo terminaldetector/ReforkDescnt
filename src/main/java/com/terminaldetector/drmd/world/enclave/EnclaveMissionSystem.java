@@ -188,7 +188,20 @@ public final class EnclaveMissionSystem {
         String message;
         try{
             if(!connected(world,player))return ActionResult.CONSUME;
-            if(!player.isSneaking())message=inspect(player,herald);
+            if(!player.isSneaking()){
+                var memory=FactionMemory.of(world);
+                if(world.getRegistryKey().equals(net.minecraft.world.World.OVERWORLD) && survivor(world,player)){
+                    interactable(world,player,herald,hit);
+                    if(!world.getBlockState(herald).isOf(ModWorldBlocks.ENCLAVE_HERALD))return ActionResult.CONSUME;
+                    EnclaveContact.talk(world,player,herald,EnclaveSite.generate(world.getSeed(),herald),memory);
+                } else {
+                    player.sendMessage(EnclaveDialogue.line(EnclaveSite.generate(world.getSeed(),herald),world.getTime()),false);
+                }
+                // Unbound contacts can share local news. Do not present a fictitious quest or an error.
+                if(memory.missions().site(world.getRegistryKey().getValue().toString(),point(herald)).isEmpty())
+                    return ActionResult.CONSUME;
+                message=inspect(player,herald);
+            }
             else{
                 interactable(world,player,herald,hit);var bound=site(world,herald);var definition=validate(world,player,bound);
                 var status=FactionMemory.of(world).missions().status(player.getUuid(),bound.id(),context(world),definition.hash());
@@ -251,6 +264,9 @@ public final class EnclaveMissionSystem {
     /** Authoring only: neither branch advances objectives or exposes a reward command. */
     private static void registerCommands(){
         CommandRegistrationCallback.EVENT.register((dispatcher,registryAccess,environment)->{
+            dispatcher.register(CommandManager.literal("ugintel")
+                .requires(source->source.getEntity() instanceof ServerPlayerEntity player && connected(player.getServerWorld(),player))
+                .executes(command->EnclaveContact.recall(command.getSource().getPlayerOrThrow())));
             dispatcher.register(CommandManager.literal("ungravitylab")
                 .requires(source -> source.getEntity() instanceof ServerPlayerEntity player && author(player))
                 .then(CommandManager.argument("floor", BlockPosArgumentType.blockPos()).executes(command -> {

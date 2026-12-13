@@ -42,6 +42,7 @@ public final class SubspaceSystem extends PersistentState {
     private Stage stage=Stage.EMPTY;
     private BlockPos entry, exit;
     private int cursor;
+    private int coating=-1;
     private UUID boss;
     private boolean defeated, guardsDeployed;
     private long victoryTime;
@@ -73,6 +74,10 @@ public final class SubspaceSystem extends PersistentState {
                 if(!SubspaceScene.separate(s.entry,s.exit))throw new IllegalArgumentException("overlap");
             }
             s.cursor=tag.getInt("cursor");
+            if(tag.contains("coating",NbtElement.INT_TYPE)){
+                s.coating=tag.getInt("coating");
+                if(s.coating< -1||s.coating>cells().size())throw new IllegalArgumentException("coating");
+            }
             if(s.cursor<0 || s.cursor>(s.stage==Stage.INSPECT?SubspaceScene.VOLUME:cells().size()))
                 throw new IllegalArgumentException("cursor");
             // An interrupted preflight restarts from the beginning, without editing blocks.
@@ -112,6 +117,7 @@ public final class SubspaceSystem extends PersistentState {
             tag.putIntArray("exit",xyz(exit));
         }
         tag.putInt("cursor",cursor);
+        tag.putInt("coating",coating);
         if(boss!=null)tag.putUuid("boss",boss);
         tag.putBoolean("guardsDeployed",guardsDeployed);
         tag.putBoolean("defeated",defeated);
@@ -123,6 +129,19 @@ public final class SubspaceSystem extends PersistentState {
         return tag;
     }
 
+    static Text placementStatus(ServerWorld world){
+        var s=get(world);
+        if(s.unsupported!=null)return Text.translatable("message.drmd.subspace.rejected");
+        return s.stage==Stage.EMPTY?null:s.status();
+    }
+
+    private Text status(){
+        var message=Text.translatable("message.drmd.subspace.status",stage.name(),entry==null?"—":entry.toShortString(),
+                exit==null?"—":exit.toShortString(),cursor);
+        if(coating>=0 && coating<cells().size())message.append(Text.translatable("message.drmd.subspace.coating",coating,cells().size()));
+        return message;
+    }
+
     public static void register(){
         SubspaceSync.register();
         ServerTickEvents.END_WORLD_TICK.register(SubspaceSystem::tick);
@@ -131,10 +150,23 @@ public final class SubspaceSystem extends PersistentState {
                 .executes(ctx->{
                     var source=ctx.getSource();
                     var s=get(source.getWorld());
-                    source.sendFeedback(()->Text.translatable("message.drmd.subspace.status",
-                        s.stage.name(),s.entry==null?"—":s.entry.toShortString(),s.exit==null?"—":s.exit.toShortString(),s.cursor),false);
+                    source.sendFeedback(s::status,false);
                     return 1;
                 })
+                .then(CommandManager.literal("wireframe").requires(src->src.hasPermissionLevel(2))
+                    .executes(ctx->{
+                        var source=ctx.getSource();
+                        var world=source.getWorld();
+                        var s=get(world);
+                        if(s.stage!=Stage.OPEN || s.coating>=0 || !SubspaceScene.loaded(world,s.exit)){
+                            source.sendError(Text.translatable("message.drmd.subspace.coating_blocked"));
+                            return 0;
+                        }
+                        s.coating=0;
+                        s.markDirty();
+                        source.sendFeedback(s::status,true);
+                        return 1;
+                    }))
                 .then(CommandManager.literal("repair").requires(src->src.hasPermissionLevel(2))
                     .executes(ctx->{
                         var source=ctx.getSource();
@@ -167,6 +199,7 @@ public final class SubspaceSystem extends PersistentState {
         s.entry=entry.toImmutable();
         s.exit=exit.toImmutable();
         s.cursor=0;
+        s.coating=cells().size();
         s.stage=Stage.INSPECT;
         s.markDirty();
         return true;
@@ -240,6 +273,16 @@ public final class SubspaceSystem extends PersistentState {
         if(!world.getRegistryKey().equals(World.OVERWORLD))return;
         var s=get(world);
         if(s.stage!=Stage.EMPTY && s.stage!=Stage.OPEN)s.assemble(world);
+        if(s.stage==Stage.OPEN && s.coating>=0 && s.coating<cells().size() && world.getTime()>=s.retryAt){
+            if(SubspaceScene.loaded(world,s.exit)){
+                int next=SubspaceScene.resurface(world,s.exit,s.coating);
+                if(next!=s.coating){
+                    s.coating=next;
+                    s.markDirty();
+                    if(next==cells().size())notifyOperators(world,"coated");
+                }else s.retryAt=world.getTime()+20;
+            }else s.retryAt=world.getTime()+20;
+        }
         if(s.stage==Stage.OPEN && world.getTime()%10==0)
             for(var player:world.getPlayers())SubspaceSync.send(player,view(player));
     }

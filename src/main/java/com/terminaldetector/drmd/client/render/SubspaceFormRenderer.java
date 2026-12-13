@@ -1,9 +1,7 @@
 package com.terminaldetector.drmd.client.render;
 
-import com.terminaldetector.drmd.ai.DroneFlightDetail;
 import com.terminaldetector.drmd.entity.mob.SubspaceFormEntity;
 import net.minecraft.client.render.LightmapTextureManager;
-import net.minecraft.client.render.OverlayTexture;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.client.render.VertexConsumerProvider;
@@ -18,55 +16,73 @@ import org.joml.Vector3f;
 
 import java.util.ArrayList;
 
-/** Free-floating nested prisms. The lit point is always the direction of the dive (+Z). */
+/** Open, nested wire prisms. The white point stays on the actual direction of the dive (+Z). */
 public final class SubspaceFormRenderer extends EntityRenderer<SubspaceFormEntity> {
-    private static final Identifier WHITE = Identifier.ofVanilla("textures/misc/white.png");
+    private static final Identifier FILAMENT = Identifier.of("drmd","textures/entity/subspace_filament.png");
+    private enum Band { SPINE, RIM, SIGNAL, TIP }
+    private record Wire(Vector3f start, Vector3f end, Band band) {}
+    private record Section(float z, float offset, float rx, float ry, Band band) {}
 
-    private enum Finish { GRAPHITE, PLATE, EDGE, SIGNAL, TIP }
-
-    // Cross sections in the local XY plane, ordered from stern to nose. The offset
-    // sweeps a section radially without warping the flat faces between sections.
-    private record Section(float z, float offset, float rx, float ry, Finish finish) {
-        Vector3f point(int i, int count) {
-            double angle = i * (2 * Math.PI / count);
-            return new Vector3f(rx * (float) Math.cos(angle), offset + ry * (float) Math.sin(angle), z);
+    // Each ring and longitudinal edge is baked once, shared by adjacent openings.
+    // A zero-radius ring means that the longitudinal wires converge at a single tip.
+    private static Wire[] cage(int sides, Section... rings) {
+        var mesh = new ArrayList<Wire>();
+        Vector3f[] previous = null;
+        for (Section ring : rings) {
+            var points = new Vector3f[sides];
+            for (int i=0; i<sides; i++) {
+                double angle = 2*Math.PI*i/sides;
+                points[i] = new Vector3f(ring.rx*(float)Math.cos(angle),
+                        ring.offset + ring.ry*(float)Math.sin(angle), ring.z);
+                if (previous != null)
+                    mesh.add(new Wire(previous[i], points[i], ring.band==Band.TIP ? Band.TIP : Band.SPINE));
+            }
+            if (ring.rx>0 && ring.ry>0)
+                for (int i=0; i<sides; i++) mesh.add(new Wire(points[i], points[(i+1)%sides], ring.band));
+            previous = points;
         }
+        return mesh.toArray(Wire[]::new);
     }
 
-    private static final Face[] CORE = loft(6,
-            new Section(-.54f, 0, .08f, .08f, Finish.SIGNAL),
-            new Section(-.42f, 0, .16f, .16f, Finish.GRAPHITE),
-            new Section(-.28f, 0, .13f, .13f, Finish.SIGNAL),
-            new Section(-.11f, 0, .25f, .25f, Finish.PLATE),
-            new Section( .06f, 0, .25f, .25f, Finish.GRAPHITE),
-            new Section( .10f, 0, .24f, .24f, Finish.SIGNAL),
-            new Section( .22f, 0, .13f, .13f, Finish.EDGE),
-            new Section( .40f, 0, .09f, .09f, Finish.SIGNAL),
-            new Section( .59f, 0, .015f, .015f, Finish.TIP));
-    private static final Face[] VANE = loft(4,
-            new Section(-.45f, .54f, .015f, .02f, Finish.SIGNAL),
-            new Section(-.34f, .51f, .062f, .07f, Finish.SIGNAL),
-            new Section(-.07f, .44f, .144f, .18f, Finish.GRAPHITE),
-            new Section( .01f, .44f, .144f, .18f, Finish.EDGE),
-            new Section( .05f, .44f, .130f, .16f, Finish.SIGNAL),
-            new Section( .27f, .39f, .085f, .11f, Finish.PLATE),
-            new Section( .50f, .28f, .012f, .02f, Finish.EDGE));
-    private static final Face[] SEAL = loft(4,
-            new Section(-.06f, .65f, .12f, .03f, Finish.GRAPHITE),
-            new Section(    0, .65f, .18f, .07f, Finish.EDGE),
-            new Section( .05f, .65f, .16f, .05f, Finish.SIGNAL));
-    private static final Face[] SPLINTER = loft(4,
-            new Section(-.36f, .52f, .01f, .01f, Finish.SIGNAL),
-            new Section(-.21f, .54f, .06f, .07f, Finish.SIGNAL),
-            new Section( .23f, .51f, .015f, .02f, Finish.PLATE));
+    private static final Wire[] CORE = cage(6,
+            new Section(-.54f, 0, 0, 0, Band.SPINE),
+            new Section(-.33f, 0, .15f, .15f, Band.SIGNAL),
+            new Section(-.10f, 0, .25f, .25f, Band.RIM),
+            new Section( .09f, 0, .24f, .24f, Band.SIGNAL),
+            new Section( .28f, 0, .12f, .12f, Band.RIM),
+            new Section( .59f, 0, 0, 0, Band.TIP));
+    private static final Wire[] VANE = cage(4,
+            new Section(-.45f, .54f, 0, 0, Band.SPINE),
+            new Section(-.07f, .44f, .144f, .18f, Band.RIM),
+            new Section( .09f, .43f, .118f, .145f, Band.SIGNAL),
+            new Section( .50f, .28f, 0, 0, Band.SIGNAL));
+    private static final Wire[] CROWN = cage(4,
+            new Section(-.04f, .65f, .18f, .07f, Band.RIM),
+            new Section( .05f, .65f, .095f, .04f, Band.SIGNAL));
+    private static final Wire[] SPLINTER = cage(3,
+            new Section(-.36f, .52f, 0, 0, Band.SPINE),
+            new Section(-.21f, .54f, .06f, .07f, Band.SIGNAL),
+            new Section( .23f, .51f, 0, 0, Band.SIGNAL));
+
+    // At a distance remove intermediate rings rather than filling in their faces.
+    private static final Wire[] FAR_CORE = cage(4,
+            new Section(-.54f, 0, 0, 0, Band.SPINE),
+            new Section( .08f, 0, .25f, .25f, Band.SIGNAL),
+            new Section( .59f, 0, 0, 0, Band.TIP));
+    private static final Wire[] FAR_VANE = cage(3,
+            new Section(-.45f, .54f, 0, 0, Band.SPINE),
+            new Section( .03f, .44f, .144f, .18f, Band.SIGNAL),
+            new Section( .50f, .28f, 0, 0, Band.SIGNAL));
+    private static final Wire[] FAR_CROWN = cage(4,
+            new Section(0, .65f, .18f, .07f, Band.SIGNAL));
 
     public SubspaceFormRenderer(EntityRendererFactory.Context context) {
         super(context);
-        shadowRadius = .38f;
+        shadowRadius = 0;
     }
 
     @Override public Identifier getTexture(SubspaceFormEntity entity) {
-        return WHITE;
+        return FILAMENT;
     }
 
     @Override public void render(SubspaceFormEntity entity, float yaw, float delta, MatrixStack matrices,
@@ -79,17 +95,16 @@ public final class SubspaceFormRenderer extends EntityRenderer<SubspaceFormEntit
             matrices.translate(0, entity.getHeight() * .5, 0);
             matrices.multiply(FlightEnemyPose.rotation(heading, pitch, entity.roll(delta)));
             matrices.scale(scale, scale, scale);
-            var vertices = consumers.getBuffer(RenderLayer.getEntityCutout(WHITE));
-            drawForm(entity, delta, matrices, vertices, light);
+            // One depth-tested colour-only batch. The beam shader preserves the
+            // signal colours independently of world light and the pilot's roll.
+            drawForm(entity, delta, matrices, consumers.getBuffer(RenderLayer.getBeaconBeam(FILAMENT,true)));
             matrices.pop();
         }
         super.render(entity, yaw, delta, matrices, consumers, light);
     }
 
-    private void drawForm(SubspaceFormEntity entity, float delta, MatrixStack matrices,
-                          VertexConsumer vertices, int light) {
+    private void drawForm(SubspaceFormEntity entity, float delta, MatrixStack matrices, VertexConsumer vertices) {
         boolean boss = entity.boss();
-        boolean close = DroneFlightDetail.showSmallHullDetails(dispatcher.getSquaredDistanceToCamera(entity));
         int phase = entity.phase();
         boolean powered = entity.isAlive() && !entity.isAiDisabled();
         float age = entity.isAiDisabled() ? 0 : entity.age + delta;
@@ -99,28 +114,37 @@ public final class SubspaceFormRenderer extends EntityRenderer<SubspaceFormEntit
         if (!powered) charge = 0;
         float collapse = entity.deathTime == 0 ? 0 : Math.min(.99f, (entity.deathTime + delta) / 20f);
         float spin = (age * (boss ? 1.5f : 2.5f) + entity.getId() * 37f) % 360;
-        int hue = !boss ? 0xff27efe9 : switch (phase) {
-            case 1 -> 0xffce73ff;
-            case 2 -> 0xffffb82d;
-            default -> 0xffff394e;
+        float size = 1 - collapse;
+        float distance = (float)Math.sqrt(dispatcher.getSquaredDistanceToCamera(entity));
+        boolean close = distance < 13*entity.getScale();
+        int hue = !boss ? 0xff92ff30 : switch (phase) {
+            case 1 -> 0xffff44a9;
+            case 2 -> 0xffffb527;
+            default -> 0xffff3423;
         };
+        int accent = !boss ? 0xff55ffdb : switch (phase) {
+            case 1 -> 0xffac78ff;
+            case 2 -> 0xffff3579;
+            default -> 0xffff9f21;
+        };
+        float pulse = .5f + .5f * MathHelper.sin(age*.18f);
+        int spine = ColorHelper.Argb.lerp(pulse*.45f, hue, accent);
+        int rim = ColorHelper.Argb.lerp(.28f + charge*.60f, accent, 0xffffffff);
         int signal = ColorHelper.Argb.lerp(charge * charge, hue, 0xffffffff);
-        if (!powered) signal = 0xff303349;
-        int plate = entity.hurtTime > 5 ? 0xffdd5340 : boss ? 0xff655294 : 0xff366487;
-        var skin = new Skin(plate, signal, light, powered);
+        if (entity.hurtTime>5) spine=0xffff6656;
+        if (!powered) { spine=0xff58436a; rim=0xff967bb5; signal=0xff72618e; }
+        float halfWidth = MathHelper.clamp(.0029f*distance, .019f*entity.getScale(), .080f*entity.getScale());
+        var ink = new Ink(vertices, spine, rim, signal, powered ? 0xfffefff4 : rim, halfWidth*size);
 
-        // The core advances as the articulated tips converge. Their tips remain
-        // inside the 0.75-block radius for any pitch, roll or hinge angle.
         matrices.push();
         matrices.translate(0, 0, .123f * charge);
         matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(-spin));
-        float size = 1 - collapse;
         matrices.scale(size, size, size);
-        skin.draw(CORE, vertices, matrices.peek());
+        ink.draw(close ? CORE : FAR_CORE, matrices.peek());
         matrices.pop();
 
         int vanes = boss ? 6 : 3;
-        for (int i = 0; i < vanes; i++) {
+        for (int i=0; i<vanes; i++) {
             // Alternating hinges split in the second phase. The third phase
             // spreads all six before they lock to the same forward alignment.
             float open = switch (phase) {
@@ -133,82 +157,76 @@ public final class SubspaceFormRenderer extends EntityRenderer<SubspaceFormEntit
             matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(i * (360f / vanes) + spin));
             matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(tilt + 80 * collapse));
             matrices.scale(size, size, size);
-            skin.draw(VANE, vertices, matrices.peek());
+            ink.draw(close ? VANE : FAR_VANE, matrices.peek());
             matrices.pop();
         }
-        if (boss) {
-            // Preserve the broken polygonal crown at distance, even during a dive.
-            orbit(SEAL, 9, -spin * 2, charge * .22f - .11f, size, skin, vertices, matrices);
-        }
-        if (close) {
-            orbit(SPLINTER, vanes, spin + 180f / vanes, -.08f * charge, size, skin, vertices, matrices);
-        }
+        if (boss) orbit(close ? CROWN : FAR_CROWN, 9, -spin * 2, charge * .22f - .11f, size, ink, matrices);
+        if (distance < 8*entity.getScale())
+            orbit(SPLINTER, vanes, spin + 180f / vanes, -.08f * charge, size, ink, matrices);
     }
 
-    private static void orbit(Face[] mesh, int count, float angle, float z, float scale,
-                              Skin skin, VertexConsumer vertices, MatrixStack matrices) {
+    private static void orbit(Wire[] mesh, int count, float angle, float z, float scale,
+                              Ink ink, MatrixStack matrices) {
         matrices.push();
         matrices.translate(0, 0, z);
         matrices.scale(scale, scale, scale);
         matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(angle));
         var step = RotationAxis.POSITIVE_Z.rotationDegrees(360f / count);
-        for (int i = 0; i < count; i++) {
-            skin.draw(mesh, vertices, matrices.peek());
+        for (int i=0; i<count; i++) {
+            ink.draw(mesh, matrices.peek());
             matrices.multiply(step);
         }
         matrices.pop();
     }
 
-    private record Skin(int plate, int signal, int light, boolean powered) {
-        void draw(Face[] mesh, VertexConsumer vertices, MatrixStack.Entry pose) {
-            for (Face face : mesh) {
-                int color = switch (face.finish) {
-                    case GRAPHITE -> 0xff211d39;
-                    case PLATE -> plate;
-                    case EDGE -> 0xffa19ccc;
+    private static final class Ink {
+        final VertexConsumer out;
+        final int spine, rim, signal, tip;
+        final float radius;
+        // Scratch vectors belong to the render call. No allocations per edge.
+        final Vector3f a=new Vector3f(), b=new Vector3f(), side=new Vector3f(), normal=new Vector3f();
+
+        Ink(VertexConsumer out, int spine, int rim, int signal, int tip, float radius) {
+            this.out=out;
+            this.spine=spine;
+            this.rim=rim;
+            this.signal=signal;
+            this.tip=tip;
+            this.radius=radius;
+        }
+
+        void draw(Wire[] mesh, MatrixStack.Entry pose) {
+            var matrix=pose.getPositionMatrix();
+            for (Wire wire : mesh) {
+                matrix.transformPosition(wire.start,a);
+                matrix.transformPosition(wire.end,b);
+                // Both endpoints are camera-relative. Their cross product is
+                // perpendicular to the projected wire for any camera attitude.
+                a.cross(b,side);
+                if (side.lengthSquared()<1e-12f) continue;
+                float width=radius;
+                int color=switch (wire.band) {
+                    case TIP -> tip;
                     case SIGNAL -> signal;
-                    case TIP -> powered ? 0xffeeffff : signal;
+                    case RIM -> rim;
+                    case SPINE -> spine;
                 };
-                boolean lit = powered && (face.finish == Finish.SIGNAL || face.finish == Finish.TIP);
-                int packed = lit ? LightmapTextureManager.MAX_LIGHT_COORDINATE : light;
-                face.vertex(vertices, pose, face.a, color, packed, 0, 1);
-                face.vertex(vertices, pose, face.b, color, packed, 1, 1);
-                face.vertex(vertices, pose, face.c, color, packed, 1, 0);
-                face.vertex(vertices, pose, face.d, color, packed, 0, 0);
+                if (wire.band==Band.TIP || wire.band==Band.SIGNAL) width*=1.36f;
+                side.normalize(width);
+                normal.set(b).sub(a);
+                side.cross(normal,normal).normalize();
+                // Winding follows side x (b-a), whose normal faces the eye.
+                point(a,-1,color,0,0);
+                point(a, 1,color,1,0);
+                point(b, 1,color,1,1);
+                point(b,-1,color,0,1);
             }
         }
-    }
 
-    private record Face(Vector3f a, Vector3f b, Vector3f c, Vector3f d, Finish finish, Vector3f normal) {
-        Face(Vector3f a, Vector3f b, Vector3f c, Vector3f d, Finish finish) {
-            this(a, b, c, d, finish, new Vector3f(b).sub(a).cross(new Vector3f(d).sub(a)).normalize());
+        private void point(Vector3f p, float sign, int color, float u, float v) {
+            out.vertex(p.x+sign*side.x, p.y+sign*side.y, p.z+sign*side.z)
+                    .color(color).texture(u,v).light(LightmapTextureManager.MAX_LIGHT_COORDINATE)
+                    .normal(normal.x,normal.y,normal.z);
         }
-
-        void vertex(VertexConsumer out, MatrixStack.Entry pose, Vector3f p, int color, int light, float u, float v) {
-            out.vertex(pose, p.x, p.y, p.z).color(color).texture(u, v)
-                    .overlay(OverlayTexture.DEFAULT_UV).light(light).normal(pose, normal.x, normal.y, normal.z);
-        }
-    }
-
-    // Bake shared meshes once. The front and rear caps use triangle fans in the
-    // same quad stream so the entire form can stay in a single opaque batch.
-    private static Face[] loft(int count, Section... sections) {
-        var faces = new ArrayList<Face>();
-        Section start = sections[0], end = sections[sections.length - 1];
-        var rear = new Vector3f(0, start.offset, start.z);
-        var nose = new Vector3f(0, end.offset, end.z);
-        for (int i = 0; i < count; i++) {
-            Vector3f a = start.point(i, count), b = start.point(i + 1, count);
-            faces.add(new Face(rear, b, a, a, start.finish));
-            for (int j = 1; j < sections.length; j++) {
-                Section next = sections[j];
-                Vector3f c = next.point(i + 1, count), d = next.point(i, count);
-                faces.add(new Face(a, b, c, d, next.finish));
-                a = d;
-                b = c;
-            }
-            faces.add(new Face(nose, a, b, b, end.finish));
-        }
-        return faces.toArray(Face[]::new);
     }
 }

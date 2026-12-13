@@ -8,6 +8,8 @@ uniform mat4 ProjMat;
 uniform int NearObject;
 out vec3 eyeRay;
 out vec4 material;
+uniform int WingAxis;
+out float hullSlice;
 
 void main() {
     vec4 point = BodyTransform * vec4(Position, 1.0);
@@ -18,4 +20,5 @@ void main() {
     clip.z = NearObject != 0 ? min(clip.z, clip.w) : clip.w;
     gl_Position = clip;
     material = Color;
+    hullSlice = WingAxis != 0 ? Position.x / 3.0 : Position.y / 2.0;
 }

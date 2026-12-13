@@ -1,5 +1,7 @@
 {
   "variants": {
-    "": { "model": "drmd:block/subspace_vault" }
+    "": {
+      "model": "drmd:block/subspace_vault"
+    }
   }
 }

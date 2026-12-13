@@ -31,27 +31,16 @@ public class EnclaveHeraldBlock extends Block {
 		}
 
 		ActionResult action = EnclaveMissionSystem.useHerald(sw, pos, sp, hit);
+		if(!player.isSneaking())return action;
 		try {
-		EnclaveSite site = EnclaveSite.generate(sw.getSeed(), pos);
-		FactionMemory mem = FactionMemory.of(sw);
-		int rep = mem.getRep(sp.getUuid(), site.origin);
-
-		player.sendMessage(Text.literal("§6" + site.origin.labelEn + "§7 — " + site.attitude.gloss
-				+ " · tech " + site.techLevel + " · rep " + rep), false);
-		player.sendMessage(Text.literal("§e« ").append(EnclaveDialogue.line(site, sw.getTime())).append(" §e»"), false);
-
-		EnclaveQuest quest = EnclaveQuest.offer(site);
-		// Retain authored/legacy offer titles even where no playable contract is bound yet.
-		player.sendMessage(Text.literal("§7Offer: ").append(quest.title())
-				.append(Text.literal(" §8(sneak-use to accept or extract a bound mission)")), false);
-		if (player.isSneaking()) {
+			EnclaveSite site = EnclaveSite.generate(sw.getSeed(), pos);
+			FactionMemory mem = FactionMemory.of(sw);
 			if (site.origin == EnclaveOrigin.ENGINEERS && mem.engineersHelpSuit(sp)) {
 				player.sendMessage(Text.translatable("dialogue.drmd.engineer.suit_help"), false);
 			}
 			if (site.origin == EnclaveOrigin.CULTISTS && mem.cultGrantsRelics(sp)) {
 				player.sendMessage(Text.translatable("dialogue.drmd.cult.relics"), false);
 			}
-		}
 		} catch (RuntimeException lostFeedback) {
 			// State already committed/refused; legacy feedback neither retries nor suppresses it.
 		}

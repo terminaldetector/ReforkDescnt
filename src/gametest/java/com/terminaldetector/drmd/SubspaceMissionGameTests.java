@@ -36,7 +36,7 @@ import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 @GameTestPrefix("drmd.supportlossgametests")
 public final class SubspaceMissionGameTests {
     private static final BlockPos ENTRY = new BlockPos(1428000,128,1428000);
-    private static final BlockPos EXIT = ENTRY.east(32);
+    private static final BlockPos EXIT = ENTRY.add(32,0,-27);
     private static final BlockPos ENERGY = EXIT.add(-12,6,17);
     private static final BlockPos CACHE = EXIT.add(12,-5,17);
     private static final BlockPos VAULT = EXIT.add(0,1,46);
@@ -50,7 +50,7 @@ public final class SubspaceMissionGameTests {
         c.runAtEveryTick(new Runnable() {
             Participant visitor;
             int ticks;
-            boolean entered;
+            boolean entered, surveying;
             int logins;
             int retries;
             SubspaceFormEntity interrupted;
@@ -63,14 +63,41 @@ public final class SubspaceMissionGameTests {
                             (visitor==null ? "admission" : SubspaceSystem.view(visitor.player)));
                     if (visitor==null) {
                         if (!chunks.entityTicking(ENTRY,EXIT,ENERGY,CACHE,VAULT)) return;
-                        c.assertTrue(SubspaceSystem.start(world,ENTRY,EXIT),"build the actual expedition route");
                         visitor = connect(world,UUID.randomUUID(),true);
+                        var owner=visitor.player;
+                        var hand=net.minecraft.util.Hand.MAIN_HAND;
+                        owner.setPosition(Vec3d.ofBottomCenter(ENTRY.north(5).down()));
+                        var tool=ModItems.SUBSPACE_CALIBRATOR;
+                        owner.setStackInHand(hand,new ItemStack(tool));
+                        c.assertTrue(tool.use(world,owner,hand).getResult().isAccepted() && owner.isUsingItem(),
+                                "a survival player can survey a free volume");
+                        owner.stopUsingItem();
+                        c.assertTrue(!owner.isUsingItem() && owner.getItemCooldownManager().isCoolingDown(tool)
+                                && !tool.use(world,owner,hand).getResult().isAccepted(),
+                                "debounce consecutive clicks after cancelling a survey");
                         return;
                     }
                     var player = visitor.player;
                     c.assertTrue(player.isAlive() && !player.isCreative() && !player.isSpectator(),"Survival visitor");
+                    if (!surveying) {
+                        var tool=ModItems.SUBSPACE_CALIBRATOR;
+                        if(player.getItemCooldownManager().isCoolingDown(tool))return;
+                        c.assertTrue(tool.use(world,player,net.minecraft.util.Hand.MAIN_HAND).getResult().isAccepted()
+                                && player.isUsingItem(),"early release leaves the site open after cooldown");
+                        surveying=true;
+                        return;
+                    }
                     if (!SubspaceSystem.view(player).available()) return;
                     if (!entered) {
+                        c.assertTrue(player.getMainHandStack().isOf(ModItems.SUBSPACE_CALIBRATOR)
+                                && !player.isUsingItem(),"the calibrator survives construction");
+                        player.getInventory().clear();
+                        for(var cell:com.terminaldetector.drmd.world.subspace.SubspaceLayout.cells()){
+                            var state=world.getBlockState(EXIT.add(cell.x(),cell.y(),cell.z()));
+                            var id=net.minecraft.registry.Registries.BLOCK.getId(state.getBlock());
+                            c.assertTrue(id.getNamespace().equals("drmd") && id.getPath().startsWith("subspace_"),
+                                    "unexpected material "+id);
+                        }
                         enterAndActivate(c,player);
                         entered = true;
                         FlightSystem.enableWithoutMount(player,DescentPlayerData.get(player));
@@ -125,7 +152,7 @@ public final class SubspaceMissionGameTests {
                     throw failure;
                 }
                 close();
-                System.out.println("SUBSPACE_MISSION_PASS survival=1 rejoin=flight,walk cache=true boss=1 retries=2 guards=2 repair=true artifacts=1 returned=true ticks="+ticks);
+                System.out.println("SUBSPACE_MISSION_PASS survival=1 calibrator=true lattice=true rejoin=flight,walk cache=true boss=1 retries=2 guards=2 repair=true artifacts=1 returned=true ticks="+ticks);
                 c.complete();
             }
 
@@ -150,7 +177,7 @@ public final class SubspaceMissionGameTests {
         c.assertTrue(initial.objective()==1 && ENTRY.equals(initial.target()) && !initial.entered()
                 && !initial.energy() && !initial.claimed() && artifacts(player)==0,
                 "building a gate is not entering it and does not require the artifact");
-        c.assertTrue(c.getWorld().getBlockState(CACHE).isOf(Blocks.BARREL)
+        c.assertTrue(c.getWorld().getBlockState(CACHE).isOf(ModBlocks.SUBSPACE_CACHE)
                 && c.getWorld().getBlockEntity(CACHE) instanceof Inventory stock && !stock.isEmpty(),
                 "the lower branch has a physical supply cache");
         interact(c,player,ENERGY,Direction.EAST,ModBlocks.SUBSPACE_ENERGY);

@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.entity;
 import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
 
 import com.terminaldetector.drmd.DescentMod;
+import com.terminaldetector.drmd.world.subspace.SubspaceCache;
 import com.terminaldetector.drmd.world.gravity.GravityGeneratorBlockEntity;
 import com.terminaldetector.drmd.world.locator.LocatorCoreBlockEntity;
 import com.terminaldetector.drmd.world.soil.SixDSoilBlockEntity;
@@ -20,9 +21,14 @@ public final class ModBlockEntities {
 	public static BlockEntityType<com.terminaldetector.drmd.world.portal.mirror.ChargedMirrorBlockEntity> CHARGED_MIRROR;
 	public static BlockEntityType<com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlockEntity> PORTAL_PANEL;
 
+	public static BlockEntityType<SubspaceCache.Storage> SUBSPACE_CACHE;
+
 	private ModBlockEntities() {}
 
 	public static void register() {
+        SUBSPACE_CACHE=ForgeRegistries.register(Registries.BLOCK_ENTITY_TYPE,
+                Identifier.of(DescentMod.MOD_ID,"subspace_cache"),
+                BlockEntityType.Builder.create(SubspaceCache.Storage::new,ModBlocks.SUBSPACE_CACHE).build(null));
 		SIX_D_SOIL = ForgeRegistries.register(Registries.BLOCK_ENTITY_TYPE,
 				Identifier.of(DescentMod.MOD_ID, "six_d_soil"),
 				BlockEntityType.Builder.create(SixDSoilBlockEntity::new, ModWorldBlocks.SIX_D_SOIL).build(null));

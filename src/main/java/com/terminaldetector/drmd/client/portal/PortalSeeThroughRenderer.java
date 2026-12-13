@@ -1,6 +1,11 @@
 package com.terminaldetector.drmd.client.portal;
 
 import com.terminaldetector.drmd.client.config.DescentConfig;
+import com.terminaldetector.drmd.client.DescentClientState;
+import com.terminaldetector.drmd.client.flight.ShipAttitudeClient;
+import com.terminaldetector.drmd.world.access.WorldAccess;
+import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
+import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlockEntity;
 import com.terminaldetector.drmd.mixin.client.CameraAccessor;
 import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.MinecraftClient;
@@ -54,6 +59,9 @@ public final class PortalSeeThroughRenderer {
 	 */
 	private static final int MAX_PORTALS_PER_FRAME = 2;
 
+    private record Approach(MirrorScanner.PortalFace face, Vec3d eye, int epoch, long time) {}
+    private static Approach approach;
+
 	private static int scanAge = SCAN_PERIOD_TICKS;
     private static net.minecraft.client.world.ClientWorld scannedWorld;
 	private static List<MirrorScanner.PortalFace> cachedPortals = List.of();
@@ -70,6 +78,8 @@ public final class PortalSeeThroughRenderer {
 
 	/** Once a second, like the mirror scan: a link is placed and broken far more slowly than it is drawn. */
 	private static void onClientTick(MinecraftClient mc) {
+        if (mc.world != scannedWorld || mc.player == null || !DescentConfig.portalSeeThrough || !DescentClientState.enabled)
+            approach = null;
         if(mc.world!=scannedWorld){cachedPortals=List.of();scanAge=SCAN_PERIOD_TICKS;scannedWorld=mc.world;}
         if(!DescentConfig.portalSeeThrough){cachedPortals=List.of();scanAge=SCAN_PERIOD_TICKS;return;}
 		if (mc.player == null || mc.world == null) {
@@ -94,6 +104,19 @@ public final class PortalSeeThroughRenderer {
 		Matrix4f outerPosition = frame.position();
 		Vec3d cameraPos = camera.getPos();
 
+        // The local eye may already be behind the plane, while the last server-authoritative
+        // position still belongs to this side. Reuse the one live pass and the real rotated
+        // camera. No extra framebuffer, full-screen copy, or mutation of the flight controller.
+        var transit = passage(camera);
+        if (transit != null && renderThrough(frame, accessor, camera, outerProjection, outerPosition, transit)) {
+            // Hovering just inside the projection near plane still counts as being
+            // in front. Start the timeout on the final front-facing sample.
+            if (cameraPos.subtract(approach.face.planePoint()).dotProduct(approach.face.normal()) > 0)
+                approach = new Approach(approach.face,cameraPos,approach.epoch,System.nanoTime());
+            PortalViewDiagnostics.report("portal", "drawing transit");
+            return;
+        }
+        approach = null;
 		int facing = 0;
 		int inRange = 0;
 		List<MirrorScanner.PortalFace> visible = new ArrayList<>();
@@ -115,13 +138,63 @@ public final class PortalSeeThroughRenderer {
 		int drawn = 0;
 		for (MirrorScanner.PortalFace portal : visible) {
 			if (drawn >= MAX_PORTALS_PER_FRAME) break;
-			if (renderThrough(frame, accessor, camera, outerProjection, outerPosition, portal)) drawn++;
+            if (renderThrough(frame, accessor, camera, outerProjection, outerPosition, portal)) {
+                drawn++;
+                if (approach == null && pilotView(camera) && portal.faceSize() == 2 * PortalPanelBlock.HALF_SPAN) {
+                    double depth = cameraPos.subtract(portal.planePoint()).dotProduct(portal.normal());
+                    if (depth > 0 && depth <= PortalPassage.RANGE)
+                        approach = new Approach(portal,cameraPos,ShipAttitudeClient.portalEpoch,System.nanoTime());
+                }
+            }
 		}
 
 		PortalViewDiagnostics.report("portal", drawn > 0
 				? "drawing " + drawn + " of " + cachedPortals.size()
 				: PortalViewDiagnostics.whyNothingDrawn(cachedPortals.size(), facing, inRange, visible.size()));
 	}
+
+    private static boolean pilotView(Camera camera) {
+        var mc = MinecraftClient.getInstance();
+        return DescentClientState.enabled && !camera.isThirdPerson() && mc.player != null
+                && camera.getFocusedEntity() == mc.player && mc.player.isAlive() && !mc.player.isSpectator();
+    }
+
+    private static MirrorScanner.PortalFace passage(Camera camera) {
+        var a = approach;
+        if (a == null || !pilotView(camera) || a.epoch != ShipAttitudeClient.portalEpoch) return null;
+        var face = a.face;
+        var n = face.normal();
+        double shift = PortalPassage.advance(toPure(a.eye),toPure(camera.getPos()),toPure(face.planePoint()),
+                toPure(n),(face.faceSize()-.25)*.5,System.nanoTime()-a.time,
+                -new Vec3d(camera.getHorizontalPlane()).dotProduct(n));
+        if (shift <= 0 || !cachedPortals.contains(face) || !fixedLink(face)) return null;
+
+        // Both planes move together, preserving the view transform. Limit the virtual eye to
+        // the first open block at the exit until the server confirms the actual travel.
+        var mask = face.planePoint().subtract(n.multiply(shift));
+        var exit = face.destPoint().add(face.destNormal().multiply(Math.min(shift,1)));
+        return new MirrorScanner.PortalFace(face.pos(),face.facing(),mask,n,face.faceSize(),exit,face.destNormal());
+    }
+
+    private static boolean fixedLink(MirrorScanner.PortalFace face) {
+        var world = MinecraftClient.getInstance().world;
+        if (world == null || world != scannedWorld) return false;
+        var access = WorldAccess.of(world);
+        if (access.readIfLoaded(face.pos()).isEmpty()
+                || !(world.getBlockEntity(face.pos()) instanceof PortalPanelBlockEntity panel)
+                || panel.projectorOwner() != null || !panel.isLinked()
+                || panel.getCachedState().get(PortalPanelBlock.FACING) != face.facing()
+                || panel.getCachedState().get(PortalPanelBlock.CHANNEL) != 0
+                || panel.getLinkPartnerDim() != null && !panel.getLinkPartnerDim().equals(world.getRegistryKey())) return false;
+        var dest = panel.getLinkPartnerPos();
+        return dest != null && Vec3d.ofCenter(dest).add(face.destNormal().multiply(.5)).equals(face.destPoint())
+                && access.readIfLoaded(dest).isPresent()
+                && world.getBlockEntity(dest) instanceof PortalPanelBlockEntity partner
+                && partner.projectorOwner() == null && partner.getCachedState().get(PortalPanelBlock.CHANNEL) == 0
+                && Vec3d.of(partner.getCachedState().get(PortalPanelBlock.FACING).getVector()).equals(face.destNormal())
+                && (partner.getLinkPartnerDim() == null || partner.getLinkPartnerDim().equals(world.getRegistryKey()))
+                && partner.isLinked() && face.pos().equals(partner.getLinkPartnerPos());
+    }
 
 	/** @return true when the view actually reached the screen, false when it was skipped. */
 	private static boolean renderThrough(OffscreenWorldView.Frame frame, CameraAccessor accessor, Camera camera,

@@ -1,6 +1,6 @@
 {
   "parent": "minecraft:block/cube_all",
   "textures": {
-    "all": "drmd:block/reactor_casing"
+    "all": "drmd:block/enclave_herald"
   }
 }

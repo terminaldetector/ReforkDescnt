@@ -12,6 +12,7 @@ import com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem.BeltContact;
 import com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem.BeltStationFrame;
 import com.terminaldetector.drmd.world.orbit.BeltArcMember;
 import com.terminaldetector.drmd.world.orbit.OrbitalBeltSector;
+import com.terminaldetector.drmd.world.orbit.StationTrace;
 import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientEntityEvents;
 import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientLifecycleEvents;
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayConnectionEvents;
@@ -40,10 +41,10 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 
-/** Far view of server-owned analytic tracks. A materialized track is retired in this world for every distance. */
+/** Analytic tracks and remote physical sections. A tracked local body always owns its silhouette. */
 public final class BeltCatalogueRenderer {
     private static final int SECTORS = OrbitalBeltSector.values().length;
-    private static final BeltBodyMesh.Model[] MODELS = new BeltBodyMesh.Model[SECTORS + OrbitalBeltSector.LASER_DOCK.maxMember()];
+    private static final BeltBodyMesh.Model[] MODELS = new BeltBodyMesh.Model[SECTORS + OrbitalBeltSector.LASER_DOCK.maxMember()+2];
     private static final java.util.concurrent.Executor WORKER = Executors.newSingleThreadExecutor(job -> {
         var thread = new Thread(job, "drmd-belt-mesh");
         thread.setDaemon(true);
@@ -54,13 +55,15 @@ public final class BeltCatalogueRenderer {
     private static PendingModel pending;
     private static final Set<UUID> HANDED_OFF = new HashSet<>();
     private static List<BeltContact> tracks = List.of();
+    private static List<StationTrace> parts=List.of();
+    private static int unpowered;
     private static Optional<BeltStationFrame> station = Optional.empty();
     private static BeltCatalogueSync.StationStrike strike;
     private static ClientWorld source;
     private static ShaderProgram shader;
     private static boolean failed;
     private static final ArrayList<Draw> visible = new ArrayList<>();
-    private record Draw(int mesh, BeltContact track, AsteroidOrbitRecord.Pose pose, double distanceSquared, float clipW) {}
+    private record Draw(int mesh, BeltContact track, StationTrace part, AsteroidOrbitRecord.Pose pose, double distanceSquared, float clipW) {}
 
     private BeltCatalogueRenderer() {}
 
@@ -77,15 +80,18 @@ public final class BeltCatalogueRenderer {
             if (world != source) clear();
             source = world;
             tracks = snapshot.contacts();
-            HANDED_OFF.removeIf(id -> tracks.stream().noneMatch(track -> track.id().equals(id)));
+            HANDED_OFF.removeIf(id -> tracks.stream().noneMatch(track -> track.id().equals(id)) && parts.stream().noneMatch(part -> part.id().equals(id)));
             // An entity may have arrived before its first catalogue. Later arrivals use ENTITY_LOAD below.
             for (var track : tracks) {
                 if (BodySpatialIndex.find(world, track.id()).isPresent()) HANDED_OFF.add(track.id());
             }
         });
         ClientPlayNetworking.registerGlobalReceiver(BeltCatalogueSync.StationPose.ID, (snapshot, ctx) -> {
-            if (source != null && ctx.client().world == source && source.getRegistryKey().getValue().equals(snapshot.world()))
+            if (source != null && ctx.client().world == source && source.getRegistryKey().getValue().equals(snapshot.world())) {
                 station = snapshot.frame();
+                parts = snapshot.physical();
+                unpowered = snapshot.unpowered();
+            }
         });
         ClientPlayNetworking.registerGlobalReceiver(BeltCatalogueSync.StationStrike.ID, (event, ctx) -> {
             if (source != null && ctx.client().world == source && source.getRegistryKey().getValue().equals(event.world())) strike = event;
@@ -93,6 +99,9 @@ public final class BeltCatalogueRenderer {
         ClientEntityEvents.ENTITY_LOAD.register((entity, world) -> {
             if (world == source && entity instanceof BlockBodyEntity &&
                     tracks.stream().anyMatch(track -> track.id().equals(entity.getUuid()))) HANDED_OFF.add(entity.getUuid());
+        });
+        ClientEntityEvents.ENTITY_UNLOAD.register((entity,world)->{
+            if(world==source && entity instanceof BlockBodyEntity)HANDED_OFF.remove(entity.getUuid());
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> clear());
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> releaseModels());
@@ -105,10 +114,17 @@ public final class BeltCatalogueRenderer {
         return SECTORS + track.sector().geometryPrototype(track.member()) - 1;
     }
 
+    private static boolean physical(UUID id){
+        for(var part:parts)if(part.id().equals(id))return true;
+        return false;
+    }
+
     private static void clear() {
         source = null;
         tracks = List.of();
         station = Optional.empty();
+        parts = List.of();
+        unpowered=0;
         strike = null;
         visible.clear();
         HANDED_OFF.clear();
@@ -128,7 +144,7 @@ public final class BeltCatalogueRenderer {
     public static void draw(Matrix4f view, Matrix4f projection, float delta, Camera camera, float exposure) {
         var client = MinecraftClient.getInstance();
         var world = client.world;
-        if (world == null || world != source || (tracks.isEmpty() && strike == null) || shader == null || failed || !(exposure > 0)) return;
+        if (world == null || world != source || (tracks.isEmpty() && parts.isEmpty() && strike == null) || shader == null || failed || !(exposure > 0)) return;
         Vec3d eye = camera.getPos();
         Box lunarBox = LunarCelestialRenderer.scaledMoon(world);
         boolean scaled = lunarBox != null;
@@ -156,14 +172,22 @@ public final class BeltCatalogueRenderer {
         double marginScale = 1 + Math.max(Math.abs(projection.m00()), Math.abs(projection.m11()));
         double focalPixels = .5 * client.getWindow().getFramebufferHeight() * Math.abs(projection.m11());
         visible.clear();
-        for (var track : tracks) {
-            if (HANDED_OFF.contains(track.id())) continue;
-            var pose = track.poseAt(tick, station);
+        for(int i=0;i<tracks.size()+parts.size();i++){
+            var part=i<tracks.size()?null:parts.get(i-tracks.size());
+            var track=part==null?tracks.get(i):null;
+            if(part==null){
+                if(HANDED_OFF.contains(track.id()))continue;
+                // Snapshot and pose arrive as separate payloads. Give the physical
+                // receipt priority during their one-packet overlap.
+                if(track.sector()==OrbitalBeltSector.LASER_DOCK && physical(track.id()))continue;
+            }else if(BodySpatialIndex.find(world,part.id()).isPresent())continue;
+            var pose=part==null?track.poseAt(tick,station):part.frame().sample(tick);
             var offset = pose.centre().subtract(eye);
             // The wing's grid origin sits at its weld, not in the middle of its hull.
             // Use the rotated envelope of the actual design. Pending meshes get a conservative
             // prefetch radius. Only test lateral planes as the belt extends beyond vanilla depth.
-            int mesh = meshSlot(track);
+            int mesh=part==null?meshSlot(track):part.member()<=0?MODELS.length-2-part.member():
+                    SECTORS+OrbitalBeltSector.LASER_DOCK.geometryPrototype(part.member())-1;
             var model = MODELS[mesh];
             if (model != null) {
                 var shift = pose.rotation().rotate(model.centre());
@@ -172,7 +196,7 @@ public final class BeltCatalogueRenderer {
             vp.transform(clip.set((float)offset.x, (float)offset.y, (float)offset.z, 1));
             double margin = marginScale * (model == null ? 230 : model.radius());
             if (Math.abs(clip.x) > clip.w + margin || Math.abs(clip.y) > clip.w + margin) continue;
-            visible.add(new Draw(mesh, track, pose, offset.lengthSquared(), clip.w));
+            visible.add(new Draw(mesh, track, part, pose, offset.lengthSquared(), clip.w));
         }
         if (visible.isEmpty() && beamLight <= 0) return;
         visible.sort(Comparator.comparingDouble(Draw::distanceSquared).reversed());
@@ -205,7 +229,7 @@ public final class BeltCatalogueRenderer {
                     if (MODELS[item.mesh()] != null) continue;
                     var track = item.track();
                     pending = new PendingModel(item.mesh(), CompletableFuture.supplyAsync(
-                            () -> BeltBodyMesh.prepare(track.sector().orbitalGeometry(track.member())), WORKER));
+                            () -> BeltBodyMesh.prepare(item.part()==null?track.sector().orbitalGeometry(track.member()):item.part().design()), WORKER));
                     break;
                 }
             }
@@ -219,6 +243,12 @@ public final class BeltCatalogueRenderer {
                 var transform = new Matrix4f().translation((float)(p.x - eye.x), (float)(p.y - eye.y), (float)(p.z - eye.z))
                         .rotate(new Quaternionf((float)q.x(), (float)q.y(), (float)q.z(), (float)q.w()));
                 shader.getUniform("BodyTransform").set(transform);
+                int member=item.part()==null?item.track().member():item.part().member();
+                int wing=member-OrbitalBeltSector.LASER_DOCK.maxMember()+3;
+                boolean offline=OrbitalBeltSector.isWing(member) && (unpowered&(1<<wing))!=0;
+                shader.getUniform("Exposure").set(offline ? .26f*exposure : exposure);
+                shader.getUniform("HullSlices").set(item.part()==null?-1:item.part().occupied());
+                shader.getUniform("WingAxis").set(OrbitalBeltSector.isWing(member)?1:0);
                 double depthRange = nearRange + model.radius();
                 boolean near = item.distanceSquared() < depthRange * depthRange;
                 shader.getUniform("NearObject").set(near ? 1 : 0);
@@ -226,6 +256,8 @@ public final class BeltCatalogueRenderer {
                 buffer.bind();
                 buffer.draw(view, projection, shader);
             }
+            shader.getUniform("Exposure").set(exposure);
+            shader.getUniform("HullSlices").set(-1);
             if (beamLight > 0) BeltStrikeRenderer.draw(strike, beamLight, eye, view, projection, shader);
         } catch (RuntimeException | LinkageError failure) {
             failed = true;

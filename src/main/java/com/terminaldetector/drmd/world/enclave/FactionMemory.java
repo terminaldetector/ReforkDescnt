@@ -7,6 +7,7 @@ import net.minecraft.server.world.ServerWorld;
 import net.minecraft.world.PersistentState;
 import net.minecraft.world.PersistentStateManager;
 
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -23,6 +24,8 @@ public class FactionMemory extends PersistentState {
 	/** cult flag: player destroyed control systems */
 	private final Map<UUID, Boolean> brokeControl = new HashMap<>();
 	/** The claim receipt and its reputation effect live in this same PersistentState. */
+	// Only the latest account per route. Destruction of a messenger cannot erase a player's knowledge.
+	private final Map<UUID, EnumMap<EnclaveReport.Topic,EnclaveReport>> reports = new HashMap<>();
 	private EnclaveMissionLedger missions = new EnclaveMissionLedger();
 
 	public static FactionMemory get(ServerWorld overworld) {
@@ -54,6 +57,18 @@ public class FactionMemory extends PersistentState {
 			} catch (IllegalArgumentException ignored) {
 			}
 		}
+		var reports=nbt.getCompound("reports");
+		for(String key:reports.getKeys()){
+			UUID id;
+			try { id=UUID.fromString(key); } catch(IllegalArgumentException invalid){ continue; }
+			var topics=reports.getCompound(key);
+			for(var topic:EnclaveReport.Topic.values()) if(topics.contains(topic.name())){
+				try {
+					var note=EnclaveReport.read(topic,topics.getCompound(topic.name()));
+					s.notes(id).put(topic,note);
+				} catch(IllegalArgumentException invalid){ /* isolate a malformed note from mission state */ }
+			}
+		}
 		s.missions = EnclaveMissionLedger.read(nbt.get("missions"));
 		return s;
 	}
@@ -80,9 +95,32 @@ public class FactionMemory extends PersistentState {
 			players.put(e.getKey().toString(), p);
 		}
 		nbt.put("players", players);
+		if(!reports.isEmpty()){
+			var accounts=new NbtCompound();
+			reports.forEach((owner,notes)->{
+				var topics=new NbtCompound();
+				notes.forEach((topic,report)->topics.put(topic.name(),report.write()));
+				accounts.put(owner.toString(),topics);
+			});
+			nbt.put("reports",accounts);
+		} else nbt.remove("reports");
 		var missionTag = missions.write();
 		if (missionTag == null) nbt.remove("missions"); else nbt.put("missions", missionTag);
 		return nbt;
+	}
+
+	private EnumMap<EnclaveReport.Topic,EnclaveReport> notes(UUID owner) {
+		return reports.computeIfAbsent(owner,k->new EnumMap<>(EnclaveReport.Topic.class));
+	}
+	EnclaveReport report(UUID owner,EnclaveReport.Topic topic) {
+		var notes=reports.get(owner);
+		return notes==null ? null : notes.get(topic);
+	}
+	boolean recordReport(UUID owner,EnclaveReport news) {
+		if(news.sameSourceAndNews(report(owner,news.topic())))return false;
+		notes(owner).put(news.topic(),news);
+		markDirty();
+		return true;
 	}
 
 	EnclaveMissionLedger missions() { return missions; }

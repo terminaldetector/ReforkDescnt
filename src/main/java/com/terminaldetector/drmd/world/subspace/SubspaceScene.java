@@ -12,10 +12,8 @@ import net.minecraft.inventory.Inventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.server.world.ServerWorld;
-import net.minecraft.state.property.Properties;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
-import net.minecraft.util.math.Direction;
 
 import java.util.List;
 
@@ -57,7 +55,24 @@ final class SubspaceScene {
         return end;
     }
 
-    private static BlockState material(SubspaceLayout.Kind kind) {
+    static BlockState material(SubspaceLayout.Kind kind) {
+        return switch(kind){
+            case FRAME -> ModBlocks.SUBSPACE_FRAME.getDefaultState();
+            case DARK -> ModBlocks.SUBSPACE_DARK.getDefaultState();
+            case GLASS -> ModBlocks.SUBSPACE_GLASS.getDefaultState();
+            case CYAN -> ModBlocks.SUBSPACE_CYAN.getDefaultState();
+            case VIOLET -> ModBlocks.SUBSPACE_VIOLET.getDefaultState();
+            case GOLD -> ModBlocks.SUBSPACE_GOLD.getDefaultState();
+            case LIGHT -> ModBlocks.SUBSPACE_LIGHT.getDefaultState();
+            case ENERGY -> ModBlocks.SUBSPACE_ENERGY.getDefaultState();
+            case VAULT -> ModBlocks.SUBSPACE_VAULT.getDefaultState();
+            case CACHE -> ModBlocks.SUBSPACE_CACHE.getDefaultState();
+        };
+    }
+
+    // A Sol 20 barrel can contain player cargo, a lock or an active viewer.
+    // No block entity, hole, filled passage or different material is touched.
+    private static BlockState legacy(SubspaceLayout.Kind kind) {
         return switch(kind){
             case FRAME -> Blocks.POLISHED_BLACKSTONE.getDefaultState();
             case DARK -> Blocks.BLACK_CONCRETE.getDefaultState();
@@ -66,10 +81,24 @@ final class SubspaceScene {
             case CYAN -> Blocks.CYAN_CONCRETE.getDefaultState();
             case LIGHT -> Blocks.SEA_LANTERN.getDefaultState();
             case GOLD -> Blocks.YELLOW_CONCRETE.getDefaultState();
-            case ENERGY -> ModBlocks.SUBSPACE_ENERGY.getDefaultState();
-            case VAULT -> ModBlocks.SUBSPACE_VAULT.getDefaultState();
-            case CACHE -> Blocks.BARREL.getDefaultState().with(Properties.FACING,Direction.WEST);
+            case ENERGY,VAULT,CACHE -> null;
         };
+    }
+
+    static int resurface(ServerWorld world,BlockPos origin,int cursor){
+        var plan=SubspaceLayout.cells();
+        int end=Math.min(cursor+PLACE,plan.size());
+        for(int i=cursor;i<end;i++){
+            var cell=plan.get(i);
+            var previous=legacy(cell.kind());
+            if(previous==null)continue;
+            var pos=origin.add(cell.x(),cell.y(),cell.z());
+            if(world.getBlockState(pos)!=previous || world.getBlockEntity(pos)!=null)continue;
+            var next=material(cell.kind());
+            if(!world.setBlockState(pos,next,Block.NOTIFY_LISTENERS|Block.FORCE_STATE)
+                    && world.getBlockState(pos)==previous)return i;
+        }
+        return end;
     }
 
     /** Each saved cursor covers only finished writes. An interruption must never refill a cache. */
