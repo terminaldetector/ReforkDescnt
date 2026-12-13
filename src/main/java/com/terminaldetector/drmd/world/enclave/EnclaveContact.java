@@ -155,7 +155,18 @@ final class EnclaveContact {
         if(gate!=null) report=new EnclaveReport(Topic.EXPEDITION,gate,e.target(),pos,site.origin,npc.role(),npc.id(),world.getTime());
         if(lift!=null && (report==null || report.sameSourceAndNews(memory.report(owner,Topic.EXPEDITION))))
             report=new EnclaveReport(Topic.BABEL,lift,b.target(),pos,site.origin,npc.role(),npc.id(),world.getTime());
-        var impact=OrbitalSurvey.lead(WorldEventState.get(world).recentImpacts(),memory.report(owner,Topic.ORBITAL),pos,survey);
+        var previous = memory.report(owner,Topic.ORBITAL);
+        // The first conversation after inspection reports the consequence, even if a newer strike exists.
+        // No polling, no reward and no access to another visitor's journal.
+        if (previous != null && previous.canBrief()) {
+            var signal = com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem.stationSignal(world);
+            if (memory.briefStation(owner,signal,world.getTime())) {
+                say(player,npc,text("dock_"+memory.report(owner,Topic.ORBITAL).signalKey()));
+                com.terminaldetector.drmd.network.IntelSync.send(player, EnclaveReport.view(memory, owner));
+                return;
+            }
+        }
+        var impact=OrbitalSurvey.lead(WorldEventState.get(world).recentImpacts(),previous,pos,survey);
         if(impact!=null){
             String clue=switch(impact.kind()){
                 case STATION -> "station";
@@ -199,6 +210,7 @@ final class EnclaveContact {
                 text(report.clue(),report.target().toShortString())),false);
             if(topic==Topic.ORBITAL)
                 player.sendMessage(text(report.inspected()?"survey_seen":"survey_task",report.eventId()),false);
+            if (report.canBrief()) player.sendMessage(text("dock_"+(report.station()==null?"return":report.signalKey())),false);
             shown++;
         }
         if(shown==0)player.sendMessage(text("empty"),false);

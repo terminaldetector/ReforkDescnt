@@ -875,5 +875,12 @@
   "dialogue.drmd.contact.impact": "На поверхности остался след удара. Причина неизвестна. Координаты %s.",
   "dialogue.drmd.contact.survey_task": "Осмотрите место удара №%s в радиусе 8 блоков. Метка в журнале → Сведения → Орбита.",
   "dialogue.drmd.contact.survey_seen": "Место удара №%s осмотрено.",
-  "dialogue.drmd.contact.survey_done": "Осмотр места удара №%s завершён. %s · репутация %s"
+  "dialogue.drmd.contact.survey_done": "Осмотр места удара №%s завершён. %s · репутация %s",
+  "drmd.babel.journal.dock": "Сводка о доке  ·  День %s",
+  "dialogue.drmd.contact.dock_active": "Лазер дока активен. Влети в инженерную галерею с тыла. На средней палубе отключи питание рычагом на реакторе.",
+  "dialogue.drmd.contact.dock_offline": "Лазер дока отключён. После ремонта станция сможет снова его включить.",
+  "dialogue.drmd.contact.dock_captured": "Управление доком перехвачено. Автоматические удары приостановлены.",
+  "dialogue.drmd.contact.dock_destroyed": "Лазерный док разрушен. Остальные секции станции могут уцелеть.",
+  "dialogue.drmd.contact.dock_unknown": "Данных о состоянии лазерного дока пока нет. Запроси сводку позже.",
+  "dialogue.drmd.contact.dock_return": "Поговори с глашатаем о состоянии лазерного дока станции."
 }

@@ -194,16 +194,34 @@ public final class AsteroidOrbitSystem {
         return c.byId.get(c.stationId).station.powerLoss();
     }
 
+    /** Last known material state of the dock. No tickets, spawns or edits, even on a cold read. */
+    public static StationSignal stationSignal(ServerWorld world) {
+        if (!world.getServer().isOnThread() || !eligible(world)) return StationSignal.UNKNOWN;
+        var c = catalogue(world);
+        var dock = c.byId.get(c.stationId);
+        var phase = dock.record.phase();
+        var reading = dock.reading;
+        boolean welded = false;
+        if (phase == AsteroidOrbitRecord.Phase.PHYSICAL) {
+            reading = reading.observe(StationSignal.dock(BodySpatialIndex.find(world, c.stationId).orElse(null)),
+                    StationSignal.gallery(BodySpatialIndex.find(world, c.engineeringId).orElse(null)));
+            welded = OrbitalStationLaser.welded(world, c.stationId, c.engineeringId);
+        }
+        return reading.resolve(phase, dock.station.gridOnline(), welded);
+    }
+
     private static void sampleStation(ServerWorld world,BeltCatalogue c){
         for(var e:c.entries){
             if(!e.contact.belongsToStation()||e.saved.record.phase()!=AsteroidOrbitRecord.Phase.PHYSICAL)continue;
             var body=BodySpatialIndex.find(world,e.contact.id).orElse(null);
+            if (e.contact.isStation() && body != null) e.saved.remember(StationSignal.dock(body), StationSignal.UNKNOWN);
             if(body!=null&&e.saved.hull.update(body,OrbitalBeltSector.isWing(e.contact.member)))e.saved.markDirty();
             e.saved.trace(false,body==null?StationTrace.freeze(e.saved.part):StationTrace.sample(body,world.getTime()));
         }
         var dock=c.byId.get(c.stationId);
         if(dock.record.phase()!=AsteroidOrbitRecord.Phase.ORBITING){
             var body=BodySpatialIndex.find(world,c.engineeringId).orElse(null);
+            if (body != null) dock.remember(StationSignal.UNKNOWN, StationSignal.gallery(body));
             if(body!=null&&dock.galleryHull.update(body,false))dock.markDirty();
             dock.trace(true,body==null?StationTrace.freeze(dock.engineering):StationTrace.sample(body,world.getTime()));
         }
@@ -401,6 +419,9 @@ public final class AsteroidOrbitSystem {
             var owner=c.byId.get(engineering?c.stationId:body.getUuid());
             int page=c.stationPages.indexOf(body.getUuid());
             if(owner!=null && (engineering||page>=0)){
+                if (engineering) owner.remember(StationSignal.UNKNOWN, why != null && why.shouldDestroy()
+                        ? StationSignal.OFFLINE : StationSignal.gallery(body));
+                else if (page == 0) owner.remember(StationSignal.dock(body), StationSignal.UNKNOWN);
                 if((engineering?owner.galleryHull:owner.hull).update(body,page>OrbitalStationPage.COUNT))owner.markDirty();
                 owner.trace(engineering,why!=null && why.shouldDestroy()?null:StationTrace.sample(body,Long.MIN_VALUE));
             }
@@ -522,6 +543,13 @@ public final class AsteroidOrbitSystem {
             else part=next;
             markDirty();
         }
+        private StationSignal.Reading reading = StationSignal.Reading.EMPTY;
+        void remember(StationSignal dock, StationSignal gallery) {
+            var next = reading.observe(dock, gallery);
+            if (reading == next) return;
+            reading = next;
+            markDirty();
+        }
         private final OrbitalStationState station = new OrbitalStationState();
 
         private Saved(AsteroidOrbitRecord record) {
@@ -538,6 +566,7 @@ public final class AsteroidOrbitSystem {
             if(tag.contains("GallerySlices"))state.galleryHull.occupied=tag.getInt("GallerySlices");
             state.part=StationTrace.read(tag,"PhysicalFrame");
             state.engineering=StationTrace.read(tag,"GalleryFrame");
+            state.reading = StationSignal.Reading.read(tag);
             state.station.read(tag);
             state.setDirty(false);
             return state;
@@ -558,6 +587,7 @@ public final class AsteroidOrbitSystem {
             if(engineering!=null)tag.putInt("GallerySlices",galleryHull.occupied);
             StationTrace.write(tag,"PhysicalFrame",part);
             StationTrace.write(tag,"GalleryFrame",engineering);
+            reading.write(tag);
             station.write(tag);
             return record.write(tag);
         }

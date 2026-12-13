@@ -14,7 +14,11 @@ public final class IntelSync {
     private IntelSync() {}
 
     public record Note(String clue, BlockPos target, BlockPos herald, String origin, String role, long tick,
-                       long eventId, long eventTick, boolean inspected) {
+                       long eventId, long eventTick, boolean inspected, String station, long stationTick) {
+        public Note(String clue, BlockPos target, BlockPos herald, String origin, String role, long tick,
+                    long eventId, long eventTick, boolean inspected) {
+            this(clue,target,herald,origin,role,tick,eventId,eventTick,inspected,"",0);
+        }
         public Note(String clue, BlockPos target, BlockPos herald, String origin, String role, long tick) {
             this(clue,target,herald,origin,role,tick,0,0,false);
         }
@@ -22,6 +26,9 @@ public final class IntelSync {
         public Note {
             target = target.toImmutable();
             herald = herald.toImmutable();
+            if (!station.isEmpty() && (!inspected || !clue.equals("station") || eventId <= 0
+                    || !station.matches("active|offline|captured|destroyed|unknown")))
+                throw new IllegalArgumentException("Unexpected station report");
             if (!key(clue) || !key(origin) || !key(role)) throw new IllegalArgumentException("Invalid contact key");
         }
 
@@ -66,17 +73,23 @@ public final class IntelSync {
             b.writeVarLong(n.eventId);
             b.writeLong(n.eventTick);
             b.writeBoolean(n.inspected);
+            b.writeString(n.station, 16);
+            if (!n.station.isEmpty()) b.writeLong(n.stationTick);
         }
     }
 
     private static Note readNote(RegistryByteBuf b, boolean orbital) {
         if (!b.readBoolean()) return null;
-        return new Note(b.readString(32), readPos(b), readPos(b), b.readString(32), b.readString(32), b.readLong(),
+        var note = new Note(b.readString(32), readPos(b), readPos(b), b.readString(32), b.readString(32), b.readLong(),
                 orbital ? b.readVarLong() : 0, orbital ? b.readLong() : 0, orbital && b.readBoolean());
+        if (!orbital) return note;
+        String signal = b.readString(16);
+        return signal.isEmpty() ? note : new Note(note.clue, note.target, note.herald, note.origin, note.role,
+                note.tick, note.eventId, note.eventTick, note.inspected, signal, b.readLong());
     }
 
     public record Snapshot(View view) implements CustomPayload {
-        public static final Id<Snapshot> ID = new Id<>(Identifier.of("drmd", "enclave_notes_v2"));
+        public static final Id<Snapshot> ID = new Id<>(Identifier.of("drmd", "enclave_notes_v3"));
         public static final PacketCodec<RegistryByteBuf, Snapshot> CODEC = PacketCodec.of((s, b) -> {
             writeNote(b, s.view.babel, false);
             writeNote(b, s.view.expedition, false);

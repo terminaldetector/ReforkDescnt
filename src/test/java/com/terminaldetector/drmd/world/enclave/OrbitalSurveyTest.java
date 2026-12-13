@@ -6,6 +6,7 @@ import net.minecraft.nbt.NbtCompound;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import org.junit.jupiter.api.Test;
+import com.terminaldetector.drmd.world.orbit.StationSignal;
 
 import java.util.List;
 import java.util.UUID;
@@ -41,6 +42,28 @@ class OrbitalSurveyTest {
         assertTrue(restored.recordReport(owner,mission(8)));
         assertFalse(restored.completeSurvey(owner));
         assertFalse(restored.recordReport(owner,mission(9)));
+    }
+
+    @Test void onlyInspectedStationIncidentsUnlockDatedBriefingsWithoutGivingMoreReputation() {
+        var memory = new FactionMemory();
+        memory.recordReport(owner,mission(1));
+        assertFalse(memory.briefStation(owner,StationSignal.ACTIVE,50000));
+        memory.survey.observe(owner,1);
+        assertTrue(memory.completeSurvey(owner));
+        assertTrue(memory.briefStation(owner,StationSignal.ACTIVE,50100));
+        assertFalse(memory.briefStation(owner,StationSignal.ACTIVE,50200));
+        assertEquals(50100,EnclaveReport.view(memory,owner).orbital().stationTick());
+        assertTrue(memory.briefStation(owner,StationSignal.CAPTURED,51000));
+        var loaded = FactionMemory.fromNbt(memory.writeNbt(new NbtCompound(),null),null);
+        assertEquals("captured",EnclaveReport.view(loaded,owner).orbital().station());
+        assertEquals(1,loaded.getRep(owner,origin));
+        assertNull(EnclaveReport.view(loaded,visitor).orbital());
+        assertTrue(loaded.recordReport(owner,new EnclaveReport(EnclaveReport.Topic.ORBITAL,
+                "debris",target,target.east(20),origin,EnclaveReport.Role.HERALD,null,55000,2,53000,false)));
+        loaded.survey.observe(owner,2);
+        assertTrue(loaded.completeSurvey(owner));
+        assertFalse(loaded.briefStation(owner,StationSignal.DESTROYED,56000));
+        assertEquals("",EnclaveReport.view(loaded,owner).orbital().station());
     }
 
     @Test void sameCoordinatesDoNotMakeTwoStrikesTheSameEvent() {

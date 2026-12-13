@@ -141,6 +141,16 @@ public class FactionMemory extends PersistentState {
         return true;
     }
 
+    boolean briefStation(UUID owner, com.terminaldetector.drmd.world.orbit.StationSignal signal, long now) {
+        var note = report(owner, EnclaveReport.Topic.ORBITAL);
+        if (note == null) return false;
+        var update = note.briefing(signal, now);
+        if (update == note) return false;
+        notes(owner).put(note.topic(),update);
+        markDirty();
+        return true;
+    }
+
     int stock(EnclaveSite site) { return supply.stock(site); }
 
 	boolean exchangeKit(EnclaveSite site, UUID owner, int tick, boolean restock) {

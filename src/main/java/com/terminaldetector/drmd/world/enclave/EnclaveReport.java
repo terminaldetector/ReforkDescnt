@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.enclave;
 
 import com.terminaldetector.drmd.network.IntelSync;
+import com.terminaldetector.drmd.world.orbit.StationSignal;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.util.math.BlockPos;
 
@@ -9,7 +10,25 @@ import java.util.UUID;
 /** A player's dated account of one conversation, never a live sensor or mission receipt. */
 record EnclaveReport(Topic topic, String clue, BlockPos target, BlockPos herald,
                      EnclaveOrigin origin, Role role, UUID speaker, long tick,
-                     long eventId, long eventTick, boolean inspected) {
+                     long eventId, long eventTick, boolean inspected, StationSignal station, long stationTick) {
+    EnclaveReport(Topic topic, String clue, BlockPos target, BlockPos herald, EnclaveOrigin origin,
+                  Role role, UUID speaker, long tick, long eventId, long eventTick, boolean inspected) {
+        this(topic,clue,target,herald,origin,role,speaker,tick,eventId,eventTick,inspected,null,0);
+    }
+
+    boolean canBrief() {
+        return topic == Topic.ORBITAL && inspected && "station".equals(clue);
+    }
+
+    EnclaveReport briefing(StationSignal signal, long now) {
+        if (!canBrief() || station == signal) return this;
+        return new EnclaveReport(topic,clue,target,herald,origin,role,speaker,tick,eventId,eventTick,true,signal,now);
+    }
+
+    String signalKey() {
+        return station == null ? "" : station.name().toLowerCase(java.util.Locale.ROOT);
+    }
+
     EnclaveReport(Topic topic, String clue, BlockPos target, BlockPos herald, EnclaveOrigin origin,
                   Role role, UUID speaker, long tick) {
         this(topic, clue, target, herald, origin, role, speaker, tick, 0, 0, false);
@@ -41,7 +60,7 @@ record EnclaveReport(Topic topic, String clue, BlockPos target, BlockPos herald,
     private static IntelSync.Note display(EnclaveReport report) {
         return report == null ? null : new IntelSync.Note(report.clue, report.target, report.herald,
                 report.origin.id, report.role.name().toLowerCase(java.util.Locale.ROOT), report.tick,
-                report.eventId,report.eventTick,report.inspected);
+                report.eventId,report.eventTick,report.inspected,report.signalKey(),report.stationTick);
     }
 
     static IntelSync.View view(FactionMemory memory, UUID player) {
@@ -62,15 +81,25 @@ record EnclaveReport(Topic topic, String clue, BlockPos target, BlockPos herald,
             tag.putLong("eventId",eventId);
             tag.putLong("eventTick",eventTick);
             tag.putBoolean("inspected",inspected);
+            if (station != null) {
+                tag.putString("station",station.name());
+                tag.putLong("stationTick",stationTick);
+            }
         }
         return tag;
     }
 
     static EnclaveReport read(Topic topic,NbtCompound tag) {
-        return new EnclaveReport(topic,tag.getString("clue"),point(tag,"target"),point(tag,"source"),
+        var report = new EnclaveReport(topic,tag.getString("clue"),point(tag,"target"),point(tag,"source"),
                 EnclaveOrigin.valueOf(tag.getString("origin")),Role.valueOf(tag.getString("role")),
                 tag.containsUuid("speaker") ? tag.getUuid("speaker") : null, tag.getLong("tick"),
                 tag.getLong("eventId"),tag.getLong("eventTick"),tag.getBoolean("inspected"));
+        if (!tag.contains("station")) return report;
+        try {
+            return report.briefing(StationSignal.valueOf(tag.getString("station")), tag.getLong("stationTick"));
+        } catch (IllegalArgumentException futureSignal) {
+            return report;
+        }
     }
 
     private static BlockPos point(NbtCompound tag,String name) {

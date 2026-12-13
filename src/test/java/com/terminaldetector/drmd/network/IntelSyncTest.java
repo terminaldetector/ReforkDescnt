@@ -76,6 +76,9 @@ class IntelSyncTest {
         IntelSync.pin(world,pending,false);
         deliver(null,gate,inspected);
         assertTrue(IntelSync.selected(world,inspected,false));
+        var report=new IntelSync.Note("station",gate.target(),herald,"miners","smith",45000,45,23000,true,"offline",75120);
+        deliver(null,gate,report);
+        assertTrue(IntelSync.selected(world,report,false));
         assertEquals(gate.target(),IntelSync.pin(world).pos());
         deliver(null,gate,new IntelSync.Note("debris",gate.target(),herald,"miners","smith",83000,46,81000,false));
         assertNull(IntelSync.pin(world));

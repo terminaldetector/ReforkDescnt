@@ -153,11 +153,18 @@ final class OrbitalStationLaser {
     }
 
     private static boolean enabled(ServerWorld world, BlockBodyEntity dock, BlockBodyEntity section) {
-        if (section == null || dock.controlCore().bound()
-                || !BodyControlCore.isCore(dock.getLocalBlock(CORE)) || !dock.getLocalBlock(EMITTER).isOf(ModWorldBlocks.SHIP_LASER)
-                || !OrbitalStationEngineering.powered(section)) return false;
-        return BodyJointRegistry.get(world).find(OrbitalStationEngineering.weldId(dock.getUuid())).filter(w ->
-                w.a().body().equals(dock.getUuid()) && w.b().body().equals(section.getUuid())).isPresent();
+        return section != null && !dock.controlCore().bound() && intact(dock)
+                && OrbitalStationEngineering.powered(section) && welded(world, dock.getUuid(), section.getUuid());
+    }
+
+    static boolean intact(BlockBodyEntity dock) {
+        return BodyControlCore.isCore(dock.getLocalBlock(CORE))
+                && dock.getLocalBlock(EMITTER).isOf(ModWorldBlocks.SHIP_LASER);
+    }
+
+    static boolean welded(ServerWorld world, UUID dock, UUID section) {
+        return BodyJointRegistry.get(world).find(OrbitalStationEngineering.weldId(dock)).filter(w ->
+                w.a().body().equals(dock) && w.b().body().equals(section)).isPresent();
     }
 
     private static boolean withinArc(Vec3d origin, Vec3d axis, Vec3d point) {

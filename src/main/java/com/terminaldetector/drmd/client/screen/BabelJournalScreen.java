@@ -198,8 +198,25 @@ public final class BabelJournalScreen extends Screen {
         fitted(ctx,label(orbital?"contact":"speaker",note.tick()/24000+1,origin,role),
                 left+10,speakerY,space,CYAN,false);
         int bodyY=speakerY+(orbital?15:20);
-        paragraph(ctx,Text.translatable("dialogue.drmd.contact."+note.clue(),note.target().toShortString()),
-                bodyY,bottom-91-bodyY);
+        if(orbital && note.inspected() && "station".equals(note.clue())){
+            // Replace the obsolete inspection instruction. This is a dated report, not live telemetry.
+            String signal=note.station();
+            if(!signal.isEmpty()){
+                int color=switch(signal){
+                    case "active" -> AMBER;
+                    case "destroyed" -> RED;
+                    case "captured","offline" -> GREEN;
+                    default -> DIM;
+                };
+                fitted(ctx,label("dock",note.stationTick()/24000+1),left+10,bodyY,space,color,false);
+                bodyY+=13;
+            }
+            paragraph(ctx,Text.translatable("dialogue.drmd.contact.dock_"+(signal.isEmpty()?"return":signal)),
+                    bodyY,bottom-91-bodyY);
+        }else{
+            paragraph(ctx,Text.translatable("dialogue.drmd.contact."+note.clue(),note.target().toShortString()),
+                    bodyY,bottom-91-bodyY);
+        }
         point(ctx,targetPin,label("target"),note.target());
         point(ctx,sourcePin,label("source"),note.herald());
         ctx.fill(left,bottom-29,right,bottom,0xff112833);

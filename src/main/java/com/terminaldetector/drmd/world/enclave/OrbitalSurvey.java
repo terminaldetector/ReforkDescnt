@@ -78,6 +78,7 @@ final class OrbitalSurvey {
         player.sendMessage(Text.translatable("dialogue.drmd.contact.survey_done",note.eventId(),
                 Text.translatable("dialogue.drmd.contact.origin."+note.origin().id),
                 memory.getRep(player.getUuid(),note.origin())),false);
+        if (note.canBrief()) player.sendMessage(Text.translatable("dialogue.drmd.contact.dock_return"),false);
         return true;
     }
 

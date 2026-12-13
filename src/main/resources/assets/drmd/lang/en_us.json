@@ -911,5 +911,12 @@
   "dialogue.drmd.contact.impact": "An impact scar was recorded at %s. Its cause is unknown.",
   "dialogue.drmd.contact.survey_task": "Inspect impact #%s within 8 blocks. Pin it under Journal → Reports → Orbit.",
   "dialogue.drmd.contact.survey_seen": "Impact #%s inspected.",
-  "dialogue.drmd.contact.survey_done": "Impact #%s inspected. %s · reputation %s"
+  "dialogue.drmd.contact.survey_done": "Impact #%s inspected. %s · reputation %s",
+  "drmd.babel.journal.dock": "Dock report  ·  Day %s",
+  "dialogue.drmd.contact.dock_active": "The dock laser is active. Fly into the engineering gallery from the rear. Cut power with the lever on the middle deck reactor.",
+  "dialogue.drmd.contact.dock_offline": "The dock laser is offline. Repairs could bring it back online.",
+  "dialogue.drmd.contact.dock_captured": "The dock is under manual control. Automatic strikes are suspended.",
+  "dialogue.drmd.contact.dock_destroyed": "The laser dock was destroyed. Other station sections may still be intact.",
+  "dialogue.drmd.contact.dock_unknown": "No confirmed reading from the laser dock. Ask for another report later.",
+  "dialogue.drmd.contact.dock_return": "Ask an enclave herald about the station’s laser dock."
 }
