@@ -1,10 +1,14 @@
 package com.terminaldetector.drmd.world.geometry;
 
+import com.terminaldetector.drmd.world.level.WorldModeAuthority;
 import net.minecraft.block.*;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.shape.*;
 import net.minecraft.world.BlockView;
+import net.minecraft.world.ChunkRegion;
+import net.minecraft.world.EmptyBlockView;
+import net.minecraft.world.chunk.ProtoChunk;
 import java.util.Set;
 
 /** Non-destructive adapter: vanilla states, growth, drops and saves retain their identity. */
@@ -33,6 +37,16 @@ public final class NaturalGeometry {
     }
     public static boolean applies(BlockState state) {
         return material(state)==HybridMaterialPolicy.Mask.SMOOTH_NATURAL;
+    }
+    /**
+     * Placement checks during decoration (including SnowAndFreezeFeature) see temporary,
+     * incomplete neighbours. Use block-defined support there. CubeGenRegion and
+     * CubeScratchChunk inherit these two vanilla classes, even on a generation worker.
+     * Never use the thread name to decide whether a live collider is needed.
+     */
+    public static boolean usesLiveShape(BlockState state, BlockView world) {
+        return world != EmptyBlockView.INSTANCE && !(world instanceof ChunkRegion)
+                && !(world instanceof ProtoChunk) && applies(state) && !WorldModeAuthority.isVanilla(world);
     }
     /** Read original log properties; never substitute the material or mutate its palette state. */
     public static HybridMesh.LogAxis logAxis(BlockState state) {

@@ -3,5 +3,5 @@
   "minVersion": "0.8.7",
   "package": "com.terminaldetector.drmd.cubic.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["CubicSaveCompletionMixin"]
+  "mixins": ["CubicSaveCompletionMixin", "SparseColumnFlagsMixin"]
 }
