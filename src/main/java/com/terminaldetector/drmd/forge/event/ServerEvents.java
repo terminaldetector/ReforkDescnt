@@ -10,6 +10,7 @@ import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerLifecycleEvents;
 import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
 import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerWorldEvents;
 import com.terminaldetector.drmd.forge.event.player.PlayerBlockBreakEvents;
+import com.terminaldetector.drmd.world.contraption.SupportLossQueue;
 import java.util.ArrayDeque;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -73,6 +74,7 @@ public final class ServerEvents {
             if (e.level instanceof ServerWorld world) {
                 pending(world).drain(world);
                 ServerTickEvents.END_WORLD_TICK.fire(f -> f.accept(world));
+                SupportLossQueue.tick(world);
             }
         });
         bus.addListener((LevelEvent.Unload e) -> {

@@ -1,0 +1,143 @@
+package com.terminaldetector.drmd;
+
+import com.terminaldetector.drmd.physics.PhysicsProfileState;
+import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
+import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
+import net.minecraft.block.Blocks;
+import net.minecraft.test.GameTest;
+import net.minecraft.test.TestContext;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
+
+/** Only normal world edits and ticks. Never calls the queue or body integrator directly. */
+@GameTestPrefix("drmd.supportlossgametests")
+public final class SupportLossGameTests {
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="support-loss",tickLimit=240)
+    public void aCutTransfersOnlyDisconnectedMaterialAndGravityMovesIt(TestContext c) {
+        var world=c.getWorld();
+        var roof=c.getAbsolutePos(new BlockPos(600000,100,65000));
+        var pillar=roof.down();
+        var other=pillar.east(8);
+        var single=roof.west(12);
+        var protectedCell=roof.north(12);
+        var rebuilt=roof.south(12);
+        var tree=roof.east(12);
+        var chunks=new AiFixtureChunks(world,roof,1);
+        long[] start={-1};
+        c.runAtEveryTick(()->{
+            world.resetIdleTimeout();
+            if(start[0]<0){
+                if(!chunks.entityTicking(roof,single,protectedCell,rebuilt,tree))return;
+                c.assertTrue(PhysicsProfileState.expanded(world),"Expanded physics required");
+                start[0]=world.getTime();
+                for(var p:java.util.List.of(pillar,other,single.down(),protectedCell.down(),rebuilt.down(),tree.down())) {
+                    world.setBlockState(p.down(),Blocks.BEDROCK.getDefaultState(),2);
+                    world.setBlockState(p,Blocks.BRICKS.getDefaultState(),2);
+                }
+                for(int x=-8;x<=8;x++)for(int z=-8;z<=8;z++)
+                    world.setBlockState(roof.add(x,0,z),((x&1)==0?Blocks.STONE:Blocks.OAK_PLANKS).getDefaultState(),2);
+                world.setBlockState(single,Blocks.IRON_BLOCK.getDefaultState(),2);
+                world.setBlockState(rebuilt,Blocks.GLASS.getDefaultState(),2);
+                world.setBlockState(protectedCell,Blocks.BRICKS.getDefaultState(),2);
+                world.setBlockState(protectedCell.up(),Blocks.CHEST.getDefaultState(),2);
+                for(int y=0;y<4;y++)world.setBlockState(tree.up(y),Blocks.OAK_LOG.getDefaultState(),2);
+                world.setBlockState(tree.up(4),Blocks.OAK_LEAVES.getDefaultState(),2);
+                world.breakBlock(pillar,false);
+                world.breakBlock(single.down(),false);
+                world.breakBlock(protectedCell.down(),false);
+                world.breakBlock(rebuilt.down(),false);
+                world.setBlockState(rebuilt.down(),Blocks.BRICKS.getDefaultState(),2);
+                world.setBlockState(tree.down(),Blocks.AIR.getDefaultState(),2);
+                return;
+            }
+            long elapsed=world.getTime()-start[0];
+            if(elapsed==8){
+                c.assertTrue(world.getBlockState(roof).isOf(Blocks.STONE),"second pillar retains the roof");
+                world.breakBlock(other,false);
+            }
+            if(elapsed<24)return;
+            var bodies=BodySpatialIndex.query(world,new Box(roof).expand(25)).stream()
+                .filter(BlockBodyEntity::physicsGravity).toList();
+            String info=" elapsed="+elapsed+" sizes="+bodies.stream().map(b->b.cells().size()).toList();
+            c.assertTrue(world.getBlockState(protectedCell).isOf(Blocks.BRICKS)
+                &&world.getBlockEntity(protectedCell.up())!=null,"preserve container"+info);
+            c.assertTrue(world.getBlockState(rebuilt).isOf(Blocks.GLASS),"replacement support retained"+info);
+            for(int size:new int[]{1,5,289}) {
+                var matches=bodies.stream().filter(b->b.cells().size()==size).toList();
+                c.assertTrue(matches.size()==1,"one falling section of size "+size+info);
+                double initial=roof.getY()+(size==5?2.5:.5);
+                c.assertTrue(matches.getFirst().physicsCentre().y<initial-.15,"gravity lowered section "+size+info);
+            }
+            c.assertTrue(bodies.size()==3&&world.getBlockState(single).isAir()&&world.getBlockState(tree).isAir()
+                &&world.getBlockState(tree.up(4)).isAir(),"single transfer of canopy and isolated block"+info);
+            for(int x=-8;x<=8;x++)for(int z=-8;z<=8;z++)c.assertTrue(world.getBlockState(roof.add(x,0,z)).isAir(),"no static roof copies");
+            System.out.println("SUPPORT_LOSS_PASS"+info);
+            bodies.forEach(BlockBodyEntity::discard);
+            chunks.close();
+            c.complete();
+        });
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="body-carry")
+    public void carryAndRelease(TestContext c) {
+        new BodyWorldAccessGameTests().emptyHandCarriesOnePhysicalOwnerAndReleasePreservesGravity(c);
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="high-rise",tickLimit=300)
+    public void wholeBuildingAndBamboo(TestContext c) {
+        var world=c.getWorld();
+        var floor=c.getAbsolutePos(new BlockPos(602000,135,65000));
+        var bamboo=floor.east(15);
+        var chunks=new AiFixtureChunks(world,floor,1);
+        long[] start={-1};
+        int[] count={0};
+        c.runAtEveryTick(()->{
+            world.resetIdleTimeout();
+            if(start[0]<0) {
+                if(!chunks.entityTicking(floor.add(-10,0,-10),floor.add(10,0,10),bamboo))return;
+                start[0]=world.getTime();
+                world.setBlockState(floor.down(2),Blocks.BEDROCK.getDefaultState(),2);
+                world.setBlockState(floor.down(),Blocks.BRICKS.getDefaultState(),2);
+                // Eight storeys with slabs at each level and a hollow interior.
+                for (int y=0;y<32;y++) for(int x=-10;x<=10;x++) for(int z=-10;z<=10;z++) {
+                    if(y%4!=0 && Math.max(Math.abs(x),Math.abs(z))<10) continue;
+                    world.setBlockState(floor.add(x,y,z),(y%4==0?Blocks.STONE:Blocks.BRICKS).getDefaultState(),2);
+                    count[0]++;
+                }
+                // Rest the hatch on the top wall, not on an empty interior cell.
+                world.setBlockState(floor.up(32).east(10), Blocks.SPRUCE_TRAPDOOR.getDefaultState(),2);
+                world.setBlockState(bamboo.down(2),Blocks.BEDROCK.getDefaultState(),2);
+                world.setBlockState(bamboo.down(),Blocks.DIRT.getDefaultState(),2);
+                for(int i=0;i<7;i++)world.setBlockState(bamboo.up(i),Blocks.BAMBOO.getDefaultState(),2);
+                var stem=world.getBlockState(bamboo).getCollisionShape(world,bamboo).getBoundingBox();
+                c.assertTrue(stem.maxX-stem.minX>0 && stem.maxX-stem.minX<.3,"thin live bamboo collision");
+                c.assertTrue(!Blocks.SUGAR_CANE.getDefaultState().getCollisionShape(world,bamboo).isEmpty(),
+                        "sugar cane has a collision volume in Expanded");
+                world.breakBlock(bamboo,false);
+                world.breakBlock(floor.down(),false);
+                return;
+            }
+            if(world.getTime()-start[0]<36)return;
+            var bodies=BodySpatialIndex.query(world,new Box(floor).expand(64)).stream()
+                    .filter(BlockBodyEntity::physicsGravity).toList();
+            var blocks=bodies.stream().flatMap(b->b.cells().stream()).toList();
+            var detail=" cells="+blocks.size()+" masonry="+count[0]+" sizes="+bodies.stream().map(b->b.cells().size()).toList();
+            c.assertTrue(world.getBlockState(bamboo.down()).isOf(Blocks.DIRT),"root soil stays on its foundation"+detail);
+            c.assertTrue(bodies.size()==2 && bodies.stream().anyMatch(b -> b.cells().size()==count[0]+1),
+                    "one connected building, one detached stalk"+detail);
+            c.assertTrue(blocks.stream().filter(p->p.state().isOf(Blocks.BAMBOO)).count()==6,"whole thin column"+detail);
+            c.assertTrue(blocks.stream().filter(p->p.state().isOf(Blocks.STONE)||p.state().isOf(Blocks.BRICKS)).count()==count[0],
+                    "every wall and floor cell moves exactly once"+detail);
+            c.assertTrue(bodies.stream().anyMatch(b->b.cells().stream().anyMatch(p->p.state().isOf(Blocks.SPRUCE_TRAPDOOR)
+                    && b.canUseLocalBlock(p.pos()))),"working trapdoor"+detail);
+            c.assertTrue(world.getBlockState(floor).isAir()&&world.getBlockState(floor.east(10).up(31)).isAir(),
+                    "a full column was transferred"+detail);
+            System.out.println("HIGH_RISE_PASS"+detail);
+            bodies.forEach(BlockBodyEntity::discard);
+            chunks.close();
+            c.complete();
+        });
+    }
+}

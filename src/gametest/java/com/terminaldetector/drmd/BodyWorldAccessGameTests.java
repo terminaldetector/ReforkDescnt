@@ -4,6 +4,8 @@ import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.boarding.*;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.entity.ModEntities;
+import com.terminaldetector.drmd.physics.PhysicsProfile;
+import com.terminaldetector.drmd.physics.PhysicsProfileState;
 import net.minecraftforge.gametest.GameTestPrefix;
 import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
@@ -222,4 +224,36 @@ public final class BodyWorldAccessGameTests {
   }finally{body.discard();p.discard();}c.complete();
  }
 
+ public void emptyHandCarriesOnePhysicalOwnerAndReleasePreservesGravity(TestContext c) {
+  var body=fixture(c,Map.of(BlockPos.ORIGIN,Blocks.IRON_BLOCK.getDefaultState()));
+  var p=c.createMockCreativeServerPlayerInWorld();
+  var profile=PhysicsProfileState.get(c.getWorld());var saved=profile.profile();
+  var grab=new BodyBlockInteraction.Edit(body.getUuid(),body.shapeRevision(),BlockPos.ORIGIN,BodyBlockInteraction.CARRY);
+  var release=new BodyBlockInteraction.Edit(body.getUuid(),body.shapeRevision(),BlockPos.ORIGIN,BodyBlockInteraction.RELEASE);
+  try {
+   DescentPlayerData.get(p).setEnabled(false);
+   p.changeGameMode(GameMode.SURVIVAL);
+   p.setStackInHand(Hand.MAIN_HAND,ItemStack.EMPTY);
+   var centre=body.physicsCentre();
+   p.setPosition(centre.add(0,-1.62,-2.5));p.setYaw(0);p.setPitch(0);
+   c.assertTrue(!FragmentCarry.candidate(body),"static structures are not hand fragments");
+   body.setPhysicsGravity(true);
+   profile.set(PhysicsProfile.STANDARD);
+   c.assertTrue(!BodyBlockInteraction.receive(p,grab),"standard physics does not allow a forged carry");
+   profile.set(PhysicsProfile.EXPANDED);
+   c.assertTrue(!BodyBlockInteraction.receive(p,new BodyBlockInteraction.Edit(body.getUuid(),1,BlockPos.ORIGIN,BodyBlockInteraction.CARRY)),"stale revision rejected");
+   c.assertTrue(BodyBlockInteraction.receive(p,grab),"real empty-hand survival ray grips the material");
+   p.setPitch(-25);BodyBlockInteraction.tick(p);
+   near(c,body.physicsCentre(),centre,"gripping does not teleport material");
+   c.assertTrue(body.physicsVelocity().y>0 && body.physicsGravity(),"hand applies an upward impulse with gravity still on");
+   c.assertTrue(BodyBlockInteraction.receive(p,release)&&!BodyBlockInteraction.receive(p,release),"one exclusive grip releases exactly once");
+   body.tick();
+   c.assertTrue(body.physicsCentre().y>centre.y && body.cells().size()==1 && p.getMainHandStack().isEmpty(),"D6 integrates the original fragment without an inventory copy");
+   c.assertTrue(body.setLocalBlock(BlockPos.ORIGIN,com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_CONTROL_CORE.getDefaultState())
+     && !FragmentCarry.candidate(body),"functional ship components never qualify as loose material");
+  }finally{
+   BodyBlockInteraction.receive(p,release);profile.set(saved);body.discard();p.discard();
+  }
+  c.complete();
+ }
 }

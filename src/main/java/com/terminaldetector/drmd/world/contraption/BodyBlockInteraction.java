@@ -21,7 +21,7 @@ import java.util.*;
 
 /** Server-authoritative mining/placement into a loaded moving local grid, never vanilla world edits. */
 public final class BodyBlockInteraction {
-    public static final int MINE=0,STOP=1,PLACE=2,USE=3;
+    public static final int MINE=0,STOP=1,PLACE=2,USE=3,CARRY=4,RELEASE=5;
     public record Edit(UUID body,long revision,BlockPos local,int action) implements CustomPayload {
         public static final Id<Edit> ID=new Id<>(Identifier.of("drmd","body_edit"));
         public static final PacketCodec<RegistryByteBuf,Edit> CODEC=PacketCodec.of((p,b)->{
@@ -46,8 +46,8 @@ public final class BodyBlockInteraction {
         PayloadTypeRegistry.playC2S().register(Edit.ID,Edit.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(Edit.ID,(e,c)->c.server().execute(()->receive(c.player(),e)));
         ServerTickEvents.END_WORLD_TICK.register(w->{for(var p:com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem.players(w))tick(p);});
-        ServerPlayConnectionEvents.DISCONNECT.register((h,s)->{MINING.remove(h.player.getUuid());LAST_ACTION.remove(h.player.getUuid());BUDGET.remove(h.player.getUuid());});
-        ServerLifecycleEvents.SERVER_STOPPED.register(s->{MINING.clear();LAST_ACTION.clear();BUDGET.clear();});
+        ServerPlayConnectionEvents.DISCONNECT.register((h,s)->{MINING.remove(h.player.getUuid());LAST_ACTION.remove(h.player.getUuid());BUDGET.remove(h.player.getUuid());FragmentCarry.release(h.player.getUuid(),null);});
+        ServerLifecycleEvents.SERVER_STOPPED.register(s->{MINING.clear();LAST_ACTION.clear();BUDGET.clear();FragmentCarry.clear();});
     }
     public static Optional<Target> target(PlayerEntity p,Vec3d from,Vec3d direction,double reach) {
         return target(p,from,direction,reach,b->new BodyPose(b.massPosition(),b.rotation()));
@@ -88,12 +88,20 @@ public final class BodyBlockInteraction {
         return target;
     }
     public static boolean receive(ServerPlayerEntity p,Edit e) {
-        if(!p.getServer().isOnThread()||e.action<0||e.action>USE)return false;
+        if(!p.getServer().isOnThread()||e.action<0||e.action>RELEASE)return false;
+        if(e.action==RELEASE)return FragmentCarry.release(p.getUuid(),e.body);
         if(e.action==STOP){MINING.remove(p.getUuid());return true;}
         long now=p.getServer().getTicks();var budget=BUDGET.get(p.getUuid());
         int count=budget!=null&&budget.tick()==now?budget.count():0;if(count>=4)return false;
         BUDGET.put(p.getUuid(),new Budget(now,count+1));
+        if(e.action==CARRY && FragmentCarry.pulse(p,e))return true;
         var target=validated(p,e);if(target.isEmpty())return false;
+        if(e.action==CARRY) {
+            if(!FragmentCarry.begin(p,target.get(),e))return false;
+            MINING.remove(p.getUuid());
+            return true;
+        }
+        FragmentCarry.release(p.getUuid(),null);
         if(e.action==USE){if(now-LAST_ACTION.getOrDefault(p.getUuid(),Long.MIN_VALUE/2)<4)return false;var t=target.get();boolean used=t.body().useLocalBlock(p,t.hit().localBlock());if(used){LAST_ACTION.put(p.getUuid(),now);MINING.remove(p.getUuid());}return used;}
         if(e.action==MINE&&!creative(p)) {
             var old=MINING.get(p.getUuid());
@@ -105,6 +113,7 @@ public final class BodyBlockInteraction {
         if(edited){LAST_ACTION.put(p.getUuid(),now);MINING.remove(p.getUuid());}return edited;
     }
     public static void tick(ServerPlayerEntity p) {
+        FragmentCarry.tick(p);
         var mine=MINING.get(p.getUuid());if(mine==null)return;
         long now=p.getServer().getTicks();if(mine.lastAdvanced==now)return;mine.lastAdvanced=now;
         if(p.getServer().getTicks()-mine.lastPulse>4||p.getWorld().getRegistryKey()!=mine.dimension

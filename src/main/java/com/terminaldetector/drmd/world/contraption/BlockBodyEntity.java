@@ -376,7 +376,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             else if(BodyLocalDoors.supports(cell.state()))bounds=BodyLocalDoors.collisionBounds(cell.pos(),cell.state());
             else if(cell.state().isOf(Blocks.LEVER))bounds=bounds(cell.state().getOutlineShape(net.minecraft.world.EmptyBlockView.INSTANCE,BlockPos.ORIGIN).getBoundingBox().offset(cell.pos()));
             else if(BlastStructuralCollapse.partialMaterial(cell.state())) {
-                var shape=cell.state().getCollisionShape(net.minecraft.world.EmptyBlockView.INSTANCE,BlockPos.ORIGIN);
+                var shape=StructuralMaterials.shape(cell.state());
                 bounds=shape.isEmpty()?new BodyBounds(new Vec3(cell.pos().getX(),cell.pos().getY(),cell.pos().getZ()),
                     new Vec3(cell.pos().getX()+1,cell.pos().getY()+1,cell.pos().getZ()+1)):bounds(shape.getBoundingBox().offset(cell.pos()));
             }
@@ -416,7 +416,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                     shaped.add(new BodyBounds(new Vec3(pos.getX()+shape.minX(),pos.getY()+shape.minY(),pos.getZ()+shape.minZ()),
                         new Vec3(pos.getX()+shape.maxX(),pos.getY()+shape.maxY(),pos.getZ()+shape.maxZ())));
                 else if(BlastStructuralCollapse.partialMaterial(state)) {
-                    var shape=state.getCollisionShape(net.minecraft.world.EmptyBlockView.INSTANCE,BlockPos.ORIGIN);
+                    var shape=StructuralMaterials.shape(state);
                     for(var box:shape.getBoundingBoxes())shaped.add(bounds(box.offset(pos)));
                 }
                 else if(mesh!=null||state.isOf(Blocks.LEVER)||BodyLocalHatches.supports(state)||BodyLocalDoors.supports(state))shaped.add(cellBounds.get(pos));

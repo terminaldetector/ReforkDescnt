@@ -130,9 +130,23 @@ final class TLauncher {
     private final List<Edit> changes = new ArrayList<>();
     private final Set<Path> disabled = new LinkedHashSet<>();
     private final Pack pack;
+    private final UngravitySetup.Entry previous;
+
+    boolean verifiedPrevious(Path path) throws IOException {
+        return path.equals(pack.root.resolve(previous.name())) && UngravitySetup.matches(path, previous);
+    }
 
     private TLauncher(Pack pack, List<UngravitySetup.Entry> entries) throws IOException {
         this.pack = pack;
+        var current = entries.stream().filter(e -> e.name().startsWith("mods/drmd-")).findFirst().orElseThrow();
+        previous = new UngravitySetup.Entry(pack.loader, "mods/drmd-6dof-1.1.36-stage-b.12.9-" + pack.loader + ".14.jar",
+                pack.loader.equals("forge") ? "746cc4bac460eb9530d64d1d3435d55e44be27f4ba9d623463de01e6ec5ef79c"
+                : "e6ed05880afa48a12233089d81beeaea12afcf587fb3c3f1c389ce638a5140b8", "-");
+        UngravitySetup.checkProfile(pack.root, entries, this);
+        for (var suffix : List.of("", OFF)) {
+            var oldFile = pack.root.resolve(previous.name() + suffix);
+            if (UngravitySetup.matches(oldFile, previous)) disabled.add(oldFile);
+        }
         var targets = new HashSet<String>();
         for (var item : entries) {
             if (!item.name().endsWith(".jar")) continue;
@@ -152,6 +166,18 @@ final class TLauncher {
                 var path = value(meta, "path").replace('\\','/').toLowerCase(Locale.ROOT);
                 if (path.endsWith(OFF)) path = path.substring(0, path.length() - OFF.length());
                 if (!path.contains("/")) path = "mods/" + path;
+                if (path.equals(previous.name()) && (disabled.contains(pack.root.resolve(previous.name())) || disabled.contains(pack.root.resolve(previous.name() + OFF)))) {
+                    if (!value(meta, "url").isBlank() && !value(mod, "userInstall").equalsIgnoreCase("true"))
+                        throw new IOException("Эту версию Ungravity обновляет сам TL MODS. Выберите чистую сборку.");
+                    meta.addProperty("path", current.name());
+                    try (var data = UngravitySetup.resource(current.name())) {
+                        byte[] bytes = data.readAllBytes();
+                        meta.addProperty("size", bytes.length);
+                        meta.addProperty("sha1", HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-1").digest(bytes)));
+                    } catch (java.security.NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+                    path = current.name();
+                    edited = true;
+                }
                 if (!targets.contains(path)) continue;
                 String state = value(mod, "stateGameElement");
                 if (state.equalsIgnoreCase("NO_ACTIVE")) {
@@ -203,6 +229,9 @@ final class TLauncher {
                 changed.add(edit);
             }
             for (Path off : disabled) {
+                if ((off.equals(pack.root.resolve(previous.name())) || off.equals(pack.root.resolve(previous.name() + OFF)))
+                        && !UngravitySetup.matches(off, previous))
+                    throw new IOException("Файл изменился во время установки " + off);
                 Files.move(off, saved.resolve(off.getFileName()));
                 moved.add(off);
             }
@@ -233,7 +262,6 @@ final class TLauncher {
         System.out.println("TL MODS  ·  " + pack);
         boolean dh = pack.loader.equals("neoforge");
         var entries = UngravitySetup.plan(pack.loader, dh);
-        UngravitySetup.checkProfile(pack.root, entries);
         var activation = new TLauncher(pack, entries);
         UngravitySetup.install(pack.loader, pack.root, dh, offline, System.out::println, activation);
         System.out.println("Готово. В TLauncher выберите «" + pack.root.getFileName() + "» и запустите игру.");

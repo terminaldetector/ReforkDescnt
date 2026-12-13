@@ -5,6 +5,7 @@
   "mixins": [
     "PlayerEntityMixin",
     "CubicChunkMixin",
+    "SupportLossMixin",
     "LazyChunkUpdatesMixin",
     "ContinuumSpawnMixin",
     "SkySectionIndexMixin",

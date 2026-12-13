@@ -60,6 +60,8 @@ public class DescentClient {
         FlightBodyClient.register();
         com.terminaldetector.drmd.client.hud.TerrainMap3d.registerImpactMarkers();
         com.terminaldetector.drmd.client.flight.BodyEditClient.register();
+        com.terminaldetector.drmd.world.contraption.StemCollision.bindClient(
+                () -> DescentClientState.physicsProfile == com.terminaldetector.drmd.physics.PhysicsProfile.EXPANDED);
 		com.terminaldetector.drmd.world.access.CubicAvailability.bindClientThread(
 				()->net.minecraft.client.MinecraftClient.getInstance().isOnThread());
 		com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(

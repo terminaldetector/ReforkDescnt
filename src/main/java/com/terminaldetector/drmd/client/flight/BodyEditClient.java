@@ -2,35 +2,62 @@ package com.terminaldetector.drmd.client.flight;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.input.DroneCombatInput;
 import com.terminaldetector.drmd.world.contraption.BodyBlockInteraction;
+import com.terminaldetector.drmd.world.contraption.FragmentCarry;
+import com.terminaldetector.drmd.physics.PhysicsProfile;
 import com.terminaldetector.drmd.world.portal.gun.PortalProjectorItem;
 import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.Hand;
 public final class BodyEditClient {
- private static BodyBlockInteraction.Edit mining;
+ private static BodyBlockInteraction.Edit mining,carrying;
+ private static int lastCarry;
  private static net.minecraft.client.network.ClientPlayerEntity owner;
  private static int lastMine=-100,lastPlace=-100;
  private BodyEditClient(){}
  public static void register(){ClientTickEvents.END_CLIENT_TICK.register(c->{
+  if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;}
   if(mining!=null&&(!eligible(c)||!c.options.attackKey.isPressed()))stop();
+  if(carrying!=null){
+   if(!eligible(c)||!c.options.useKey.isPressed()||c.options.attackKey.isPressed()||!emptyHand(c))release(c);
+   else if(c.player.age-lastCarry>=3){lastCarry=c.player.age;ClientPlayNetworking.send(carrying);}
+  }
  });}
+ private static boolean emptyHand(MinecraftClient c){
+  return DescentClientState.physicsProfile==PhysicsProfile.EXPANDED&&c.player.getMainHandStack().isEmpty()&&!c.player.isUsingItem();
+ }
+ private static void release(MinecraftClient c){
+  if(carrying==null)return;
+  if(c.player!=null&&owner==c.player&&ClientPlayNetworking.canSend(BodyBlockInteraction.Edit.ID))
+   ClientPlayNetworking.send(new BodyBlockInteraction.Edit(carrying.body(),carrying.revision(),carrying.local(),BodyBlockInteraction.RELEASE));
+  carrying=null;
+ }
  private static boolean eligible(MinecraftClient c){return c.player!=null&&c.world!=null&&c.currentScreen==null&&!c.player.isSpectator()
   &&!DescentClientState.enabled&&!DroneCombatInput.ownsMouse(c)&&!(c.player.getMainHandStack().getItem() instanceof PortalProjectorItem)
   &&ClientPlayNetworking.canSend(BodyBlockInteraction.Edit.ID);}
  private static BodyBlockInteraction.Target target(MinecraftClient c){
-  if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=null;}
+  if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;}
   return eligible(c)?BodyBlockInteraction.target(c.player,c.player.getEyePos(),BodyBlockInteraction.viewDirection(c.player),Math.min(16,c.player.getBlockInteractionRange()),b->{
    var predicted=BoardingClient.bodyView(b,1);return predicted==null?new BodyBlockInteraction.BodyPose(b.massPosition(),b.rotation()):new BodyBlockInteraction.BodyPose(predicted.position(),predicted.rotation());
   }).orElse(null):null;
  }
  public static boolean mine(MinecraftClient c,boolean held){
-  if(!held){stop();return false;}var target=target(c);if(target==null){stop();return false;}
+  if(!held){stop();return false;}release(c);var target=target(c);if(target==null){stop();return false;}
   var hit=target.hit();var packet=new BodyBlockInteraction.Edit(target.body().getUuid(),hit.revision(),hit.localBlock(),BodyBlockInteraction.MINE);
   if(c.player.age-lastMine<2)return true;lastMine=c.player.age;
   ClientPlayNetworking.send(packet);mining=packet;c.player.swingHand(Hand.MAIN_HAND);return true;
  }
- public static boolean place(MinecraftClient c){var target=target(c);if(target==null)return false;
+ public static boolean place(MinecraftClient c){
+  if(carrying!=null&&owner==c.player&&eligible(c)&&emptyHand(c))return true;
+  var target=target(c);if(target==null)return false;
+  if(emptyHand(c)&&!c.options.attackKey.isPressed()&&FragmentCarry.candidate(target.body())){
+   stop();
+   lastCarry=c.player.age;
+   carrying=new BodyBlockInteraction.Edit(target.body().getUuid(),target.hit().revision(),target.hit().localBlock(),BodyBlockInteraction.CARRY);
+   ClientPlayNetworking.send(carrying);
+   c.player.swingHand(Hand.MAIN_HAND);
+   return true;
+  }
   var hit=target.hit();boolean use=target.body().canUseLocalBlock(hit.localBlock(),c.player.getMainHandStack())&&!(c.player.isSneaking()&&c.player.getMainHandStack().getItem() instanceof net.minecraft.item.BlockItem);
   if(!use&&!(c.player.getMainHandStack().getItem() instanceof net.minecraft.item.BlockItem))return false;
   if(c.player.age-lastPlace<4)return true;lastPlace=c.player.age;

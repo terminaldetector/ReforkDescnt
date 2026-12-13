@@ -32,6 +32,7 @@ public final class ForgeGameTests {
         } else if (!System.getProperty("drmd.postcold.phase", "").isBlank()) {
             event.register(PostColdSettlementGameTests.class);
         } else {
+            if (Boolean.getBoolean("drmd.gametest.supportloss")) { event.register(SupportLossGameTests.class); return; }
             registerDefault(event);
         }
     }
@@ -40,6 +41,7 @@ public final class ForgeGameTests {
         event.register(ActorFrameGameTests.class);
         event.register(ArmedContactGameTests.class);
         event.register(BlastStructuralCollapseGameTests.class);
+        event.register(SupportLossGameTests.class);
         event.register(BlockBodyGameTests.class);
         event.register(BoardingGameTests.class);
         event.register(BoardingVelocityGameTests.class);

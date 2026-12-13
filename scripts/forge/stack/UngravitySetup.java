@@ -67,7 +67,7 @@ public final class UngravitySetup {
         try (var contents = Files.list(dir)) { return contents.findAny().isPresent(); }
     }
 
-    static void checkProfile(Path root, List<Entry> entries) throws IOException {
+    static void checkProfile(Path root, List<Entry> entries, TLauncher activation) throws IOException {
         if (root.getParent() == null || Set.of("mods","config","saves").contains(root.getFileName().toString().toLowerCase(Locale.ROOT)))
             throw new IOException("Выберите корень профиля Minecraft, где находятся папки mods и config.");
         for (var dir : List.of("mods","mods/ungravity","config")) {
@@ -98,6 +98,7 @@ public final class UngravitySetup {
                 for (var path : paths.toList()) {
                     String name = path.getFileName().toString().toLowerCase(Locale.ROOT);
                     if (names.contains(path) || !name.endsWith(".jar")) continue;
+                    if (activation != null && activation.verifiedPrevious(path)) continue;
                     if (Stream.of("drmd-", "ungravity", "bettercubicchunks", "distanthorizons", "create-")
                               .anyMatch(name::startsWith))
                         throw new IOException("Конфликт версий. Выберите другой профиль или уберите из него " + path.getFileName());
@@ -189,7 +190,7 @@ public final class UngravitySetup {
                         TLauncher activation) throws IOException, InterruptedException {
         var entries = plan(loader, dh);
         Path root = folder.toAbsolutePath().normalize();
-        checkProfile(root, entries);
+        checkProfile(root, entries, activation);
         Files.createDirectories(root);
         Path staging = Files.createTempDirectory(root, ".ug-setup-");
         var pending = new ArrayList<Entry>();
@@ -208,7 +209,7 @@ public final class UngravitySetup {
                     pending.add(e);
                 }
             }
-            checkProfile(root, entries);
+            checkProfile(root, entries, activation);
             for (var e : pending) {
                 var to = root.resolve(e.name);
                 Files.createDirectories(to.getParent());

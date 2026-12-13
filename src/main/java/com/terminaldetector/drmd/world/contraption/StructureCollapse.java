@@ -53,7 +53,7 @@ public final class StructureCollapse {
             selected.put(p,state);top=p.getY();
         }
         var above=access.readIfLoaded(new BlockPos(root.getX(),top+1,root.getZ()));
-        if(selected.size()<2 || above.isEmpty() || (tree?above.orElseThrow().isIn(BlockTags.LOGS):above.orElseThrow().isOf(base.getBlock())))return null;
+        if(selected.isEmpty() || above.isEmpty() || (tree?above.orElseThrow().isIn(BlockTags.LOGS):above.orElseThrow().isOf(base.getBlock())))return null;
         // Only real wood carries the trunk. Interlocking crowns must not join the
         // trunks of different generated trees into one immovable structure.
         if(tree) {
@@ -89,7 +89,7 @@ public final class StructureCollapse {
 
     private record CanopyStep(BlockPos pos,int distance) {}
 
-    private static void addCanopy(ServerWorld world,BlockPos root,Map<BlockPos,BlockState> selected) {
+    static void addCanopy(ServerWorld world,BlockPos root,Map<BlockPos,BlockState> selected) {
         var access=WorldAccess.of(world);
         var pending=new ArrayDeque<CanopyStep>();
         var seen=new HashSet<BlockPos>(selected.keySet());

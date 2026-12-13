@@ -10,13 +10,14 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.EmptyBlockView;
 import net.minecraft.world.GameMode;
 
-/** Existing vanilla oak hatches in a moving local grid. No world block or independent body. */
+/** Vanilla wooden hatches in a moving local grid. No world block or independent body. */
 public final class BodyLocalHatches {
     private BodyLocalHatches() {}
 
     // Fluid-bearing moving cells need a separate fluid contract. Never silently discard water.
     public static boolean supports(BlockState state) {
-        return state.isOf(Blocks.OAK_TRAPDOOR) && !state.get(Properties.WATERLOGGED);
+        return state.getBlock() instanceof net.minecraft.block.TrapdoorBlock
+                && state.isIn(net.minecraft.registry.tag.BlockTags.WOODEN_TRAPDOORS) && !state.get(Properties.WATERLOGGED);
     }
 
     /** Vanilla's exact single slab changes axis with OPEN/FACING/HALF, in body coordinates. */
@@ -24,7 +25,7 @@ public final class BodyLocalHatches {
         if (!supports(state)) throw new IllegalArgumentException("Unsupported local hatch");
         var shape = state.getCollisionShape(EmptyBlockView.INSTANCE, BlockPos.ORIGIN);
         var boxes = shape.getBoundingBoxes();
-        if (boxes.size() != 1) throw new IllegalStateException("Oak hatch must have one collision slab");
+        if (boxes.size() != 1) throw new IllegalStateException("Wooden hatch must have one collision slab");
         var box = boxes.getFirst().offset(cell);
         return new BodyBounds(new Vec3(box.minX, box.minY, box.minZ),
                 new Vec3(box.maxX, box.maxY, box.maxZ));

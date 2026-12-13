@@ -36,24 +36,33 @@ public final class BlastStructuralCollapse {
     }
     private static boolean enabled(ServerWorld world){return world.getServer().isOnThread()&&PhysicsProfileState.expanded(world);}
     static boolean buildingMaterial(BlockState state){
-        if(state.hasBlockEntity()||!state.getFluidState().isEmpty()||state.isAir())return false;
-        if(INERT.contains(state.getBlock())||state.isIn(BlockTags.PLANKS)||partialMaterial(state))return true;
-        // Ordinary masonry and decorative full blocks can be used in any building.
-        // Bulk stone, soil and sediment keep anchoring the surviving structure to the world.
-        var empty=net.minecraft.world.EmptyBlockView.INSTANCE;
-        return !state.isIn(BlockTags.BASE_STONE_OVERWORLD)&&!state.isIn(BlockTags.BASE_STONE_NETHER)
-            &&!state.isIn(BlockTags.DIRT)&&!state.isIn(BlockTags.SAND)&&!state.isOf(Blocks.GRAVEL)
-            &&!state.isIn(BlockTags.LOGS)&&!state.isIn(BlockTags.LEAVES)&&state.getHardness(empty,BlockPos.ORIGIN)>=0
-            &&state.isFullCube(empty,BlockPos.ORIGIN);
+        if(!StructuralMaterials.eligible(state))return false;
+        if(INERT.contains(state.getBlock())||state.isIn(BlockTags.PLANKS)||StructuralMaterials.authoredPartial(state)
+                ||StructuralMaterials.terrain(state))return true;
+        // Keep old authored palettes readable. Automatic transfer additionally requires passive().
+        if(state.isIn(BlockTags.DIRT)||state.isIn(BlockTags.SAND)||state.isIn(BlockTags.LOGS)
+                ||state.isIn(BlockTags.LEAVES))return false;
+        if((state.isIn(BlockTags.BASE_STONE_OVERWORLD)||state.isIn(BlockTags.BASE_STONE_NETHER))
+                &&!StructuralMaterials.passive(state))return false;
+        return state.isFullCube(net.minecraft.world.EmptyBlockView.INSTANCE,BlockPos.ORIGIN);
     }
     static boolean partialMaterial(BlockState state){
-        return state.getBlock() instanceof PaneBlock || state.isIn(BlockTags.SLABS)||state.isIn(BlockTags.STAIRS)
-            ||state.isIn(BlockTags.WALLS)||state.isIn(BlockTags.FENCES)||state.isIn(BlockTags.FENCE_GATES)||CreateAssembly.girder(state);
+        return (StructuralMaterials.authoredPartial(state)||BodyLocalDoors.supports(state)||BodyLocalHatches.supports(state))
+                &&StructuralMaterials.eligible(state);
     }
-    private static boolean inert(BlockState state){
-        var create = CreateAssembly.classify(state);
-        if(create != CreateAssembly.Kind.OTHER)return create == CreateAssembly.Kind.MATERIAL;
-        return buildingMaterial(state) || state.isIn(BlockTags.LOGS) && state.getFluidState().isEmpty();
+    static boolean naturalFoundation(BlockState state){
+        return StructuralMaterials.ground(state)&&StructuralMaterials.eligible(state);
+    }
+    static boolean inert(BlockState state){
+        if(!StructuralMaterials.eligible(state))return false;
+        if(BodyLocalDoors.supports(state)||BodyLocalHatches.supports(state)||state.isOf(Blocks.LEVER))return true;
+        var create=CreateAssembly.classify(state);
+        if(create!=CreateAssembly.Kind.OTHER)return create==CreateAssembly.Kind.MATERIAL;
+        // Require the same admission as BlockBodyEntity.supports before attempting a transfer.
+        return StructuralMaterials.passive(state) && (state.isIn(BlockTags.LOGS)
+                ||state.getBlock() instanceof com.terminaldetector.drmd.world.geometry.OrganicBlock
+                ||state.getBlock() instanceof com.terminaldetector.drmd.world.geometry.RigidTerrainBlock
+                ||buildingMaterial(state));
     }
     /** Material resistance is shared by direct cuts and the pressure that reaches blast cells. */
     public static boolean canBreak(ServerWorld world,BlockPos pos,BlockState state,double pressure){
@@ -97,7 +106,7 @@ public final class BlastStructuralCollapse {
                 if(b.bodies>=MAX_BODIES||b.reads>=MAX_READS)return created;
                 var seed=cell(cut.offset(d));if(!considered.add(seed))continue;
                 var probe=UnsupportedStructure.examine(seed,read::contact,read::touching,MAX_COMPONENT,RADIUS);considered.addAll(probe.cells());
-                if(probe.status()!=UnsupportedStructure.Status.DETACHED||probe.cells().size()<2)continue;
+                if(probe.status()!=UnsupportedStructure.Status.DETACHED)continue;
                 var selected=new LinkedHashMap<BlockPos,BlockState>();
                 for(var c:probe.cells()){var p=pos(c);selected.put(p,read.state(p).orElseThrow());}
                 BlockBodyEntity body;
@@ -120,12 +129,18 @@ public final class BlastStructuralCollapse {
     }
     private static BodyTopology.Cell cell(BlockPos p){return new BodyTopology.Cell(p.getX(),p.getY(),p.getZ());}
     private static BlockPos pos(BodyTopology.Cell c){return new BlockPos(c.x(),c.y(),c.z());}
-    private static boolean empty(BlockState state){return state.isAir()||state.isReplaceable()||state.isIn(BlockTags.LEAVES);}
+    static boolean empty(BlockState state){
+        if(state.hasBlockEntity()||state.getBlock() instanceof BlockEntityProvider)return false;
+        if(state.isAir()||state.getBlock() instanceof FluidBlock)return true;
+        if(StructuralMaterials.wet(state)||StructuralMaterials.stemFamily(state)!=null)return false;
+        // Replaceable technical cells are not air. Leave foliage to the tree adapter.
+        return state.getBlock() instanceof LeavesBlock || state.getBlock() instanceof AbstractFireBlock
+            ||state.isReplaceable()&&(state.getBlock() instanceof PlantBlock || state.isOf(Blocks.SNOW));
+    }
     private static final class Reader {
-        private static final List<Box> FULL=List.of(new Box(BlockPos.ORIGIN));
-        private static final double CONTACT_EPSILON=1e-6;
+
         final ServerWorld world;final Budget budget;final Predicate<BlockPos> permission;final Map<BlockPos,Optional<BlockState>> cache=new HashMap<>();
-        final Map<BlockState,List<Box>> shapes=new HashMap<>();
+        final Contacts contacts=new Contacts();
         Reader(ServerWorld world,Budget budget,Predicate<BlockPos> permission){this.world=world;this.budget=budget;this.permission=permission;}
         Optional<BlockState> state(BlockPos p){
             var known=cache.get(p);if(known!=null)return known;
@@ -139,8 +154,15 @@ public final class BlastStructuralCollapse {
         }
         boolean touching(BodyTopology.Cell from,BodyTopology.Cell to) {
             var first=state(pos(from)).orElseThrow();var second=state(pos(to)).orElseThrow();
+            return contacts.touching(first,second,to.x()-from.x(),to.y()-from.y(),to.z()-from.z());
+        }
+    }
+    static final class Contacts {
+        private static final List<Box> FULL=List.of(new Box(BlockPos.ORIGIN));
+        private static final double CONTACT_EPSILON=1e-6;
+        private final Map<BlockState,List<Box>> shapes=new HashMap<>();
+        boolean touching(BlockState first,BlockState second,int dx,int dy,int dz) {
             if(!partialMaterial(first)&&!partialMaterial(second))return true;
-            int dx=to.x()-from.x(),dy=to.y()-from.y(),dz=to.z()-from.z();
             for(var a:shape(first))for(var b:shape(second)) {
                 double x=overlap(a.minX,a.maxX,b.minX+dx,b.maxX+dx);
                 double y=overlap(a.minY,a.maxY,b.minY+dy,b.maxY+dy);
@@ -152,8 +174,7 @@ public final class BlastStructuralCollapse {
             return false;
         }
         private List<Box> shape(BlockState state) {
-            return partialMaterial(state)?shapes.computeIfAbsent(state,s->s.getCollisionShape(
-                net.minecraft.world.EmptyBlockView.INSTANCE,BlockPos.ORIGIN).getBoundingBoxes()):FULL;
+            return partialMaterial(state)?shapes.computeIfAbsent(state,s->StructuralMaterials.shape(s).getBoundingBoxes()):FULL;
         }
         private static double overlap(double a0,double a1,double b0,double b1) {
             return Math.min(a1,b1)-Math.max(a0,b0);
