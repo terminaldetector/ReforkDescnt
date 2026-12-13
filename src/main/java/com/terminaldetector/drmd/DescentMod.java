@@ -8,6 +8,7 @@ import com.terminaldetector.drmd.entity.ModBlocks;
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.energy.EnergySystem;
 import com.terminaldetector.drmd.flight.FlightSystem;
+import com.terminaldetector.drmd.world.subspace.SubspaceSystem;
 import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.shield.ShieldSystem;
 import com.terminaldetector.drmd.weapon.items.ModItems;
@@ -75,7 +76,7 @@ public class DescentMod {
 		ModEntities.register();
 		ModBlocks.register();
         com.terminaldetector.drmd.world.babel.BabelSystem.register();
-        com.terminaldetector.drmd.world.subspace.SubspaceSystem.register();
+        SubspaceSystem.register();
 		ModItems.register();
 		com.terminaldetector.drmd.entity.ModWorldBlocks.register();
         com.terminaldetector.drmd.entity.SupporterFlare.register();
@@ -285,6 +286,10 @@ public class DescentMod {
 			server.execute(() -> {
 				boolean vanillaMode = WorldModeAuthority.isVanilla(handler.player.getServerWorld());
 				if (!vanillaMode) com.terminaldetector.drmd.world.base.DescentSession.onPlayerJoin(handler.player);
+                else if (DescentPlayerData.get(handler.player).hasSavedFlightMode() && SubspaceSystem.freeFlightInside(handler.player)) {
+                    // Vanilla profiles skip DescentSession.resumeMovement, including its noGravity setup.
+                    FlightSystem.enableWithoutMount(handler.player,DescentPlayerData.get(handler.player));
+                }
 				ModNetworking.syncPlayer(handler.player, DescentPlayerData.get(handler.player));
 				com.terminaldetector.drmd.world.sync.DimensionSync.pushTo(handler.player);
 				com.terminaldetector.drmd.world.fate.WorldEndings.pushTo(handler.player);
@@ -331,7 +336,12 @@ public class DescentMod {
 
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             com.terminaldetector.drmd.world.build.ConstructionMode.clear(handler.player.getUuid());
-            FlightSystem.forceDisable(handler.player,DescentPlayerData.get(handler.player));
+            // PlayerLoggedOut precedes PlayerList.save. Release transient authority as usual,
+            // but preserve the saved mode for a live free pilot still inside the expedition.
+            var data=DescentPlayerData.get(handler.player);
+            boolean keepFlight=SubspaceSystem.freeFlightInside(handler.player);
+            FlightSystem.forceDisable(handler.player,data);
+            if(keepFlight)data.setEnabled(true);
             com.terminaldetector.drmd.world.gravity.FootGravitySystem.forget(handler.player.getUuid());
             com.terminaldetector.drmd.world.level.LowerWorldRecovery.clear(handler.player.getUuid());
             com.terminaldetector.drmd.world.LocalOrientation.clear(handler.player.getUuid());

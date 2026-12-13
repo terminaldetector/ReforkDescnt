@@ -2,6 +2,7 @@ package com.terminaldetector.drmd;
 
 import com.mojang.authlib.GameProfile;
 import com.terminaldetector.drmd.entity.ModBlocks;
+import com.terminaldetector.drmd.flight.FlightSystem;
 import com.terminaldetector.drmd.entity.mob.SubspaceFormEntity;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.subspace.SubspaceSystem;
@@ -50,6 +51,7 @@ public final class SubspaceMissionGameTests {
             Participant visitor;
             int ticks;
             boolean entered;
+            int logins;
             int retries;
             SubspaceFormEntity interrupted;
             java.util.Set<UUID> guards;
@@ -62,7 +64,7 @@ public final class SubspaceMissionGameTests {
                     if (visitor==null) {
                         if (!chunks.entityTicking(ENTRY,EXIT,ENERGY,CACHE,VAULT)) return;
                         c.assertTrue(SubspaceSystem.start(world,ENTRY,EXIT),"build the actual expedition route");
-                        visitor = connect(world);
+                        visitor = connect(world,UUID.randomUUID(),true);
                         return;
                     }
                     var player = visitor.player;
@@ -71,7 +73,27 @@ public final class SubspaceMissionGameTests {
                     if (!entered) {
                         enterAndActivate(c,player);
                         entered = true;
+                        FlightSystem.enableWithoutMount(player,DescentPlayerData.get(player));
+                        c.assertTrue(SubspaceSystem.freeFlightInside(player),"departing in free flight");
+                        reconnect();
                         return;
+                    }
+                    if(logins==1){
+                        var flight=DescentPlayerData.get(player);
+                        c.assertTrue(flight.hasSavedFlightMode() && SubspaceSystem.freeFlightInside(player)
+                                && player.hasNoGravity() && SubspaceSystem.view(player).objective()==3,
+                                "reconnect must restore the pilot and the active encounter from disk");
+                        FlightSystem.disable(player,flight);
+                        c.assertTrue(!flight.isEnabled(),"switch to walking before a second disconnect");
+                        reconnect();
+                        return;
+                    }
+                    if(logins==2){
+                        var walker=DescentPlayerData.get(player);
+                        c.assertTrue(walker.hasSavedFlightMode() && !walker.isEnabled() && !player.hasNoGravity()
+                                && SubspaceSystem.view(player).objective()==3,"a saved walker must stay on foot");
+                        player.setNoGravity(true);
+                        logins++;
                     }
                     if(interrupted!=null){
                         if(!interrupted.isRemoved())return;
@@ -103,8 +125,17 @@ public final class SubspaceMissionGameTests {
                     throw failure;
                 }
                 close();
-                System.out.println("SUBSPACE_MISSION_PASS survival=1 cache=true boss=1 retries=2 guards=2 repair=true artifacts=1 returned=true ticks="+ticks);
+                System.out.println("SUBSPACE_MISSION_PASS survival=1 rejoin=flight,walk cache=true boss=1 retries=2 guards=2 repair=true artifacts=1 returned=true ticks="+ticks);
                 c.complete();
+            }
+
+            private void reconnect() {
+                UUID id=visitor.player.getUuid();
+                visitor.close();
+                visitor=null;
+                DescentPlayerData.remove(id); // Force a disk round trip, never reuse a process-local flight mode.
+                visitor=connect(world,id,false);
+                logins++;
             }
 
             private void close() {
@@ -209,13 +240,14 @@ public final class SubspaceMissionGameTests {
     }
 
     // TestContext's creative mock overrides isCreative even after a Survival mode switch.
-    private static Participant connect(ServerWorld world) {
-        var data=ConnectedClientData.createDefault(new GameProfile(UUID.randomUUID(),"subspace-visitor"),false);
+    private static Participant connect(ServerWorld world,UUID id,boolean fresh) {
+        var data=ConnectedClientData.createDefault(new GameProfile(id,"subspace-visitor"),false);
         var player=new ServerPlayerEntity(world.getServer(),world,data.gameProfile(),data.syncedOptions());
         var connection=new ClientConnection(NetworkSide.SERVERBOUND);
         var participant=new Participant(player,new EmbeddedChannel(connection));
         try {
             world.getServer().getPlayerManager().onPlayerConnect(connection,player,data);
+            if(!fresh)return participant;
             player.changeGameMode(GameMode.SURVIVAL);
             player.getInventory().clear();
             DescentPlayerData.get(player).setEnabled(false);

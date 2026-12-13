@@ -304,6 +304,11 @@ public final class FlightSystem {
 		player.velocityModified = true;
 		player.fallDistance = 0f;
 
+        if (steering == null && data.isEnabled() && !player.hasVehicle() && !player.isSleeping()
+                && player.networkHandler instanceof com.terminaldetector.drmd.world.contraption.boarding.BoardingConnection connection) {
+            connection.drmd$freeFlightStep();
+        }
+
 		// Native command steps resolve collisions after thrust, in the shared body sweep.
 		if (steering == null && (player.horizontalCollision || player.verticalCollision)) {
 			Vec3d bounced = data.getFlightVelocity().multiply(-WALL_BOUNCE);

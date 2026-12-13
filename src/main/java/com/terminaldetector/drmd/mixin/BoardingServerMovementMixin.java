@@ -23,6 +23,12 @@ public abstract class BoardingServerMovementMixin implements BoardingConnection 
     @Unique private int drmd$boardingPlacementId;
 
     @Override public void drmd$bodyMovementOwned(){floating=false;floatingTicks=0;syncWithPlayerPosition();}
+    @Override public void drmd$freeFlightStep(){
+        // On stock columns the client still sends normal movement packets. Only the
+        // unsupported-hover timer conflicts with a server-driven flight step.
+        floating=false;
+        floatingTicks=0;
+    }
     @Override public void drmd$preserveBoardingPlacementOnConfirm(int epoch){
         drmd$boardingPlacementEpoch=epoch;
         drmd$boardingPlacementId=requestedTeleportId;

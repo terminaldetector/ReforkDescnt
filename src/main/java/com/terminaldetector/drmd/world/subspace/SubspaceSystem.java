@@ -274,6 +274,19 @@ public final class SubspaceSystem extends PersistentState {
         }
     }
 
+    /** An unfinished itinerary alone is insufficient: a respawn or another portal can move the pilot out. */
+    public static boolean freeFlightInside(ServerPlayerEntity player){
+        var world=player.getServerWorld();
+        if(!World.OVERWORLD.equals(world.getRegistryKey()) || !DescentPlayerData.get(player).isEnabled()
+                || !player.isAlive() || player.isSpectator() || player.isSleeping() || player.isFallFlying()
+                || player.hasVehicle() || player.hasPassengers() || player.getAbilities().flying
+                || com.terminaldetector.drmd.world.contraption.boarding.BoardingPose.active(player)
+                || com.terminaldetector.drmd.world.gravity.FootGravitySystem.isActive(player))return false;
+        var s=get(world);
+        return s.stage==Stage.OPEN && (s.flags(player)&INSIDE)!=0
+                && SubspaceScene.bounds(s.exit).contains(player.getPos());
+    }
+
     private static boolean broken(ServerWorld world,BlockPos at,BlockPos far){
         if(WorldAccess.of(world).readIfLoaded(at).isEmpty())return false;
         return !(world.getBlockEntity(at) instanceof PortalPanelBlockEntity panel)

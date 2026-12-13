@@ -38,6 +38,10 @@ final class SubspaceScene {
         return true;
     }
 
+    static Box bounds(BlockPos origin) {
+        return new Box(origin.add(-18,-12,-3)).union(new Box(origin.add(18,14,48)));
+    }
+
     static boolean separate(BlockPos entry,BlockPos exit) {
         return !new Box(exit.add(-19,-13,-4)).union(new Box(exit.add(19,15,49))).intersects(new Box(entry).expand(3));
     }
@@ -72,7 +76,7 @@ final class SubspaceScene {
     static int place(ServerWorld world,BlockPos origin,int cursor) {
         List<SubspaceLayout.Cell> plan=SubspaceLayout.cells();
         int end=Math.min(cursor+PLACE,plan.size());
-        var scene=new Box(origin.add(-18,-12,-3)).union(new Box(origin.add(18,14,48)));
+        var scene=bounds(origin);
         var actors=BodySpatialIndex.otherEntities(world,null,scene,e->!e.isRemoved() && !e.isSpectator());
         for(int i=cursor;i<end;i++){
             var cell=plan.get(i);
