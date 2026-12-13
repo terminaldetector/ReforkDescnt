@@ -19,7 +19,10 @@ import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 
 @GameTestPrefix("drmd.supportlossgametests")
 public final class TripodCargoGameTests {
-    @GameTest(templateName=EMPTY_STRUCTURE,batchId="tripod-cargo",tickLimit=220)
+    // GameTestServer advances ticks faster than world generation on a cold fixture.
+    // Charge asynchronous chunk admission separately; the original cargo deadline is unchanged.
+    private static final int LOAD_TICKS = 1200, CARGO_TICKS = 220;
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="tripod-cargo",tickLimit=LOAD_TICKS+CARGO_TICKS)
     public void externalClampDefersBlockedExitAndDropsOneLivingMachine(TestContext c) {
         var world=c.getWorld();
         var at=c.getAbsolutePos(new BlockPos(605000,148,65000));
@@ -29,17 +32,27 @@ public final class TripodCargoGameTests {
             TripodEntity mob;
             BlockPos gate;
             Vec3d start;
-            long mounted;
+            long mounted, admitted;
             double dry;
             boolean opened,dropped;
             @Override public void run(){
                 world.resetIdleTimeout();
                 if(ship==null) {
-                    if(!chunks.entityTicking(at))return;
+                    if(!chunks.entityTicking(at)){
+                        if(c.getTick() >= LOAD_TICKS) {
+                            var status=chunks.readiness(at);
+                            chunks.close();
+                            c.assertTrue(false, "cargo fixture admission timeout " + status);
+                        }
+                        return;
+                    }
+                    admitted=c.getTick();
+                    System.out.println("TRIPOD_CARGO_READY fixtureTicks="+admitted);
                     ship=ModEntities.SKY_UFO.create(world);ship.setAutopilot(false);
                     ship.setPosition(Vec3d.of(at));
                     c.assertTrue(world.spawnEntity(ship),"spawn real carrier");return;
                 }
+                c.assertTrue(c.getTick()-admitted < CARGO_TICKS, "cargo scenario exceeded 220 ticks after admission");
                 if(!ship.isMaterialized())return;
                 if(mob==null) {
                     dry=ship.physicsMass();
