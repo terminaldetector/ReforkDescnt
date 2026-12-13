@@ -6,6 +6,7 @@ import com.terminaldetector.drmd.client.sky.SkyContinuum;
 import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.compat.DistantHorizonsCompat;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.level.WorldModeAuthority;
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.gui.DrawContext;
@@ -36,6 +37,7 @@ public class DescentSettingsScreen extends Screen {
 	private static final int SECTION = 14;
     private final List<SettingRow> settings = new ArrayList<>();
     private record SettingRow(ClickableWidget widget, int layoutY) {}
+	private static final String CUBISM_VIEW = "options.drmd.cubism_far_view";
 	private static final String STOCK_HORIZON_WITH_DH = "options.drmd.planet_floor_with_dh";
 	private final Screen parent;
 	private final List<Heading> headings = new ArrayList<>();
@@ -46,6 +48,7 @@ public class DescentSettingsScreen extends Screen {
     private Boolean shownFlight;
     private com.terminaldetector.drmd.physics.PhysicsProfile shownPhysics;
     private Boolean shownPhysicsPermission;
+	private ButtonWidget cubismButton;
 	private ButtonWidget stockHorizonButton;
 	private String stockHorizonTooltip;
 	private int viewBottom;
@@ -112,6 +115,7 @@ public class DescentSettingsScreen extends Screen {
         refreshPhysicsButton();
         y=addRow(y,toggle(left,y,"options.drmd.hybrid_render",DescentConfig.hybridRender,v->{
             DescentConfig.hybridRender=v;DescentConfig.save();refreshStockHorizonButton();
+            refreshCubismButton();
             if (client!=null && client.world!=null) client.worldRenderer.reload();
         }),physicsButton);
         y=addRow(y,
@@ -158,12 +162,19 @@ public class DescentSettingsScreen extends Screen {
                     DescentConfig.save();b.setMessage(presentationPacingLabel());
                 }).dimensions(right,y,150,20).tooltip(net.minecraft.client.gui.tooltip.Tooltip.of(Text.translatable("options.drmd.ps1_pacing.tip"))).build());
 
+		cubismButton = toggle(right, y, CUBISM_VIEW, DescentConfig.cubismFarView, value -> {
+			DescentConfig.cubismFarView = value;
+			DescentConfig.save();
+		});
+		cubismButton.setTooltip(Tooltip.of(Text.translatable(CUBISM_VIEW + ".tip")));
+		refreshCubismButton();
 		y = addRow(y,
 				toggle(left, y, "options.drmd.level_sky", DescentConfig.levelSky, v -> {
 					DescentConfig.levelSky = v;
 					DescentConfig.save();
+					refreshCubismButton();
 				}),
-                null);
+				cubismButton);
 		stockHorizonButton = toggle(right, y, STOCK_HORIZON_WITH_DH, DescentConfig.planetFloorWithDistantHorizons, v -> {
 			DescentConfig.planetFloorWithDistantHorizons = v;
 			DescentConfig.save();
@@ -361,6 +372,17 @@ public class DescentSettingsScreen extends Screen {
         refreshGameplayButtons();
 		refreshPhysicsButton();
 		refreshStockHorizonButton();
+		refreshCubismButton();
+	}
+
+	private void refreshCubismButton() {
+		if (cubismButton == null) return;
+		boolean available = client != null && PlanetScale.of(client.world) != null
+				&& DescentConfig.hybridRender && DescentConfig.levelSky && !SkyContinuum.shaderPackActive();
+		if (cubismButton.active == available) return;
+		cubismButton.active = available;
+		cubismButton.setMessage(!available && DescentConfig.cubismFarView
+				? Text.translatable(CUBISM_VIEW + ".paused") : label(CUBISM_VIEW, DescentConfig.cubismFarView));
 	}
 
 	private void refreshStockHorizonButton() {

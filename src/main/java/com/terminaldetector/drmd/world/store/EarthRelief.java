@@ -3,7 +3,9 @@ package com.terminaldetector.drmd.world.store;
 import com.terminaldetector.drmd.world.level.PlanetCoast;
 import com.terminaldetector.drmd.world.level.PlanetScale;
 import java.nio.ByteBuffer;
+import java.util.OptionalLong;
 import java.util.concurrent.CancellationException;
+import java.util.zip.CRC32;
 
 /**
  * Low-frequency estimate of unobserved ground. Kept outside SurfaceStore: this is
@@ -21,12 +23,21 @@ public final class EarthRelief {
     // Older grids store absolute Y. For spherical worlds use radial elevations:
     // an ocean at a large X/Z can be kilometres below Y=0 even near the pole.
     private final PlanetScale scale;
-    private EarthRelief() { this(null); }
-    private EarthRelief(PlanetScale scale) { this.scale = scale; }
+    private final OptionalLong salt;
+    private EarthRelief() { this(null, OptionalLong.empty()); }
+    private EarthRelief(PlanetScale scale, OptionalLong salt) {
+        this.scale = scale;
+        this.salt = salt;
+    }
+
+    public OptionalLong coastSalt(PlanetScale expected) {
+        return expected == scale ? salt : OptionalLong.empty();
+    }
+
     public boolean spherical() { return scale != null; }
 
     static EarthRelief coast(PlanetScale scale, long salt) {
-        var relief = new EarthRelief(scale);
+        var relief = new EarthRelief(scale, OptionalLong.of(salt));
         for (int row = 0; row < SIDE; row++) {
             if (Thread.currentThread().isInterrupted()) throw new CancellationException();
             for (int col = 0; col < SIDE; col++) {
@@ -94,6 +105,33 @@ public final class EarthRelief {
         return (short) Math.round(north * (1 - v) + south * v);
     }
 
+    // Spherical elevations are encoded as 30..100. Bit 7 of the low byte was always
+    // zero. Use it on 104 samples, preserving every scale tag and elevation exactly.
+    // Bits are MSB first: version, 64-bit noise salt, CRC32 of the first 72 words.
+    private static final int SALT_V1 = 0xc1;
+    private static final int CHECK_START = Byte.SIZE + Long.SIZE;
+    private static final int META_END = CHECK_START + Integer.SIZE;
+
+    private static void writeBits(byte[] data, int start, int count, long value) {
+        for (int i = 0; i < count; i++) {
+            int bit = (int)(value >>> (count - 1 - i)) & 1;
+            data[2 * (start + i) + 1] |= (byte)(bit << 7);
+        }
+    }
+
+    private static long readBits(byte[] data, int start, int count) {
+        long value = 0;
+        for (int i = 0; i < count; i++)
+            value = (value << 1) | (data[2 * (start + i) + 1] < 0 ? 1 : 0);
+        return value;
+    }
+
+    private static long checksum(byte[] data) {
+        var crc = new CRC32();
+        crc.update(data, 0, 2 * CHECK_START);
+        return crc.getValue();
+    }
+
     public byte[] encode() {
         ByteBuffer b = ByteBuffer.allocate(BYTES);
         if (scale == null) b.asShortBuffer().put(heights);
@@ -101,6 +139,11 @@ public final class EarthRelief {
             // Same 8450-byte packet. Use an explicit scale tag, independent of enum order.
             int tag = 0x8000 | (scale.earthDiameter()/64000 << 8);
             for (short h : heights) b.putShort((short)(tag | (h+64)));
+            if (salt.isPresent()) {
+                writeBits(b.array(), 0, Byte.SIZE, SALT_V1);
+                writeBits(b.array(), Byte.SIZE, Long.SIZE, salt.getAsLong());
+                writeBits(b.array(), CHECK_START, Integer.SIZE, checksum(b.array()));
+            }
         }
         return b.array();
     }
@@ -117,10 +160,17 @@ public final class EarthRelief {
                 case 0x88 -> PlanetScale.EXTREME;
                 default -> throw new IllegalArgumentException("Unknown coast profile");
             };
-            var coast = new EarthRelief(scale);
+            long version = readBits(bytes, 0, Byte.SIZE);
+            OptionalLong salt = OptionalLong.empty();
+            if (version != 0) {
+                if (version != SALT_V1 || readBits(bytes, CHECK_START, Integer.SIZE) != checksum(bytes))
+                    throw new IllegalArgumentException("Invalid coast metadata");
+                salt = OptionalLong.of(readBits(bytes, Byte.SIZE, Long.SIZE));
+            }
+            var coast = new EarthRelief(scale, salt);
             for (int i = 0; i < coast.heights.length; i++) {
                 int word = buf.getShort() & 65535;
-                int h = (word & 255) - 64;
+                int h = (word & (salt.isPresent() && i < META_END ? 127 : 255)) - 64;
                 if ((word >>> 8) != tag || h < -34 || h > 36)
                     throw new IllegalArgumentException("Invalid coast sample");
                 coast.heights[i] = (short)h;

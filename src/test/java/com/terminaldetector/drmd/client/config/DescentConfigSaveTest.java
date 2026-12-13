@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class DescentConfigSaveTest {
 	@TempDir
@@ -27,6 +28,33 @@ class DescentConfigSaveTest {
 		assertEquals("3", saved.getProperty("futureAtmosphereQuality"));
 		assertEquals(Boolean.toString(DescentConfig.planetFloor), saved.getProperty("planetFloor"));
 		assertEquals(Boolean.toString(DescentConfig.planetFloorWithDistantHorizons), saved.getProperty("planetFloorWithDistantHorizons"));
+	}
+
+	@Test
+	void cubismViewRequiresOptInAndSurvivesReloadWithPrerequisitesDisabled() throws Exception {
+		Path config = folder.resolve("drmd.properties");
+		Path previous = folder.resolve("previous.properties");
+		DescentConfig.save(previous);
+		try {
+			DescentConfig.cubismFarView = true;
+			DescentConfig.reload(config);
+			assertFalse(DescentConfig.cubismFarView);
+			Files.writeString(config, "hybridRender=false\nlevelSky=false\n");
+			DescentConfig.cubismFarView = true;
+			DescentConfig.reload(config);
+			assertFalse(DescentConfig.cubismFarView);
+			for (boolean enabled : new boolean[]{true, false}) {
+				DescentConfig.cubismFarView = enabled;
+				DescentConfig.save(config);
+				DescentConfig.cubismFarView = !enabled;
+				DescentConfig.reload(config);
+				assertEquals(enabled, DescentConfig.cubismFarView);
+				assertFalse(DescentConfig.hybridRender);
+				assertFalse(DescentConfig.levelSky);
+			}
+		} finally {
+			DescentConfig.reload(previous);
+		}
 	}
 
 	@Test

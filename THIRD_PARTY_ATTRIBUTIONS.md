@@ -54,7 +54,7 @@ The Orbital Ruins salvage store adapts the block arrangement from Ad Astra 1.16.
 Terrarium License v1 defines files under `resources/data` as Code and licenses them under MIT. Its complete original notice is included in `META-INF/licenses/Ad-Astra-Terrarium-v1.md`. [Upstream license](https://github.com/terrarium-earth/Ad-Astra/blob/45abf0ec05ea837c3df457f42ae440b6675e9cf0/LICENSE)
 
 ## Cubism
-PlanetScale uses the north-pole reference height and centre convention of CubePlanetMath from [Cubism](https://github.com/CoolpickB/Cubism/tree/9fd9a0b30a1a357697ca39ea376d9e1293aef815), Copyright (c) 2026 Coolpick. The MIT license is included in META-INF/LICENSE-Cubism.
+PlanetScale adapts the north-pole datum of CubePlanetMath. CubismEarthMesh and CubismPlanetView adapt the generator-sampled six-face overview and cached sky geometry from PlanetMap and PlanetView in [Cubism](https://github.com/CoolpickB/Cubism/tree/9fd9a0b30a1a357697ca39ea376d9e1293aef815), Copyright (c) 2026 Coolpick. The MIT license is included in META-INF/LICENSE-Cubism.
 
 ## Regional weather
 

@@ -1,10 +1,10 @@
-# Ungravity Sol · 1.1.36-stage-b.12.9-forge.12
+# Ungravity Sol · 1.1.36-stage-b.12.9-forge.13
 
 Minecraft Java 1.21.1 · [Minecraft Forge 52.1.2](https://files.minecraftforge.net/net/minecraftforge/forge/index_1.21.1.html) · Java 21
 
-## Create и NeoForge 12
+## Create и NeoForge 13
 
-В Windows для чистого экземпляра NeoForge 21.1.219 распакуйте архив `*-neoforge.12-create.zip` за пределами игры. Выполните из каталога распаковки следующую команду, указав путь к новому профилю.
+В Windows для чистого экземпляра NeoForge 21.1.219 распакуйте архив `*-neoforge.13-create.zip` за пределами игры. Выполните из каталога распаковки следующую команду, указав путь к новому профилю.
 
 ```powershell
 .\install-create.ps1 -Instance 'D:\Minecraft\Ungravity-Create'
@@ -12,7 +12,7 @@ Minecraft Java 1.21.1 · [Minecraft Forge 52.1.2](https://files.minecraftforge.n
 
 Скрипт скачивает Create и Better Cubic Chunks с серверов издателей, проверяет SHA-256 и устанавливает конфигурацию HUGE для нового мира. Установка вручную описана ниже. Сохраняйте резервные копии миров и используйте отдельные папки для разных загрузчиков.
 
-Для Minecraft 1.21.1 у Create 6.0.10 отдельный загрузчик. В чистом профиле [NeoForge 21.1.219](https://neoforged.net/) установите [Create 6.0.10](https://modrinth.com/mod/create/version/UjX6dr61) и `drmd-6dof-1.1.36-stage-b.12.9-neoforge.12.jar` в `mods`. Для сервера и клиента используйте одинаковые версии. Профиль Forge и его модули в этом каталоге несовместимы.
+Для Minecraft 1.21.1 у Create 6.0.10 отдельный загрузчик. В чистом профиле [NeoForge 21.1.219](https://neoforged.net/) установите [Create 6.0.10](https://modrinth.com/mod/create/version/UjX6dr61) и `drmd-6dof-1.1.36-stage-b.12.9-neoforge.13.jar` в `mods`. Для сервера и клиента используйте одинаковые версии. Профиль Forge и его модули в этом каталоге несовместимы.
 
 Для кубического мира на **NeoForge** установите оригинальный [Better Cubic Chunks 0.1.1](https://www.curseforge.com/minecraft/mc-mods/better-cubic-chunks/files/9091779) прямо в `mods`. До первого запуска поместите в `config/bettercubicchunks.json` настройки из шаблона кубического комплекта. Адаптеры из комплекта Forge нужны только для Forge. Для обычного мира достаточно Create и варианта Ungravity для NeoForge.
 
@@ -33,6 +33,12 @@ Minecraft Java 1.21.1 · [Minecraft Forge 52.1.2](https://files.minecraftforge.n
 | Extreme | 512 000 | 140 000 | −512 000 | 150 063 |
 
 Северный полюс Земли расположен около Y=64. Входы в основные шахты находятся около X=256, Z=0 и Z=160. Глубина считается от геологической оболочки. Нижняя грань Луны начинается у Y=10 064, ось проходит через X=2048, Z=0. Высота мира до Y=523 295 включительно. В этих профилях есть шесть глубинных зон и магистрали. Версия генератора 6 добавляет океаны и прибрежный маршрут. Используйте новый мир. Уже сгенерированные кубы сборки 11 не перестраиваются, на стыке с новой генерацией возможны обрывы.
+
+### Сверхдальний обзор Cubism
+
+Обновите клиент и сервер вместе до сборки 13. Для нового мира Continuum в меню паузы откройте настройки Ungravity, включите гибридный рендер, небо по уровням и «Обзор Cubism». Внешний шейдерпак должен быть выключен. Параметр `cubismFarView=true` в `config/drmd.properties` сохраняет тот же выбор. По умолчанию обзор выключен. Отдельный JAR Cubism не требуется.
+
+Клиент строит шесть граней по параметрам побережья, полученным с сервера. Обзор плавно появляется между 96 и 480 блоками над радиусом Земли. Детальная геометрия и данные измеренного рельефа рисуются поверх. Удалённая карта передаёт форму и рельеф планеты. Для отображения построек и раскопок нужны данные наблюдений или LOD. Пакет карты остался размером 8450 байт, но старый клиент не умеет читать добавленный параметр генерации. С сервером сборки 12 новый клиент оставляет прежнее отображение.
 
 ### От берега до первого района
 
@@ -55,7 +61,7 @@ initial-enabled-packs=vanilla,drmd:world_profiles,drmd:ungravity_continuum,drmd:
 
 ## Обычный мир на Forge
 
-Поместите `drmd-6dof-1.1.36-stage-b.12.9-forge.12.jar` в пустую папку `mods` отдельного профиля. Для сетевой игры нужен тот же файл на сервере. MixinExtras 0.4.1 уже включён. H переключает 6DoF, N открывает оснащение дрона, F5 меняет камеру.
+Поместите `drmd-6dof-1.1.36-stage-b.12.9-forge.13.jar` в пустую папку `mods` отдельного профиля. Для сетевой игры нужен тот же файл на сервере. MixinExtras 0.4.1 уже включён. H переключает 6DoF, N открывает оснащение дрона, F5 меняет камеру.
 
 ## Кубический мир и Луна на Forge
 
@@ -79,7 +85,7 @@ initial-enabled-packs=vanilla,drmd:world_profiles,drmd:ungravity_continuum,drmd:
 
 ```text
 config/bettercubicchunks.json
-mods/drmd-6dof-1.1.36-stage-b.12.9-forge.12.jar
+mods/drmd-6dof-1.1.36-stage-b.12.9-forge.13.jar
 mods/ungravity-cubic-locator.jar
 mods/ungravity/ungravity-cubic-platform.jar
 mods/ungravity/bettercubicchunks-neoforge-0.1.1+mc1.21.1.jar

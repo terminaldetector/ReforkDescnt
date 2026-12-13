@@ -1,4 +1,5 @@
 package com.terminaldetector.drmd.client.sky;
+import net.minecraft.client.gl.ShaderProgram;
 
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -83,6 +84,7 @@ public final class LunarCelestialRenderer {
 
     public static void register() {
         EarthSurfaceProxy.register();
+        CubismPlanetView.register();
         ArchonMoonRenderer.register();
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> release());
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(LunarCelestialRenderer::release));
@@ -134,7 +136,22 @@ public final class LunarCelestialRenderer {
         boolean continuum = bounds != LEGACY_BOUNDS;
         var air = SkyContinuum.sample(world, eye);
         double heightAboveEarth = continuum ? air.relativeHeight() : 0;
-        if (continuum) EarthSurfaceProxy.draw(world, view, projection, shader, tickDelta, eye, heightAboveEarth, exposure);
+        // The bodies occupy disjoint vertical half-spaces. With clear-depth sky geometry,
+        // draw the observer's half-space last so the far body cannot bleed through it.
+        boolean earthFirst = eye.y >= ContinuumAltitudeProfile.MOON_BASE_Y * .5;
+        if (continuum && earthFirst) drawEarth(world, view, projection, shader, tickDelta, eye, heightAboveEarth, exposure);
+        drawMoon(client, world, view, projection, shader, tickDelta, eye, bounds, exposure, air.density());
+        if (continuum && !earthFirst) drawEarth(world, view, projection, shader, tickDelta, eye, heightAboveEarth, exposure);
+    }
+
+    private static void drawEarth(ClientWorld world, Matrix4f view, Matrix4f projection, ShaderProgram shader,
+                                  float tickDelta, Vec3d eye, double height, float exposure) {
+        CubismPlanetView.draw(world, view, projection, tickDelta, eye, exposure);
+        EarthSurfaceProxy.draw(world, view, projection, shader, tickDelta, eye, height, exposure);
+    }
+
+    private static void drawMoon(MinecraftClient client, ClientWorld world, Matrix4f view, Matrix4f projection,
+                                 ShaderProgram shader, float tickDelta, Vec3d eye, Box bounds, float exposure, float density) {
         if (failed) return;
         boolean rounded = bounds == CUBIC_MOON_BOUNDS;
         double distance = rounded ? -ArchonMoon.surfaceDepth(eye.x, eye.y, eye.z)
@@ -156,7 +173,7 @@ public final class LunarCelestialRenderer {
         if (distance <= 0 || (!scaled && distance >= 262_144)) return;
 
         var lighting = LunarLighting.sample(world.getMoonPhase(), world.getLunarTime(), world.getSkyAngle(tickDelta),
-                air.density(), world.getRainGradient(tickDelta),
+                density, world.getRainGradient(tickDelta),
                 scaled ? bounds : null);
         float alpha = exposure * lighting.transmission() * (scaled ? 1f : (float) (1 - smoothstep(196_608, 262_144, distance)));
         if (alpha < 1 / 255f) return;
@@ -356,6 +373,7 @@ public final class LunarCelestialRenderer {
     }
 
     private static void release() {
+        CubismPlanetView.release();
         COVERAGE.clear();
         coverageWorld = null;
         lastScale = null;

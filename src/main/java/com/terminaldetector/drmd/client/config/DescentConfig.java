@@ -21,6 +21,8 @@ import java.util.Properties;
 public final class DescentConfig {
     /** Compose optional far terrain and level-sky passes; essential near geometry stays present. */
     public static volatile boolean hybridRender=true;
+    /** Optional Cubism planet view. World and shader compatibility never overwrite this preference. */
+    public static volatile boolean cubismFarView = false;
     /** Optional client presentation; existing/new clients retain full-resolution Native. */
     public static com.terminaldetector.drmd.client.presentation.PresentationProfile presentationProfile = com.terminaldetector.drmd.client.presentation.PresentationProfile.HYBRID_NATIVE;
     public static int ps1SceneHeight = com.terminaldetector.drmd.client.presentation.PresentationOptions.DEFAULT_HEIGHT;
@@ -127,11 +129,16 @@ public final class DescentConfig {
 	/** Always re-read {@code drmd.properties} into the static fields. */
 	public static void reload() {
 		loaded = true;
+		reload(path());
+	}
+
+	static void reload(Path configFile) {
 		Properties props;
 		try {
-			props = readProperties(path());
+			props = readProperties(configFile);
 		} catch (NoSuchFileException e) {
 			hybridRender = true;
+			cubismFarView = false;
 			cloudPolicy = com.terminaldetector.drmd.client.cloud.AltitudeCloudPolicy.read(new Properties());
 			return;
 		} catch (IOException | IllegalArgumentException e) {
@@ -139,6 +146,7 @@ public final class DescentConfig {
 			return;
 		}
 		hybridRender=com.terminaldetector.drmd.config.ProfileDefaults.hybrid(props);
+		cubismFarView = bool(props, "cubismFarView", false);
         var presentation = com.terminaldetector.drmd.client.presentation.PresentationOptions.read(props);
         presentationProfile = presentation.profile();
         ps1SceneHeight = presentation.sceneHeight();
@@ -182,6 +190,7 @@ public final class DescentConfig {
 			return;
 		}
 		props.setProperty("hybridRender",Boolean.toString(hybridRender));
+		props.setProperty("cubismFarView", Boolean.toString(cubismFarView));
         new com.terminaldetector.drmd.client.presentation.PresentationOptions(presentationProfile, ps1SceneHeight).write(props);
         new com.terminaldetector.drmd.client.presentation.Ps1ColorOptions(ps1ColorLevels, ps1DitherStrength).write(props);
         cloudPolicy.write(props);

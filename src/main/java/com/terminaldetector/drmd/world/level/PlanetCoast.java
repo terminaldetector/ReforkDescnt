@@ -16,7 +16,7 @@ public final class PlanetCoast {
     private static final RegistryKey<DoublePerlinNoiseSampler.NoiseParameters> FAULT =
             RegistryKey.of(RegistryKeys.NOISE_PARAMETERS, Identifier.of("drmd", "continuum_faults"));
     private static final DensityFunction.NoisePos ORIGIN = new DensityFunction.UnblendedNoisePos(0,0,0);
-    static final int SEA_DEPTH = 1;
+    public static final int SEA_DEPTH = 1;
     static final int MAX_BASIN = 34;
     private PlanetCoast() {}
 

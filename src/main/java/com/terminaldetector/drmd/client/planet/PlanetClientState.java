@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.client.planet;
 
 import com.terminaldetector.drmd.diag.DiagProblems;
 import com.terminaldetector.drmd.diag.DiagTrace;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.store.EarthSurfaceWindow;
 import com.terminaldetector.drmd.world.store.MemorySectionStorage;
 import com.terminaldetector.drmd.world.store.SectionKey;
@@ -10,6 +11,7 @@ import com.terminaldetector.drmd.world.store.SurfaceStore;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -23,6 +25,11 @@ public final class PlanetClientState {
 
 	private volatile long seed;
 	private volatile com.terminaldetector.drmd.world.store.EarthRelief relief;
+
+	public OptionalLong coastSalt(PlanetScale expected) {
+		var current = relief;
+		return current == null ? OptionalLong.empty() : current.coastSalt(expected);
+	}
 
 	public synchronized void acceptRelief(com.terminaldetector.drmd.world.store.EarthRelief value) {
 		relief = value;

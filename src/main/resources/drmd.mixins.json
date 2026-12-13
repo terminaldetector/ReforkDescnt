@@ -6,6 +6,7 @@
     "PlayerEntityMixin",
     "CubicChunkMixin",
     "LazyChunkUpdatesMixin",
+    "ContinuumSpawnMixin",
     "SkySectionIndexMixin",
     "HighWorldSkylightMixin",
     "CoastNoiseAccessor",
