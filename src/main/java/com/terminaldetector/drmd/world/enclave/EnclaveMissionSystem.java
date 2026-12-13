@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.world.enclave;
 
+import com.terminaldetector.drmd.network.IntelSync;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
@@ -322,6 +323,11 @@ public final class EnclaveMissionSystem {
     public static synchronized void register(){
         if(registered)return;
         EnclaveMissionCatalog.register();
+        IntelSync.register();
+        ServerPlayConnectionEvents.JOIN.register((handler,sender,server)->{
+            var player=handler.player;
+            IntelSync.send(player,EnclaveReport.view(FactionMemory.of(player.getServerWorld()),player.getUuid()));
+        });
         ServerTickEvents.END_WORLD_TICK.register(EnclaveMissionSystem::tick);
         PlayerBlockBreakEvents.AFTER.register((world,player,pos,state,entity)->{
             if(world instanceof ServerWorld serverWorld&&player instanceof ServerPlayerEntity serverPlayer)broke(serverWorld,serverPlayer,pos,state,entity);

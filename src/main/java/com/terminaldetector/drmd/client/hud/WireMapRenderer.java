@@ -45,7 +45,8 @@ public final class WireMapRenderer {
 
     /** Small local markers. Only A and B form a link. No line crosses the void between them. */
     public enum Landmark {
-        RETURN("R",0xff68ffd1), CACHE("C",0xffffdc72), A("A",0xffcf9bff), B("B",0xffcf9bff);
+        RETURN("R",0xff68ffd1), CACHE("C",0xffffdc72), A("A",0xffcf9bff), B("B",0xffcf9bff),
+        INTEL("?",0xffbaf980);
         public final String code;
         public final int color;
         Landmark(String code,int color){this.code=code;this.color=color;}
@@ -55,12 +56,13 @@ public final class WireMapRenderer {
                 case CACHE -> chart.cache();
                 case A -> chart.far()!=null?chart.near():null;
                 case B -> chart.near()!=null?chart.far():null;
+                case INTEL -> null; // A historical report is never sourced from the live chart.
             };
         }
     }
     private static final Landmark[] MARKS=Landmark.values();
     private record Pin(Landmark mark,int x,int y){}
-    private final List<Pin> pins=new ArrayList<>(4);
+    private final List<Pin> pins=new ArrayList<>(5);
 
     public Landmark hovered(int mx,int my){
         for(var pin:pins)if(Math.abs(mx-pin.x)<=6 && Math.abs(my-pin.y)<=6)return pin.mark;
@@ -81,6 +83,12 @@ public final class WireMapRenderer {
 
     public void draw(DrawContext ctx,MinecraftClient mc,WireMapSurvey survey,int left,int top,int width,int height,
                      float yaw,float pitch,float zoom,int slice,int mode,Waypoint waypoint,SubspaceSync.Chart chart) {
+        draw(ctx,mc,survey,left,top,width,height,yaw,pitch,zoom,slice,mode,waypoint,chart,null);
+    }
+
+    public void draw(DrawContext ctx,MinecraftClient mc,WireMapSurvey survey,int left,int top,int width,int height,
+                     float yaw,float pitch,float zoom,int slice,int mode,Waypoint waypoint,SubspaceSync.Chart chart,
+                     BlockPos intel) {
         pins.clear();
         if(width<8 || height<8 || mc.player==null || mc.world==null || survey.origin()==null
                 || !Float.isFinite(yaw) || !Float.isFinite(pitch) || !(zoom>0) || !Float.isFinite(zoom))return;
@@ -110,6 +118,9 @@ public final class WireMapRenderer {
                 var pos=mark.at(chart);
                 if(pos!=null)view.landmark(mark,Vec3d.ofCenter(pos).subtract(origin),pilot,pins);
             }
+            // Place the optional report last so it can never evict a live marker.
+            if(intel!=null && width>=64 && height>=48)
+                view.landmark(Landmark.INTEL,Vec3d.ofCenter(intel).subtract(origin),pilot,pins);
             view.pilot(pilot,aim);
             ctx.draw();
             // Text switches render layers. Finish all line vertices before painting badges.
@@ -288,13 +299,19 @@ public final class WireMapRenderer {
         }
         void landmark(Landmark mark,Vec3d pos,Vec3d pilot,List<Pin> pins){
             float x=(float)pos.x,y=(float)pos.y,z=(float)pos.z;
-            if(y>slice)return;
+            boolean report=mark==Landmark.INTEL;
+            if(y>slice && !report)return;
             float tx=sx(x,z),ty=sy(x,y,z);
             float px=sx((float)pilot.x,(float)pilot.z),py=sy((float)pilot.x,(float)pilot.y,(float)pilot.z);
             // Only local samples get a physical outline. Remote marks keep their bearing at the edge.
             boolean local=tx>=left+7 && tx<=right-7 && ty>=top+7 && ty<=bottom-7;
-            if(local) {
-                if(mark!=Landmark.CACHE){
+            if(report && (Math.abs(x)>RANGE || Math.abs(z)>RANGE || Math.abs(y)>HALF_HEIGHT || !local)) {
+                // A distant report must retain its bearing even in top view, or when zoomed out.
+                var ray=edgeRay(pos.subtract(pilot),px,py,9);
+                tx=ray.x;ty=ray.y;
+                if(!nearGoal(tx,ty))arrow(ray,1,mark.color);
+            } else if(local) {
+                if(mark!=Landmark.CACHE && !report){
                     float r=(float)PortalPanelBlock.HALF_SPAN;
                     float roof=Math.min(slice,y+r);
                     int tint=0xb0000000|(mark.color&0xffffff);
@@ -303,8 +320,8 @@ public final class WireMapRenderer {
                     for(int side=-1;side<=1;side+=2)
                         world(x+r*side,y-r,z,x+r*side,roof,z,1,tint);
                 }
-                if(slice==Integer.MAX_VALUE)line(tx,ty,tx,sy(x,floor,z),.7f,0x55000000|(mark.color&0xffffff));
-                line(tx-1,ty,tx+1,ty,2,mark.color);
+                if(slice==Integer.MAX_VALUE && !report)line(tx,ty,tx,sy(x,floor,z),.7f,0x55000000|(mark.color&0xffffff));
+                if(!report || !nearGoal(tx,ty))line(tx-1,ty,tx+1,ty,2,mark.color);
             } else {
                 float ratio=Math.max(Math.abs(tx-cx)/(cx-left-7),Math.abs(ty-cy)/(cy-top-7));
                 tx=cx+(tx-cx)/ratio;
@@ -313,17 +330,24 @@ public final class WireMapRenderer {
             int bx=Math.round(MathHelper.clamp(tx+(tx<cx?11:-11),left+7,right-7));
             int by=Math.round(MathHelper.clamp(ty-9,top+7,bottom-7));
             // Keep labels clear of the pilot and of one another at high zoom or near a gate.
-            for(int i=0;i<20;i++){
-                int row=by+((i+1)/2)*(i%2==0?-14:14);
+            for(int i=0;i<(report?60:20);i++){
+                if(i==20 || i==40)bx=Math.round(MathHelper.clamp(tx+(i==20?22:-22),left+7,right-7));
+                int row=by+((i%20+1)/2)*(i%2==0?-14:14);
+                if(report && (row>bottom-25 || mode==1 && row<top+21 && bx>right-75))continue;
                 if(row<top+7 || row>bottom-7 || Math.abs(px-bx)<15 && Math.abs(py-row)<15)continue;
                 if(Math.abs(goalX-bx)<15 && Math.abs(goalY-row)<15)continue;
                 boolean blocked=false;
                 for(var pin:pins)if(Math.abs(bx-pin.x)<13 && Math.abs(row-pin.y)<13){blocked=true;break;}
                 if(blocked)continue;
-                outline(tx,ty,bx,row,mark.color);
+                // A note may point to exactly the live objective. Leave that glyph unobstructed.
+                if(!report || !nearGoal(tx,ty))outline(tx,ty,bx,row,mark.color);
                 pins.add(new Pin(mark,bx,row));
                 return;
             }
+        }
+
+        private boolean nearGoal(float x,float y){
+            return Math.abs(x-goalX)<13 && Math.abs(y-goalY)<13;
         }
 
         void waypoint(Vec3d pilot,Vec3d target,Waypoint mark){
@@ -373,35 +397,24 @@ public final class WireMapRenderer {
                 return;
             }
 
-            // Project the relative vector, not rounded absolute screen coordinates. If a
-            // vertical destination collapses onto the pilot in top view, steer by altitude.
-            double dx=cosYaw*delta.x-sinYaw*delta.z;
-            double along=sinYaw*delta.x+cosYaw*delta.z;
-            double dy=sinPitch*along-cosPitch*delta.y;
-            double length=Math.hypot(dx,dy);
-            if(length<Math.max(.001,distance*1e-6) || (Math.abs(delta.y)>1 && Math.hypot(delta.x,delta.z)<.75)){
-                dx=0;
-                dy=Math.abs(delta.y)>=.5?-Math.signum(delta.y):Math.copySign(1,along);
-                length=1;
-            }
-            float ux=(float)(dx/length),uy=(float)(dy/length);
-            // At high zoom the survey origin may lag the pilot by several blocks.
-            // Keep the ray's origin inside the map while retaining the true bearing.
-            px=MathHelper.clamp(px,minX,maxX);py=MathHelper.clamp(py,minY,maxY);
-            float travel=Math.min(edgeDistance(px,ux,minX,maxX),edgeDistance(py,uy,minY,maxY));
-            tx=px+travel*ux;ty=py+travel*uy;
-            goalX=tx;goalY=ty;
-            for(int i=0;i<2;i++){
-                float a=tx-ux*i*4,b=ty-uy*i*4;
+            var ray=edgeRay(delta,px,py,inset);
+            goalX=ray.x;goalY=ray.y;
+            arrow(ray,2,color);
+        }
+
+        private Ray edgeRay(Vec3d delta,float px,float py,float inset){
+            return bearing(delta,px,py,sinYaw,cosYaw,sinPitch,cosPitch,
+                    left+inset,right-inset,top+inset,bottom-inset);
+        }
+
+        private void arrow(Ray ray,int count,int color){
+            float ux=ray.ux,uy=ray.uy;
+            for(int i=0;i<count;i++){
+                float a=ray.x-ux*i*4,b=ray.y-uy*i*4;
                 outline(a-ux*4+uy*3,b-uy*4-ux*3,a,b,color);
                 outline(a-ux*4-uy*3,b-uy*4+ux*3,a,b,color);
             }
         }
-        private static float edgeDistance(float coordinate,float direction,float min,float max){
-            if(Math.abs(direction)<1e-6f)return Float.POSITIVE_INFINITY;
-            return ((direction>0?max:min)-coordinate)/direction;
-        }
-
         void pilot(Vec3d pos,Vec3d aim) {
             float x=(float)pos.x,y=(float)pos.y,z=(float)pos.z;
             float px=sx(x,z),py=sy(x,y,z);
@@ -432,5 +445,30 @@ public final class WireMapRenderer {
             outline(tipX,tipY,tipX-4*dx+3*dy,tipY-4*dy-3*dx,WHITE);
             outline(tipX,tipY,tipX-4*dx-3*dy,tipY-4*dy+3*dx,WHITE);
         }
+    }
+
+    record Ray(float x,float y,float ux,float uy) {}
+
+    /** Project the relative vector, preserving altitude when top view collapses the bearing. */
+    static Ray bearing(Vec3d delta,float px,float py,float sinYaw,float cosYaw,float sinPitch,float cosPitch,
+                       float minX,float maxX,float minY,float maxY) {
+        double dx=cosYaw*delta.x-sinYaw*delta.z;
+        double along=sinYaw*delta.x+cosYaw*delta.z;
+        double dy=sinPitch*along-cosPitch*delta.y;
+        double length=Math.hypot(dx,dy);
+        if(length<Math.max(.001,delta.length()*1e-6) || (Math.abs(delta.y)>1 && Math.hypot(delta.x,delta.z)<.75)){
+            dx=0;
+            dy=Math.abs(delta.y)>=.5?-Math.signum(delta.y):Math.copySign(1,along);
+            length=1;
+        }
+        float ux=(float)(dx/length),uy=(float)(dy/length);
+        // At high zoom the survey origin may lag the pilot by several blocks.
+        px=MathHelper.clamp(px,minX,maxX);py=MathHelper.clamp(py,minY,maxY);
+        float travel=Math.min(edgeDistance(px,ux,minX,maxX),edgeDistance(py,uy,minY,maxY));
+        return new Ray(px+travel*ux,py+travel*uy,ux,uy);
+    }
+    private static float edgeDistance(float coordinate,float direction,float min,float max){
+        if(Math.abs(direction)<1e-6f)return Float.POSITIVE_INFINITY;
+        return ((direction>0?max:min)-coordinate)/direction;
     }
 }

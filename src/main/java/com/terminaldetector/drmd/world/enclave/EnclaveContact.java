@@ -103,6 +103,10 @@ final class EnclaveContact {
         return 8*(pressure+tech+(smith?2:0));
     }
 
+    private static void stock(ServerPlayerEntity player, FactionMemory memory, EnclaveSite site) {
+        player.sendMessage(text("kits",memory.stock(site),EnclaveSupply.capacity(site)),false);
+    }
+
     static void talk(ServerWorld world,ServerPlayerEntity player,BlockPos pos,EnclaveSite site,FactionMemory memory) {
         var owner=player.getUuid();
         var rep=memory.getRep(owner,site.origin);
@@ -114,15 +118,30 @@ final class EnclaveContact {
         var tool=player.getOffHandStack();
         var payment=player.getMainHandStack();
         boolean repairs=tool.getCount()==1 && tool.isDamaged() && tool.isDamageable();
+        if(payment.isOf(Items.RAW_IRON) && tool.isEmpty()){
+            if(points==0){say(player,npc,text("no_stock"));return;}
+            if(memory.stock(site)>=EnclaveSupply.capacity(site)){say(player,npc,text("stock_full"));return;}
+            if(!memory.exchangeKit(site,owner,world.getServer().getTicks(),true))return;
+            payment.decrement(1);
+            player.getInventory().markDirty();
+            player.currentScreenHandler.sendContentUpdates();
+            say(player,npc,text("supplied"));
+            stock(player,memory,site);
+            return;
+        }
         if(repairs && payment.isOf(Items.IRON_INGOT)){
             if(points==0){say(player,npc,text("no_stock"));return;}
+            if(memory.stock(site)==0){stock(player,memory,site);return;}
             if(!forge(world,pos)){say(player,npc,text("cold"));return;}
             int restored=Math.min(points,tool.getDamage());
+            if(!memory.exchangeKit(site,owner,world.getServer().getTicks(),false))return;
             tool.setDamage(tool.getDamage()-restored);
             payment.decrement(1);
             player.getInventory().markDirty();
             player.currentScreenHandler.sendContentUpdates();
-            say(player,npc,text("repaired",restored));return;
+            say(player,npc,text("repaired",restored));
+            stock(player,memory,site);
+            return;
         }
 
         var b=BabelSystem.view(player);
@@ -139,9 +158,15 @@ final class EnclaveContact {
         else {
             boolean fresh=memory.recordReport(owner,report);
             say(player,npc,text(report.clue(),report.target().toShortString()));
-            if(fresh)player.sendMessage(text("stored"),true);
+            if(fresh){
+                com.terminaldetector.drmd.network.IntelSync.send(player, EnclaveReport.view(memory, owner));
+                player.sendMessage(text("stored"),true);
+            }
         }
-        if(repairs && points>0)player.sendMessage(text("price",points),false);
+        if(points>0 && (repairs || (tool.isEmpty() && payment.isEmpty()))){
+            if(memory.stock(site)>0)player.sendMessage(text("price",points),false);
+            stock(player,memory,site);
+        }
     }
 
     private static void say(ServerPlayerEntity player,Speaker speaker,Text message) {

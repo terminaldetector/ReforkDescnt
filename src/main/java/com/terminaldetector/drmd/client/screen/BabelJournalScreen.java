@@ -4,6 +4,7 @@ import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.flight.ShipAttitudeClient;
 import com.terminaldetector.drmd.client.input.DescentKeybinds;
 import com.terminaldetector.drmd.network.BabelSync;
+import com.terminaldetector.drmd.network.IntelSync;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.screen.ingame.InventoryScreen;
@@ -22,6 +23,8 @@ public final class BabelJournalScreen extends Screen {
     private final ClientWorld source;
     private int left,top,right,bottom;
     private boolean returning;
+    private boolean reports, expedition;
+    private JournalButton map,babelTab,expeditionTab,targetPin,sourcePin;
 
     public BabelJournalScreen(InventoryScreen parent,ClientWorld world){
         super(label("title"));
@@ -38,7 +41,64 @@ public final class BabelJournalScreen extends Screen {
         right=width-left;
         top=Math.max(6,(height-292)/2);
         bottom=height-top;
-        addDrawableChild(new BackButton(right-69,top+4));
+        addDrawableChild(new JournalButton(right-69,top+4,65,Text.translatable("drmd.map.back"),b->close()));
+        addDrawableChild(new JournalButton(right-147,top+4,74,label(reports?"entries":"reports"),b->{
+            reports=!reports;
+            b.setMessage(label(reports?"entries":"reports"));
+            refreshReports();
+        }));
+        map=addDrawableChild(new JournalButton(right-209,top+4,58,Text.translatable("drmd.expedition.map"),b->{
+            if(!valid())return;
+            returning=true;
+            client.setScreen(new WireMapScreen(parent,source));
+        }));
+        int mid=(left+right)/2;
+        babelTab=addDrawableChild(new JournalButton(left+8,top+32,mid-left-10,Text.literal("BABEL"),b->{
+            expedition=false;
+            refreshReports();
+        }));
+        expeditionTab=addDrawableChild(new JournalButton(mid+2,top+32,right-mid-10,
+                Text.translatable("drmd.expedition.title"),b->{
+            expedition=true;
+            refreshReports();
+        }));
+        targetPin=addDrawableChild(new JournalButton(right-100,bottom-78,92,label("pin"),b->pin(false)));
+        sourcePin=addDrawableChild(new JournalButton(right-100,bottom-54,92,label("pin"),b->pin(true)));
+        refreshReports();
+    }
+
+    private IntelSync.Note note(){
+        var view=IntelSync.current(source.getRegistryKey().getValue());
+        return expedition?view.expedition():view.babel();
+    }
+
+    private void pin(boolean fromSource){
+        var note=note();
+        if(!valid() || !reports || note==null)return;
+        IntelSync.pin(source.getRegistryKey().getValue(),note,fromSource);
+        refreshReports();
+    }
+
+    private void refreshReports(){
+        map.visible=babelTab.visible=expeditionTab.visible=reports;
+        var view=IntelSync.current(source.getRegistryKey().getValue());
+        babelTab.active=view.babel()!=null;
+        expeditionTab.active=view.expedition()!=null;
+        if(!babelTab.active || !expeditionTab.active)expedition=expeditionTab.active;
+        babelTab.marked=babelTab.active&&!expedition;
+        expeditionTab.marked=expeditionTab.active&&expedition;
+        var note=note();
+        sourcePin.visible=targetPin.visible=reports && note!=null;
+        if(!targetPin.visible)return;
+        refreshPin(targetPin,note,false);
+        refreshPin(sourcePin,note,true);
+    }
+
+    private void refreshPin(JournalButton button,IntelSync.Note note,boolean fromSource){
+        boolean selected=IntelSync.selected(source.getRegistryKey().getValue(),note,fromSource);
+        if(selected==button.marked)return;
+        button.marked=selected;
+        button.setMessage(label(selected?"unpin":"pin"));
     }
 
     private boolean valid(){
@@ -49,6 +109,7 @@ public final class BabelJournalScreen extends Screen {
     @Override public boolean shouldPause(){return false;}
     @Override public void tick(){
         if(!valid())client.setScreen(null);
+        else if(reports)refreshReports();
     }
     @Override public void close(){
         returning=valid();
@@ -78,10 +139,15 @@ public final class BabelJournalScreen extends Screen {
         ctx.fill(left,top,right,bottom,0xff0d202c);
         ctx.fill(left,top,right,top+1,0xff57cdda);
         ctx.fill(left,top+25,right,top+26,0xff35606e);
+        if(reports){
+            drawReport(ctx);
+            super.render(ctx,mx,my,delta);
+            return;
+        }
         ctx.fill(left,top+26,right,rows,0xff122f3a);
         ctx.fill(split-1,top+26,split,foot,0xff285260);
         ctx.fill(split,rows,right,foot,0xff081923);
-        fitted(ctx,title,left+10,top+9,right-left-88,WHITE,false);
+        fitted(ctx,title,left+10,top+9,right-left-163,WHITE,false);
         fitted(ctx,label("entries"),left+10,top+31,split-left-20,CYAN,false);
         fitted(ctx,label("nav"),split+10,top+31,right-split-20,CYAN,false);
 
@@ -99,17 +165,47 @@ public final class BabelJournalScreen extends Screen {
         ctx.fill(left,foot,right,bottom,0xff112833);
         ctx.fill(left,foot,left+2,bottom,0xff000000|color);
         ctx.drawText(textRenderer,label(step==0?"offline":step==5?"done":"next"),left+10,foot+6,color,false);
+        paragraph(ctx,label("objective."+step),foot+18,32);
+        super.render(ctx,mx,my,delta);
+    }
+
+    private void drawReport(DrawContext ctx){
+        fitted(ctx,label("reports"),left+10,top+9,right-left-225,WHITE,false);
+        ctx.fill(left,top+55,right,bottom-85,0xff081923);
+        var note=note();
+        if(note==null){
+            paragraph(ctx,Text.translatable("dialogue.drmd.contact.empty"),top+70,bottom-top-160);
+            return;
+        }
         int space=right-left-20;
-        var lines=textRenderer.wrapLines(label("objective."+step),space);
+        var origin=Text.translatable("dialogue.drmd.contact.origin."+note.origin());
+        var role=Text.translatable("dialogue.drmd.contact.role."+note.role());
+        fitted(ctx,label("speaker",note.tick()/24000+1,origin,role),left+10,top+64,space,CYAN,false);
+        paragraph(ctx,Text.translatable("dialogue.drmd.contact."+note.clue(),note.target().toShortString()),
+                top+84,bottom-top-175);
+        point(ctx,targetPin,label("target"),note.target());
+        point(ctx,sourcePin,label("source"),note.herald());
+        ctx.fill(left,bottom-29,right,bottom,0xff112833);
+        fitted(ctx,label("history"),left+10,bottom-19,space,AMBER,false);
+    }
+
+    private void point(DrawContext ctx,JournalButton button,Text name,BlockPos pos){
+        int y=button.getY()+4;
+        fitted(ctx,name,left+10,y,56,DIM,false);
+        fitted(ctx,Text.literal("X "+pos.getX()+"   Y "+pos.getY()+"   Z "+pos.getZ()),
+                left+72,y,button.getX()-left-80,button.marked?GREEN:WHITE,false);
+    }
+
+    private void paragraph(DrawContext ctx,Text message,int y,int maxHeight){
+        var lines=textRenderer.wrapLines(message,right-left-20);
         int lineHeight=textRenderer.fontHeight+1;
-        float scale=Math.min(1f,32f/Math.max(1,lineHeight*lines.size()));
+        float scale=Math.min(1f,(float)maxHeight/Math.max(1,lineHeight*lines.size()));
         var matrices=ctx.getMatrices();
         matrices.push();
-        matrices.translate(left+10,foot+18,0);
+        matrices.translate(left+10,y,0);
         matrices.scale(scale,scale,1);
         for(int i=0;i<lines.size();i++)ctx.drawText(textRenderer,lines.get(i),0,i*lineHeight,WHITE,false);
         matrices.pop();
-        super.render(ctx,mx,my,delta);
     }
 
     private void row(DrawContext ctx,int split,int rows,int foot,int index,String name,String value,int color,boolean online){
@@ -196,15 +292,16 @@ public final class BabelJournalScreen extends Screen {
         matrices.pop();
     }
 
-    private final class BackButton extends ButtonWidget {
-        BackButton(int x,int y){
-            super(x,y,65,17,Text.translatable("drmd.map.back"),b->BabelJournalScreen.this.close(),DEFAULT_NARRATION_SUPPLIER);
+    private final class JournalButton extends ButtonWidget {
+        private boolean marked;
+        JournalButton(int x,int y,int width,Text message,ButtonWidget.PressAction action){
+            super(x,y,width,17,message,action,DEFAULT_NARRATION_SUPPLIER);
         }
         @Override protected void renderWidget(DrawContext ctx,int mx,int my,float delta){
-            int color=isSelected()?AMBER:CYAN;
-            ctx.fill(getX(),getY(),getRight(),getBottom(),isSelected()?0xff2b4450:0xff143440);
+            int color=!active?DIM:isSelected()?AMBER:marked?GREEN:CYAN;
+            ctx.fill(getX(),getY(),getRight(),getBottom(),marked?0xff164740:isSelected()?0xff2b4450:0xff143440);
             ctx.fill(getX(),getBottom()-1,getRight(),getBottom(),0xff000000|color);
-            ctx.drawCenteredTextWithShadow(textRenderer,getMessage(),getX()+getWidth()/2,getY()+5,color);
+            fitted(ctx,getMessage(),getX()+getWidth()/2,getY()+5,getWidth()-6,color,true);
         }
     }
 }

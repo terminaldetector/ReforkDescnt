@@ -31,6 +31,9 @@ class EnclaveReportTest {
         assertEquals(gate(100),next.report(OWNER,Topic.EXPEDITION));
         assertNull(next.report(MESSENGER,Topic.EXPEDITION));
         assertNull(next.report(OWNER,Topic.BABEL));
+        assertEquals(GATE,view(next,OWNER).expedition().target());
+        assertEquals("cartographer",view(next,OWNER).expedition().role());
+        assertNull(view(next,MESSENGER).expedition());
         assertEquals(0,next.getRep(OWNER,EnclaveOrigin.MINERS));
     }
 

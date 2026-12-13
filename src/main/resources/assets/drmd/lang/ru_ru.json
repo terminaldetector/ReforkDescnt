@@ -837,7 +837,7 @@
   "dialogue.drmd.contact.cold": "Запусти плавильню в двух блоках от глашатая на его уровне.",
   "dialogue.drmd.contact.repaired": "Восстановлено %s ед. прочности за один слиток железа.",
   "dialogue.drmd.contact.price": "Ремонт до %s ед. у работающей плавильни. Железный слиток в основную руку, вещь во вторую.",
-  "dialogue.drmd.contact.stored": "Сведения записаны · /ugintel",
+  "dialogue.drmd.contact.stored": "Сведения записаны · Журнал → Сведения · /ugintel",
   "dialogue.drmd.contact.empty": "Сведений пока нет. Поговори с глашатаем анклава.",
   "dialogue.drmd.contact.record": "День %4$s · %1$s · %2$s (%3$s) — %5$s",
   "container.drmd.supporter.objective.short": "К цели",
@@ -851,5 +851,18 @@
   "drmd.map.chart.closed": "Выход закрыт",
   "drmd.map.chart.cache": "C  Склад",
   "drmd.map.chart.pair": "A / B  Парные порталы",
-  "drmd.map.chart.position": "%1$s   X %2$s   Y %3$s   Z %4$s   ·   %5$s м"
+  "drmd.map.chart.position": "%1$s   X %2$s   Y %3$s   Z %4$s   ·   %5$s м",
+  "drmd.map.report.source": "?  Место разговора",
+  "drmd.map.report.target": "?  По сведениям",
+  "drmd.map.report.range": "%1$s м  ·  Y %2$s",
+  "drmd.babel.journal.reports": "Сведения",
+  "drmd.babel.journal.speaker": "День %s  ·  %s  ·  %s",
+  "drmd.babel.journal.target": "Цель",
+  "drmd.babel.journal.source": "Источник",
+  "drmd.babel.journal.pin": "На карту",
+  "drmd.babel.journal.unpin": "Снять метку",
+  "drmd.babel.journal.history": "Сведения на день разговора. Обстановка могла измениться.",
+  "dialogue.drmd.contact.kits": "Ремкомплекты поселения %s/%s. Для пополнения возьми рудное железо в основную руку и освободи вторую. За раз уйдёт одна единица.",
+  "dialogue.drmd.contact.stock_full": "Склад полон. Оставь железо себе.",
+  "dialogue.drmd.contact.supplied": "Приняли рудное железо. В мастерской стало на один ремкомплект больше."
 }

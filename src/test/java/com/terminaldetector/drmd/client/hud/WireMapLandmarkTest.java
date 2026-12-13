@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.client.hud;
 import com.terminaldetector.drmd.client.hud.WireMapRenderer.Landmark;
 import com.terminaldetector.drmd.network.SubspaceSync;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec3d;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -24,5 +25,23 @@ class WireMapLandmarkTest {
     @Test void brokenAndUnloadedLandmarksLeaveNoActivePin() {
         var chart=new SubspaceSync.Chart(outside,arena,null,null,null,false);
         for(var mark:Landmark.values())assertNull(mark.at(chart));
+    }
+
+    @Test void distantReportAtFullAltitudeKeepsItsBearingInTopView(){
+        var up=WireMapRenderer.bearing(new Vec3d(0,523287,0),160,50,0,1,1,0,9,311,9,91);
+        var down=WireMapRenderer.bearing(new Vec3d(0,-523287,0),160,50,0,1,1,0,9,311,9,91);
+        assertEquals(160,up.x());
+        assertEquals(9,up.y());
+        assertEquals(91,down.y());
+    }
+
+    @Test void rotatingTheMapTurnsTheRemoteMarkerWithoutChangingTheWorldTarget(){
+        var east=new Vec3d(29_999_984,0,0);
+        var northUp=WireMapRenderer.bearing(east,160,50,0,1,1,0,9,311,9,91);
+        var westUp=WireMapRenderer.bearing(east,160,50,1,0,1,0,9,311,9,91);
+        assertEquals(311,northUp.x());
+        assertEquals(50,northUp.y());
+        assertEquals(160,westUp.x());
+        assertEquals(91,westUp.y());
     }
 }

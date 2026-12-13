@@ -5,6 +5,7 @@ import com.terminaldetector.drmd.client.hud.WireMapRenderer.Landmark;
 import com.terminaldetector.drmd.client.hud.WireMapSurvey;
 import com.terminaldetector.drmd.client.input.DescentKeybinds;
 import com.terminaldetector.drmd.network.BabelSync;
+import com.terminaldetector.drmd.network.IntelSync;
 import com.terminaldetector.drmd.network.SubspaceSync;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import net.minecraft.client.gui.DrawContext;
@@ -147,9 +148,11 @@ public final class WireMapScreen extends Screen {
         var pilot=client.player;
         var chart=SubspaceSync.chart(world,pilot.getX(),pilot.getY(),pilot.getZ());
         if(chart!=null)mapTop+=chartLegend(ctx,chart,mapTop);
+        var intel=IntelSync.pin(world);
+        if(intel!=null)mapTop+=reportStrip(ctx,intel,mapTop);
         int mapHeight=height-46-mapTop;
         if(survey.origin()!=null)
-            renderer.draw(ctx,client,survey,9,mapTop,width-18,mapHeight,yaw,pitch,zoom,slice,mode,waypoint,chart);
+            renderer.draw(ctx,client,survey,9,mapTop,width-18,mapHeight,yaw,pitch,zoom,slice,mode,waypoint,chart,intel==null?null:intel.pos());
         int progress=survey.progress();
         if(progress<100){
             ctx.fill(8,44,8+(width-16)*progress/100,46,0xff58e2ea);
@@ -163,10 +166,10 @@ public final class WireMapScreen extends Screen {
         legend(ctx,height-59);
         ctx.drawText(textRenderer,label(mode==1?"cut":"controls"),9,height-40,0xa7c9d6,false);
         super.render(ctx,mx,my,delta);
-        if(chart!=null){
+        if(chart!=null || intel!=null){
             var mark=renderer.hovered(mx,my);
             if(mark!=null){
-                var pos=mark.at(chart);
+                var pos=mark==Landmark.INTEL && intel!=null?intel.pos():chart==null?null:mark.at(chart);
                 if(pos!=null)ctx.drawTooltip(textRenderer,label("chart.position",mark.code,pos.getX(),pos.getY(),pos.getZ(),
                         Math.round(pilot.getPos().distanceTo(Vec3d.ofCenter(pos)))),mx,my);
             }
@@ -187,6 +190,25 @@ public final class WireMapScreen extends Screen {
         ctx.fill(13,50,16,58,waypoint.color());
         ctx.drawTextWithShadow(textRenderer,name,21,50,waypoint.color());
         ctx.drawTextWithShadow(textRenderer,range,wrap?21:width-15-rangeWidth,wrap?62:50,0xe5defa);
+        return strip;
+    }
+
+    /** Dated intel is not a live objective. Keep its coordinates available even beyond survey range. */
+    private int reportStrip(DrawContext ctx,IntelSync.Pin pin,int top){
+        var pos=pin.pos();
+        var name=label(pin.source()?"report.source":"report.target");
+        String coords="X "+pos.getX()+"  Y "+pos.getY()+"  Z "+pos.getZ();
+        var delta=Vec3d.ofCenter(pos).subtract(client.player.getPos());
+        long dy=Math.round(delta.y);
+        var range=label("report.range",Math.round(delta.length()),dy>0?"+"+dy:Long.toString(dy));
+        int x=14+textRenderer.getWidth(name)+11;
+        int end=width-14-textRenderer.getWidth(range);
+        boolean wrap=x+textRenderer.getWidth(coords)+8>end;
+        int strip=wrap?26:14;
+        ctx.fill(9,top,width-9,top+strip,0xff162822);
+        ctx.drawTextWithShadow(textRenderer,name,14,top+3,Landmark.INTEL.color);
+        ctx.drawTextWithShadow(textRenderer,coords,wrap?14:x,top+(wrap?15:3),0xdff8df);
+        ctx.drawTextWithShadow(textRenderer,range,end,top+3,Landmark.INTEL.color);
         return strip;
     }
 

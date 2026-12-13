@@ -26,6 +26,7 @@ public class FactionMemory extends PersistentState {
 	/** The claim receipt and its reputation effect live in this same PersistentState. */
 	// Only the latest account per route. Destruction of a messenger cannot erase a player's knowledge.
 	private final Map<UUID, EnumMap<EnclaveReport.Topic,EnclaveReport>> reports = new HashMap<>();
+	private final EnclaveSupply supply = new EnclaveSupply();
 	private EnclaveMissionLedger missions = new EnclaveMissionLedger();
 
 	public static FactionMemory get(ServerWorld overworld) {
@@ -69,6 +70,7 @@ public class FactionMemory extends PersistentState {
 				} catch(IllegalArgumentException invalid){ /* isolate a malformed note from mission state */ }
 			}
 		}
+		s.supply.read(nbt);
 		s.missions = EnclaveMissionLedger.read(nbt.get("missions"));
 		return s;
 	}
@@ -104,6 +106,7 @@ public class FactionMemory extends PersistentState {
 			});
 			nbt.put("reports",accounts);
 		} else nbt.remove("reports");
+		supply.write(nbt);
 		var missionTag = missions.write();
 		if (missionTag == null) nbt.remove("missions"); else nbt.put("missions", missionTag);
 		return nbt;
@@ -119,6 +122,14 @@ public class FactionMemory extends PersistentState {
 	boolean recordReport(UUID owner,EnclaveReport news) {
 		if(news.sameSourceAndNews(report(owner,news.topic())))return false;
 		notes(owner).put(news.topic(),news);
+		markDirty();
+		return true;
+	}
+
+	int stock(EnclaveSite site) { return supply.stock(site); }
+
+	boolean exchangeKit(EnclaveSite site, UUID owner, int tick, boolean restock) {
+		if (!supply.exchange(site, owner, tick, restock)) return false;
 		markDirty();
 		return true;
 	}

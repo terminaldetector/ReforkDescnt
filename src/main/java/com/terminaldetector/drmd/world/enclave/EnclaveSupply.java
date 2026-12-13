@@ -1,0 +1,73 @@
+package com.terminaldetector.drmd.world.enclave;
+
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.nbt.NbtElement;
+import net.minecraft.util.math.BlockPos;
+
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/** Overworld workshops share stock across all heralds in the same settlement.
+ * Only partially stocked cells need a save entry. No restocking on block placement or chunk load. */
+final class EnclaveSupply {
+    private final Map<Long, Integer> remaining = new HashMap<>();
+    private final Set<UUID> served = new HashSet<>();
+    private int lastTick;
+
+    static long cell(BlockPos pos) {
+        int x = Math.floorDiv(pos.getX(), EnclaveSite.CELL);
+        int z = Math.floorDiv(pos.getZ(), EnclaveSite.CELL);
+        return ((long)x << 32) | (z & 0xffffffffL);
+    }
+
+    static int capacity(EnclaveSite site) {
+        return site.resourcePressure == 0 ? 0 : 2 * site.resourcePressure + site.techLevel;
+    }
+
+    int stock(EnclaveSite site) {
+        int max = capacity(site);
+        return Math.min(max, remaining.getOrDefault(cell(site.anchor), max));
+    }
+
+    /** Called only on the server thread after inventory and service checks. */
+    boolean exchange(EnclaveSite site, UUID owner, int tick, boolean restock) {
+        int max = capacity(site);
+        int next = stock(site) + (restock ? 1 : -1);
+        if (next < 0 || next > max) return false;
+        if (tick != lastTick) {
+            served.clear();
+            lastTick = tick;
+        }
+        if (!served.add(owner)) return false;
+        long key = cell(site.anchor);
+        if (next == max) remaining.remove(key);
+        else remaining.put(key, next);
+        return true;
+    }
+
+    void write(NbtCompound root) {
+        if (remaining.isEmpty()) {
+            root.remove("repairStock");
+            return;
+        }
+        var tag = new NbtCompound();
+        remaining.forEach((key, count) -> tag.putInt(key.toString(), count));
+        root.put("repairStock", tag);
+    }
+
+    void read(NbtCompound root) {
+        var tag = root.getCompound("repairStock");
+        for (String key : tag.getKeys()) {
+            try {
+                long cell = Long.parseLong(key);
+                int count = tag.contains(key, NbtElement.INT_TYPE) ? tag.getInt(key) : 0;
+                remaining.put(cell, count >= 0 && count <= 9 ? count : 0);
+            } catch (NumberFormatException ignored) {
+                // Bad keys cannot invalidate reputation, mission receipts or other workshops.
+            }
+        }
+    }
+}

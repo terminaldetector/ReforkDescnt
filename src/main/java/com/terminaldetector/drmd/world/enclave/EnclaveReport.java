@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.world.enclave;
 
+import com.terminaldetector.drmd.network.IntelSync;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.util.math.BlockPos;
 
@@ -23,6 +24,16 @@ record EnclaveReport(Topic topic, String clue, BlockPos target, BlockPos herald,
                 && previous.target.equals(target) && previous.herald.equals(herald)
                 && previous.origin==origin && previous.role==role
                 && java.util.Objects.equals(previous.speaker,speaker);
+    }
+
+    private static IntelSync.Note display(EnclaveReport report) {
+        return report == null ? null : new IntelSync.Note(report.clue, report.target, report.herald,
+                report.origin.id, report.role.name().toLowerCase(java.util.Locale.ROOT), report.tick);
+    }
+
+    static IntelSync.View view(FactionMemory memory, UUID player) {
+        return new IntelSync.View(display(memory.report(player, Topic.BABEL)),
+                display(memory.report(player, Topic.EXPEDITION)));
     }
 
     NbtCompound write() {

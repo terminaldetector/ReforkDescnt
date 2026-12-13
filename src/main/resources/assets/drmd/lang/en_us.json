@@ -873,7 +873,7 @@
   "dialogue.drmd.contact.cold": "Run a blast furnace within two blocks of the herald at its height.",
   "dialogue.drmd.contact.repaired": "Restored %s durability for one iron ingot.",
   "dialogue.drmd.contact.price": "Repair up to %s durability at a lit blast furnace. Hold an iron ingot in your main hand and the item in your off hand.",
-  "dialogue.drmd.contact.stored": "Report saved · /ugintel",
+  "dialogue.drmd.contact.stored": "Report saved · Journal → Reports · /ugintel",
   "dialogue.drmd.contact.empty": "No reports yet. Talk to an enclave herald.",
   "dialogue.drmd.contact.record": "Day %4$s · %1$s · %2$s (%3$s) — %5$s",
   "container.drmd.supporter.objective.short": "Objective",
@@ -887,5 +887,18 @@
   "drmd.map.chart.closed": "Exit closed",
   "drmd.map.chart.cache": "C  Cache",
   "drmd.map.chart.pair": "A / B  Paired gates",
-  "drmd.map.chart.position": "%1$s   X %2$s   Y %3$s   Z %4$s   ·   %5$s m"
+  "drmd.map.chart.position": "%1$s   X %2$s   Y %3$s   Z %4$s   ·   %5$s m",
+  "drmd.map.report.source": "?  Contact location",
+  "drmd.map.report.target": "?  Reported site",
+  "drmd.map.report.range": "%1$s m  ·  Y %2$s",
+  "drmd.babel.journal.reports": "Reports",
+  "drmd.babel.journal.speaker": "Day %s  ·  %s  ·  %s",
+  "drmd.babel.journal.target": "Target",
+  "drmd.babel.journal.source": "Source",
+  "drmd.babel.journal.pin": "Pin on map",
+  "drmd.babel.journal.unpin": "Remove pin",
+  "drmd.babel.journal.history": "Recorded at the time of the conversation. Conditions may have changed.",
+  "dialogue.drmd.contact.kits": "Workshop kits %s/%s. Hold raw iron in your main hand and empty your off hand. One piece adds one kit.",
+  "dialogue.drmd.contact.stock_full": "We have a full stock of kits. Keep your iron.",
+  "dialogue.drmd.contact.supplied": "We received your raw iron and added one repair kit to the workshop."
 }
