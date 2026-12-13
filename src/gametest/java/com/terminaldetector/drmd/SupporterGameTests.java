@@ -61,9 +61,26 @@ public final class SupporterGameTests {
             });
             var route=new SupporterRoute(c.getWorld(),at,pilot,order);
             int hops=0;
-            for(int i=0;i<12 && !route.done() && !route.failed();i++) {
-                var next=route.next(at);
-                if(next!=null){at=next;hops++;}
+            // Shut the sightline after the last hop was planned. The old approach
+            // remains occupiable, but the pilot can no longer see the energy node.
+            var wall=energy.east();
+            var original=c.getWorld().getBlockState(wall);
+            var obscured=Vec3d.ofCenter(energy.east(2));
+            boolean changed=false;
+            try {
+                for(int i=0;i<12 && !route.done() && !route.failed();i++) {
+                    if(order==SupporterRoute.Order.OBJECTIVE && !changed && at.equals(obscured)){
+                        c.assertTrue(original.isAir() && c.getWorld().setBlockState(wall,Blocks.BEDROCK.getDefaultState(),2),
+                                "late obstruction between energy panel and last waypoint");
+                        changed=true;
+                    }
+                    var next=route.next(at);
+                    if(next!=null){at=next;hops++;}
+                }
+                if(order==SupporterRoute.Order.OBJECTIVE)
+                    c.assertTrue(changed && !at.equals(obscured),"guide finds a visible side after the sightline closes");
+            } finally {
+                if(changed)c.getWorld().setBlockState(wall,original,2);
             }
             c.assertTrue(route.expedition() && route.done() && hops>1 && !route.trailOnly()
                     && at.squaredDistanceTo(Vec3d.ofCenter(target))<=(order==SupporterRoute.Order.OBJECTIVE?4:1),
@@ -72,7 +89,7 @@ public final class SupporterGameTests {
         c.assertTrue(before.equals(SubspaceSystem.view(pilot)) && stock==c.getWorld().getBlockEntity(cache)
                         && !((SubspaceCache.Storage)stock).isEmpty(),
                 "showing the cache must not change the mission or take shared supplies");
-        System.out.println("SUPPORTER_EXPEDITION_PASS route=objective,return autoDeploy=true cacheRoute=true");
+        System.out.println("SUPPORTER_EXPEDITION_PASS route=objective,return autoDeploy=true cacheRoute=true blockedApproachRerouted=true");
     }
 
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "supporter-orders", tickLimit = 560)

@@ -14,13 +14,13 @@ public final class CompoundCollider {
     private final Node root;
     public CompoundCollider(Collection<BodyBounds> bounds) {
         if(bounds.size()>MAX_CELLS)throw new IllegalArgumentException("collider geometry budget");
-        parts=null;boxes=List.copyOf(bounds);var ids=new ArrayList<Integer>();for(int i=0;i<boxes.size();i++)ids.add(i);
-        root=build(ids);
+        parts=null;boxes=List.copyOf(bounds);
+        root=build(boxes);
     }
     private CompoundCollider(Collection<CompoundCollider> children,boolean directory) {
         parts=children.stream().filter(c->c.root!=null).toList();
         boxes=parts.stream().map(c->c.root.bounds).toList();
-        var ids=new ArrayList<Integer>();for(int i=0;i<boxes.size();i++)ids.add(i);root=build(ids);
+        root=build(boxes);
     }
     /** Immutable directory over reusable section BVHs. Old BodyMotion snapshots retain their
      * exact geometry while an edit replaces only the affected sections. */
@@ -57,14 +57,83 @@ public final class CompoundCollider {
         for(int x=x0;x<x1;x++)for(int y=y0;y<y1;y++)if(!cells.contains(new Cell(x,y,z)))return false;
         return true;
     }
-    private Node build(List<Integer> ids) {
-        if(ids.isEmpty())return null;
-        BodyBounds bounds=boxes.get(ids.get(0));for(int i=1;i<ids.size();i++)bounds=bounds.union(boxes.get(ids.get(i)));
-        if(ids.size()==1)return new Node(bounds,null,null,ids.get(0));
-        Vec3 size=bounds.max().minus(bounds.min());int axis=size.x()>=size.y()&&size.x()>=size.z()?0:size.y()>=size.z()?1:2;
-        ids.sort(Comparator.<Integer>comparingDouble(i->BodyBounds.component(boxes.get(i).centre(),axis)).thenComparingInt(i->i));
-        int mid=ids.size()/2;
-        return new Node(bounds,build(new ArrayList<>(ids.subList(0,mid))),build(new ArrayList<>(ids.subList(mid,ids.size()))),-1);
+    // A flight snapshot may contain thousands of boxes from carved and smoothed ground.
+    // Sort by centre once per axis, breaking ties in original order. At each split, stably
+    // partition the other two orders. No lists or comparator vectors per interior node.
+    private static Node build(List<BodyBounds> boxes) {
+        if (boxes.isEmpty()) return null;
+        if (boxes.size()==1) return new Node(boxes.getFirst(),null,null,0);
+        return new Builder(boxes).split(0,boxes.size());
+    }
+
+    private static final class Builder {
+        private final List<BodyBounds> boxes;
+        private final int[][] order;
+        private final int[] scratch;
+        private final boolean[] left;
+
+        Builder(List<BodyBounds> boxes) {
+            this.boxes=boxes;
+            int n=boxes.size();
+            order=new int[3][n];
+            scratch=new int[n];
+            left=new boolean[n];
+            double[] centres=new double[n];
+            for (int axis=0;axis<3;axis++) {
+                int[] ids=order[axis];
+                for (int i=0;i<n;i++) {
+                    ids[i]=i;
+                    var b=boxes.get(i);
+                    double min=BodyBounds.component(b.min(),axis);
+                    centres[i]=min+(BodyBounds.component(b.max(),axis)-min)*.5;
+                }
+                sort(ids,centres,0,n);
+            }
+        }
+
+        private void sort(int[] ids,double[] key,int start,int end) {
+            if (end-start<2) return;
+            int mid=(start+end)>>>1;
+            sort(ids,key,start,mid);
+            sort(ids,key,mid,end);
+            if (Double.compare(key[ids[mid-1]],key[ids[mid]])<=0) return;
+            int l=start,r=mid;
+            for (int i=start;i<end;i++) {
+                boolean takeLeft=r==end || l<mid && Double.compare(key[ids[l]],key[ids[r]])<=0;
+                scratch[i]=takeLeft?ids[l++]:ids[r++];
+            }
+            System.arraycopy(scratch,start,ids,start,end-start);
+        }
+
+        private Node split(int start,int end) {
+            int id=order[0][start];
+            var first=boxes.get(id);
+            if (end-start==1) return new Node(first,null,null,id);
+            double x0=first.min().x(),y0=first.min().y(),z0=first.min().z();
+            double x1=first.max().x(),y1=first.max().y(),z1=first.max().z();
+            for (int i=start+1;i<end;i++) {
+                var b=boxes.get(order[0][i]);
+                x0=Math.min(x0,b.min().x());y0=Math.min(y0,b.min().y());z0=Math.min(z0,b.min().z());
+                x1=Math.max(x1,b.max().x());y1=Math.max(y1,b.max().y());z1=Math.max(z1,b.max().z());
+            }
+            var bounds=new BodyBounds(new Vec3(x0,y0,z0),new Vec3(x1,y1,z1));
+            double dx=x1-x0,dy=y1-y0,dz=z1-z0;
+            int axis=dx>=dy&&dx>=dz?0:dy>=dz?1:2;
+            // Use the lower half for odd counts, including at nonzero offsets.
+            int mid=(start+end)>>>1;
+            for (int i=start;i<end;i++) left[order[axis][i]]=i<mid;
+            for (int a=0;a<3;a++) {
+                if (a==axis) continue;
+                int[] ids=order[a];
+                int l=start,r=mid;
+                for (int i=start;i<end;i++) {
+                    int next=ids[i];
+                    scratch[left[next]?l++:r++]=next;
+                }
+                System.arraycopy(scratch,start,ids,start,end-start);
+            }
+            return new Node(bounds,split(start,mid),split(mid,end),-1);
+        }
     }
     public List<BodyBounds> query(BodyBounds area) {
         var hits=new ArrayList<BodyBounds>();query(root,area,hits);return List.copyOf(hits);

@@ -191,11 +191,24 @@ final class BodyLanding {
         }
     }
 
+    // A heap may absorb several small shards before it falls. Remember its origin
+    // through entity saves without mistaking a matching authored slab for a heap.
+    // New assemblies start at revision zero. Any local edit invalidates the exception.
+    private static final String LOOSE_PILE = "drmd.rubble.intact";
+    static void markLoosePile(BlockBodyEntity body) {
+        body.addCommandTag(LOOSE_PILE);
+    }
+
+    private static boolean intactPile(BlockBodyEntity body, long mask) {
+        return RubblePile.canRelocate(mask, body.shapeRevision(), body.getCommandTags().contains(LOOSE_PILE));
+    }
+
     static int restTicks(BlockBodyEntity body, int previous, boolean support) {
         if (!support || !body.physicsGravity() || body.cells().size() != 1 || DrmdServerConfig.rubbleBudget == 0)
             return 0;
         var piece = body.cells().getFirst();
-        if (piece.cut() == null || Long.bitCount(piece.cut().mask()) > RubblePile.MAX_FRAGMENT
+        if (piece.cut() == null || (Long.bitCount(piece.cut().mask()) > RubblePile.MAX_FRAGMENT
+                && !intactPile(body, piece.cut().mask()))
                 || body.physics().linearVelocity().lengthSquared() > .0064
                 || body.physics().angularVelocity().lengthSquared() > .0144
                 || FragmentCarry.held(body.getUuid())) return 0;
@@ -245,7 +258,10 @@ final class BodyLanding {
         }
 
         var before = pile == null ? incoming : pile.geometry();
-        long combined = RubblePile.combine(pile == null ? 0 : before.mask(), incoming.mask());
+        // Moving an intact heap into free space is not a new append. The existing
+        // limits on ordinary pieces and on merging into occupied cells stay in force.
+        long combined = pile == null && intactPile(body, incoming.mask())
+                ? incoming.mask() : RubblePile.combine(pile == null ? 0 : before.mask(), incoming.mask());
         if (combined == 0 || before.revision() >= Long.MAX_VALUE - 1) return;
         var target = new Destination(p, cell.state(), before.replace(combined));
         if (!supportAt(world, target) || !restingOn(world, body, pile == null ? p.down() : p)

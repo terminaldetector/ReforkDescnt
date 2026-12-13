@@ -19,6 +19,19 @@ class RubblePileTest {
         assertEquals(0L, RubblePile.combine(mask, 1L));
     }
 
+    @Test void relocatingLargePilesRequiresIntactProvenanceAndDoesNotRaiseTheShardLimit() {
+        long mask = 0;
+        for (int count=1; count<=RubblePile.CAPACITY; count++) {
+            mask = RubblePile.combine(mask, 1);
+            if (count <= RubblePile.MAX_FRAGMENT) continue;
+            assertTrue(RubblePile.canRelocate(mask, 0, true));
+            assertFalse(RubblePile.canRelocate(mask, 0, false));
+            assertFalse(RubblePile.canRelocate(mask, 1, true));
+            assertFalse(RubblePile.canRelocate(mask ^ 1L ^ Long.MIN_VALUE, 0, true));
+            assertEquals(0, RubblePile.combine(0, mask));
+        }
+    }
+
     @Test void checkedAggregationPreservesVolumeRegardlessOfIncomingPose() {
         long first = RubblePile.combine(0, 0xffff000000000000L);
         long full = RubblePile.combine(first, 0xffffffffL);

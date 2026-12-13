@@ -22,12 +22,14 @@ import net.minecraft.state.property.Properties;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.Heightmap;
+import net.minecraft.world.RaycastContext;
 
 import java.util.ArrayDeque;
 import java.util.Collections;
@@ -99,6 +101,7 @@ public final class SupporterRoute {
     private java.lang.ref.WeakReference<net.minecraft.block.entity.BlockEntity> cacheStorage;
     private long refresh;
     private boolean returnGate;
+    private int objectiveStage;
     private Node sky, back;
     private int pops, order, backIndex=Integer.MAX_VALUE, retries;
     private boolean done, failed, trailOnly;
@@ -157,18 +160,20 @@ public final class SupporterRoute {
     // Approach from the room side. The pilot, not the guide, must cross the return plane.
     private BlockPos target(){
         if(cache()){
+            if(cacheStorage!=null)return cachePresent()?destination:null;
             var chart=SubspaceSystem.chart(owner);
             return chart==null?null:chart.cache();
         }
-        var view=SubspaceSystem.view(owner);
-        returnGate=!objective() || view.objective()==5;
+        var view=objective()?SubspaceSystem.view(owner):null;
+        objectiveStage=view==null?5:view.objective();
+        returnGate=objectiveStage==5;
         if(returnGate){
             if(WorldAccess.of(world).readIfLoaded(gate).isEmpty()
                     || !(world.getBlockEntity(gate) instanceof PortalPanelBlockEntity panel)
                     || !panel.isLinked() || panel.getLinkPartnerPos()==null || !SubspaceSystem.isOpenGate(world,gate,panel.getLinkPartnerPos()))return null;
             return gate.south(2);
         }
-        return switch(view.objective()){
+        return switch(objectiveStage){
             case 2,3,4 -> view.target();
             default -> null;
         };
@@ -263,6 +268,28 @@ public final class SupporterRoute {
         }
     }
 
+    // Only candidates within interaction distance need a ray. Test from the pilot's
+    // prospective eye, not from the drone's current location on the other side of the room.
+    private boolean visibleApproach(BlockPos feet) {
+        if(feet.getSquaredDistance(destination)>(returnGate||cache()?1:4))return false;
+        var mark=returnGate?gate:destination;
+        var eye=Vec3d.ofBottomCenter(feet).add(0,owner.getEyeHeight(owner.getPose()),0);
+        var end=waypoint(mark);
+        var corridor=new Box(eye,end).expand(1e-6);
+        if(!loadedHalo(corridor))return false;
+        var hit=world.raycast(new RaycastContext(eye,end,RaycastContext.ShapeType.COLLIDER,
+                RaycastContext.FluidHandling.NONE,owner));
+        // Only the energy node, vault and storage are solid interaction targets.
+        // The active portal aperture and the encounter waypoint should be clear.
+        boolean solid=cache() || objectiveStage==2 || objectiveStage==4;
+        if(solid ? hit.getType()!=HitResult.Type.BLOCK || !hit.getBlockPos().equals(mark)
+                 : hit.getType()!=HitResult.Type.MISS)return false;
+        var bodies=BodySpatialIndex.query(world,corridor);
+        if(bodies.size()>32)return false;
+        for(var body:bodies)if(body.physicsRaycast(eye,hit.getPos()).isPresent())return false;
+        return true;
+    }
+
     private void search() {
         long now=world.getTime();
         if (now>deadline || !budget.begin(request,now)) { fail(); return; }
@@ -274,7 +301,7 @@ public final class SupporterRoute {
             // The procedural marker can be solid. Use the same proximity
             // trigger as FacilityReactorFight, with margin for following it.
             if (mission!=null && p.getSquaredDistance(mission.exit)<=4) { finish(n,false); return; }
-            if(destination!=null && p.getSquaredDistance(destination)<=(returnGate||cache()?1:4)){finish(n,false);return;}
+            if(destination!=null && visibleApproach(p)){finish(n,false);return;}
             if (destination==null && sky==null && outside(p)) {
                 if (mission==null) { finish(n,false); return; }
                 sky=n;
@@ -363,10 +390,10 @@ public final class SupporterRoute {
         if(gate!=null && world.getTime()>=refresh){
             refresh=world.getTime()+20;
             if(!inside()){ fail(); return null; }
-            boolean returning=returnGate;
+            int previousStage=objectiveStage;
             var updated=target();
             if(updated==null){ fail(); return null; }
-            if(returning!=returnGate || updated.getSquaredDistance(destination)>9){
+            if(previousStage!=objectiveStage || updated.getSquaredDistance(destination)>9){
                 destination=updated;
                 begin(current);
                 if(failed)return null;
@@ -409,9 +436,20 @@ public final class SupporterRoute {
             path.removeFirst();
         }
         if (path.isEmpty()) {
-            // A block may disappear between the periodic route refresh and the last hop.
-            if (cache() && (!inside() || !cachePresent())) fail();
-            else done=true;
+            // The objective may advance during the last hop. Never announce arrival
+            // behind a new wall, across a moving deck or at a removed station.
+            if(gate!=null){
+                int previousStage=objectiveStage;
+                var updated=inside()?target():null;
+                if(updated==null){fail();return null;}
+                destination=updated;
+                var feet=BlockPos.ofFloored(current);
+                if(previousStage!=objectiveStage || !visibleApproach(feet) || !clear(current,current,true)){
+                    reroute(current);
+                    return null;
+                }
+            }
+            done=true;
             return null;
         }
         var target=path.getFirst().at();
@@ -429,6 +467,16 @@ public final class SupporterRoute {
         return target;
     }
 
+    // Collision shapes can read neighbouring cells, including at cube boundaries.
+    private boolean loadedHalo(Box box) {
+        Box halo=box.expand(1);
+        for (int x=MathHelper.floor(halo.minX)>>4;x<=MathHelper.floor(halo.maxX)>>4;x++)
+            for (int y=MathHelper.floor(halo.minY)>>4;y<=MathHelper.floor(halo.maxY)>>4;y++)
+                for (int z=MathHelper.floor(halo.minZ)>>4;z<=MathHelper.floor(halo.maxZ)>>4;z++)
+                    if (!CubicAvailability.available(world,new D6ChunkPos(x,y,z))) return false;
+        return true;
+    }
+
     private boolean clear(Vec3d a,Vec3d b,boolean passenger) {
         return clear(a,b,passenger,null);
     }
@@ -440,12 +488,7 @@ public final class SupporterRoute {
         var centre=a.add(0,height*.5-lift,0);
         var box=Box.of(centre,width,height,width).stretch(b.subtract(a)).contract(1e-6);
         if (box.minY<world.getBottomY() || box.maxY>world.getTopY() || !world.getWorldBorder().contains(box)) return false;
-        // Collision shapes can read neighbours. No world query precedes the complete halo check.
-        Box halo=box.expand(1);
-        for (int x=MathHelper.floor(halo.minX)>>4;x<=MathHelper.floor(halo.maxX)>>4;x++)
-            for (int y=MathHelper.floor(halo.minY)>>4;y<=MathHelper.floor(halo.maxY)>>4;y++)
-                for (int z=MathHelper.floor(halo.minZ)>>4;z<=MathHelper.floor(halo.maxZ)>>4;z++)
-                    if (!CubicAvailability.available(world,new D6ChunkPos(x,y,z))) return false;
+        if(!loadedHalo(box))return false;
         // Planning may discount exactly the two closed wooden slabs. Neither
         // live movement nor the final check after activation uses this exception.
         for (var hit:world.getBlockCollisions(owner,box)) {

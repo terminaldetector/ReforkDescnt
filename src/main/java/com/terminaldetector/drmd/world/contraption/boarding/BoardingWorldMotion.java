@@ -17,7 +17,25 @@ import java.util.*;
 /** One bounded collision snapshot per motor tick. Unknown XYZ volumes are solid, never generated. */
 public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
     enum CaptureMode { WALK, HULL, FREE }
-    record CaptureBounds(int x0,int x1,int y0,int y1,int z0,int z1) {}
+    record CaptureBounds(int x0,int x1,int y0,int y1,int z0,int z1,boolean uprightSweep) {
+        CaptureBounds(int x0,int x1,int y0,int y1,int z0,int z1) {
+            this(x0,x1,y0,y1,z0,z1,false);
+        }
+
+        // Only the body-free upright cast can drop boxes outside its sweep. Sliding
+        // against world AABBs removes components and portal entry shortens the move.
+        // A replay may reuse this snapshot at different fractional positions, so it
+        // must retain the entire inner region shared by all matching capture keys.
+        BodyBounds sweep(DynamicBodyAttachment.State state,double width,double height,boolean replay) {
+            if(!uprightSweep)return null;
+            if(replay)return new BodyBounds(new Vec3(x0+1,y0+1,z0+1),new Vec3(x1,y1,z1));
+            var a=state.feet();
+            var b=a.plus(state.velocity().scaled(.05));
+            double r=width*.5+1e-7;
+            return new BodyBounds(new Vec3(Math.min(a.x(),b.x())-r,Math.min(a.y(),b.y())-1e-7,Math.min(a.z(),b.z())-r),
+                    new Vec3(Math.max(a.x(),b.x())+r,Math.max(a.y(),b.y())+height+1e-7,Math.max(a.z(),b.z())+r));
+        }
+    }
     private record ResidentCubes(int minX,int minY,int minZ,int sizeY,int sizeZ,
                                  boolean[] known,WorldChunk[] columns) {
         int index(int x,int y,int z) {
@@ -73,7 +91,7 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
                 return new CaptureBounds(
                     MathHelper.floor(p.x()+Math.min(0,delta.x())-r-pad), MathHelper.floor(p.x()+Math.max(0,delta.x())+r+pad),
                     MathHelper.floor(p.y()+Math.min(0,delta.y())-pad), MathHelper.floor(p.y()+Math.max(0,delta.y())+height+pad),
-                    MathHelper.floor(p.z()+Math.min(0,delta.z())-r-pad), MathHelper.floor(p.z()+Math.max(0,delta.z())+r+pad));
+                    MathHelper.floor(p.z()+Math.min(0,delta.z())-r-pad), MathHelper.floor(p.z()+Math.max(0,delta.z())+r+pad),true);
             }
             // Extreme administrative speeds run into the snapshot fence instead of extending the capture.
             return new CaptureBounds(
@@ -93,6 +111,7 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
         boolean flight=mode!=CaptureMode.WALK;
         var captureBounds=captureBounds(state,mode,player.getWidth(),player.getHeight());
         if(previous!=null&&previous.player==player&&captureBounds.equals(previous.flightReplayBounds))return previous;
+        var sweep=captureBounds.sweep(state,player.getWidth(),player.getHeight(),replay);
         int x0=captureBounds.x0,x1=captureBounds.x1,y0=captureBounds.y0,y1=captureBounds.y1,z0=captureBounds.z0,z1=captureBounds.z1;
         var access=WorldAccess.of(world);var shapes=new ArrayList<BodyBounds>();
         boolean nativeFlight=flight&&access.backend()!=CubicAvailability.Backend.STOCK;
@@ -130,7 +149,7 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
             var stateAt=chunk.getBlockState(pos);
             if(stateAt.isAir())continue;
             var shape=stateAt.getCollisionShape(world,pos,context);
-            appendBlockCollision(shapes,shape,x,y,z);
+            appendBlockCollision(shapes,shape,x,y,z,sweep);
             if(shapes.size()>16000){overflow=true;break outer;}
         }
         var region=new Box(x0,y0,z0,x1+1,y1+1,z1+1);
@@ -150,14 +169,18 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
             flight&&replay?captureBounds:null);
     }
 
-    static void appendBlockCollision(List<BodyBounds> shapes,VoxelShape shape,int x,int y,int z) {
+    static void appendBlockCollision(List<BodyBounds> shapes,VoxelShape shape,int x,int y,int z,BodyBounds sweep) {
         // The canonical full cube already represents one unit box. Avoid allocating
         // Minecraft's intermediate list and Box for every solid terrain block.
         if(shape==VoxelShapes.fullCube()) {
+            if(sweep!=null&&!sweep.intersects(x,y,z,x+1.0,y+1.0,z+1.0))return;
             shapes.add(new BodyBounds(new Vec3(x,y,z),new Vec3(x+1.0,y+1.0,z+1.0)));
             return;
         }
         VoxelShapes.BoxConsumer add = (minX, minY, minZ, maxX, maxY, maxZ) -> {
+            // Test the actual box, not the owning block. A fence, log or smoothed
+            // raster may extend out of its cell into the sweep.
+            if (sweep!=null&&!sweep.intersects(x+minX,y+minY,z+minZ,x+maxX,y+maxY,z+maxZ))return;
             if (maxX - minX > 1e-10 && maxY - minY > 1e-10 && maxZ - minZ > 1e-10) {
                 shapes.add(new BodyBounds(new Vec3(x + minX, y + minY, z + minZ),
                         new Vec3(x + maxX, y + maxY, z + maxZ)));

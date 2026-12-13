@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.world.contraption.boarding;
 
+import com.terminaldetector.drmd.physics.collision.BodyBounds;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.world.contraption.boarding.BoardingWorldMotion.CaptureBounds;
@@ -51,5 +52,25 @@ class FlightCaptureBoundsTest {
         assertEquals(region(fast,CaptureMode.HULL),region(fast,CaptureMode.FREE));
         var normal=new DynamicBodyAttachment.State(feet,new Vec3(0,0,-10),false,-1);
         assertEquals(region(normal,CaptureMode.HULL),BoardingWorldMotion.captureBounds(normal,CaptureMode.FREE,3,5));
+    }
+
+    @Test void trimmedReplayContainsEveryMatchingPathAndKeepsOverhangs() {
+        var low=new DynamicBodyAttachment.State(new Vec3(.33,70000.01,-.65),new Vec3(0,0,6),false,-1);
+        var high=new DynamicBodyAttachment.State(new Vec3(.66,70000.15,-.62),new Vec3(0,0,6),false,-1);
+        var key=region(low,CaptureMode.FREE);
+        assertEquals(key,region(high,CaptureMode.FREE));
+        var replay=key.sweep(low,.6,1.8,true);
+        for(var s:new DynamicBodyAttachment.State[]{low,high}) {
+            var sweep=key.sweep(s,.6,1.8,false);
+            for(int axis=0;axis<3;axis++) {
+                assertTrue(BodyBounds.component(replay.min(),axis)
+                        <=BodyBounds.component(sweep.min(),axis));
+                assertTrue(BodyBounds.component(replay.max(),axis)
+                        >=BodyBounds.component(sweep.max(),axis));
+            }
+            assertFalse(sweep.intersects(0,69999,-1,1,70000,0));
+            assertTrue(sweep.intersects(0,69999,-1,1,70000.5,0));
+            assertNull(region(s,CaptureMode.HULL).sweep(s,.6,1.8,false));
+        }
     }
 }

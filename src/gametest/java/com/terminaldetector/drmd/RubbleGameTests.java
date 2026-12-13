@@ -3,7 +3,9 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
 import com.terminaldetector.drmd.hyrender.core.RubblePile;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
+import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
+import net.minecraft.nbt.NbtCompound;
 import com.terminaldetector.drmd.world.micro.MicroStore;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.Entity;
@@ -26,6 +28,64 @@ public final class RubbleGameTests {
         var body = BlockBodyEntity.createLocal(world, List.of(cell), Vec3d.of(at).add(0, height, 0));
         body.setPhysicsGravity(true);
         return body;
+    }
+
+    @GameTest(templateName=ForgeGameTests.EMPTY_STRUCTURE, batchId="hyrender-rubble-resettle", tickLimit=1650)
+    public void fullPileSleepsAgainAfterLosingItsSupport(TestContext c) {
+        var world = c.getWorld();
+        var at = new BlockPos(-9, 251, 1536120);
+        var area = new Box(at).expand(3);
+        var chunks = AiFixtureChunks.request(world, at, 1);
+        var material = Blocks.BRICKS.getDefaultState();
+        var cut = new CellSnapshot(RubblePile.combine(RubblePile.combine(0, 0xffffL), 0xffffffffL), 20, 80);
+        var falling = new BlockBodyEntity[1];
+        long[] start = {-1};
+        c.runAtEveryTick(() -> {
+            try {
+                world.resetIdleTimeout();
+                c.assertTrue(c.getTick() < 1640, "waiting for full pile to resettle");
+                if (!chunks.entityTicking(at)) return;
+                if (start[0] < 0) {
+                    // A flat landing pad keeps this a provenance test independent of rolling off a crest.
+                    for (int x=-1; x<=1; x++) for (int z=-1; z<=1; z++)
+                        world.setBlockState(at.add(x, -2, z), Blocks.BEDROCK.getDefaultState(), 2);
+                    world.setBlockState(at.down(), Blocks.BEDROCK.getDefaultState(), 2);
+                    c.assertTrue(CarvedBlock.restoreRigid(world, at, material, cut)
+                            && world.getBlockEntity(at) instanceof CarvedBlockEntity pile
+                            && pile.markRubble(world, cut), "initial full pile");
+                    world.setBlockState(at.down(), Blocks.AIR.getDefaultState(), 3);
+                    start[0] = world.getTime();
+                    return;
+                }
+                c.assertTrue(world.getTime() - start[0] < 280, "full heap stayed mobile");
+                if (falling[0] == null) {
+                    if (!world.getBlockState(at).isAir()) return;
+                    var bodies = world.getEntitiesByClass(BlockBodyEntity.class, area, Entity::isAlive);
+                    c.assertTrue(bodies.size() == 1 && cut.equals(bodies.getFirst().localCut(BlockPos.ORIGIN)),
+                            "full pile woke exactly once");
+                    var body = falling[0] = bodies.getFirst();
+                    // Reload both the body's geometry and the vanilla entity metadata in flight.
+                    var saved = body.writeNbt(new NbtCompound());
+                    body.getCommandTags().clear();
+                    body.readNbt(saved);
+                    return;
+                }
+                if (!falling[0].isRemoved()) return;
+                c.assertTrue(world.getBlockEntity(at.down()) instanceof CarvedBlockEntity pile
+                        && pile.rubble() && pile.source() == material && cut.equals(pile.geometry())
+                        && MicroStore.get(world).mask(at.down()) == cut.mask()
+                        && world.getEntitiesByClass(BlockBodyEntity.class, area, Entity::isAlive).isEmpty()
+                        && world.getEntitiesByClass(ItemEntity.class, area, Entity::isAlive).isEmpty(),
+                        "the original heap now owns the lower cell with no duplicate actor or drops");
+                System.out.println("HYRENDER_RUBBLE_RESETTLE_PASS volume=48/64 receipt=true airborneReload=true drops=0");
+                chunks.close();
+                c.complete();
+            } catch (Throwable failure) {
+                for (var body : world.getEntitiesByClass(BlockBodyEntity.class, area, Entity::isAlive)) body.discard();
+                chunks.close();
+                throw failure;
+            }
+        });
     }
 
     @GameTest(templateName=ForgeGameTests.EMPTY_STRUCTURE, batchId="hyrender-rubble", tickLimit=1650)

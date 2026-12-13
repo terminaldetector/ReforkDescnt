@@ -22,7 +22,7 @@ public record BodyBounds(Vec3 min,Vec3 max) {
     public boolean intersects(BodyBounds b) {
         return intersects(b.min.x(),b.min.y(),b.min.z(),b.max.x(),b.max.y(),b.max.z());
     }
-    boolean intersects(double minX,double minY,double minZ,double maxX,double maxY,double maxZ) {
+    public boolean intersects(double minX,double minY,double minZ,double maxX,double maxY,double maxZ) {
         return max.x()>=minX && min.x()<=maxX && max.y()>=minY && min.y()<=maxY
             && max.z()>=minZ && min.z()<=maxZ;
     }

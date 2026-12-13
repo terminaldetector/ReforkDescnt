@@ -28,6 +28,13 @@ public final class RubblePile {
         return volume > 0 && volume <= CAPACITY && mask == BY_VOLUME[volume];
     }
 
+    /** Only a whole heap detached from a known loose owner can move into a fresh
+     * cell above the normal shard limit. The body's revision starts at zero and
+     * is independent of the source material's edit receipt. */
+    public static boolean canRelocate(long mask, long bodyRevision, boolean looseOwner) {
+        return looseOwner && bodyRevision == 0 && isPile(mask);
+    }
+
     /** Returns zero on refusal. A partially excavated pile must never be filled over
      * its remaining cells. In particular, a failed settlement leaves its actor alive. */
     public static long combine(long existing, long incoming) {

@@ -7,6 +7,14 @@ import java.util.*;
 /** Static-world character shape casts. Broadphase bounds never replace the occupied OBB. */
 public final class OrientedCharacterClip implements DynamicBodyAttachment.Motion {
     private static final Vec3 ZERO=new Vec3(0,0,0);
+    // Replay retains a wider region than a single predicted command. An equal-time
+    // corner hit must not depend on which unrelated boxes split the BVH first.
+    private static final Comparator<Vec3> NORMAL_ORDER=Comparator.comparingDouble(Vec3::x)
+            .thenComparingDouble(Vec3::y).thenComparingDouble(Vec3::z);
+    private static boolean earlier(OrientedBox.Sweep hit,OrientedBox.Sweep closest) {
+        return closest==null || hit.fraction()<closest.fraction()
+                || hit.fraction()==closest.fraction() && NORMAL_ORDER.compare(hit.normal(),closest.normal())<0;
+    }
     private final CompoundCollider geometry;
     private final double width,height;
     public OrientedCharacterClip(CompoundCollider geometry,double width,double height) {
@@ -33,7 +41,7 @@ public final class OrientedCharacterClip implements DynamicBodyAttachment.Motion
                 // Do not trap an already overlapping actor that is escaping or sliding outward.
                 if(overlap.isPresent()&&overlap.get().penetration()>1e-9&&remaining.dot(overlap.get().normal())>=-1e-12)continue;
                 var hit=actor.sweepInterior(shape,remaining,ZERO);
-                if(hit.isPresent()&&(nearest==null||hit.get().fraction()<nearest.fraction()))nearest=hit.get();
+                if(hit.isPresent()&&earlier(hit.get(),nearest))nearest=hit.get();
             }
             if(nearest==null){at=at.plus(remaining);break;}
             double t=Math.max(0,nearest.fraction()-1e-7);

@@ -96,7 +96,7 @@ final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity>
         var pose = matrices.peek().getPositionMatrix();
         int slot = page(data.mask(), pose);
         if (slot < 0) {
-            RigidFallback.draw(entity, matrices, consumers, light, overlay, sprite);
+            RigidFallback.draw(data.mask(), matrices, consumers, light, overlay, sprite);
             if (!fallbackReported) {
                 DescentMod.LOGGER.info("HyRender rigid mesh fallback at {}, direct frame={}, simple pose={}",
                         entity.getPos(), directFrame, (pose.properties() & Matrix4fc.PROPERTY_TRANSLATION) != 0);

@@ -1,12 +1,7 @@
 package com.terminaldetector.drmd.client.render.terrain;
 
-import com.terminaldetector.drmd.world.geometry.HybridMaterialPolicy;
 import com.terminaldetector.drmd.world.geometry.HybridMesh;
-import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
-import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import net.minecraft.client.render.TexturedRenderLayers;
 import net.minecraft.client.render.VertexConsumer;
@@ -18,20 +13,19 @@ import org.joml.Vector3f;
 
 /** Polygon path for rigid terrain outside the direct pass and for moving masonry. */
 public final class RigidFallback {
-    // Render thread only. Faces reference the shared rigid lattice, never a world or atlas.
-    private static final int CAPACITY = 256;
-    private static final Long2ObjectLinkedOpenHashMap<List<HybridMesh.Face>> CACHE =
-            new Long2ObjectLinkedOpenHashMap<>(CAPACITY);
+    // Keep the terrain-only table lazy when the direct backend is disabled.
+    private static final class Terrain {
+        static final RigidCellFaces CACHE = new RigidCellFaces(1024);
+    }
     private static final Direction[] DIRECTIONS = Direction.values();
 
     private RigidFallback() {}
 
-    static void draw(CarvedBlockEntity entity, MatrixStack matrices, VertexConsumerProvider consumers,
+    static void draw(long mask, MatrixStack matrices, VertexConsumerProvider consumers,
                      int light, int overlay, Sprite sprite) {
-        long mask = entity.geometry().mask();
         if (mask == 0 || mask == MicroGrid.FULL) return;
         var out = consumers.getBuffer(TexturedRenderLayers.getEntitySolid());
-        emit(faces(mask), matrices, out, light, overlay, sprite);
+        emit(Terrain.CACHE.borrow(mask), matrices, out, light, overlay, sprite);
     }
 
     /** Use the body's already culled faces on moving grids. Each rectangle has one
@@ -70,18 +64,5 @@ public final class RigidFallback {
                         overlay, light, nx, ny, nz);
             }
         }
-    }
-
-    private static List<HybridMesh.Face> faces(long mask) {
-        var cached = CACHE.getAndMoveToFirst(mask);
-        if (cached != null) return cached;
-        // The direct pass traces only this cell. Neighbour occlusion would change the silhouette.
-        var cells = new ArrayList<>(Collections.nCopies(27, HybridMesh.Block.AIR));
-        cells.set(13, new HybridMesh.Block(mask, false, true, true, List.of(), HybridMesh.LogAxis.NONE,
-                HybridMaterialPolicy.Relief.DENSE, true));
-        var faces = new HybridMesh(new HybridMesh.Neighbourhood(cells)).faces();
-        if (CACHE.size() == CAPACITY) CACHE.removeLast();
-        CACHE.putAndMoveToFirst(mask, faces);
-        return faces;
     }
 }

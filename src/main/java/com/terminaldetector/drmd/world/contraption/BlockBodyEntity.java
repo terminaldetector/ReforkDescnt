@@ -1140,6 +1140,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         BlockBodyEntity entity = new BlockBodyEntity(ModEntities.BLOCK_BODY, world);
         if (identity != null) entity.setUuid(identity);
         entity.loadShape(BodyShapeCodec.write(shape));
+        if (original.size() == 1 && displaced.containsKey(min) && displaced.get(min).retained() == null
+                && displaced.get(min).owner().rubble()) BodyLanding.markLoosePile(entity);
         if (source != null) {
             entity.orbitalParent = new OrbitalParent(source, source, 1);
             entity.orbitalConstruction = true;
