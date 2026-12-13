@@ -1,14 +1,19 @@
 package com.terminaldetector.drmd.world.contraption;
 
 import com.mojang.brigadier.arguments.DoubleArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.forge.command.v2.CommandRegistrationCallback;
+import com.terminaldetector.drmd.world.micro.MicroGrid;
 import net.minecraft.command.argument.BlockPosArgumentType;
 import net.minecraft.command.argument.EntityArgumentType;
+import net.minecraft.registry.Registries;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.text.Text;
+import net.minecraft.util.math.BlockPos;
 import static net.minecraft.server.command.CommandManager.*;
 
 /** Operator-only laboratory commands; no blocks are removed until the complete selection validates. */
@@ -44,6 +49,8 @@ public final class BlockBodyCommands {
                 try { selected(ctx).disassemble(); return 1; }
                 catch (IllegalArgumentException | IllegalStateException e) { return error(ctx, e); }
             })));
+            root.then(cutCommand(true));
+            root.then(cutCommand(false));
             for (String action : new String[]{"impulse", "spin", "gravity"}) {
                 root.then(literal(action).then(argument("body", EntityArgumentType.entity())
                     .then(argument("x", DoubleArgumentType.doubleArg(-10000, 10000))
@@ -62,6 +69,76 @@ public final class BlockBodyCommands {
             BlockBodyJointCommands.add(root);
             dispatcher.register(root);
         });
+    }
+
+    // Plain signed integers are in the body's own frame. World positions, offsets
+    // and the operator's view direction must never affect a rotating target.
+    private static LiteralArgumentBuilder<ServerCommandSource> cutCommand(boolean edit) {
+        var local = IntegerArgumentType.integer(BlockBodyEntity.MIN_LOCAL, BlockBodyEntity.MAX_LOCAL - 1);
+        var z = argument("z", local);
+        if (edit) {
+            var micro = IntegerArgumentType.integer(0, MicroGrid.EDGE - 1);
+            var tail = argument("z1", micro).executes(ctx -> applyCut(ctx, selection(ctx)));
+            for (String name : new String[]{"y1", "x1", "z0", "y0", "x0"})
+                tail = argument(name, micro).then(tail);
+            z.then(tail);
+        } else {
+            z.executes(ctx -> applyCut(ctx, MicroGrid.EMPTY));
+        }
+        return literal(edit ? "cut" : "inspectcut").then(argument("body", EntityArgumentType.entity())
+                .then(argument("x", local).then(argument("y", local).then(z))));
+    }
+
+    private static BlockPos coordinates(CommandContext<ServerCommandSource> ctx, String suffix) {
+        return new BlockPos(IntegerArgumentType.getInteger(ctx, "x" + suffix),
+                IntegerArgumentType.getInteger(ctx, "y" + suffix),
+                IntegerArgumentType.getInteger(ctx, "z" + suffix));
+    }
+
+    private static long selection(CommandContext<ServerCommandSource> ctx) {
+        long mask = MicroGrid.EMPTY;
+        for (var p : BlockPos.iterate(coordinates(ctx, "0"), coordinates(ctx, "1")))
+            mask = MicroGrid.set(mask, p.getX(), p.getY(), p.getZ());
+        return mask;
+    }
+
+    private static int applyCut(CommandContext<ServerCommandSource> ctx, long selection) throws CommandSyntaxException {
+        try {
+            var source = ctx.getSource();
+            var body = selected(ctx);
+            if (body.isRemoved() || body.getWorld() != source.getWorld())
+                throw new IllegalArgumentException("Select a loaded body in this world.");
+            var pos = coordinates(ctx, "");
+            var state = body.getLocalBlock(pos);
+            if (state.isAir())
+                throw new IllegalArgumentException("No block at local " + pos.toShortString());
+            var material = Registries.BLOCK.getId(state.getBlock());
+            if (!BlockBodyEntity.canCutMaterial(state))
+                throw new IllegalArgumentException("Unsupported material " + material + ". Select rigid stone, bricks or stone bricks.");
+            var cut = body.localCut(pos);
+            long before = cut == null ? MicroGrid.FULL : cut.mask();
+            int removed = MicroGrid.count(before & selection);
+            if (selection != MicroGrid.EMPTY) {
+                if (removed == 0) throw new IllegalArgumentException("The selected volume is already empty.");
+                if ((before & ~selection) == MicroGrid.EMPTY)
+                    throw new IllegalArgumentException("Leave at least one occupied cell in this block.");
+                if (!body.cutLocalBlock(pos, body.shapeRevision(), selection))
+                    throw new IllegalStateException("Body rejected the cut. Inspect the current shape before retrying.");
+            }
+            // A successful fracture may transfer even the entire surviving block
+            // to a different body. Report only what is still owned by this hull.
+            var after = body.localCut(pos);
+            int kept = after != null ? MicroGrid.count(after.mask())
+                    : body.getLocalBlock(pos).isAir() ? 0 : MicroGrid.CELLS;
+            int detached = MicroGrid.count(before) - removed - kept;
+            String change = removed == 0 ? "" : " · removed " + removed + " · detached " + detached;
+            source.sendFeedback(() -> Text.literal("HyRender · " + body.getUuid() + " · local "
+                    + pos.toShortString() + " · " + material + " · " + kept + "/" + MicroGrid.CELLS
+                    + change + " · body revision " + body.shapeRevision()), false);
+            return removed == 0 ? kept : removed;
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return error(ctx, e);
+        }
     }
     private static BlockBodyEntity selected(CommandContext<ServerCommandSource> ctx) throws CommandSyntaxException {
         if (EntityArgumentType.getEntity(ctx,"body") instanceof BlockBodyEntity body) return body;

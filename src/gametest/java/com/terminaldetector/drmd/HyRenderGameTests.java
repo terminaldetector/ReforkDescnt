@@ -170,6 +170,160 @@ public final class HyRenderGameTests {
         });
     }
 
+    @GameTest(templateName=EMPTY_STRUCTURE, batchId="hyrender-flight", tickLimit=1250)
+    public void tunnelThroughMovingMasonryRevealsBackingAfterReload(TestContext c) {
+        var at = new BlockPos(-9, 228, 1536087);
+        withFlightRegion(c, at, () -> {
+            var world = c.getWorld();
+            var front = BlockPos.ORIGIN;
+            var back = front.east();
+            var body = BlockBodyEntity.createLocal(world, java.util.List.of(
+                    new BlockBodyEntity.Cell(front, Blocks.BRICKS.getDefaultState()),
+                    new BlockBodyEntity.Cell(back, Blocks.IRON_BLOCK.getDefaultState())),
+                    Vec3d.of(at), new Quat(.2,.3,.4,.7).normalized(),
+                    new Vec3d(2,1,-.5), new Vec3d(.5,-.4,.3));
+            var origin = body.getPos();
+            body.tick();
+            c.assertTrue(origin.distanceTo(body.getPos()) > .01, "hull is in flight before carving");
+            var revision = body.shapeRevision();
+            c.assertTrue(!body.cutLocalBlock(front, revision, 0)
+                    && !body.cutLocalBlock(front, revision, MicroGrid.FULL)
+                    && !body.cutLocalBlock(back, revision, TUNNEL)
+                    && !body.cutLocalBlock(front.up(), revision, TUNNEL)
+                    && body.shapeRevision() == revision && body.localCut(front) == null,
+                    "reject empty edit, whole block, iron and empty space without mutation");
+            var heldPoint = body.localToWorld(new Vec3d(1.5,.5,.5));
+            var heldSpeed = body.surfaceVelocityAt(heldPoint);
+            var entrance = TUNNEL & MicroGrid.build((x,y,z) -> x < 2);
+            var server = world.getServer();
+            server.getCommandManager().executeWithPrefix(server.getCommandSource().withWorld(world),
+                    "d6body cut " + body.getUuid() + " 0 0 0 1 2 2 0 1 1");
+            c.assertTrue(body.shapeRevision() > revision && body.localCut(front) != null
+                    && body.localCut(front).mask() == ~entrance, "reversed local corners open a blind recess");
+            var blind = new BlockBodyWorldAccess(body).raycastBlockBody(body.localToWorld(new Vec3d(-1,.5,.5)),
+                    body.localToWorld(new Vec3d(3,.5,.5))).orElseThrow();
+            c.assertTrue(blind.localBlock().equals(front) && Math.abs(blind.localPoint().x() - .5) < 1e-7,
+                    "recess still stops the ray halfway through the first block");
+            long next = body.shapeRevision();
+            var partial = body.localCut(front);
+            c.assertTrue(!body.cutLocalBlock(front, revision, TUNNEL)
+                    && !body.cutLocalBlock(front, next, entrance)
+                    && !body.cutLocalBlock(front, next, partial.mask())
+                    && body.shapeRevision() == next && partial.equals(body.localCut(front)),
+                    "reject stale hit, replay and erasing the last material");
+            c.assertTrue(body.cutLocalBlock(front, next, TUNNEL) && body.shapeRevision() > next
+                    && body.localCut(front).revision() > partial.revision()
+                    && body.localCut(front).mask() == ~TUNNEL, "overlapping cut removes only newly hit matter");
+            c.assertTrue(body.localToWorld(new Vec3d(1.5,.5,.5)).distanceTo(heldPoint) < 1e-7
+                    && heldSpeed.distanceTo(body.surfaceVelocityAt(heldPoint)) < 1e-7,
+                    "mass rebasing keeps the moving backing point and its world velocity");
+            assertFlightBore(c, body);
+            var saved = new NbtCompound();
+            c.assertTrue(body.saveSelfNbt(saved), "save the cut hull and its motion");
+            var cut = body.localCut(front);
+            long finalRevision = body.shapeRevision();
+            var spin = body.physicsAngularVelocity();
+            body.remove(Entity.RemovalReason.UNLOADED_TO_CHUNK);
+            var loaded = EntityType.loadEntityWithPassengers(saved, world, entity -> entity);
+            c.assertTrue(loaded instanceof BlockBodyEntity && world.spawnEntity(loaded), "reload cut hull");
+            var restored = (BlockBodyEntity) loaded;
+            c.assertTrue(restored.getUuid().equals(body.getUuid()) && cut.equals(restored.localCut(front))
+                    && restored.shapeRevision() == finalRevision
+                    && restored.physicsAngularVelocity().distanceTo(spin) < 1e-7
+                    && restored.surfaceVelocityAt(heldPoint).distanceTo(heldSpeed) < 1e-7,
+                    "hull identity, cut receipt, shape revision and material velocity survive NBT");
+            assertFlightBore(c, restored);
+            restored.discard();
+            c.assertTrue(world.getEntitiesByClass(BlockBodyEntity.class, new Box(at).expand(4), Entity::isAlive).isEmpty(),
+                    "no fragment or duplicate owner for a through-hole");
+            MovingPickChecks.verify(c, at);
+            System.out.println("HYRENDER_FLIGHT_PASS command=true channel=48/64 mass=1.75 backing=true collision=true"
+                    + " staleRejected=true reload=true");
+        });
+    }
+
+    private static void assertFlightBore(TestContext c, BlockBodyEntity body) {
+        var access = new BlockBodyWorldAccess(body);
+        var hit = access.raycastBlockBody(body.localToWorld(new Vec3d(-1,.5,.5)),
+                body.localToWorld(new Vec3d(3,.5,.5))).orElseThrow();
+        c.assertTrue(hit.localBlock().equals(BlockPos.ORIGIN.east()) && Math.abs(hit.fraction()-.5) < 1e-7
+                && hit.revision() == body.shapeRevision() && body.getLocalBlock(hit.localBlock()).isOf(Blocks.IRON_BLOCK)
+                && body.getLocalBlock(BlockPos.ORIGIN).isOf(Blocks.BRICKS)
+                && Math.abs(body.physicsMass()-1.75) < 1e-8, "ray reaches iron behind the spinning brick");
+        var p = body.localToWorld(new Vec3d(.5,.5,.5));
+        var centre = new Vec3(p.x,p.y,p.z);
+        var small = new OrientedBox(centre, new Vec3(.2,.2,.2), body.rotation());
+        var large = new OrientedBox(centre, new Vec3(.3,.3,.3), body.rotation());
+        c.assertTrue(access.queryBodyCollision(small,0).isEmpty() && !access.queryBodyCollision(large,0).isEmpty(),
+                "updated rotating collider admits a 0.4 probe and rejects 0.6");
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE, batchId="hyrender-fracture", tickLimit=1250)
+    public void cutInFlightSeparatesOnlyUnbracedMovingMaterial(TestContext c) {
+        var at = new BlockPos(-9, 240, 1536087);
+        withFlightRegion(c, at, () -> {
+            var world = c.getWorld();
+            var area = new Box(at).expand(4);
+            var local = BlockPos.ORIGIN;
+            var cell = new BlockBodyEntity.Cell(local, Blocks.STONE_BRICKS.getDefaultState());
+            var turn = new Quat(.3,.1,-.4,.8).normalized();
+            var drift = new Vec3d(.6,.3,-.4);
+            var spin = new Vec3d(.4,.5,.7);
+            long slot = MicroGrid.build((x,y,z) -> y == 1);
+            var body = BlockBodyEntity.createLocal(world, java.util.List.of(cell), Vec3d.of(at), turn, drift, spin);
+            var top = body.localToWorld(new Vec3d(.5,.75,.5));
+            var foot = body.localToWorld(new Vec3d(.5,.125,.5));
+            var topSpeed = body.surfaceVelocityAt(top);
+            var footSpeed = body.surfaceVelocityAt(foot);
+            c.assertTrue(body.cutLocalBlock(local, body.shapeRevision(), slot), "split a spinning stone brick");
+            var parts = world.getEntitiesByClass(BlockBodyEntity.class, area, e -> e != body && e.isAlive());
+            c.assertTrue(parts.size() == 1 && !body.isRemoved(), "one original body and one fragment");
+            var fragment = parts.getFirst();
+            c.assertTrue(body.localCut(local).mask() == 0xffffffff00000000L
+                    && fragment.localCut(local).mask() == 0xffffL
+                    && fragment.getLocalBlock(local).isOf(Blocks.STONE_BRICKS)
+                    && Math.abs(body.physicsMass()-.5) < 1e-8 && Math.abs(fragment.physicsMass()-.25) < 1e-8,
+                    "the larger upper half retains identity, only the removed layer is lost");
+            c.assertTrue(body.physicsCentre().distanceTo(top) < 1e-7 && fragment.physicsCentre().distanceTo(foot) < 1e-7
+                    && body.physicsVelocity().distanceTo(topSpeed) < 1e-7
+                    && fragment.physicsVelocity().distanceTo(footSpeed) < 1e-7
+                    && body.physicsAngularVelocity().distanceTo(spin) < 1e-7
+                    && fragment.physicsAngularVelocity().distanceTo(spin) < 1e-7,
+                    "each centre inherits its own pre-cut world position and velocity, including spin");
+            fragment.discard();
+            body.discard();
+            var brace = new BlockBodyEntity.Cell(local.east(), Blocks.STONE.getDefaultState());
+            var joined = BlockBodyEntity.createLocal(world, java.util.List.of(cell,brace), Vec3d.of(at), turn, drift, spin);
+            c.assertTrue(joined.cutLocalBlock(local, joined.shapeRevision(), slot)
+                    && joined.localCut(local).mask() == ~slot && Math.abs(joined.physicsMass()-1.75) < 1e-8
+                    && world.getEntitiesByClass(BlockBodyEntity.class,area,Entity::isAlive).size() == 1,
+                    "a side block bonds the islands through separate seams in the moving frame");
+            c.assertTrue(world.getEntitiesByClass(ItemEntity.class, area, Entity::isAlive).isEmpty(),
+                    "no duplicate drops after either cut");
+            System.out.println("HYRENDER_FRACTURE_PASS retained=32/64 detached=16/64 mass=0.75"
+                    + " centre=true spin=true velocity=true brace=true drops=0");
+        });
+    }
+
+    /** Request the distant fixture asynchronously, then run all assertions in one server tick. */
+    private static void withFlightRegion(TestContext c, BlockPos at, Runnable checks) {
+        var world = c.getWorld();
+        var chunks = AiFixtureChunks.request(world, at, 1);
+        c.runAtEveryTick(() -> {
+            world.resetIdleTimeout();
+            if (!chunks.entityTicking(at) && c.getTick() < 1200) return;
+            try {
+                c.assertTrue(chunks.entityTicking(at), "waiting for in-flight masonry fixture");
+                checks.run();
+                c.complete();
+            } finally {
+                for (var body : world.getEntitiesByClass(BlockBodyEntity.class,new Box(at).expand(4),Entity::isAlive))
+                    body.discard();
+                chunks.close();
+            }
+        });
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE, batchId="hyrender-masonry", tickLimit=200)
     public void twoVanillaMasonryMaterialsKeepTheirOwnCuts(TestContext c) {
         var world = c.getWorld();

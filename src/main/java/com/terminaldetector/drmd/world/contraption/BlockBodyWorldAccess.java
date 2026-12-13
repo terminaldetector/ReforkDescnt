@@ -19,6 +19,9 @@ public final class BlockBodyWorldAccess {
     public BlockBodyWorldAccess(BlockBodyEntity body){this.body=Objects.requireNonNull(body);}
     public BlockState getLocalBlock(BlockPos pos){return body.getLocalBlock(pos);}
     public boolean setLocalBlock(BlockPos pos,BlockState state){return body.setLocalBlock(pos,state);}
+    public boolean cutLocalBlock(BlockPos local, long expectedShapeRevision, long removeMask) {
+        return body.cutLocalBlock(local, expectedShapeRevision, removeMask);
+    }
     public boolean breakLocalBlock(BlockPos pos){return BodyLocalDoors.supports(getLocalBlock(pos))?BodyLocalDoors.breakDoor(body,pos):setLocalBlock(pos,Blocks.AIR.getDefaultState());}
     public Optional<BodyHit> raycastBlockBody(Vec3d from,Vec3d to){return raycastBlockBody(from,to,body.massPosition(),body.rotation());}
     public Optional<BodyHit> raycastBlockBody(Vec3d from,Vec3d to,Vec3 worldCom,Quat rotation) {

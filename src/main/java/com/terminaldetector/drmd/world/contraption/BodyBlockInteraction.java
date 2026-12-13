@@ -1,5 +1,8 @@
 package com.terminaldetector.drmd.world.contraption;
 
+import com.terminaldetector.drmd.DescentPlayerData;
+import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
+import com.terminaldetector.drmd.world.micro.MicroGrid;
 import com.terminaldetector.drmd.world.geometry.OrganicMaterials;
 import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
 import com.terminaldetector.drmd.forge.networking.v1.*;
@@ -22,7 +25,7 @@ import java.util.*;
 /** Server-authoritative mining/placement into a loaded moving local grid, never vanilla world edits. */
 public final class BodyBlockInteraction {
     public static final int MINE=0,STOP=1,PLACE=2,USE=3,CARRY=4,RELEASE=5;
-    public static final int PITCH_UP=6,PITCH_DOWN=7,YAW_LEFT=8,YAW_RIGHT=9,ROLL_LEFT=10,ROLL_RIGHT=11,SET_DOWN=12;
+    public static final int PITCH_UP=6,PITCH_DOWN=7,YAW_LEFT=8,YAW_RIGHT=9,ROLL_LEFT=10,ROLL_RIGHT=11,SET_DOWN=12,CUT=13;
     public record Edit(UUID body,long revision,BlockPos local,int action) implements CustomPayload {
         public static final Id<Edit> ID=new Id<>(Identifier.of("drmd","body_edit"));
         public static final PacketCodec<RegistryByteBuf,Edit> CODEC=PacketCodec.of((p,b)->{
@@ -88,16 +91,30 @@ public final class BodyBlockInteraction {
             ||!p.getServerWorld().canPlayerModifyAt(p,BlockPos.ofFloored(t.hit().worldPoint().x(),t.hit().worldPoint().y(),t.hit().worldPoint().z())))return Optional.empty();
         return target;
     }
+    /** Only the ordinary pickaxes opt in. Special tools retain their own actions. */
+    public static boolean precisionTool(ItemStack stack) {
+        return !stack.isEmpty() && (stack.isOf(Items.WOODEN_PICKAXE) || stack.isOf(Items.STONE_PICKAXE)
+                || stack.isOf(Items.IRON_PICKAXE) || stack.isOf(Items.GOLDEN_PICKAXE)
+                || stack.isOf(Items.DIAMOND_PICKAXE) || stack.isOf(Items.NETHERITE_PICKAXE));
+    }
+
+    private static boolean precisionMode(ServerPlayerEntity p, Target target) {
+        return p.isSneaking() && precisionTool(p.getMainHandStack())
+                && BlockBodyEntity.canCutMaterial(target.body().getLocalBlock(target.hit().localBlock()));
+    }
+
     public static boolean receive(ServerPlayerEntity p,Edit e) {
-        if(!p.getServer().isOnThread()||e.action<0||e.action>SET_DOWN)return false;
+        if(!p.getServer().isOnThread()||e.action<0||e.action>CUT)return false;
         if(e.action==RELEASE)return FragmentCarry.release(p.getUuid(),e.body);
         if(e.action==STOP){MINING.remove(p.getUuid());return true;}
+        // Cancellation precedes validation. Even a stale cut must stop an outstanding full-block mine.
+        if (e.action==CUT) MINING.remove(p.getUuid());
         long now=p.getServer().getTicks();var budget=BUDGET.get(p.getUuid());
         int count=budget!=null&&budget.tick()==now?budget.count():0;if(count>=4)return false;
         BUDGET.put(p.getUuid(),new Budget(now,count+1));
         if(e.action==SET_DOWN)return FragmentCarry.setDown(p,e);
         // A rotation can only address an existing grip. Never treat a rejected turn as a block edit.
-        if(e.action>RELEASE)return FragmentCarry.turn(p,e);
+        if(e.action>=PITCH_UP&&e.action<=ROLL_RIGHT)return FragmentCarry.turn(p,e);
         if(e.action==CARRY && FragmentCarry.pulse(p,e))return true;
         var target=validated(p,e);if(target.isEmpty())return false;
         if(e.action==CARRY) {
@@ -107,13 +124,22 @@ public final class BodyBlockInteraction {
         }
         FragmentCarry.release(p.getUuid(),null);
         if(e.action==USE){if(now-LAST_ACTION.getOrDefault(p.getUuid(),Long.MIN_VALUE/2)<4)return false;var t=target.get();boolean used=t.body().useLocalBlock(p,t.hit().localBlock());if(used){LAST_ACTION.put(p.getUuid(),now);MINING.remove(p.getUuid());}return used;}
+        if(e.action==MINE && precisionMode(p,target.get())) {
+            MINING.remove(p.getUuid());
+            return false;
+        }
         if(e.action==MINE&&!creative(p)) {
             var old=MINING.get(p.getUuid());
             if(old==null||!old.edit.equals(e)||!ItemStack.areItemsAndComponentsEqual(old.tool,p.getMainHandStack()))MINING.put(p.getUuid(),new Mining(p,e,now));
             else old.lastPulse=now;return true;
         }
         if(now-LAST_ACTION.getOrDefault(p.getUuid(),Long.MIN_VALUE/2)<4)return false;
-        boolean edited=e.action==MINE?breakBlock(p,target.get()):place(p,target.get());
+        boolean edited=switch(e.action) {
+            case MINE -> breakBlock(p,target.get());
+            case CUT -> chisel(p,target.get());
+            case PLACE -> place(p,target.get());
+            default -> false;
+        };
         if(edited){LAST_ACTION.put(p.getUuid(),now);MINING.remove(p.getUuid());}return edited;
     }
     public static void tick(ServerPlayerEntity p) {
@@ -122,13 +148,36 @@ public final class BodyBlockInteraction {
         long now=p.getServer().getTicks();if(mine.lastAdvanced==now)return;mine.lastAdvanced=now;
         if(p.getServer().getTicks()-mine.lastPulse>4||p.getWorld().getRegistryKey()!=mine.dimension
             ||!ItemStack.areItemsAndComponentsEqual(mine.tool,p.getMainHandStack())){MINING.remove(p.getUuid());return;}
-        var target=validated(p,mine.edit);if(target.isEmpty()){MINING.remove(p.getUuid());return;}
+        var target=validated(p,mine.edit);if(target.isEmpty() || precisionMode(p,target.get())){MINING.remove(p.getUuid());return;}
         var state=OrganicMaterials.materialSource(target.get().body().getLocalBlock(mine.edit.local));
         float hardness=state.getHardness(p.getWorld(),BlockPos.ofFloored(p.getPos()));
         if(hardness<0){MINING.remove(p.getUuid());return;}
         mine.progress+=hardness==0?1:p.getBlockBreakingSpeed(state)/hardness/(p.canHarvest(state)?30:100);
         if(mine.progress>=1){breakBlock(p,target.get());MINING.remove(p.getUuid());}
     }
+    /** The edit packet carries intent only. Compute the voxel from this tick's validated ray. */
+    private static boolean chisel(ServerPlayerEntity p, Target t) {
+        if (!precisionMode(p,t) || p.isUsingItem() || !p.getAbilities().allowModifyWorld
+                || DescentPlayerData.get(p).isEnabled()) return false;
+        var hit = t.hit();
+        var local = hit.localBlock();
+        var tool = p.getMainHandStack();
+        var state = OrganicMaterials.materialSource(t.body().getLocalBlock(local));
+        if (!creative(p) && !p.canHarvest(state)) return false;
+        var cut = t.body().localCut(local);
+        long occupied = cut == null ? MicroGrid.FULL : cut.mask();
+        var ray = viewDirection(p);
+        var direction = t.body().rotation().inverse().rotate(new Vec3(ray.x, ray.y, ray.z));
+        var point = hit.localPoint().minus(new Vec3(local.getX(),local.getY(),local.getZ()));
+        long bit = HullChisel.select(point, hit.localNormal(), direction, occupied);
+        if (bit == 0 || t.body().shapeRevision() != hit.revision()) return false;
+        // An empty cell uses the existing local removal transaction. Its partial mask suppresses loot.
+        if (occupied == bit) return breakBlock(p,t);
+        if (!new BlockBodyWorldAccess(t.body()).cutLocalBlock(local, hit.revision(), bit)) return false;
+        if (!creative(p)) tool.damage(1,p,EquipmentSlot.MAINHAND);
+        return true;
+    }
+
     private static boolean breakBlock(ServerPlayerEntity p,Target t) {
         var state=t.body().getLocalBlock(t.hit().localBlock());var tool=p.getMainHandStack();
         if(BodyLocalDoors.supports(state)){
@@ -138,7 +187,7 @@ public final class BodyBlockInteraction {
         }
         state=OrganicMaterials.materialSource(state);
         var at=new Vec3d(t.hit().worldPoint().x(),t.hit().worldPoint().y(),t.hit().worldPoint().z());
-        // A partial stone cell has no whole-block item equivalent. Mining consumes the
+        // A partial masonry cell has no whole-block item equivalent. Mining consumes the
         // remainder as fines, just like the same rigid cut after landing in the world.
         var drops=t.body().localCut(t.hit().localBlock())==null&&!creative(p)&&p.canHarvest(state)&&p.getWorld().getGameRules().getBoolean(GameRules.DO_TILE_DROPS)
             ?Block.getDroppedStacks(state,p.getServerWorld(),BlockPos.ofFloored(at),null,p,tool):List.<ItemStack>of();

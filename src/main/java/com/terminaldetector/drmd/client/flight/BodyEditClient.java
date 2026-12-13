@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.client.flight;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.input.DroneCombatInput;
+import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodyBlockInteraction;
 import com.terminaldetector.drmd.world.contraption.FragmentCarry;
 import com.terminaldetector.drmd.physics.PhysicsProfile;
@@ -14,11 +15,13 @@ import org.lwjgl.glfw.GLFW;
 public final class BodyEditClient {
  private static BodyBlockInteraction.Edit mining,carrying;
  private static int lastCarry,lastTurn;
+ private static boolean precisionHeld;
  private static net.minecraft.client.network.ClientPlayerEntity owner;
  private static int lastMine=-100,lastPlace=-100;
  private BodyEditClient(){}
  public static void register(){ClientTickEvents.END_CLIENT_TICK.register(c->{
-  if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;}
+  if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;precisionHeld=false;}
+  if(!c.options.attackKey.isPressed())precisionHeld=false;
   if(mining!=null&&(!eligible(c)||!c.options.attackKey.isPressed()))stop();
   if(carrying!=null){
    if(!eligible(c)||c.options.attackKey.isPressed()||!emptyHand(c))release(c);
@@ -57,16 +60,34 @@ public final class BodyEditClient {
   &&!DescentClientState.enabled&&!DroneCombatInput.ownsMouse(c)&&!(c.player.getMainHandStack().getItem() instanceof PortalProjectorItem)
   &&ClientPlayNetworking.canSend(BodyBlockInteraction.Edit.ID);}
  private static BodyBlockInteraction.Target target(MinecraftClient c){
-  if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;}
+  if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;precisionHeld=false;}
   return eligible(c)?BodyBlockInteraction.target(c.player,c.player.getEyePos(),BodyBlockInteraction.viewDirection(c.player),Math.min(16,c.player.getBlockInteractionRange()),b->{
    var predicted=BoardingClient.bodyView(b,1);return predicted==null?new BodyBlockInteraction.BodyPose(b.massPosition(),b.rotation()):new BodyBlockInteraction.BodyPose(predicted.position(),predicted.rotation());
   }).orElse(null):null;
  }
  public static boolean mine(MinecraftClient c,boolean held){
-  if(!held){stop();return false;}release(c);var target=target(c);if(target==null){stop();return false;}
-  var hit=target.hit();var packet=new BodyBlockInteraction.Edit(target.body().getUuid(),hit.revision(),hit.localBlock(),BodyBlockInteraction.MINE);
-  if(c.player.age-lastMine<2)return true;lastMine=c.player.age;
-  ClientPlayNetworking.send(packet);mining=packet;c.player.swingHand(Hand.MAIN_HAND);return true;
+  if(!held){stop();return false;}
+  release(c);
+  var target=target(c);
+  if(target==null){stop();return precisionHeld && eligible(c);}
+  var hit=target.hit();
+  boolean cut=(c.player.isSneaking() || c.options.sneakKey.isPressed())
+      && BodyBlockInteraction.precisionTool(c.player.getMainHandStack())
+      && BlockBodyEntity.canCutMaterial(target.body().getLocalBlock(hit.localBlock()));
+  if(cut){
+   stop();
+   precisionHeld=true;
+  }
+  // Do not turn a held chisel into a full creative break when Shift is released,
+  // a tool wears out, or the crosshair passes through the new opening.
+  if(precisionHeld && !cut)return true;
+  if(c.player.age-lastMine<(cut?4:2))return true;
+  lastMine=c.player.age;
+  var packet=new BodyBlockInteraction.Edit(target.body().getUuid(),hit.revision(),hit.localBlock(),
+      cut?BodyBlockInteraction.CUT:BodyBlockInteraction.MINE);
+  ClientPlayNetworking.send(packet);
+  if(!cut)mining=packet;
+  c.player.swingHand(Hand.MAIN_HAND);return true;
  }
  public static boolean place(MinecraftClient c){
   if(carrying!=null&&owner==c.player&&eligible(c)&&emptyHand(c))return true;

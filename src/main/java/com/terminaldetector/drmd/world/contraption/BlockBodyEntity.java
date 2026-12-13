@@ -9,6 +9,8 @@ import com.terminaldetector.drmd.flight.FlightEnvironment;
 import com.terminaldetector.drmd.physics.PhysicsTarget;
 import com.terminaldetector.drmd.physics.collision.*;
 import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
+import com.terminaldetector.drmd.hyrender.core.EditRequest;
+import com.terminaldetector.drmd.world.geometry.OrganicMaterials;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.atmosphere.BlockBodyAirDrag;
@@ -496,6 +498,86 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
 
     public BlockState getLocalBlock(BlockPos pos){return !validLocal(pos)?Blocks.AIR.getDefaultState():volume.get(pos.getX(),pos.getY(),pos.getZ());}
     public Map<BlockPos,BodyBounds> localBlockBounds(){return cellBounds;}
+    /** Cold construction materials only. A placed rigid skin stores its vanilla source in the palette. */
+    public static boolean canCutMaterial(BlockState state) {
+        return state != null && !(state.getBlock() instanceof OrganicBlock)
+                && CarvedBlock.rigidMaterial(OrganicMaterials.materialSource(state));
+    }
+
+    private Cell existingCell(BlockPos pos) {
+        var state = getLocalBlock(pos);
+        return state.isAir() ? null : new Cell(pos, state, localCut(pos));
+    }
+
+    /** Subtract in the hull frame. The caller resolves reach and permissions on the server.
+     * Removing the last bit belongs to the ordinary break path, not to a replayed chip. */
+    public boolean cutLocalBlock(BlockPos local, long expectedShapeRevision, long removeMask) {
+        if (!(getWorld() instanceof ServerWorld world) || !world.getServer().isOnThread()
+                || materialTransfer || isRemoved() || local == null || !validLocal(local)
+                || expectedShapeRevision != shapeRevision || removeMask == 0) return false;
+        var pos = local.toImmutable();
+        var source = existingCell(pos);
+        if (source == null || !canCutMaterial(source.state())) return false;
+        var old = source.cut() == null ? new CellSnapshot(MicroGrid.FULL, 0, 0) : source.cut();
+        if (old.revision() >= Long.MAX_VALUE - 1) return false;
+        var after = old.submit(new EditRequest(old.nextOperation(), old.revision(), removeMask, 0));
+        if (after == old || after.mask() == 0) return false;
+        var parts = BodyCutTopology.detached(this::existingCell, pos, after);
+        if (parts.size() > MAX_NEW_FRAGMENTS_PER_EDIT) return false;
+
+        // A local coordinate can contribute material to several pieces. Take every
+        // share from the same post-cut snapshot, then remove their union once.
+        var retained = new HashMap<BlockPos, Long>();
+        retained.put(pos, after.mask());
+        var fragments = new ArrayList<BlockBodyEntity>(parts.size());
+        for (var part : parts) {
+            var fragmentCells = new ArrayList<Cell>(part.size());
+            for (var entry : part.entrySet()) {
+                var p = entry.getKey();
+                var before = existingCell(p);
+                if (before == null) return false;
+                long share = entry.getValue();
+                long left = retained.getOrDefault(p, occupancy(before));
+                if (share == 0 || (share & ~left) != 0) return false;
+                retained.put(p, left ^ share);
+                fragmentCells.add(portion(before, pos, after, share));
+            }
+            var fragment = movingFragment(world, fragmentCells);
+            if (fragment == null) return false;
+            fragments.add(fragment);
+        }
+        var edits = new ArrayList<LocalEdit>(retained.size());
+        for (var entry : retained.entrySet()) {
+            var p = entry.getKey();
+            if (entry.getValue() == 0) edits.add(new LocalEdit(p, Blocks.AIR.getDefaultState()));
+            else {
+                var keep = portion(existingCell(p), pos, after, entry.getValue());
+                edits.add(new LocalEdit(p, keep.state(), keep.cut()));
+            }
+        }
+        edits.sort(EDIT_ORDER);
+        if (!admissibleRebase(edits)) return false;
+        return commitEdits(world, new PreparedEdit(edits, fragments));
+    }
+
+    private static long occupancy(Cell cell) {
+        return cell.cut() == null ? MicroGrid.FULL : cell.cut().mask();
+    }
+
+    private static Cell portion(Cell original, BlockPos target, CellSnapshot after, long bits) {
+        if (bits == occupancy(original)) return original;
+        // A split is part of one edit, regardless of how many bodies the cut creates.
+        var cut = original.pos().equals(target)
+                ? new CellSnapshot(bits, after.revision(), after.lastOperation())
+                : original.cut().replace(bits);
+        return new Cell(original.pos(), OrganicMaterials.materialSource(original.state()), cut);
+    }
+
+    private static final Comparator<LocalEdit> EDIT_ORDER = Comparator
+            .comparing((LocalEdit e) -> !e.state().isAir())
+            .thenComparingInt(e -> e.pos().getX()).thenComparingInt(e -> e.pos().getY())
+            .thenComparingInt(e -> e.pos().getZ());
+
     /** Server-only local-grid mutation. COM rebasing preserves every remaining material point. */
     public boolean setLocalBlock(BlockPos pos,BlockState state) {return setLocalBlocks(Map.of(pos,state));}
     /** Atomic damage/construction batch: one mass rebase and one rebuild per dirty section.
@@ -511,21 +593,50 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             occupied+=(before.isAir()?1:0)-(state.isAir()?1:0);changes.add(new LocalEdit(pos.toImmutable(),state));
         }
         if(changes.isEmpty()||occupied>MAX_BLOCKS)return false;
-        changes.sort(Comparator.comparing((LocalEdit e)->!e.state().isAir()).thenComparingInt(e->e.pos().getX()).thenComparingInt(e->e.pos().getY()).thenComparingInt(e->e.pos().getZ()));
+        changes.sort(EDIT_ORDER);
         if(!admissibleRebase(changes))return false;
         var prepared=prepareFracture(world,changes);if(prepared==null)return false;
-        changes=new ArrayList<>(prepared.edits());
+        return commitEdits(world, prepared);
+    }
+
+    private boolean commitEdits(ServerWorld world, PreparedEdit prepared) {
+        if (shapeRevision > Long.MAX_VALUE - prepared.edits().size()) return false;
+        materialTransfer = true;
+        try {
+            return publishEdits(world, prepared);
+        } finally {
+            materialTransfer = false;
+        }
+    }
+
+    private boolean publishEdits(ServerWorld world, PreparedEdit prepared) {
+        var changes=prepared.edits();
         var fragments=prepared.fragments();NbtCompound saved=fragments.isEmpty()?null:writeNbt(new NbtCompound());
         Vec3 savedPrevious=previousPhysicsPosition,savedTorque=pendingTorque;Quat savedTurn=previousRotation;long savedTick=physicsTick;
         try {
-            for(var fragment:fragments)if(!world.spawnEntity(fragment)){fragments.forEach(BlockBodyEntity::discard);return false;}
-        }catch(RuntimeException failure){fragments.forEach(BlockBodyEntity::discard);throw failure;}
+            for (var fragment : fragments) fragment.materialTransfer = true;
+            for (var fragment : fragments) {
+                if (!world.spawnEntity(fragment) || isRemoved() || fragment.isRemoved()) {
+                    fragments.forEach(BlockBodyEntity::discard);
+                    return false;
+                }
+            }
+            if (fragments.stream().anyMatch(BlockBodyEntity::isRemoved)) {
+                fragments.forEach(BlockBodyEntity::discard);
+                return false;
+            }
+        } catch(RuntimeException failure) {
+            fragments.forEach(BlockBodyEntity::discard);
+            throw failure;
+        } finally {
+            for (var fragment : fragments) fragment.materialTransfer = false;
+        }
         try {
             mutateLocalBlocks(changes);
             if(shapePatches.size()+changes.size()>=PATCH_LIMIT)resetShapeBaseline();
             else {
                 for(var edit:changes) {
-                    var patch=new NbtCompound();patch.putInt("pos",BodyShapeCodec.pack(edit.pos()));patch.put("state",NbtHelper.fromBlockState(edit.state()));shapePatches.add(patch);
+                    shapePatches.add(edit.patch());
                 }
                 var tag=new NbtCompound();tag.putLong("base",baseRevision);tag.putLong("revision",shapeRevision);tag.put("edits",shapePatches.copy());dataTracker.set(PATCHES,tag);
             }
@@ -566,6 +677,12 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             var point=new Vec3(edit.pos().getX()+.5,edit.pos().getY()+.5,edit.pos().getZ()+.5);
             var cut=localCut(edit.pos());
             double delta=edit.state().isAir()?0:blockMass(edit.state());
+            if (edit.cut()!=null) {
+                var added=new D6MassProperties().addPartial(point,delta,edit.cut().mask());
+                mass+=added.mass();
+                moment=moment.plus(added.centreOfMass().scaled(added.mass()));
+                delta=0;
+            }
             if(cut!=null) {
                 var partial=new D6MassProperties().addPartial(point,blockMass(old),cut.mask());
                 mass-=partial.mass();
@@ -618,41 +735,82 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             for(var cell:component) {
                 var pos=new BlockPos(cell.x(),cell.y(),cell.z());fragmentCells.add(next.get(pos));parentEdits.put(pos,Blocks.AIR.getDefaultState());
             }
-            fragmentCells.sort(Comparator.comparingInt((Cell c)->c.pos().getX()).thenComparingInt(c->c.pos().getY()).thenComparingInt(c->c.pos().getZ()));
-            var fragment=new BlockBodyEntity(ModEntities.BLOCK_BODY,world);fragment.loadShape(BodyShapeCodec.write(fragmentCells));
-            fragment.body.withRotation(body.rotation());
-            Vec3 shift=body.rotation().rotate(fragment.centre.minus(centre)),position=massPosition().plus(shift);
-            fragment.setPosition(position.x(),position.y(),position.z());
-            Vec3 velocity=body.linearVelocity().plus(body.angularVelocity().cross(shift));
-            if(velocity.length()>MAX_LINEAR_SPEED+1e-8)return null;
-            fragment.body.withLinearVelocity(velocity).withAngularVelocity(body.angularVelocity());
-            // A fragment is existing moving material, not an unstepped newly assembled floor.
-            // Preserve the original tick's material trajectory and freshness. A stale/paused
-            // parent remains stale, while a mid-tick cut cannot freeze contacts for one frame.
-            fragment.previousRotation=previousRotation;
-            fragment.previousPhysicsPosition=previousPhysicsPosition.plus(previousRotation.rotate(fragment.centre.minus(centre)));
-            fragment.physicsTick=physicsTick;
-            for(var cell:fragmentCells)if(materialDamage.containsKey(cell.pos()))fragment.materialDamage.put(cell.pos(),materialDamage.get(cell.pos()));
-            fragment.gravity=gravity; // Artificial gravity stays with the parent until ControlCore ownership exists.
-            fragment.orbitalConstruction = orbitalConstruction;
-            if (orbitalConstruction) fragment.orbitalParent = new OrbitalParent(orbitalConstructionId(), getUuid(), shapeRevision);
-            fragment.orbitalThermal = new OrbitalReentryThermal.State(orbitalThermal.heat(), 0);
-            fragment.orbitalImpactActor = orbitalImpactActor;
-            fragment.naturalOrbitalDebris = naturalOrbitalDebris;
-            fragment.resetShapeBaseline();fragment.dataTracker.set(POSE,fragment.pose());
-            fragment.setBoundingBox(new Box(fragment.getPos(),fragment.getPos()).expand(fragment.radius));fragments.add(fragment);
+            var fragment = movingFragment(world, fragmentCells);
+            if (fragment == null) return null;
+            fragments.add(fragment);
         }
         var finalEdits=new ArrayList<LocalEdit>();
         for(var edit:parentEdits.entrySet())if(!getLocalBlock(edit.getKey()).equals(edit.getValue()))finalEdits.add(new LocalEdit(edit.getKey(),edit.getValue()));
-        finalEdits.sort(Comparator.comparing((LocalEdit e)->!e.state().isAir()).thenComparingInt(e->e.pos().getX()).thenComparingInt(e->e.pos().getY()).thenComparingInt(e->e.pos().getZ()));
+        finalEdits.sort(EDIT_ORDER);
         if(!admissibleRebase(finalEdits))return null;
         return new PreparedEdit(finalEdits,fragments);
+    }
+    /** Existing damage is extensive. Moving half the material cannot duplicate the load. */
+    private double retainedDamage(BlockPos pos, CellSnapshot part) {
+        double previous = materialDamage(pos);
+        if (previous <= 0 || part == null) return previous;
+        var old = localCut(pos);
+        return previous * Long.bitCount(part.mask()) / (old == null ? 64 : Long.bitCount(old.mask()));
+    }
+
+    private BlockBodyEntity movingFragment(ServerWorld world, ArrayList<Cell> fragmentCells) {
+        fragmentCells.sort(Comparator.comparingInt((Cell c)->c.pos().getX()).thenComparingInt(c->c.pos().getY()).thenComparingInt(c->c.pos().getZ()));
+        var fragment=new BlockBodyEntity(ModEntities.BLOCK_BODY,world);fragment.loadShape(BodyShapeCodec.write(fragmentCells));
+        fragment.body.withRotation(body.rotation());
+        Vec3 shift=body.rotation().rotate(fragment.centre.minus(centre)),position=massPosition().plus(shift);
+        fragment.setPosition(position.x(),position.y(),position.z());
+        Vec3 velocity=body.linearVelocity().plus(body.angularVelocity().cross(shift));
+        if(velocity.length()>MAX_LINEAR_SPEED+1e-8)return null;
+        fragment.body.withLinearVelocity(velocity).withAngularVelocity(body.angularVelocity());
+        // A fragment is existing moving material, not an unstepped newly assembled floor.
+        // Preserve the original tick's material trajectory and freshness. A stale/paused
+        // parent remains stale, while a mid-tick cut cannot freeze contacts for one frame.
+        fragment.previousRotation=previousRotation;
+        fragment.previousPhysicsPosition=previousPhysicsPosition.plus(previousRotation.rotate(fragment.centre.minus(centre)));
+        fragment.physicsTick=physicsTick;
+        for (var cell : fragmentCells) {
+            double damage = retainedDamage(cell.pos(), cell.cut());
+            if (damage > 0) fragment.materialDamage.put(cell.pos(), damage);
+        }
+        fragment.gravity=gravity; // Artificial gravity stays with the parent until ControlCore ownership exists.
+        fragment.orbitalConstruction = orbitalConstruction;
+        if (orbitalConstruction) fragment.orbitalParent = new OrbitalParent(orbitalConstructionId(), getUuid(), shapeRevision);
+        fragment.orbitalThermal = new OrbitalReentryThermal.State(orbitalThermal.heat(), 0);
+        fragment.orbitalImpactActor = orbitalImpactActor;
+        fragment.naturalOrbitalDebris = naturalOrbitalDebris;
+        fragment.resetShapeBaseline();fragment.dataTracker.set(POSE,fragment.pose());
+        fragment.setBoundingBox(new Box(fragment.getPos(),fragment.getPos()).expand(fragment.radius));
+        return fragment;
     }
     private void resetShapeBaseline() {
         baseRevision=shapeRevision;shapePatches=new NbtList();
         dataTracker.set(SHAPE,shapeTag());dataTracker.set(PATCHES,new NbtCompound());
     }
-    private record LocalEdit(BlockPos pos,BlockState state) {}
+    /** Replicate the surviving shape in the same bounded patch journal as whole blocks.
+     * Late joiners replay the same absolute masks, never an additional subtraction. */
+    private record LocalEdit(BlockPos pos,BlockState state,CellSnapshot cut) {
+        LocalEdit(BlockPos pos, BlockState state) { this(pos, state, null); }
+
+        NbtCompound patch() {
+            var patch = new NbtCompound();
+            patch.putInt("pos",BodyShapeCodec.pack(pos));
+            patch.put("state",NbtHelper.fromBlockState(state));
+            if (cut != null) patch.putLongArray("cut", new long[]{
+                    CellSnapshot.SCHEMA, cut.mask(), cut.revision(), cut.lastOperation()});
+            return patch;
+        }
+
+        static LocalEdit read(NbtCompound patch) {
+            var pos = BodyShapeCodec.unpack(patch.getInt("pos"));
+            var state = NbtHelper.toBlockState(net.minecraft.registry.Registries.BLOCK.getReadOnlyWrapper(),
+                    patch.getCompound("state"));
+            if (!patch.contains("cut")) return new LocalEdit(pos,state);
+            long[] data = patch.getLongArray("cut");
+            if (data.length != 4 || data[0] != CellSnapshot.SCHEMA)
+                throw new IllegalArgumentException("Invalid body cut patch");
+            return new LocalEdit(pos,state,new CellSnapshot(data[1],data[2],data[3]));
+        }
+    }
     /** One received journal batch rebuilds each dirty section once. Mass rebasing preserves the
      * same material velocity field as sequential edits, without N full hull rebuilds on join. */
     private void mutateLocalBlocks(List<LocalEdit> changes) {
@@ -661,22 +819,35 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         for(var edit:changes) {
             var before=next.get(edit.pos());
             if(!validLocal(edit.pos())||!edit.state().isAir()&&!supports(edit.state())
-                ||(before==null?edit.state().isAir():before.state().equals(edit.state())))throw new IllegalArgumentException("invalid body patch state");
-            if(edit.state().isAir())next.remove(edit.pos());else next.put(edit.pos(),new Cell(edit.pos().toImmutable(),edit.state()));
+                ||(before==null?edit.state().isAir():before.state().equals(edit.state()) && edit.cut()==null))
+                throw new IllegalArgumentException("invalid body patch state");
+            if (edit.cut()!=null && (before==null || !canCutMaterial(before.state())
+                    || !OrganicMaterials.materialSource(before.state()).equals(edit.state())
+                    || (edit.cut().mask() & ~occupancy(before)) != 0 || edit.cut().mask()==occupancy(before)))
+                throw new IllegalArgumentException("non-subtractive body patch");
+            if(edit.state().isAir())next.remove(edit.pos());
+            else next.put(edit.pos(),new Cell(edit.pos(),edit.state(),edit.cut()));
             if(next.size()>MAX_BLOCKS)throw new IllegalArgumentException("body patch block budget");
         }
         Vec3 origin=massPosition(),spin=body.angularVelocity(),velocity=body.linearVelocity(),oldCentre=centre;
         var dirty=new HashSet<BlockPos>();
         for(var edit:changes) {
             var pos=edit.pos();var before=getLocalBlock(pos);var point=new Vec3(pos.getX()+.5,pos.getY()+.5,pos.getZ()+.5);
+            double damage = edit.cut()==null ? 0 : retainedDamage(pos,edit.cut());
             var removedCut=cuts.remove(pos);
             if(removedCut!=null) {
                 cutParts.remove(pos);
                 massProperties.removePartial(point,blockMass(before),removedCut.mask());
             }
             else if(!before.isAir())massProperties.addBlock(point,-blockMass(before));
-            if(!edit.state().isAir())massProperties.addBlock(point,blockMass(edit.state()));
-            volume.set(pos.getX(),pos.getY(),pos.getZ(),edit.state());materialDamage.remove(pos);markGeometryNeighbours(dirty,pos);
+            if (edit.cut()!=null) {
+                massProperties.addPartial(point,blockMass(edit.state()),edit.cut().mask());
+                cuts.put(pos,edit.cut());
+                cutParts.put(pos,cutBounds(pos,edit.cut()));
+            } else if(!edit.state().isAir()) massProperties.addBlock(point,blockMass(edit.state()));
+            volume.set(pos.getX(),pos.getY(),pos.getZ(),edit.state());
+            if (damage>0) materialDamage.put(pos,damage); else materialDamage.remove(pos);
+            markGeometryNeighbours(dirty,pos);
         }
         var ordered=new ArrayList<>(next.values());ordered.sort(Comparator.comparingInt((Cell c)->c.pos().getX()).thenComparingInt(c->c.pos().getY()).thenComparingInt(c->c.pos().getZ()));
         cells=List.copyOf(ordered);centre=massProperties.centreOfMass();
@@ -701,9 +872,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             if(begin<0||begin>edits.size())throw new IllegalArgumentException("body patch revision regression");
             var changes=new ArrayList<LocalEdit>();
             for(int i=begin;i<edits.size();i++) {
-                var edit=edits.getCompound(i);var pos=BodyShapeCodec.unpack(edit.getInt("pos"));
-                var state=NbtHelper.toBlockState(net.minecraft.registry.Registries.BLOCK.getReadOnlyWrapper(),edit.getCompound("state"));
-                changes.add(new LocalEdit(pos,state));
+                changes.add(LocalEdit.read(edits.getCompound(i)));
             }
             mutateLocalBlocks(changes);
         }
