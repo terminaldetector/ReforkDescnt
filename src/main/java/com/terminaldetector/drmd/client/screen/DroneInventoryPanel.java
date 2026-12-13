@@ -6,6 +6,7 @@ import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
 import com.terminaldetector.drmd.inventory.DroneSlot;
 import com.terminaldetector.drmd.network.ModNetworking;
+import com.terminaldetector.drmd.network.SubspaceSync;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.DrawContext;
@@ -21,9 +22,9 @@ public final class DroneInventoryPanel {
             Text.translatable("container.drmd.drone_inventory.reserve"), Text.translatable("container.drmd.drone_inventory.engine")};
     private static final Text SOL_RIGHT = Text.translatable("container.drmd.drone_inventory.sol_right");
     public static final int WIDTH=316;
-    private static final int ACTIVE=1,AUTO_LIGHT=2,GUIDING=4,HOLDING=8,DEFENSE=16,OBJECTIVE=32;
-    private static final String[] ACTIONS={"summon","light","exit","hold","follow","dismiss","torch","flare","objective"};
-    private static final int[] DISPLAY_ORDER={0,2,4,3,7,6,1,5,8};
+    private static final int ACTIVE=1,AUTO_LIGHT=2,GUIDING=4,HOLDING=8,DEFENSE=16,OBJECTIVE=32,CACHE=64;
+    private static final String[] ACTIONS={"summon","light","exit","hold","follow","dismiss","torch","flare","objective","cache"};
+    private static final int[] DISPLAY_ORDER={0,2,4,3,7,6,1,5,8,9};
     private final CommandButton[] commands=new CommandButton[ACTIONS.length];
     private final MinecraftClient client=MinecraftClient.getInstance();
     private final PlayerScreenHandler handler;
@@ -38,7 +39,7 @@ public final class DroneInventoryPanel {
         this.handler=handler;
         textRenderer=font;
         first=DroneSlot.first(handler);
-        for(int id:DISPLAY_ORDER)commands[id]=new CommandButton(0,0,id==8?128:63,id==8?14:17,id);
+        for(int id:DISPLAY_ORDER)commands[id]=new CommandButton(0,0,63,id>=8?14:17,id);
     }
     public ButtonWidget[] buttons(){return commands;}
     public boolean contains(double mx,double my){
@@ -50,14 +51,14 @@ public final class DroneInventoryPanel {
         visible=show && first>=0;
         var player=client.player;
         boolean inside=visible && player!=null && client.world!=null &&
-                com.terminaldetector.drmd.network.SubspaceSync.inside(client.world.getRegistryKey().getValue(),
+                SubspaceSync.inside(client.world.getRegistryKey().getValue(),
                         player.getX(),player.getY(),player.getZ());
         if(inside!=expedition){expedition=inside;displayedFlags=-1;}
         for(int i=0;i<DISPLAY_ORDER.length;i++){
             var button=commands[DISPLAY_ORDER[i]];
-            if(DISPLAY_ORDER[i]==8){
+            if(DISPLAY_ORDER[i]>=8){
                 button.visible=visible&&expedition;
-                button.setPosition(x+183,y+68);
+                button.setPosition(x+183+(DISPLAY_ORDER[i]-8)*65,y+68);
                 continue;
             }
             button.visible=visible;
@@ -72,19 +73,31 @@ public final class DroneInventoryPanel {
             for(int id:DISPLAY_ORDER){
                 var button=commands[id];
                 String key=id==0&&set(flags,ACTIVE)?"recall":id==1&&set(flags,AUTO_LIGHT)?"light_off":id==2&&expedition?"gate":ACTIONS[id];
-                button.setMessage(label(key));
+                button.setMessage(label(id==8?"objective.short":key));
                 button.setTooltip(Tooltip.of(label(key+".hint")));
                 button.marked=set(flags,ACTIVE)&&switch(id){
                     case 1->set(flags,AUTO_LIGHT);
-                    case 2->set(flags,GUIDING)&&!set(flags,OBJECTIVE);
+                    case 2->set(flags,GUIDING)&&!set(flags,OBJECTIVE|CACHE);
                     case 8->set(flags,OBJECTIVE);
+                    case 9->set(flags,CACHE);
                     case 3->set(flags,HOLDING);
                     case 4->!set(flags,HOLDING|GUIDING);
                     default->false;
                 };
             }
         }
-        for(int id:DISPLAY_ORDER)commands[id].active=(id==0||set(flags,ACTIVE)||expedition&&(id==2||id==8))&&handler.getCursorStack().isEmpty();
+        var chart=inside?SubspaceSync.chart(client.world.getRegistryKey().getValue(),
+                player.getX(),player.getY(),player.getZ()):null;
+        for(int id:DISPLAY_ORDER){
+            boolean available=switch(id){
+                case 0->true;
+                case 2->expedition||set(flags,ACTIVE);
+                case 8->expedition;
+                case 9->chart!=null&&chart.cache()!=null;
+                default->set(flags,ACTIVE);
+            };
+            commands[id].active=available&&handler.getCursorStack().isEmpty();
+        }
     }
 
     private void command(int id){
@@ -96,6 +109,7 @@ public final class DroneInventoryPanel {
     private String mode(){
         if(!set(displayedFlags,ACTIVE))return "offline";
         if(set(displayedFlags,OBJECTIVE))return "route";
+        if(set(displayedFlags,CACHE))return "route_cache";
         return set(displayedFlags,GUIDING)?"guiding":set(displayedFlags,HOLDING)?"holding":"following";
     }
 

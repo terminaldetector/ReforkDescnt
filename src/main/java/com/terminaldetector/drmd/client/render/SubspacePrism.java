@@ -4,6 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.client.compat.OptiFineBridge;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
+import com.terminaldetector.drmd.client.portal.PortalSeeThroughRenderer;
 import com.terminaldetector.drmd.client.portal.MirrorReflectionRenderer;
 import com.terminaldetector.drmd.client.presentation.ScenePresentation;
 import com.terminaldetector.drmd.forge.client.rendering.v1.CoreShaderRegistrationCallback;
@@ -32,7 +33,7 @@ public final class SubspacePrism {
                 VertexFormats.POSITION, program -> shader=program));
         WorldRenderEvents.BEFORE_ENTITIES.register(SubspacePrism::render);
         com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(mc -> {
-            if (origin()==null) state.reset();
+            if (mc.world==null || !SubspaceSync.hasSky(mc.world.getRegistryKey().getValue())) state.reset();
         });
     }
 
@@ -46,20 +47,26 @@ public final class SubspacePrism {
 
     private static void render(WorldRenderContext ctx) {
         if (OptiFineBridge.mode().ownsSky() || ctx.world()!=MinecraftClient.getInstance().world) return;
-        var origin=origin();
+        var origin=OffscreenWorldView.busy() ? remoteOrigin(OffscreenWorldView.destinationPlane()) : origin();
         if (origin==null) return;
-        if (OffscreenWorldView.busy() && !inRoom(origin,OffscreenWorldView.destinationPlane())) return;
         draw(origin,ctx.camera().getPos(),ctx.positionMatrix(),ctx.projectionMatrix(),ctx.tickCounter(),0,false);
     }
 
-    private static boolean inRoom(BlockPos o, Vec3d at) {
-        return at!=null && SubspaceLayout.contains(at.x-o.getX(),at.y-o.getY(),at.z-o.getZ());
+    private static BlockPos remoteOrigin(Vec3d at) {
+        if (at==null) return null;
+        var mc=MinecraftClient.getInstance();
+        if (mc.world==null || mc.player==null || mc.getCameraEntity()!=mc.player ||
+                mc.player.isSpectator() || !mc.player.isAlive()) return null;
+        var o=origin();
+        if (o!=null && SubspaceLayout.contains(at.x-o.getX(),at.y-o.getY(),at.z-o.getZ())) return o;
+        return SubspaceSync.previewOrigin(mc.world.getRegistryKey().getValue(),
+                PortalSeeThroughRenderer.activeSource(),at.x,at.y,at.z);
     }
 
     /** Fill the private terrain target before its opaque tiles, without changing its depth. */
     public static void preview(OffscreenWorldView.Frame frame,Vec3d eye,Vec3d at,Matrix4f view) {
-        var o=origin();
-        if (o!=null && inRoom(o,at)) draw(o,eye,view,frame.projection(),frame.tickCounter(),0,true);
+        var o=remoteOrigin(at);
+        if (o!=null) draw(o,eye,view,frame.projection(),frame.tickCounter(),0,true);
     }
 
     /** Only after the external composite. Sample the actual world depth, never its shadow camera. */
@@ -84,7 +91,8 @@ public final class SubspacePrism {
         boolean calm=DescentConfig.subspaceCalm;
         float phase=state.update(age+(double)delta,SubspaceSync.phase(mc.world.getRegistryKey().getValue()));
         float clock=calm ? 0 : (float)((Math.floorMod(age,14400L)+delta)*Math.PI/7200);
-        float fold=SubspaceSkyState.fold(player.getX()-o.getX(),player.getY()-o.getY(),player.getZ()-o.getZ());
+        var focus=PortalSeeThroughRenderer.activeSource()==null ? player.getPos() : eye;
+        float fold=SubspaceSkyState.fold(focus.x-o.getX(),focus.y-o.getY(),focus.z-o.getZ());
         boolean cull=GL11.glIsEnabled(GL11.GL_CULL_FACE),depth=GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
         boolean write=GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK),blend=GL11.glIsEnabled(GL11.GL_BLEND);
         int func=GL11.glGetInteger(GL11.GL_DEPTH_FUNC),texture=RenderSystem.getShaderTexture(0);

@@ -3,7 +3,10 @@ package com.terminaldetector.drmd.client.hud;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.flight.ShipAttitudeClient;
 import com.terminaldetector.drmd.entity.SupporterEntity;
+import com.terminaldetector.drmd.network.SubspaceSync;
+import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
@@ -40,6 +43,30 @@ public final class WireMapRenderer {
         public int color(){return expedition?0xffff78c4:objective==5?0xffab98c5:objective==6?0xffff8cdb:0xffdc9dff;}
     }
 
+    /** Small local markers. Only A and B form a link. No line crosses the void between them. */
+    public enum Landmark {
+        RETURN("R",0xff68ffd1), CACHE("C",0xffffdc72), A("A",0xffcf9bff), B("B",0xffcf9bff);
+        public final String code;
+        public final int color;
+        Landmark(String code,int color){this.code=code;this.color=color;}
+        public BlockPos at(SubspaceSync.Chart chart) {
+            return switch(this) {
+                case RETURN -> chart.returnOpen()?chart.exit():null;
+                case CACHE -> chart.cache();
+                case A -> chart.far()!=null?chart.near():null;
+                case B -> chart.near()!=null?chart.far():null;
+            };
+        }
+    }
+    private static final Landmark[] MARKS=Landmark.values();
+    private record Pin(Landmark mark,int x,int y){}
+    private final List<Pin> pins=new ArrayList<>(4);
+
+    public Landmark hovered(int mx,int my){
+        for(var pin:pins)if(Math.abs(mx-pin.x)<=6 && Math.abs(my-pin.y)<=6)return pin.mark;
+        return null;
+    }
+
     public WireMapRenderer() {}
 
     public void draw(DrawContext ctx,MinecraftClient mc,WireMapSurvey survey,int left,int top,int width,int height,
@@ -49,6 +76,12 @@ public final class WireMapRenderer {
 
     public void draw(DrawContext ctx,MinecraftClient mc,WireMapSurvey survey,int left,int top,int width,int height,
                      float yaw,float pitch,float zoom,int slice,int mode,Waypoint waypoint) {
+        draw(ctx,mc,survey,left,top,width,height,yaw,pitch,zoom,slice,mode,waypoint,null);
+    }
+
+    public void draw(DrawContext ctx,MinecraftClient mc,WireMapSurvey survey,int left,int top,int width,int height,
+                     float yaw,float pitch,float zoom,int slice,int mode,Waypoint waypoint,SubspaceSync.Chart chart) {
+        pins.clear();
         if(width<8 || height<8 || mc.player==null || mc.world==null || survey.origin()==null
                 || !Float.isFinite(yaw) || !Float.isFinite(pitch) || !(zoom>0) || !Float.isFinite(zoom))return;
         Vec3d origin=survey.progress()==0 ? mc.player.getPos() : survey.origin();
@@ -73,8 +106,20 @@ public final class WireMapRenderer {
             Vec3d aim=DescentClientState.attitudeValid ? ShipAttitudeClient.get().forward() : mc.player.getRotationVec(1);
             Vec3d pilot=mc.player.getPos().subtract(origin);
             if(waypoint!=null)view.waypoint(pilot,waypoint.target().subtract(origin),waypoint);
+            if(chart!=null && width>=64 && height>=48)for(var mark:MARKS) {
+                var pos=mark.at(chart);
+                if(pos!=null)view.landmark(mark,Vec3d.ofCenter(pos).subtract(origin),pilot,pins);
+            }
             view.pilot(pilot,aim);
             ctx.draw();
+            // Text switches render layers. Finish all line vertices before painting badges.
+            for(var pin:pins) {
+                int x=pin.x,y=pin.y;
+                ctx.fill(x-6,y-6,x+6,y+6,BLACK);
+                ctx.fill(x-6,y+5,x+6,y+6,pin.mark.color);
+                ctx.drawCenteredTextWithShadow(mc.textRenderer,pin.mark.code,x,y-4,pin.mark.color);
+            }
+            if(!pins.isEmpty())ctx.draw();
         } finally {
             ctx.disableScissor();
         }
@@ -116,6 +161,7 @@ public final class WireMapRenderer {
         final Matrix4f matrix;
         final float left,top,right,bottom,cx,cy,scale,sinYaw,cosYaw,sinPitch,cosPitch,floor;
         final int slice,mode;
+        float goalX=Float.NaN,goalY=Float.NaN;
 
         View(DrawContext ctx,int left,int top,int width,int height,float yaw,float pitch,float zoom,int slice,int mode) {
             out=ctx.getVertexConsumers().getBuffer(RenderLayer.getGui());
@@ -240,6 +286,46 @@ public final class WireMapRenderer {
                 if(helper)line(px-1,py,px+1,py,2,color);
             }
         }
+        void landmark(Landmark mark,Vec3d pos,Vec3d pilot,List<Pin> pins){
+            float x=(float)pos.x,y=(float)pos.y,z=(float)pos.z;
+            if(y>slice)return;
+            float tx=sx(x,z),ty=sy(x,y,z);
+            float px=sx((float)pilot.x,(float)pilot.z),py=sy((float)pilot.x,(float)pilot.y,(float)pilot.z);
+            // Only local samples get a physical outline. Remote marks keep their bearing at the edge.
+            boolean local=tx>=left+7 && tx<=right-7 && ty>=top+7 && ty<=bottom-7;
+            if(local) {
+                if(mark!=Landmark.CACHE){
+                    float r=(float)PortalPanelBlock.HALF_SPAN;
+                    float roof=Math.min(slice,y+r);
+                    int tint=0xb0000000|(mark.color&0xffffff);
+                    world(x-r,y-r,z,x+r,y-r,z,1,tint);
+                    world(x-r,roof,z,x+r,roof,z,1,tint);
+                    for(int side=-1;side<=1;side+=2)
+                        world(x+r*side,y-r,z,x+r*side,roof,z,1,tint);
+                }
+                if(slice==Integer.MAX_VALUE)line(tx,ty,tx,sy(x,floor,z),.7f,0x55000000|(mark.color&0xffffff));
+                line(tx-1,ty,tx+1,ty,2,mark.color);
+            } else {
+                float ratio=Math.max(Math.abs(tx-cx)/(cx-left-7),Math.abs(ty-cy)/(cy-top-7));
+                tx=cx+(tx-cx)/ratio;
+                ty=cy+(ty-cy)/ratio;
+            }
+            int bx=Math.round(MathHelper.clamp(tx+(tx<cx?11:-11),left+7,right-7));
+            int by=Math.round(MathHelper.clamp(ty-9,top+7,bottom-7));
+            // Keep labels clear of the pilot and of one another at high zoom or near a gate.
+            for(int i=0;i<20;i++){
+                int row=by+((i+1)/2)*(i%2==0?-14:14);
+                if(row<top+7 || row>bottom-7 || Math.abs(px-bx)<15 && Math.abs(py-row)<15)continue;
+                if(Math.abs(goalX-bx)<15 && Math.abs(goalY-row)<15)continue;
+                boolean blocked=false;
+                for(var pin:pins)if(Math.abs(bx-pin.x)<13 && Math.abs(row-pin.y)<13){blocked=true;break;}
+                if(blocked)continue;
+                outline(tx,ty,bx,row,mark.color);
+                pins.add(new Pin(mark,bx,row));
+                return;
+            }
+        }
+
         void waypoint(Vec3d pilot,Vec3d target,Waypoint mark){
             // Preserve the sub-block delta before casting anything to GUI floats.
             var delta=target.subtract(pilot);
@@ -254,6 +340,7 @@ public final class WireMapRenderer {
             boolean local=Math.abs(x)<=RANGE && Math.abs(z)<=RANGE && Math.abs(y)<=HALF_HEIGHT
                     && tx>=minX && tx<=maxX && ty>=minY && ty<=maxY;
             if(local){
+                goalX=tx;goalY=ty;
                 // Connect the POI to the pilot's horizontal plane, not to an invented surface.
                 float base=sy(x,(float)pilot.y,z);
                 line(tx,base,tx,ty,.85f,mark.expedition()?0x98b54280:0x985e3f85);
@@ -303,6 +390,7 @@ public final class WireMapRenderer {
             px=MathHelper.clamp(px,minX,maxX);py=MathHelper.clamp(py,minY,maxY);
             float travel=Math.min(edgeDistance(px,ux,minX,maxX),edgeDistance(py,uy,minY,maxY));
             tx=px+travel*ux;ty=py+travel*uy;
+            goalX=tx;goalY=ty;
             for(int i=0;i<2;i++){
                 float a=tx-ux*i*4,b=ty-uy*i*4;
                 outline(a-ux*4+uy*3,b-uy*4-ux*3,a,b,color);

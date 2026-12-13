@@ -21,7 +21,7 @@ public final class SubspacePhase {
         return DescentPlayerData.get(player).subspacePhase();
     }
 
-    /** The next route sync publishes the new value only to this pilot, while inside the gate. */
+    /** The next route sync publishes the new value to this pilot inside or near the main gate. */
     public static void set(ServerPlayerEntity player, int phase) {
         if (!player.getServerWorld().getServer().isOnThread())
             throw new IllegalStateException("Subspace phase must be set on the server thread");

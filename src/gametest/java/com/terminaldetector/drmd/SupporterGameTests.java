@@ -6,6 +6,8 @@ import com.terminaldetector.drmd.entity.SupporterFlare;
 import com.terminaldetector.drmd.entity.SupporterService;
 import com.terminaldetector.drmd.entity.SupporterRoute;
 import com.terminaldetector.drmd.weapon.items.ModItems;
+import com.terminaldetector.drmd.world.subspace.SubspaceSystem;
+import com.terminaldetector.drmd.world.subspace.SubspaceCache;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.EquipmentSlot;
@@ -34,22 +36,43 @@ public final class SupporterGameTests {
         c.assertTrue(SupporterService.action(pilot,2) && (SupporterService.flags(pilot)&37)==5,
                 "return order is distinct from the objective order");
         c.assertTrue(SupporterService.action(pilot,5),"release the second route");
-        // Consume the actual planned hops near both landmarks without changing pilot position.
+        var chart=SubspaceSystem.chart(pilot);
+        c.assertTrue(chart!=null && chart.cache()!=null,"loaded cache in the entered pilot's chart");
+        var cache=chart.cache();
+        var stock=c.getWorld().getBlockEntity(cache);
+        c.assertTrue(stock instanceof SubspaceCache.Storage box && !box.isEmpty(),
+                "a cache order points at physical storage");
+        var before=SubspaceSystem.view(pilot);
+        c.assertTrue(SupporterService.action(pilot,9) && (SupporterService.flags(pilot)&101)==69,
+                "cache order deploys a guide distinct from objective and exit orders");
+        c.assertTrue(SupporterService.action(pilot,5),"release the cache route");
+        // Consume planned hops near all three landmarks without changing pilot position.
         // The guide must continue under open sky instead of accepting daylight as the goal.
-        for(boolean objective:new boolean[]{false,true}) {
-            var at=Vec3d.ofCenter(objective?energy.east(4):gate.south(6));
-            var target=objective?energy:gate.south(2);
-            var route=new SupporterRoute(c.getWorld(),at,pilot,objective);
+        for(var order:SupporterRoute.Order.values()) {
+            var target=switch(order){
+                case EXIT -> gate.south(2);
+                case OBJECTIVE -> energy;
+                case CACHE -> cache;
+            };
+            var at=Vec3d.ofCenter(switch(order){
+                case EXIT -> gate.south(6);
+                case OBJECTIVE -> energy.east(4);
+                case CACHE -> cache.west(4);
+            });
+            var route=new SupporterRoute(c.getWorld(),at,pilot,order);
             int hops=0;
             for(int i=0;i<12 && !route.done() && !route.failed();i++) {
                 var next=route.next(at);
                 if(next!=null){at=next;hops++;}
             }
             c.assertTrue(route.expedition() && route.done() && hops>1 && !route.trailOnly()
-                    && at.squaredDistanceTo(Vec3d.ofCenter(target))<=(objective?4:1),
+                    && at.squaredDistanceTo(Vec3d.ofCenter(target))<=(order==SupporterRoute.Order.OBJECTIVE?4:1),
                     "expedition guide reaches "+target+" from the room, at "+at+" hops="+hops);
         }
-        System.out.println("SUPPORTER_EXPEDITION_PASS route=objective,return autoDeploy=true");
+        c.assertTrue(before.equals(SubspaceSystem.view(pilot)) && stock==c.getWorld().getBlockEntity(cache)
+                        && !((SubspaceCache.Storage)stock).isEmpty(),
+                "showing the cache must not change the mission or take shared supplies");
+        System.out.println("SUPPORTER_EXPEDITION_PASS route=objective,return autoDeploy=true cacheRoute=true");
     }
 
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "supporter-orders", tickLimit = 560)
@@ -211,6 +234,8 @@ public final class SupporterGameTests {
                 DescentPlayerData.get(owner).setEnabled(false);
                 c.assertTrue(owner.interactionManager.getGameMode()==GameMode.SURVIVAL
                         && world.getEntity(owner.getUuid())==owner, "live Survival owner");
+                c.assertTrue(!SupporterService.action(owner,9) && SupporterService.flags(owner)==0,
+                        "cache orders cannot summon a guide outside an expedition");
                 c.assertTrue(SupporterService.flags(owner)==0 && SupporterService.action(owner,0), "first summon");
                 companion=onlyCompanion();
                 c.assertTrue(SupporterService.action(owner,0) && onlyCompanion()==companion, "recall keeps identity");

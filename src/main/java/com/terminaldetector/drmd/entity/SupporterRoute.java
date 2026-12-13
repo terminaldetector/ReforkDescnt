@@ -92,9 +92,11 @@ public final class SupporterRoute {
     private BlockPos origin;
     private FacilityReactorFight.Facility mission;
     private final BlockPos gate;
-    private final boolean objective;
+    public enum Order { EXIT, OBJECTIVE, CACHE }
+    private final Order orderType;
     private final java.util.List<BlockPos> shortcuts;
     private BlockPos destination;
+    private java.lang.ref.WeakReference<net.minecraft.block.entity.BlockEntity> cacheStorage;
     private long refresh;
     private boolean returnGate;
     private Node sky, back;
@@ -109,17 +111,24 @@ public final class SupporterRoute {
     }
 
     public SupporterRoute(ServerWorld world,Vec3d start,ServerPlayerEntity owner,boolean objective) {
+        this(world,start,owner,objective?Order.OBJECTIVE:Order.EXIT);
+    }
+
+    public SupporterRoute(ServerWorld world,Vec3d start,ServerPlayerEntity owner,Order orderType) {
         this.world=world;
         this.owner=owner;
         deadline=world.getTime()+600;
         budget=BUDGETS.computeIfAbsent(world,w->new RouteWorkBudget(12,48,12));
-        this.objective=objective;
+        this.orderType=orderType;
         gate=valid(start)?SubspaceSystem.insideOrigin(owner):null;
         shortcuts=gate==null?java.util.List.of():SubspaceSystem.shortcut(world);
-        if (!valid(start) || objective && gate==null) { failed=true; return; }
+        if (!valid(start) || orderType!=Order.EXIT && gate==null) { failed=true; return; }
         if (gate!=null) {
             destination=target();
             if(destination==null){ failed=true; return; }
+            // chart() has verified a loaded storage block, including legacy barrels.
+            // Keep its identity only while the route is active, never a chunk ticket.
+            if(cache())cacheStorage=new java.lang.ref.WeakReference<>(world.getBlockEntity(destination));
             refresh=world.getTime()+20;
             begin(start);
             return;
@@ -134,15 +143,25 @@ public final class SupporterRoute {
     }
 
     public boolean expedition(){return gate!=null;}
-    public boolean objective(){return objective;}
+    public boolean objective(){return orderType==Order.OBJECTIVE;}
+    public boolean cache(){return orderType==Order.CACHE;}
+    boolean cachePresent(){
+        var original=cacheStorage==null?null:cacheStorage.get();
+        return original!=null && !original.isRemoved() && WorldAccess.of(world).readIfLoaded(destination).isPresent()
+                && world.getBlockEntity(destination)==original;
+    }
     boolean returnGate(){return returnGate;}
     boolean inside(){return gate!=null && gate.equals(SubspaceSystem.insideOrigin(owner));}
     void cancel(){budget.release(request);}
 
     // Approach from the room side. The pilot, not the guide, must cross the return plane.
     private BlockPos target(){
+        if(cache()){
+            var chart=SubspaceSystem.chart(owner);
+            return chart==null?null:chart.cache();
+        }
         var view=SubspaceSystem.view(owner);
-        returnGate=!objective || view.objective()==5;
+        returnGate=!objective() || view.objective()==5;
         if(returnGate){
             if(WorldAccess.of(world).readIfLoaded(gate).isEmpty()
                     || !(world.getBlockEntity(gate) instanceof PortalPanelBlockEntity panel)
@@ -255,7 +274,7 @@ public final class SupporterRoute {
             // The procedural marker can be solid. Use the same proximity
             // trigger as FacilityReactorFight, with margin for following it.
             if (mission!=null && p.getSquaredDistance(mission.exit)<=4) { finish(n,false); return; }
-            if(destination!=null && p.getSquaredDistance(destination)<=(returnGate?1:4)){finish(n,false);return;}
+            if(destination!=null && p.getSquaredDistance(destination)<=(returnGate||cache()?1:4)){finish(n,false);return;}
             if (destination==null && sky==null && outside(p)) {
                 if (mission==null) { finish(n,false); return; }
                 sky=n;
@@ -389,7 +408,12 @@ public final class SupporterRoute {
             }
             path.removeFirst();
         }
-        if (path.isEmpty()) { done=true; return null; }
+        if (path.isEmpty()) {
+            // A block may disappear between the periodic route refresh and the last hop.
+            if (cache() && (!inside() || !cachePresent())) fail();
+            else done=true;
+            return null;
+        }
         var target=path.getFirst().at();
         double distance=current.squaredDistanceTo(target);
         if (target!=step || distance<best-.002) {

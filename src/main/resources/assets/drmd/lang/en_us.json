@@ -875,5 +875,17 @@
   "dialogue.drmd.contact.price": "Repair up to %s durability at a lit blast furnace. Hold an iron ingot in your main hand and the item in your off hand.",
   "dialogue.drmd.contact.stored": "Report saved · /ugintel",
   "dialogue.drmd.contact.empty": "No reports yet. Talk to an enclave herald.",
-  "dialogue.drmd.contact.record": "Day %4$s · %1$s · %2$s (%3$s) — %5$s"
+  "dialogue.drmd.contact.record": "Day %4$s · %1$s · %2$s (%3$s) — %5$s",
+  "container.drmd.supporter.objective.short": "Objective",
+  "container.drmd.supporter.cache": "To cache",
+  "container.drmd.supporter.cache.hint": "Follow the guide to the shared supply cache. The route is unavailable if the cache is destroyed or unloaded.",
+  "container.drmd.supporter.route_cache": "Guiding to cache",
+  "message.drmd.supporter.cache": "Follow the blue lights to the shared supply cache.",
+  "message.drmd.supporter.cache_arrived": "The cache is nearby. Open it to check supplies.",
+  "message.drmd.supporter.cache_lost": "The cache is destroyed or unloaded. Route unavailable.",
+  "drmd.map.chart.return": "R  Return",
+  "drmd.map.chart.closed": "Exit closed",
+  "drmd.map.chart.cache": "C  Cache",
+  "drmd.map.chart.pair": "A / B  Paired gates",
+  "drmd.map.chart.position": "%1$s   X %2$s   Y %3$s   Z %4$s   ·   %5$s m"
 }

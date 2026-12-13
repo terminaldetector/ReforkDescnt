@@ -359,10 +359,34 @@ public final class SubspaceSystem extends PersistentState {
     private BlockPos vault(){return exit.add(VAULT_X,VAULT_Y,VAULT_Z);}
     private BlockPos arena(){return exit.add(BOSS_X,BOSS_Y,BOSS_Z);}
     private int flags(ServerPlayerEntity p){return members.getOrDefault(p.getUuid(),0);}
+    /** Only inspect loaded landmarks. A missing end disables the pair, never the whole expedition. */
+    private boolean openPair(ServerWorld world) {
+        var access=WorldAccess.of(world);
+        return access.readIfLoaded(entry).isPresent() && access.readIfLoaded(exit).isPresent()
+                && !broken(world,entry,exit) && !broken(world,exit,entry);
+    }
+
+    public static SubspaceSync.Chart chart(ServerPlayerEntity player) {
+        var world=player.getServerWorld();
+        var s=get(world);
+        if (s.stage!=Stage.OPEN || (s.flags(player)&INSIDE)==0 || !s.contains(player)) return null;
+        var cache=s.exit.add(CACHE_X,CACHE_Y,CACHE_Z);
+        boolean present=WorldAccess.of(world).readIfLoaded(cache).isPresent()
+                && (world.getBlockEntity(cache) instanceof SubspaceCache.Storage
+                    || s.variant<0 && world.getBlockEntity(cache) instanceof net.minecraft.block.entity.BarrelBlockEntity);
+        var pair=shortcut(world);
+        return new SubspaceSync.Chart(s.entry,s.exit,present?cache:null,pair.isEmpty()?null:pair.getFirst(),
+                pair.isEmpty()?null:pair.getLast(),s.openPair(world));
+    }
+
     private void sync(ServerPlayerEntity player){
-        // The journal survives a return. Only an actual gate crossing grants the local raster scope.
         boolean inside=stage==Stage.OPEN && (flags(player)&(INSIDE|ENTERED))==(INSIDE|ENTERED);
-        SubspaceSync.send(player,view(player),inside?exit:null);
+        var chart=chart(player);
+        // Outside the room only the main link is needed to paint a view through its aperture.
+        if (chart==null && stage==Stage.OPEN && player.squaredDistanceTo(Vec3d.ofCenter(entry))<=48*48
+                && openPair(player.getServerWorld()))
+            chart=new SubspaceSync.Chart(entry,exit,null,null,null,true);
+        SubspaceSync.send(player,view(player),inside?exit:null,chart);
     }
     private void update(ServerPlayerEntity p,int next){
         members.put(p.getUuid(),next);

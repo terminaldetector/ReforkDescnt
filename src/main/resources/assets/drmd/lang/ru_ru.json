@@ -839,5 +839,17 @@
   "dialogue.drmd.contact.price": "Ремонт до %s ед. у работающей плавильни. Железный слиток в основную руку, вещь во вторую.",
   "dialogue.drmd.contact.stored": "Сведения записаны · /ugintel",
   "dialogue.drmd.contact.empty": "Сведений пока нет. Поговори с глашатаем анклава.",
-  "dialogue.drmd.contact.record": "День %4$s · %1$s · %2$s (%3$s) — %5$s"
+  "dialogue.drmd.contact.record": "День %4$s · %1$s · %2$s (%3$s) — %5$s",
+  "container.drmd.supporter.objective.short": "К цели",
+  "container.drmd.supporter.cache": "К складу",
+  "container.drmd.supporter.cache.hint": "Проводник покажет путь к общему складу. Если склад разрушен или не загружен, маршрут недоступен.",
+  "container.drmd.supporter.route_cache": "Ведёт к складу",
+  "message.drmd.supporter.cache": "Следуйте за голубыми огнями к общему складу.",
+  "message.drmd.supporter.cache_arrived": "Склад рядом. Откройте его, чтобы проверить запасы.",
+  "message.drmd.supporter.cache_lost": "Склад разрушен или не загружен. Маршрут недоступен.",
+  "drmd.map.chart.return": "R  Возврат",
+  "drmd.map.chart.closed": "Выход закрыт",
+  "drmd.map.chart.cache": "C  Склад",
+  "drmd.map.chart.pair": "A / B  Парные порталы",
+  "drmd.map.chart.position": "%1$s   X %2$s   Y %3$s   Z %4$s   ·   %5$s м"
 }

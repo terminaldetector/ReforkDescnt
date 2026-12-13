@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.client.screen;
 
 import com.terminaldetector.drmd.client.hud.WireMapRenderer;
+import com.terminaldetector.drmd.client.hud.WireMapRenderer.Landmark;
 import com.terminaldetector.drmd.client.hud.WireMapSurvey;
 import com.terminaldetector.drmd.client.input.DescentKeybinds;
 import com.terminaldetector.drmd.network.BabelSync;
@@ -143,9 +144,12 @@ public final class WireMapScreen extends Screen {
             waypoint=new WireMapRenderer.Waypoint(Vec3d.ofBottomCenter(story.target()),story.objective());
         }
         if(waypoint!=null)mapTop+=missionStrip(ctx,waypoint);
+        var pilot=client.player;
+        var chart=SubspaceSync.chart(world,pilot.getX(),pilot.getY(),pilot.getZ());
+        if(chart!=null)mapTop+=chartLegend(ctx,chart,mapTop);
         int mapHeight=height-46-mapTop;
         if(survey.origin()!=null)
-            renderer.draw(ctx,client,survey,9,mapTop,width-18,mapHeight,yaw,pitch,zoom,slice,mode,waypoint);
+            renderer.draw(ctx,client,survey,9,mapTop,width-18,mapHeight,yaw,pitch,zoom,slice,mode,waypoint,chart);
         int progress=survey.progress();
         if(progress<100){
             ctx.fill(8,44,8+(width-16)*progress/100,46,0xff58e2ea);
@@ -159,6 +163,14 @@ public final class WireMapScreen extends Screen {
         legend(ctx,height-59);
         ctx.drawText(textRenderer,label(mode==1?"cut":"controls"),9,height-40,0xa7c9d6,false);
         super.render(ctx,mx,my,delta);
+        if(chart!=null){
+            var mark=renderer.hovered(mx,my);
+            if(mark!=null){
+                var pos=mark.at(chart);
+                if(pos!=null)ctx.drawTooltip(textRenderer,label("chart.position",mark.code,pos.getX(),pos.getY(),pos.getZ(),
+                        Math.round(pilot.getPos().distanceTo(Vec3d.ofCenter(pos)))),mx,my);
+            }
+        }
     }
     /** Exact 3D range and independently useful horizontal / signed vertical distances.
      * Reserve this strip outside the projection so even a due-north marker stays visible. */
@@ -176,6 +188,20 @@ public final class WireMapScreen extends Screen {
         ctx.drawTextWithShadow(textRenderer,name,21,50,waypoint.color());
         ctx.drawTextWithShadow(textRenderer,range,wrap?21:width-15-rangeWidth,wrap?62:50,0xe5defa);
         return strip;
+    }
+
+    private int chartLegend(DrawContext ctx,SubspaceSync.Chart chart,int top){
+        ctx.fill(9,top,width-9,top+14,0xff10242e);
+        int x=14;
+        x=chartKey(ctx,x,top,chart.returnOpen()?"return":"closed",chart.returnOpen()?Landmark.RETURN.color:0xffff8d76);
+        if(chart.cache()!=null)x=chartKey(ctx,x,top,"cache",Landmark.CACHE.color);
+        if(chart.near()!=null && chart.far()!=null)chartKey(ctx,x,top,"pair",Landmark.A.color);
+        return 14;
+    }
+    private int chartKey(DrawContext ctx,int x,int top,String key,int color){
+        var text=label("chart."+key);
+        ctx.drawTextWithShadow(textRenderer,text,x,top+3,color);
+        return x+textRenderer.getWidth(text)+13;
     }
 
     private void legend(DrawContext ctx,int y){

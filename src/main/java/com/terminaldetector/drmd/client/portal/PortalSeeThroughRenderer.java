@@ -13,6 +13,7 @@ import net.minecraft.client.render.Camera;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.RaycastContext;
 import org.joml.Matrix4f;
 
@@ -61,6 +62,9 @@ public final class PortalSeeThroughRenderer {
 
     private record Approach(MirrorScanner.PortalFace face, Vec3d eye, int epoch, long time) {}
     private static Approach approach;
+    // Valid only during the nested world pass or its terrain-only shaderpack equivalent.
+    private static BlockPos activeSource;
+    public static BlockPos activeSource() { return activeSource; }
 
 	private static int scanAge = SCAN_PERIOD_TICKS;
     private static net.minecraft.client.world.ClientWorld scannedWorld;
@@ -222,12 +226,17 @@ public final class PortalSeeThroughRenderer {
 
 		// The destination's own plane is the clip plane: the moved camera stands behind it, so without
 		// this the portal would show the back of the block it leads to and the wall around it.
-		return OffscreenWorldView.render(frame, accessor, fromPure(movedPos),
-				(float) movedAngles.yawDegrees(), (float) movedAngles.pitchDegrees(),
-				portal.destPoint(), portal.destNormal(), box,
-				PortalViewMatrix.through(outerPosition, PortalTransform.cameraRotation(srcNormal, dstNormal)), false,
-                java.util.Collections.singletonList(MirrorScreenBounds.faceCorners(toPure(portal.planePoint().add(portal.normal().multiply(.002))),
-                    srcNormal, portal.faceSize()-.25)),false);
+        activeSource=portal.pos();
+        try {
+            return OffscreenWorldView.render(frame,accessor,fromPure(movedPos),
+                    (float)movedAngles.yawDegrees(),(float)movedAngles.pitchDegrees(),
+                    portal.destPoint(),portal.destNormal(),box,
+                    PortalViewMatrix.through(outerPosition,PortalTransform.cameraRotation(srcNormal,dstNormal)),false,
+                    java.util.Collections.singletonList(MirrorScreenBounds.faceCorners(
+                            toPure(portal.planePoint().add(portal.normal().multiply(.002))),srcNormal,portal.faceSize()-.25)),false);
+        } finally {
+            activeSource=null;
+        }
 	}
 
 	/** The portal face's pixel bounding box under the current view — the mirror's own method, at this face's size. */

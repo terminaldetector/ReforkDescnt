@@ -20,9 +20,12 @@ class SubspaceSyncTest {
     }
 
     private void deliver(SubspaceSync.View view, BlockPos origin, int phase){
+        deliver(new SubspaceSync.Snapshot(world,view,origin,phase));
+    }
+
+    private void deliver(SubspaceSync.Snapshot sent){
         var data=new RegistryByteBuf(Unpooled.buffer(),DynamicRegistryManager.EMPTY);
         try {
-            var sent=new SubspaceSync.Snapshot(world,view,origin,phase);
             SubspaceSync.Snapshot.CODEC.encode(data,sent);
             var got=SubspaceSync.Snapshot.CODEC.decode(data);
             assertEquals(sent,got);
@@ -83,5 +86,44 @@ class SubspaceSyncTest {
             for(int i=0;i<3;i++)data.writeInt(i);
             assertThrows(IllegalArgumentException.class,()->SubspaceSync.Snapshot.CODEC.decode(data));
         } finally { data.release(); }
+    }
+
+    @Test void approachShowsOnlyVerifiedMainGateAndDoesNotEnter() {
+        var entry=exit.add(-32,0,27);
+        var route=new SubspaceSync.View(true,false,false,false,false,false,entry,1);
+        var preview=new SubspaceSync.Chart(entry,exit,null,null,null,true);
+        deliver(new SubspaceSync.Snapshot(world,route,null,78,preview));
+        double x=exit.getX()+.5, y=exit.getY()+.5, z=exit.getZ()+1;
+        assertEquals(exit,SubspaceSync.previewOrigin(world,entry,x,y,z));
+        assertEquals(exit,SubspaceSync.previewOrigin(world,entry,x,y,z+1));
+        assertNull(SubspaceSync.previewOrigin(world,entry,x,y,z+1.1));
+        assertNull(SubspaceSync.previewOrigin(world,entry.east(),x,y,z));
+        assertNull(SubspaceSync.previewOrigin(world,null,x,y,z));
+        assertNull(SubspaceSync.previewOrigin(Identifier.of("minecraft","the_end"),entry,x,y,z));
+        assertFalse(local(.5,.5,1));
+        assertNull(SubspaceSync.chart(world,x,y,z));
+        assertEquals(78,SubspaceSync.phase(world));
+        assertFalse(SubspaceSync.current(world).entered());
+        deliver(route,null);
+        assertNull(SubspaceSync.previewOrigin(world,entry,x,y,z));
+        assertFalse(SubspaceSync.hasSky(world));
+    }
+
+    @Test void chartRoundTripTracksLostLandmarksAndPreservesHighAltitude() {
+        var entry=exit.add(-32,0,27);
+        var route=new SubspaceSync.View(true,true,false,false,false,false,exit.add(-12,6,17),2);
+        var chart=new SubspaceSync.Chart(entry,exit,exit.add(12,-5,17),exit.add(8,5,8),exit.add(-10,7,29),true);
+        deliver(new SubspaceSync.Snapshot(world,route,exit,55,chart));
+        assertEquals(chart,SubspaceSync.chart(world,exit.getX(),exit.getY(),exit.getZ()));
+        assertNull(SubspaceSync.chart(world,exit.getX()+19,exit.getY(),exit.getZ()));
+        var lost=new SubspaceSync.Chart(entry,exit,null,null,null,false);
+        deliver(new SubspaceSync.Snapshot(world,route,exit,55,lost));
+        assertEquals(lost,SubspaceSync.chart(world,exit.getX(),exit.getY(),exit.getZ()));
+        assertNull(SubspaceSync.previewOrigin(world,entry,exit.getX()+.5,exit.getY()+.5,exit.getZ()+1));
+        assertEquals(route,SubspaceSync.current(world));
+        assertThrows(IllegalArgumentException.class,()->new SubspaceSync.Chart(entry,exit,null,exit.north(),null,true));
+        assertThrows(IllegalArgumentException.class,()->new SubspaceSync.Chart(entry,exit,exit.up(20),null,null,true));
+        assertThrows(IllegalArgumentException.class,()->new SubspaceSync.Snapshot(world,route,null,55,chart));
+        assertThrows(IllegalArgumentException.class,()->new SubspaceSync.Snapshot(world,route,exit.east(),55,chart));
     }
 }

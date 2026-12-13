@@ -29,7 +29,7 @@ public final class SupporterService {
 
     public static int flags(ServerPlayerEntity owner){
         var bot=active(owner);
-        return (equipped(owner)?16:0)|(bot==null?0:1|(bot.lighting()?2:0)|(bot.guiding()?4:0)|(bot.holding()?8:0)|(bot.guidingObjective()?32:0));
+        return (equipped(owner)?16:0)|(bot==null?0:1|(bot.lighting()?2:0)|(bot.guiding()?4:0)|(bot.holding()?8:0)|(bot.guidingObjective()?32:0)|(bot.guidingCache()?64:0));
     }
 
     static void report(ServerPlayerEntity owner,String key){
@@ -38,10 +38,17 @@ public final class SupporterService {
 
     public static boolean action(ServerPlayerEntity owner,int action){
         var world=owner.getServerWorld();
-        if(!world.getServer().isOnThread()||!owner.isAlive()||owner.isSpectator()||action<0||action>8)return false;
+        if(!world.getServer().isOnThread()||!owner.isAlive()||owner.isSpectator()||action<0||action>9)return false;
         var bot=active(owner);
-        boolean expedition=(action==2||action==8)&&SubspaceSystem.insideOrigin(owner)!=null;
-        if(action==8&&!expedition)return false;
+        boolean expedition=(action==2||action==8||action==9)&&SubspaceSystem.insideOrigin(owner)!=null;
+        if((action==8||action==9)&&!expedition)return false;
+        if(action==9){
+            var chart=SubspaceSystem.chart(owner);
+            if(chart==null||chart.cache()==null){
+                report(owner,"cache_lost");
+                return false;
+            }
+        }
         // The old helper may still be waiting on the far side of a portal.
         if(action==0&&bot==null || expedition&&(bot==null || bot.squaredDistanceTo(owner)>100)){
             var drone=ModEntities.SUPPORTER.create(world);

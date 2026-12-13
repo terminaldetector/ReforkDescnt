@@ -117,6 +117,7 @@ public final class SubspaceMissionGameTests {
                                 && world.getBlockState(shortcut.getFirst()).get(PortalPanelBlock.FACING)==Direction.NORTH
                                 && world.getBlockState(shortcut.getLast()).get(PortalPanelBlock.FACING)==Direction.SOUTH,
                                 "native shortcut is independent and reciprocal");
+                        c.assertTrue(SubspaceSystem.chart(player)==null,"outside pilots must not get the internal chart");
                         checkMirrors(c,player);
                         enterAndActivate(c,player);
                         entered = true;
@@ -171,7 +172,7 @@ public final class SubspaceMissionGameTests {
                     throw failure;
                 }
                 close();
-                System.out.println("SUBSPACE_MISSION_PASS survival=1 calibrator=true edgeFlight=true lattice=true sparse=true shortcut=true idleZeroG=true mirrorCubes=50 prisms=25 mirrorAxes=3 rejoin=flight,walk cache=true boss=1 retries=2 guards=2 repair=true artifacts=1 returned=true ticks="+ticks);
+                System.out.println("SUBSPACE_MISSION_PASS survival=1 calibrator=true edgeFlight=true lattice=true sparse=true shortcut=true idleZeroG=true mirrorCubes=50 prisms=25 mirrorAxes=3 chartDamage=true rejoin=flight,walk cache=true boss=1 retries=2 guards=2 repair=true artifacts=1 returned=true ticks="+ticks);
                 c.complete();
             }
 
@@ -268,6 +269,11 @@ public final class SubspaceMissionGameTests {
         c.assertTrue(data.getIdleTimer()==0 && data.getGravityFactor()==0 && data.getFlightVelocity().lengthSquared()<1e-12,
                 "reading the map in subspace must not trigger terrestrial gravity or wind");
         var arrival = SubspaceSystem.view(player);
+        var chart=SubspaceSystem.chart(player);
+        var pair=SubspaceSystem.shortcut(c.getWorld());
+        c.assertTrue(chart!=null && chart.returnOpen() && chart.exit().equals(EXIT) && chart.entry().equals(ENTRY)
+                && CACHE.equals(chart.cache()) && pair.getFirst().equals(chart.near()) && pair.getLast().equals(chart.far()),
+                "chart corresponds to both physical apertures and the shared cache");
         SupporterGameTests.checkExpeditionGuide(c,player,EXIT,ENERGY);
         c.assertTrue(arrival.objective()==2 && ENERGY.equals(arrival.target()) && arrival.entered()
                 && !arrival.energy() && !arrival.claimed(),"entry alone gives no reward");
@@ -318,6 +324,7 @@ public final class SubspaceMissionGameTests {
         world.setBlockState(EXIT,Blocks.AIR.getDefaultState(),Block.NOTIFY_LISTENERS);
         c.assertTrue(SubspaceSystem.view(player).objective()==7 && !SubspaceSystem.repair(world)
                 && !world.getBlockState(ENTRY).isAir(),"a remaining panel blocks replacement");
+        c.assertTrue(!SubspaceSystem.chart(player).returnOpen(),"broken exit must not appear active");
         world.setBlockState(ENTRY,Blocks.AIR.getDefaultState(),Block.NOTIFY_LISTENERS);
         c.assertTrue(SubspaceSystem.repair(world) && SubspaceSystem.repair(world)
                 && world.getBlockState(ENERGY).isOf(ModBlocks.SUBSPACE_ENERGY)
@@ -326,8 +333,17 @@ public final class SubspaceMissionGameTests {
         interact(c,player,VAULT,Direction.NORTH,ModBlocks.SUBSPACE_VAULT);
         c.assertTrue(artifacts(player)==1 && world.getBlockEntity(CACHE)==cache && cache.isEmpty(),
                 "repair cannot duplicate artifacts or restock the cache");
+        var repairedChart=SubspaceSystem.chart(player);
+        c.assertTrue(repairedChart.returnOpen(),"repaired pair returns to the chart");
+        world.setBlockState(repairedChart.near(),Blocks.AIR.getDefaultState(),Block.NOTIFY_LISTENERS);
+        world.setBlockState(CACHE,Blocks.AIR.getDefaultState(),Block.NOTIFY_LISTENERS);
+        var changed=SubspaceSystem.chart(player);
+        c.assertTrue(changed.near()==null && changed.far()==null && changed.cache()==null && changed.returnOpen()
+                        && !com.terminaldetector.drmd.entity.SupporterService.action(player,9)
+                        && SubspaceSystem.view(player).equals(claim),"losing optional landmarks preserves the main mission");
         player.setPosition(Vec3d.ofBottomCenter(ENTRY.north(2)));
         SubspaceSystem.crossed(player,EXIT,ENTRY);
+        c.assertTrue(SubspaceSystem.chart(player)==null,"return closes the personal chart");
         var ended = SubspaceSystem.view(player);
         c.assertTrue(ended.objective()==6 && ended.returned() && ended.claimed() && artifacts(player)==1,
                 "the return preserves both inventory and completion");

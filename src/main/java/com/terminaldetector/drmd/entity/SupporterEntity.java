@@ -48,6 +48,7 @@ public final class SupporterEntity extends PathAwareEntity {
     public boolean lighting(){return (dataTracker.get(MODE)&2)!=0;}
     public boolean guiding(){return (dataTracker.get(MODE)&4)!=0;}
     boolean guidingObjective(){return route!=null && route.objective();}
+    boolean guidingCache(){return route!=null && route.cache();}
     public boolean holding(){return (dataTracker.get(MODE)&8)!=0;}
     public boolean upgraded(){return (dataTracker.get(MODE)&16)!=0;}
 
@@ -67,12 +68,14 @@ public final class SupporterEntity extends PathAwareEntity {
         switch(id){
             case 0,4 -> {returning=id==0 && (holding()||squaredDistanceTo(player)>9);stopRoute();flag(8,false);response="follow";}
             case 1 -> {flag(2,!lighting());response=lighting()?"lights_on":"lights_off";}
-            case 2,8 -> {
+            case 2,8,9 -> {
                 if(age<searchAfter)return false;
                 searchAfter=age+40;
                 stopRoute();
-                route=new SupporterRoute(player.getServerWorld(),getPos(),player,id==8);
-                flag(4,true);flag(8,false);response=route.expedition()?(route.objective()?"goal":"gate"):"searching";
+                var order=id==9?SupporterRoute.Order.CACHE:id==8?SupporterRoute.Order.OBJECTIVE:SupporterRoute.Order.EXIT;
+                route=new SupporterRoute(player.getServerWorld(),getPos(),player,order);
+                flag(4,true);flag(8,false);
+                response=route.cache()?"cache":route.objective()?"goal":route.expedition()?"gate":"searching";
             }
             case 3 -> {stopRoute();anchor=getPos();flag(8,true);response="hold";}
             case 7 -> {
@@ -175,6 +178,12 @@ public final class SupporterEntity extends PathAwareEntity {
             stopRoute();
             return null;
         }
+        // Revalidate even while waiting for a distant pilot. Do not keep a dead route alive.
+        if(route.cache() && !route.cachePresent()){
+            SupporterService.report(owner,"cache_lost");
+            stopRoute();
+            return null;
+        }
         if(squaredDistanceTo(owner)>100){
             if(!waiting)SupporterService.report(owner,"wait");
             waiting=true;
@@ -189,7 +198,7 @@ public final class SupporterEntity extends PathAwareEntity {
         if(route.failed()||route.done()){
             boolean found=route.done()&&!route.failed();
             SupporterService.report(owner,route.expedition() ?
-                    !found?"unavailable":route.returnGate()?"at_gate":"goal_arrived"
+                    !found?"unavailable":route.cache()?"cache_arrived":route.returnGate()?"at_gate":"goal_arrived"
                     : !found?"no_exit":route.trailOnly()?"returned":"arrived");
             stopRoute();
             if(found){anchor=getPos();flag(8,true);}
