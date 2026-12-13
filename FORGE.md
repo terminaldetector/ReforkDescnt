@@ -1,10 +1,10 @@
-# Ungravity Sol · 1.1.36-stage-b.12.5-forge.4
+# Ungravity Sol · 1.1.36-stage-b.12.5-forge.5
 
 Minecraft Java 1.21.1 · [Minecraft Forge 52.1.2](https://files.minecraftforge.net/net/minecraftforge/forge/index_1.21.1.html) · Java 21
 
 ## Обычный мир
 
-Поместите `drmd-6dof-1.1.36-stage-b.12.5-forge.4.jar` в пустую папку `mods` отдельного профиля. Для сетевой игры нужен тот же файл на сервере. MixinExtras 0.4.1 уже включён. H переключает 6DoF, N открывает оснащение дрона, F5 меняет камеру.
+Поместите `drmd-6dof-1.1.36-stage-b.12.5-forge.5.jar` в пустую папку `mods` отдельного профиля. Для сетевой игры нужен тот же файл на сервере. MixinExtras 0.4.1 уже включён. H переключает 6DoF, N открывает оснащение дрона, F5 меняет камеру.
 
 ## Кубический мир и Луна
 
@@ -28,7 +28,7 @@ Minecraft Java 1.21.1 · [Minecraft Forge 52.1.2](https://files.minecraftforge.n
 
 ```text
 config/bettercubicchunks.json
-mods/drmd-6dof-1.1.36-stage-b.12.5-forge.4.jar
+mods/drmd-6dof-1.1.36-stage-b.12.5-forge.5.jar
 mods/ungravity-cubic-locator.jar
 mods/ungravity/ungravity-cubic-platform.jar
 mods/ungravity/bettercubicchunks-neoforge-0.1.1+mc1.21.1.jar

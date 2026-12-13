@@ -36,4 +36,32 @@ class HybridCellRasterTest {
         assertThrows(IllegalArgumentException.class,()->HybridCellRaster.raster(List.of(shear(2))));
         assertThrows(IllegalArgumentException.class,()->new HybridMesh.Cell(List.of()));
     }
+
+    @Test void warpedCellsHaveTheSameUnionInAnyOrderEvenAtDomainEdges(){
+        var expected=HybridCellRaster.raster(List.of(shear(-.5)));
+        expected.or(HybridCellRaster.raster(List.of(shear(-.375))));
+        expected.or(HybridCellRaster.raster(List.of(shear(1))));
+        var mixed=List.of(shear(1),shear(-.375),shear(-.5),shear(-.375));
+        assertEquals(expected,HybridCellRaster.raster(mixed));
+        assertEquals(expected,HybridCellRaster.raster(mixed.reversed()));
+    }
+    @Test void repeatedProjectionStoragePreservesTheOriginalSixteenthGrid(){
+        var random=new Random(11435);
+        var ground=new HybridMesh.Block(-1,true,false,true);
+        var hard=new HybridMesh.Block(-1,false,true,true);
+        int fingerprint=1;
+        for(int i=0;i<32;i++){
+            var around=new ArrayList<HybridMesh.Block>();
+            for(int n=0;n<27;n++)around.add(switch(random.nextInt(5)){
+                case 0,1 -> HybridMesh.Block.AIR;
+                case 2 -> hard;
+                default -> ground;
+            });
+            around.set(13,i%2==0?ground:new HybridMesh.Block(random.nextLong(),true,false,true));
+            var cells=new HybridMesh(new HybridMesh.Neighbourhood(around)).collisionCells();
+            fingerprint=31*fingerprint+HybridCellRaster.raster(cells).hashCode();
+        }
+        // Generated with the original, independent per-voxel traversal in Forge 4.
+        assertEquals(1927646687,fingerprint);
+    }
 }

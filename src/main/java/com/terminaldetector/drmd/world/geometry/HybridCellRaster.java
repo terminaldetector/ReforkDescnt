@@ -1,12 +1,11 @@
 package com.terminaldetector.drmd.world.geometry;
-import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
 import com.terminaldetector.drmd.world.geometry.HybridMesh.Point;
 
 /** Fixed-domain conservative voxelization of the SAME quarter-cell face triangles used by the mesh.
  * Twelve centre-to-face tetrahedra close each cell; diagonal/curved clearance is not filled by its AABB.
- * This remains a1/16 collider, not an exact triangle-contact engine. */
+ * This remains a 1/16 collider, not an exact triangle-contact engine. */
 public final class HybridCellRaster {
     public static final int SIZE=32;
     public static final double MIN=-.5,PITCH=1d/16,MAX=1.5;
@@ -16,18 +15,19 @@ public final class HybridCellRaster {
     public static BitSet raster(List<HybridMesh.Cell> cells) {
         if(cells.size()>64)throw new IllegalArgumentException("quarter cell cap64");
         var result=new BitSet(SIZE*SIZE*SIZE);
+        Tetra scratch = null;
         for(var cell:cells) {
             var points=cell.vertices();double x0=MAX,y0=MAX,z0=MAX,x1=MIN,y1=MIN,z1=MIN;Point centre=new Point(0,0,0);
             for(var p:points){check(p);x0=Math.min(x0,p.x());x1=Math.max(x1,p.x());y0=Math.min(y0,p.y());y1=Math.max(y1,p.y());z0=Math.min(z0,p.z());z1=Math.max(z1,p.z());centre=plus(centre,p);}
             centre=times(centre,.125);int ax=lower(x0),ay=lower(y0),az=lower(z0),bx=upper(x1),by=upper(y1),bz=upper(z1);
-            boolean aligned=axisAligned(points,x0,y0,z0,x1,y1,z1);var tetrahedra=new ArrayList<Tetra>(12);
-            if(!aligned)for(var q:QUADS){add(tetrahedra,centre,points.get(q[0]),points.get(q[1]),points.get(q[2]));add(tetrahedra,centre,points.get(q[2]),points.get(q[3]),points.get(q[0]));}
-            for(int y=ay;y<by;y++)for(int z=az;z<bz;z++)for(int x=ax;x<bx;x++) {
-                int at=index(x,y,z);if(result.get(at))continue;
-                var mid=new Point(MIN+(x+.5)*PITCH,MIN+(y+.5)*PITCH,MIN+(z+.5)*PITCH);
-                boolean hit=aligned;
-                if(!hit)for(var tetra:tetrahedra)if(tetra.intersects(mid)){hit=true;break;}
-                if(hit)result.set(at);
+            if (axisAligned(points,x0,y0,z0,x1,y1,z1)) {
+                for(int y=ay;y<by;y++)for(int z=az;z<bz;z++)result.set(index(ax,y,z),index(bx,y,z));
+                continue;
+            }
+            if (scratch == null) scratch = new Tetra();
+            for(var q:QUADS){
+                scratch.fill(result,centre,points.get(q[0]),points.get(q[1]),points.get(q[2]));
+                scratch.fill(result,centre,points.get(q[2]),points.get(q[3]),points.get(q[0]));
             }
         }
         return result;
@@ -37,27 +37,65 @@ public final class HybridCellRaster {
             var v=p.get((y*2+z)*2+x);if(v.x()!=(x==0?x0:x1)||v.y()!=(y==0?y0:y1)||v.z()!=(z==0?z0:z1))return false;
         }return true;
     }
-    private static void add(List<Tetra> out,Point a,Point b,Point c,Point d){
-        double volume=dot(minus(b,a),cross(minus(c,a),minus(d,a)));if(Math.abs(volume)>1e-15)out.add(new Tetra(new Point[]{a,b,c,d}));
-    }
-    private record Axis(Point normal,double low,double high,double radius){}
+    /**
+     * Rasterize one tetrahedron at a time into the union. Each call owns the
+     * scratch space, so generation and physics never share mutable projections.
+     * There are three box axes, six edges crossed with three axes, and four faces.
+     */
     private static final class Tetra {
-        private final List<Axis> axes=new ArrayList<>(25);
-        Tetra(Point[] p){
-            axis(p,new Point(1,0,0));axis(p,new Point(0,1,0));axis(p,new Point(0,0,1));
-            for(int a=0;a<4;a++)for(int b=a+1;b<4;b++){
-                var edge=minus(p[b],p[a]);axis(p,new Point(0,edge.z(),-edge.y()));axis(p,new Point(-edge.z(),0,edge.x()));axis(p,new Point(edge.y(),-edge.x(),0));
+        private static final int STRIDE=6;
+        private final double[] axes=new double[25*STRIDE];
+        private final Point[] p=new Point[4];
+        private int used;
+
+        void fill(BitSet result,Point a,Point b,Point c,Point d){
+            double volume=dot(minus(b,a),cross(minus(c,a),minus(d,a)));
+            if(Math.abs(volume)<=1e-15)return;
+            p[0]=a;p[1]=b;p[2]=c;p[3]=d;
+            used=0;
+            axis(1,0,0);axis(0,1,0);axis(0,0,1);
+            // Reject rows outside this tetrahedron, including rows covered by a sibling.
+            int ax=lower(axes[3]),bx=upper(axes[4]);
+            int ay=lower(axes[STRIDE+3]),by=upper(axes[STRIDE+4]);
+            int az=lower(axes[2*STRIDE+3]),bz=upper(axes[2*STRIDE+4]);
+            for(int i=0;i<4;i++)for(int j=i+1;j<4;j++){
+                var edge=minus(p[j],p[i]);
+                axis(0,edge.z(),-edge.y());
+                axis(-edge.z(),0,edge.x());
+                axis(edge.y(),-edge.x(),0);
             }
-            for(int a=0;a<4;a++)for(int b=a+1;b<4;b++)for(int c=b+1;c<4;c++)axis(p,cross(minus(p[b],p[a]),minus(p[c],p[a])));
+            for(int i=0;i<4;i++)for(int j=i+1;j<4;j++)for(int k=j+1;k<4;k++){
+                var face=cross(minus(p[j],p[i]),minus(p[k],p[i]));
+                axis(face.x(),face.y(),face.z());
+            }
+            for(int y=ay;y<by;y++)for(int z=az;z<bz;z++){
+                int end=index(bx,y,z);
+                for(int bit=result.nextClearBit(index(ax,y,z));bit<end;bit=result.nextClearBit(bit+1)){
+                    int x=bit & (SIZE-1);
+                    if(intersects(MIN+(x+.5)*PITCH,MIN+(y+.5)*PITCH,MIN+(z+.5)*PITCH))result.set(bit);
+                }
+            }
         }
-        private void axis(Point[] points,Point normal){
-            double scale=Math.max(Math.abs(normal.x()),Math.max(Math.abs(normal.y()),Math.abs(normal.z())));if(scale<1e-15)return;
-            normal=times(normal,1/scale);double low=Double.POSITIVE_INFINITY,high=Double.NEGATIVE_INFINITY;
-            for(var p:points){double v=dot(normal,p);low=Math.min(low,v);high=Math.max(high,v);}
-            axes.add(new Axis(normal,low,high,PITCH*.5*(Math.abs(normal.x())+Math.abs(normal.y())+Math.abs(normal.z()))));
+        private void axis(double x,double y,double z){
+            double scale=Math.max(Math.abs(x),Math.max(Math.abs(y),Math.abs(z)));
+            if(scale<1e-15)return;
+            double inverse=1/scale;
+            x*=inverse;y*=inverse;z*=inverse;
+            double low=Double.POSITIVE_INFINITY,high=Double.NEGATIVE_INFINITY;
+            for(var v:p){
+                double value=x*v.x()+y*v.y()+z*v.z();
+                low=Math.min(low,value);high=Math.max(high,value);
+            }
+            axes[used++]=x;axes[used++]=y;axes[used++]=z;
+            axes[used++]=low;axes[used++]=high;
+            axes[used++]=PITCH*.5*(Math.abs(x)+Math.abs(y)+Math.abs(z));
         }
-        boolean intersects(Point midpoint){
-            for(var axis:axes){double centre=dot(axis.normal,midpoint);if(centre+axis.radius<=axis.low+1e-12||centre-axis.radius>=axis.high-1e-12)return false;}
+        boolean intersects(double x,double y,double z){
+            for(int i=0;i<used;i+=STRIDE){
+                double centre=axes[i]*x+axes[i+1]*y+axes[i+2]*z;
+                double radius=axes[i+5];
+                if(centre+radius<=axes[i+3]+1e-12||centre-radius>=axes[i+4]-1e-12)return false;
+            }
             return true;
         }
     }
