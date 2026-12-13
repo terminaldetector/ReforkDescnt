@@ -134,7 +134,9 @@ public final class BabelLift {
         }
 
         boolean inside(Vec3d pos) {
-            if (pos.squaredDistanceTo(previous)>16 || Math.abs(pos.z-entry.z)>1.65) return false;
+            // The client can deliver ten movement steps in a single tick after a slow frame.
+            // Only the vertical lane can cover that much ground. Its swept volume is checked below.
+            if (pos.squaredDistanceTo(previous)>(stage==1 ? 49 : 16) || Math.abs(pos.z-entry.z)>1.65) return false;
             if (stage==1) return Math.abs(pos.x-entry.x)<1.15
                     && pos.y>=Math.min(from.getY(),to.getY())-.25 && pos.y<=Math.max(from.getY(),to.getY())+1.5;
             return pos.x>=from.getX()+1.2 && pos.x<=entry.x+1.15 && Math.abs(pos.y-(stage==0 ? entry.y : exit.y))<1;
@@ -169,6 +171,11 @@ public final class BabelLift {
             stop(world,ride,player,"stop");
             return;
         }
+        if (pos.squaredDistanceTo(ride.previous)>1 && !clear(world,player,
+                player.getBoundingBox().stretch(ride.previous.subtract(pos)).contract(1e-5))) {
+            stop(world,ride,player,"blocked");
+            return;
+        }
         ride.previous = pos;
         if (!BabelSystem.powered(world,ride.from,true)) { stop(world,ride,player,"off"); return; }
         if (ride.stage==0 && pos.squaredDistanceTo(ride.entry)<.055) ride.stage=1;
@@ -182,9 +189,15 @@ public final class BabelLift {
         Vec3d delta = goal.subtract(pos);
         // Ease into motion and round both turns. Limit the vector change, so the
         // horizontal pickup cannot turn instantly into a full-speed ascent.
-        Vec3d desired = delta.multiply(Math.min(.27,(ride.stage==1 ? .62 : .32)/delta.length()));
+        // Brake several blocks before the deck. A burst of client ticks must not
+        // carry the passenger through the exit height while the server is still accelerating.
+        Vec3d desired = delta.multiply(Math.min(ride.stage==1 ? .105 : .19,
+                (ride.stage==1 ? .58 : .29)/delta.length()));
         Vec3d change = desired.subtract(ride.drive);
         Vec3d impulse = change.lengthSquared()>.11*.11 ? ride.drive.add(change.normalize().multiply(.11)) : desired;
+        // Never request an impulse into the landing floor when packets arrive late.
+        if (ride.stage!=0 && impulse.y<0 && pos.y+impulse.y<ride.to.getY()+.04 && ride.to.getY()<ride.from.getY())
+            impulse=new Vec3d(impulse.x,Math.min(0,ride.to.getY()+.04-pos.y),impulse.z);
         var swept = player.getBoundingBox().stretch(impulse).contract(1e-5);
         if (!clear(world,player,swept)) { stop(world,ride,player,"blocked"); return; }
         ride.drive=impulse;
@@ -199,12 +212,13 @@ public final class BabelLift {
 
     private static void stop(ServerWorld world, Ride ride, ServerPlayerEntity player, String key) {
         release(world);
-        if (eligible(player) && player.getPos().squaredDistanceTo(ride.previous)<=16) {
+        // Large packet gaps can terminate the ride. Fall arrest must still engage
+        // inside the shaft even if the last movement exceeded the lane tolerance.
+        if (eligible(player)) {
             if (ride.inside(player.getPos())) {
                 player.setVelocity(Vec3d.ZERO);
                 player.velocityModified=true;
             }
-            player.fallDistance=0;
             var arrest = new Arrest(ride.shaft,Math.min(ride.from.getY(),ride.to.getY()),world.getTime()+1400);
             if (arrest.protect(world,player)) FALLS.computeIfAbsent(world,w -> new WeakHashMap<>()).put(player,arrest);
         }
@@ -218,6 +232,7 @@ public final class BabelLift {
                     || world.getTime()>=until || player.getY()<floor || player.getY()>center.getY()+3
                     || Math.abs(player.getX()-center.getX()-.5)>3.5 || Math.abs(player.getZ()-center.getZ()-.5)>3.5
                     || player.isOnGround()) return false;
+            player.fallDistance=0;
             var effect = player.getStatusEffect(StatusEffects.SLOW_FALLING);
             if (effect==null || effect.getDuration()<=4 && !effect.isInfinite())
                 player.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOW_FALLING,20,0,false,false,true));

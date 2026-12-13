@@ -35,6 +35,7 @@ public final class BabelLiftGameTests {
             Vec3d previous;
             int elapsed, phase;
             double baseline;
+            boolean batched;
 
             @Override public void run() {
                 try {
@@ -59,7 +60,14 @@ public final class BabelLiftGameTests {
                         }
                         // A mock server player has no client to apply the velocity packet.
                         // Use the ordinary collision resolver, without any position correction.
-                        previous=pos;
+                        if (phase==3 && !batched && pos.y>bottom.getY()+48) {
+                            // Simulate a slow client submitting eight ordinary steps before
+                            // the next world tick. Each step must still use collision resolution.
+                            for (int i=0;i<7;i++) player.move(MovementType.SELF,player.getVelocity());
+                            c.assertTrue(player.getY()-pos.y>4,"fixture must exercise the old four-block cutoff");
+                            batched=true;
+                        }
+                        previous=player.getPos();
                         player.move(MovementType.SELF,player.getVelocity());
                         return;
                     }
@@ -82,6 +90,7 @@ public final class BabelLiftGameTests {
                             phase=3;
                         }
                         case 3 -> {
+                            c.assertTrue(batched,"ascent recovered from batched motion");
                             checkArrival(top);
                             player.move(MovementType.SELF,new Vec3d(0,-.55,0));
                             start(top);
