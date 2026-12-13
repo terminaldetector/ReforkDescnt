@@ -92,15 +92,33 @@ public final class FlightBodyClient {
         var start=state(p,BoardingSystem.pure(integrated));
         if(active()&&correction.lengthSquared()>4e-6) {
             double length=correction.length();
-            var fix=length>.2?correction.scaled(.2/length):correction;
+            boolean cubicFlight = lastSnapshotHadNoBodies && FlightBodySystem.nativeAuthority(p);
+            double limit = FlightReconciliation.stepLimit(length, cubicFlight);
+            var fix = length > limit ? correction.scaled(limit / length) : correction;
             // Pure replay finds a safe correction against both current hull material and the
             // same loaded-world snapshot, then executes only that checked world displacement.
             var correcting=state(p,fix.scaled(20));
             var correctionHulls=motions(p,correcting,0);
+            if (!correctionHulls.isEmpty() && limit > .2) {
+                cubicFlight = false;
+                fix = correction.scaled(.2 / length);
+                correcting = state(p,fix.scaled(20));
+            }
             var correctionWorld=BoardingWorldMotion.captureFlight(p,correcting,correctionHulls);
             var safe=DynamicBodyAttachment.freeFlight(correcting,correctionHulls,p.getWidth(),p.getHeight(),.05,correctionWorld.preview());
             var actual=correctionWorld.move(correcting.feet(),Quat.IDENTITY,safe.feet().minus(correcting.feet()));
-            correction=correction.minus(actual.displacement());start=state(p,BoardingSystem.pure(integrated));
+            correction=correction.minus(actual.displacement());
+            // When the client hits the streaming fence first, another input advances the server
+            // while the client stays behind. Let in-flight commands drain, and catch up using
+            // only the collision-checked displacement above. Never stall steering at a solid wall.
+            if (cubicFlight && correctionHulls.isEmpty() && lastVelocity != null
+                    && FlightReconciliation.waitForClient(correction.lengthSquared(),
+                        actual.displacement().lengthSquared(), correctionWorld.loadingBlocks(correcting.feet(),fix))) {
+                p.setVelocity(BoardingSystem.mc(lastVelocity.scaled(.05)));
+                p.fallDistance = 0;
+                return BoardingSystem.mc(lastVelocity);
+            }
+            start=state(p,BoardingSystem.pure(integrated));
         }
         Vec3 impulse=lastVelocity==null?new Vec3(0,0,0):start.velocity().minus(lastVelocity);
         var hulls=motions(p,start,0);

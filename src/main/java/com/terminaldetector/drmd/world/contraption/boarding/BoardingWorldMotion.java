@@ -168,6 +168,11 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
     }
 
     @Override public boolean canOrient(Vec3 feet,Quat frame){return clip.canOrient(feet,frame)&&(loading==null||loading.canOrient(feet,frame));}
+    /** Compare only against unavailable sections, independently of solid collision response. */
+    public boolean loadingBlocks(Vec3 feet, Vec3 displacement) {
+        return loading != null && loading.clip(feet, Quat.IDENTITY, displacement)
+                .minus(displacement).lengthSquared() > 1e-12;
+    }
     private DynamicBodyAttachment.Move checkedMove(Vec3 feet,Quat frame,Vec3 requested) {
         var limited=loading==null?requested:loading.clip(feet,frame,requested);
         var allowed=clip.move(feet,frame,limited);
