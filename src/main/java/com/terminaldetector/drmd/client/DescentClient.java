@@ -59,6 +59,13 @@ public class DescentClient {
         com.terminaldetector.drmd.client.flight.UfoControlClient.register();
         FlightBodyClient.register();
         com.terminaldetector.drmd.client.hud.TerrainMap3d.registerImpactMarkers();
+        ClientPlayNetworking.registerGlobalReceiver(com.terminaldetector.drmd.network.BabelSync.Snapshot.ID,(payload,ctx)->{
+            var connection=ctx.client().getNetworkHandler();
+            ctx.client().execute(()->{
+                if(connection!=null && connection==ctx.client().getNetworkHandler())
+                    com.terminaldetector.drmd.network.BabelSync.receive(payload);
+            });
+        });
         com.terminaldetector.drmd.client.flight.BodyEditClient.register();
         com.terminaldetector.drmd.world.contraption.StemCollision.bindClient(
                 () -> DescentClientState.physicsProfile == com.terminaldetector.drmd.physics.PhysicsProfile.EXPANDED);
@@ -202,6 +209,7 @@ public class DescentClient {
 				(handler, client) -> {
 					WorldModeAuthority.setClientProfile(null);
 					com.terminaldetector.drmd.client.hud.TerrainMap3d.close();
+                    com.terminaldetector.drmd.network.BabelSync.receive(null);
 					DescentClientState.resetSession();
 					com.terminaldetector.drmd.client.planet.PlanetClientState.INSTANCE.clear();
 					userFlightChoice = false;

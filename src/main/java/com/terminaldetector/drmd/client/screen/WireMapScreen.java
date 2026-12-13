@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.client.screen;
 import com.terminaldetector.drmd.client.hud.WireMapRenderer;
 import com.terminaldetector.drmd.client.hud.WireMapSurvey;
 import com.terminaldetector.drmd.client.input.DescentKeybinds;
+import com.terminaldetector.drmd.network.BabelSync;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
@@ -12,6 +13,7 @@ import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Vec3d;
 import org.lwjgl.glfw.GLFW;
 
 /** Local, live inventory display. No minimap task survives leaving the screen. */
@@ -129,16 +131,23 @@ public final class WireMapScreen extends Screen {
         var p=client.player.getBlockPos();
         String coords="X "+p.getX()+"   Y "+p.getY()+"   Z "+p.getZ();
         right(ctx,coords,width-9,9,0xacccd2);
-        int mapHeight=height-92;
+        var story=BabelSync.current(client.world.getRegistryKey().getValue());
+        WireMapRenderer.Waypoint waypoint=null;
+        int mapTop=46;
+        if(story.available() && story.target()!=null && story.objective()>0){
+            waypoint=new WireMapRenderer.Waypoint(Vec3d.ofBottomCenter(story.target()),story.objective());
+            mapTop+=missionStrip(ctx,waypoint);
+        }
+        int mapHeight=height-46-mapTop;
         if(survey.origin()!=null)
-            renderer.draw(ctx,client,survey,9,46,width-18,mapHeight,yaw,pitch,zoom,slice,mode);
+            renderer.draw(ctx,client,survey,9,mapTop,width-18,mapHeight,yaw,pitch,zoom,slice,mode,waypoint);
         int progress=survey.progress();
         if(progress<100){
             ctx.fill(8,44,8+(width-16)*progress/100,46,0xff58e2ea);
-            ctx.drawTextWithShadow(textRenderer,label("scanning",progress),15,53,0x8acee9);
+            if(waypoint==null)ctx.drawTextWithShadow(textRenderer,label("scanning",progress),15,mapTop+7,0x8acee9);
         }
         if(mode==1 && survey.origin()!=null){
-            right(ctx,"Y "+(MathHelper.floor(survey.origin().y)+slice),width-15,53,0xd4fbff);
+            right(ctx,"Y "+(MathHelper.floor(survey.origin().y)+slice),width-15,mapTop+7,0xd4fbff);
         }
         String status=Math.round(zoom*100)+"%";
         right(ctx,status,width-14,height-60,0x8ac7da);
@@ -146,6 +155,24 @@ public final class WireMapScreen extends Screen {
         ctx.drawText(textRenderer,label(mode==1?"cut":"controls"),9,height-40,0xa7c9d6,false);
         super.render(ctx,mx,my,delta);
     }
+    /** Exact 3D range and independently useful horizontal / signed vertical distances.
+     * Reserve this strip outside the projection so even a due-north marker stays visible. */
+    private int missionStrip(DrawContext ctx,WireMapRenderer.Waypoint waypoint){
+        Vec3d delta=waypoint.target().subtract(client.player.getPos());
+        long altitude=Math.round(delta.y);
+        var name=label("babel."+waypoint.objective());
+        var range=label("babel.range",Math.round(delta.length()),Math.round(Math.hypot(delta.x,delta.z)),
+                altitude>0?"+"+altitude:Long.toString(altitude));
+        int rangeWidth=textRenderer.getWidth(range);
+        boolean wrap=textRenderer.getWidth(name)+rangeWidth+49>width;
+        int strip=wrap?28:16;
+        ctx.fill(9,46,width-9,46+strip,0xff171a30);
+        ctx.fill(13,50,16,58,waypoint.color());
+        ctx.drawTextWithShadow(textRenderer,name,21,50,waypoint.color());
+        ctx.drawTextWithShadow(textRenderer,range,wrap?21:width-15-rangeWidth,wrap?62:50,0xe5defa);
+        return strip;
+    }
+
     private void legend(DrawContext ctx,int y){
         int x=15;
         boolean tactical=mode==2;

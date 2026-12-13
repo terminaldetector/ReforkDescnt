@@ -3,6 +3,8 @@ package com.terminaldetector.drmd.entity;
 import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
 
 import com.terminaldetector.drmd.DescentMod;
+import com.terminaldetector.drmd.world.babel.BabelPanel;
+import net.minecraft.state.property.Properties;
 import net.minecraft.block.AbstractBlock;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
@@ -36,7 +38,14 @@ public final class ModBlocks {
 	public static final Block OBJECTIVE = register("objective",
 			new MarkerBlock(AbstractBlock.Settings.copy(Blocks.GOLD_BLOCK).mapColor(MapColor.GOLD)));
 
-	private ModBlocks() {}
+	public static final Block BABEL_TERMINAL=register("babel_terminal",new BabelPanel(
+            AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).luminance(s->6)));
+    public static final Block BABEL_LIFT=register("babel_lift",new BabelPanel(
+            AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).luminance(s->4)));
+    public static final Block BABEL_RELAY=register("babel_relay",new BabelPanel.Relay(
+            AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).luminance(s->s.get(Properties.POWERED)?11:2)));
+
+    private ModBlocks() {}
 
 	private static Block register(String id, Block block) {
 		Identifier ident = Identifier.of(DescentMod.MOD_ID, id);

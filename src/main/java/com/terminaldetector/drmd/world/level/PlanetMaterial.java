@@ -4,6 +4,7 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.MapCodec;
 import com.terminaldetector.drmd.DescentMod;
+import com.terminaldetector.drmd.entity.ModBlocks;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
 import net.minecraft.block.BlockState;
@@ -11,6 +12,7 @@ import net.minecraft.block.Blocks;
 import net.minecraft.registry.Registries;
 import net.minecraft.state.property.Properties;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.math.Direction;
 import net.minecraft.util.dynamic.CodecHolder;
 import net.minecraft.world.gen.surfacebuilder.MaterialRules;
 
@@ -83,6 +85,13 @@ final class PlanetMaterial extends MaterialRules implements MaterialRules.Materi
             case COOLANT -> Blocks.DARK_PRISMARINE.getDefaultState();
             case WORKBENCH -> Blocks.CRAFTING_TABLE.getDefaultState();
             case SERVICE -> Blocks.SMITHING_TABLE.getDefaultState();
+            case TERMINAL -> ModBlocks.BABEL_TERMINAL.getDefaultState();
+            case RELAY -> ModBlocks.BABEL_RELAY.getDefaultState();
+            case LIFT -> ModBlocks.BABEL_LIFT.getDefaultState();
+            case STAIR_NORTH -> Blocks.POLISHED_BLACKSTONE_BRICK_STAIRS.getDefaultState()
+                    .with(Properties.HORIZONTAL_FACING, Direction.NORTH);
+            case STAIR_SOUTH -> Blocks.POLISHED_BLACKSTONE_BRICK_STAIRS.getDefaultState()
+                    .with(Properties.HORIZONTAL_FACING, Direction.SOUTH);
         };
     }
 

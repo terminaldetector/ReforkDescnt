@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "powered=false": {
+      "model": "drmd:block/babel_relay"
+    },
+    "powered=true": {
+      "model": "drmd:block/babel_relay_powered"
+    }
+  }
+}

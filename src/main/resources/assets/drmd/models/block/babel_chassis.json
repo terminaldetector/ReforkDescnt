@@ -1,0 +1,63 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "#rim",
+    "rim": "minecraft:block/polished_deepslate",
+    "rail": "minecraft:block/iron_block"
+  },
+  "elements": [
+    {"from": [0, 0, 0], "to": [16, 1, 16],
+     "faces": {
+       "north": {"texture": "#rim", "cullface": "north"},
+       "south": {"texture": "#rim", "cullface": "south"},
+       "east": {"texture": "#rim", "cullface": "east"},
+       "west": {"texture": "#rim", "cullface": "west"},
+       "up": {"texture": "#rim"},
+       "down": {"texture": "#rim", "cullface": "down"}
+     }},
+    {"from": [0, 15, 0], "to": [16, 16, 16],
+     "faces": {
+       "north": {"texture": "#rim", "cullface": "north"},
+       "south": {"texture": "#rim", "cullface": "south"},
+       "east": {"texture": "#rim", "cullface": "east"},
+       "west": {"texture": "#rim", "cullface": "west"},
+       "up": {"texture": "#top", "uv": [0, 0, 16, 16], "cullface": "up"},
+       "down": {"texture": "#rim"}
+     }},
+    {"from": [0.25, 1, 0.25], "to": [15.75, 15, 15.75],
+     "faces": {
+       "north": {"texture": "#screen", "uv": [0, 0, 16, 16], "cullface": "north"},
+       "south": {"texture": "#screen", "uv": [0, 0, 16, 16], "cullface": "south"},
+       "east": {"texture": "#screen", "uv": [0, 0, 16, 16], "cullface": "east"},
+       "west": {"texture": "#screen", "uv": [0, 0, 16, 16], "cullface": "west"}
+     }},
+    {"from": [0, 1, 0], "to": [1, 15, 1],
+     "faces": {
+       "north": {"texture": "#rail", "cullface": "north"},
+       "south": {"texture": "#rail"},
+       "east": {"texture": "#rail"},
+       "west": {"texture": "#rail", "cullface": "west"}
+     }},
+    {"from": [0, 1, 15], "to": [1, 15, 16],
+     "faces": {
+       "north": {"texture": "#rail"},
+       "south": {"texture": "#rail", "cullface": "south"},
+       "east": {"texture": "#rail"},
+       "west": {"texture": "#rail", "cullface": "west"}
+     }},
+    {"from": [15, 1, 0], "to": [16, 15, 1],
+     "faces": {
+       "north": {"texture": "#rail", "cullface": "north"},
+       "south": {"texture": "#rail"},
+       "east": {"texture": "#rail", "cullface": "east"},
+       "west": {"texture": "#rail"}
+     }},
+    {"from": [15, 1, 15], "to": [16, 15, 16],
+     "faces": {
+       "north": {"texture": "#rail"},
+       "south": {"texture": "#rail", "cullface": "south"},
+       "east": {"texture": "#rail", "cullface": "east"},
+       "west": {"texture": "#rail"}
+     }}
+  ]
+}

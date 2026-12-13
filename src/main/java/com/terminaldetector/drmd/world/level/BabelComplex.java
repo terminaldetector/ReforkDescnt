@@ -9,6 +9,17 @@ public final class BabelComplex {
     private BabelComplex() {}
 
     public static final int HEIGHT = 2688, DEPTH = 448, RADIUS = 300;
+    /** Functional blocks are offsets from the selected deck datum, never absolute Y. */
+    public record Point(int x,int y,int z) {
+        private boolean at(int u,int h,int v) { return x==u && y==h && z==v; }
+    }
+    public static final Point TERMINAL_A = new Point(-4,1,326);
+    public static final Point TERMINAL_B = new Point(4,1,462);
+    public static final Point RELAY = new Point(5,-127,476);
+    public static final Point LIFT_CENTER = new Point(11,0,480);
+    public static final Point LIFT_TOP = new Point(5,1,480);
+    public static final Point LIFT_BOTTOM = new Point(5,-127,480);
+
     private static final int ORBIT_NODE = 3840;
     private static final int TERRACE = 608, OUTER = 736;
     private static final int CROWN = 2304;
@@ -16,7 +27,7 @@ public final class BabelComplex {
 
     enum Cell {
         AIR, ROCK, ICE, FRAME, SHELL, DECK, PANEL, GLASS, RIB, POWER, INDICATOR,
-        LIGHT, GUIDE, HAZARD, COOLANT, WORKBENCH, SERVICE
+        LIGHT, GUIDE, HAZARD, COOLANT, WORKBENCH, SERVICE, TERMINAL, RELAY, LIFT, STAIR_NORTH, STAIR_SOUTH
     }
 
     private static Site[][] sites() {
@@ -81,11 +92,116 @@ public final class BabelComplex {
                 return h>TERRACE-r-5 ? Cell.PANEL : Cell.ROCK;
             }
             if (h > HEIGHT) return Cell.AIR;
+            if (v>=256 && v<=492 && a<=16 && h>=-128 && h<=4) {
+                var access=southAccess(u,h,v);
+                if (access!=null) return access;
+            }
             if (h<=0 && r>RADIUS) return foundation(a,b,r,h);
             if (h>0 && r>RADIUS) return city(u,v,r,h);
             if (h>CROWN) return crown(a,b,r,h-CROWN);
             return tower(a,b,r,h);
         }
+    }
+
+    /** Eight straight 16-rise flights with three-cell landings. The stair block
+     * faces uphill. The west well is enclosed except at the two street mouths. */
+    private static Cell stairwell(int u,int h,int v) {
+        boolean east=u>=-9 && u<=-6;
+        boolean landing=v<472 || v>487;
+        if (h>0) {
+            if (v>=472 && v<=476 && (u==-10 || u==-5 || v==476 && east))
+                return h==1 ? Cell.HAZARD : h==2 ? Cell.GLASS : Cell.AIR;
+            return Cell.AIR;
+        }
+        if (h==0) {
+            if (east && v>=472 && v<=475) return Cell.AIR;
+            if (v==471 && east) return Cell.HAZARD;
+            if (v<471 && (u==-9 || u==-6)) return Cell.GUIDE;
+            return Cell.DECK;
+        }
+        if (u<=-15 || u>=-5 || v==492 || (v==468 && h>=-122)) {
+            boolean strip=(v%8==0 && Math.floorMod(h,8)==3);
+            return strip ? Cell.LIGHT : Cell.FRAME;
+        }
+        if (landing) {
+            int landingHeight=v<472 ? 0 : 16;
+            int rise=Math.floorMod(h-landingHeight,32);
+            if (rise==0) return u==-10 ? Cell.LIGHT : Cell.DECK;
+            if (rise==31) return Cell.FRAME;
+            return Cell.AIR;
+        }
+        if (u==-10) {
+            if (v%4==0 && Math.floorMod(h,4)==2) return Cell.LIGHT;
+            return Math.floorMod(h,16)==0 ? Cell.GUIDE : Cell.RIB;
+        }
+        int drop=east ? v-472 : 16+(487-v);
+        int delta=Math.floorMod(-h-1-drop,32);
+        if (delta==0) return east ? Cell.STAIR_NORTH : Cell.STAIR_SOUTH;
+        if (delta==1 || h==-128) return Cell.FRAME;
+        return Cell.AIR;
+    }
+
+    private static Cell kiosk(int u,int h,int v,Point point) {
+        if (point.at(u,h,v)) return Cell.TERMINAL;
+        int offset=Math.abs(u-point.x());
+        if (h==0) return offset<=1 ? Cell.HAZARD : Cell.DECK;
+        if (v==point.z()+1) return h<=3 ? Cell.FRAME : Cell.LIGHT;
+        if (v!=point.z()) return Cell.AIR;
+        if (h==3) return Cell.LIGHT;
+        if (h==4 || offset==1) return Cell.RIB;
+        return Cell.AIR;
+    }
+
+    /** Street markings point away from the southern tower door on the surface
+     * and back to the tower below. Stripes sit flush with the walking surface. */
+    private static Cell southAccess(int u,int h,int v) {
+        if (h>=0 && h<=4) {
+            if (Math.abs(u-TERMINAL_A.x())<=1 && Math.abs(v-TERMINAL_A.z())<=1)
+                return kiosk(u,h,v,TERMINAL_A);
+            if (Math.abs(u-TERMINAL_B.x())<=1 && Math.abs(v-TERMINAL_B.z())<=1)
+                return kiosk(u,h,v,TERMINAL_B);
+        }
+        if (u>=-16 && u<=-4 && v>=468 && v<=492 && h>=-128 && h<=2)
+            return stairwell(u,h,v);
+        if (u>=4 && u<=16 && v>=468 && v<=492 && h>=-128 && h<=4)
+            return liftWell(u,h,v);
+        if (h==0 || h==-128) {
+            if (h==0 && u>=-9 && u<=-4 && v==466+Math.abs(u+7)) return Cell.GUIDE;
+            if (h==-128 && u>=-9 && u<=3 && v==468+Math.abs(u+2)) return Cell.GUIDE;
+            int lane=Math.abs(u);
+            if (lane<=2 && v%16==8+(h==0?-lane:lane)) return lane==0 ? Cell.LIGHT : Cell.GUIDE;
+            if (lane==3) return v%8<2 ? Cell.LIGHT : Cell.GUIDE;
+        }
+        return null;
+    }
+
+    private static Cell liftWell(int u,int h,int v) {
+        if (LIFT_TOP.at(u,h,v) || LIFT_BOTTOM.at(u,h,v)) return Cell.LIFT;
+        if (RELAY.at(u,h,v)) return Cell.RELAY;
+        int d=Math.abs(v-LIFT_CENTER.z());
+        boolean edge=u==7 || u==15 || d==4;
+        boolean shaft=u>=7 && u<=15 && d<=4;
+        if (h==0 || h==-128) {
+            if (h==0 && shaft && !edge) return Cell.AIR;
+            if (shaft && edge) return d<=1 ? Cell.HAZARD : Cell.RIB;
+            if (u==6 && d<=1) return d==0 ? Cell.GUIDE : Cell.LIGHT;
+            if (u==5 && (v==476 || v==480)) return Cell.HAZARD;
+            return Cell.DECK;
+        }
+        // Keep the entire lower gallery open. The relay has its own amber
+        // housing just north of the lift controls, reachable from the road.
+        if (h<=-117) {
+            if (v==476 && u==6 && h<=-124) return h==-125 ? Cell.LIGHT : Cell.PANEL;
+            if (v==476 && u==5 && h==-125) return Cell.HAZARD;
+            return Cell.AIR;
+        }
+        if (shaft) {
+            if (!edge || u==7 && d<=1 && h>0) return Cell.AIR;
+            if (d==4 && (u==7 || u==15)) return h%8==0 || h==3 ? Cell.LIGHT : Cell.FRAME;
+            return h%8==0 ? Cell.GUIDE : Cell.GLASS;
+        }
+        if (h>0 || h<=-96) return Cell.AIR;
+        return Cell.FRAME;
     }
 
     private static int radius(int h) {

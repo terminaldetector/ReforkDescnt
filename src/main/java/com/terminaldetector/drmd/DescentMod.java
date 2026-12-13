@@ -74,6 +74,7 @@ public class DescentMod {
         com.terminaldetector.drmd.world.mega.TripodCargo.register();
 		ModEntities.register();
 		ModBlocks.register();
+        com.terminaldetector.drmd.world.babel.BabelSystem.register();
 		ModItems.register();
 		com.terminaldetector.drmd.entity.ModWorldBlocks.register();
         com.terminaldetector.drmd.entity.SupporterFlare.register();

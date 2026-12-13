@@ -42,6 +42,63 @@ class BabelComplexTest {
         assertEquals(Cell.DECK,s.cell(s.x()+40,s.topY(),0));
     }
 
+    @Test void southStreetAndEightReturnFlightsCanBeWalkedWithoutJumping() {
+        for (var scale:PlanetScale.values()) {
+            var site=site(scale,scale.ordinal());
+            for (int z=320;z<=470;z++) standing(site,0,0,z);
+            for (int x=-7;x<=0;x++) standing(site,x,0,470);
+            for (int flight=0;flight<8;flight++) {
+                boolean south=(flight&1)==0;
+                int x=south ? -7 : -12;
+                int top=-16*flight;
+                for (int k=0;k<16;k++) {
+                    int z=south ? 472+k : 487-k;
+                    int floor=top-k-1;
+                    // The high half of each tread meets the previous step.
+                    assertEquals(south ? Cell.STAIR_NORTH : Cell.STAIR_SOUTH,
+                            site.cell(site.x()+x,site.y()+floor,z));
+                    standing(site,x,floor,z);
+                    assertEquals(Cell.AIR,site.cell(site.x()+x,site.y()+floor+3,z));
+                }
+                for (int z=south?488:469;z<=(south?490:471);z++)
+                    for (int turn=-12;turn<=-7;turn++) standing(site,turn,top-16,z);
+            }
+            for (int z=280;z<=471;z++) standing(site,-12,-128,z);
+            for (int x=-12;x<=6;x++) standing(site,x,-128,466);
+            for (int z=466;z<=480;z++) standing(site,4,-128,z);
+            for (int x=4;x<=7;x++) {
+                standing(site,x,-128,479);
+                standing(site,x,0,479);
+            }
+        }
+    }
+
+    private static void standing(Site s,int x,int floor,int z) {
+        assertNotNull(s.cell(s.x()+x,s.y()+floor,z));
+        assertNotEquals(Cell.AIR,s.cell(s.x()+x,s.y()+floor,z));
+        for (int k=1;k<=2;k++)
+            assertEquals(Cell.AIR,s.cell(s.x()+x,s.y()+floor+k,z),"headroom "+x+" "+floor+" "+z);
+    }
+
+    @Test void functionalBlocksAndLobbyAreReachableFromTheTwoDecks() {
+        for (var scale:PlanetScale.values()) {
+            var s=site(scale,1);
+            for (var p:new Point[]{TERMINAL_A,TERMINAL_B,RELAY,LIFT_TOP,LIFT_BOTTOM}) {
+                var cell=s.cell(s.x()+p.x(),s.y()+p.y(),p.z());
+                assertEquals(p==RELAY ? Cell.RELAY : p==LIFT_TOP || p==LIFT_BOTTOM ? Cell.LIFT : Cell.TERMINAL,cell);
+                standing(s,p.x(),p.y()-1,p.z()-1);
+                int x=s.x()+p.x(),y=s.y()+p.y(),z=p.z();
+                for(int a=x&~3;a<=x+3;a+=4)
+                    for(int b=y&~7;b<=y+7;b+=8)
+                        for(int c=z&~3;c<=z+3;c+=4) assertTrue(s.reserve(a,b,c));
+            }
+            for (int x=8;x<=14;x++) for (int z=477;z<=483;z++) {
+                standing(s,x,-128,z);
+                for (int h=-127;h<=8;h++) assertEquals(Cell.AIR,s.cell(s.x()+x,s.y()+h,z));
+            }
+        }
+    }
+
     @Test void interpolationCannotErasePlannedMaterial() {
         var random=new Random(9348);
         for (var scale:PlanetScale.values()) {

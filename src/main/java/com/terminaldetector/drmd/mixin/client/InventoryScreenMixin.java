@@ -4,6 +4,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.terminaldetector.drmd.client.screen.DroneInventoryPanel;
 import com.terminaldetector.drmd.client.screen.WireMapScreen;
+import com.terminaldetector.drmd.client.screen.BabelJournalScreen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import com.terminaldetector.drmd.client.screen.UnifiedInventoryScreen;
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
@@ -27,8 +28,8 @@ public abstract class InventoryScreenMixin extends AbstractInventoryScreen<Playe
     @Shadow @Final private RecipeBookWidget recipeBook;
     @Shadow private boolean narrow;
     @Unique private boolean drmd$announced;
-    @Unique private boolean drmd$openingMap;
-    @Unique private ButtonWidget drmd$map;
+    @Unique private boolean drmd$openingChild;
+    @Unique private ButtonWidget drmd$map,drmd$journal;
     @Unique private DroneInventoryPanel drmd$panel;
     @Unique private TexturedButtonWidget drmd$bookToggle;
 
@@ -63,20 +64,26 @@ public abstract class InventoryScreenMixin extends AbstractInventoryScreen<Playe
             ClientPlayNetworking.send(new ModNetworking.ActionPayload("drone_inventory"));
             drmd$announced=true;
         }
-        drmd$map=addDrawableChild(ButtonWidget.builder(Text.translatable("drmd.map.title"),b->{
-            if(client.world==null || !handler.getCursorStack().isEmpty())return;
-            drmd$openingMap=true;
-            try{client.setScreen(new WireMapScreen((InventoryScreen)(Object)this,client.world));}
-            finally{drmd$openingMap=false;}
-        }).dimensions(x,y-23,176,19).build());
+        drmd$map=addDrawableChild(ButtonWidget.builder(Text.translatable("drmd.map.title"),b->drmd$openChild(false))
+            .dimensions(x,y-23,112,19).build());
+        drmd$journal=addDrawableChild(ButtonWidget.builder(Text.translatable("drmd.babel.journal.open"),b->drmd$openChild(true))
+            .dimensions(x+114,y-23,62,19).build());
         drmd$panel=new DroneInventoryPanel(handler,textRenderer);
         for(var button:drmd$panel.buttons())addDrawableChild(button);
         drmd$layout();
     }
 
+    @Unique private void drmd$openChild(boolean journal){
+        if(client.world==null || !handler.getCursorStack().isEmpty())return;
+        var parent=(InventoryScreen)(Object)this;
+        drmd$openingChild=true;
+        try{client.setScreen(journal?new BabelJournalScreen(parent,client.world):new WireMapScreen(parent,client.world));}
+        finally{drmd$openingChild=false;}
+    }
+
     @Override public void removed(){
-        // A map is a child view. Closing container zero here would clear its 2x2 crafting result.
-        if(drmd$openingMap)return;
+        // The map and journal are child views. Closing container zero here would clear its 2x2 crafting result.
+        if(drmd$openingChild)return;
         if(drmd$announced && client!=null && client.getNetworkHandler()!=null){
             ClientPlayNetworking.send(new ModNetworking.ActionPayload("drone_inventory_close"));
             drmd$announced=false;
@@ -90,8 +97,9 @@ public abstract class InventoryScreenMixin extends AbstractInventoryScreen<Playe
         x=recipeBook.findLeftEdge(width,open&&!narrow?176:DroneInventoryPanel.WIDTH);
         if(drmd$bookToggle!=null)drmd$bookToggle.setX(x+104);
         drmd$map.setPosition(x,y-23);
-        drmd$map.visible=!open || !narrow;
-        drmd$map.active=handler.getCursorStack().isEmpty();
+        drmd$journal.setPosition(x+114,y-23);
+        drmd$journal.visible=drmd$map.visible=!open || !narrow;
+        drmd$journal.active=drmd$map.active=handler.getCursorStack().isEmpty();
         drmd$panel.layout(x,y,!open||!narrow);
     }
 

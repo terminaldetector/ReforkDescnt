@@ -1,0 +1,8 @@
+{
+  "parent": "drmd:block/babel_chassis",
+  "textures": {
+    "rail": "minecraft:block/cut_copper",
+    "screen": "drmd:block/babel_relay_off",
+    "top": "drmd:block/babel_relay_off"
+  }
+}

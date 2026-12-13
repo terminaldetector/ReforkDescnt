@@ -73,12 +73,11 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 				dispatcher.register(CommandManager.literal("drmdbabel").executes(ctx -> {
 					var source=ctx.getSource();
 					var world=source.getWorld();
-					var scale=PlanetScale.of(world);
-					if (scale==null) {
+					var site=com.terminaldetector.drmd.world.babel.BabelSystem.site(world);
+					if (site==null) {
 						source.sendError(Text.literal("Babel доступна в масштабных профилях Континуума"));
 						return 0;
 					}
-					var site=BabelComplex.site(scale,PlanetCoast.seed(world.getChunkManager().getNoiseConfig()));
 					source.sendFeedback(()->Text.literal("Babel · южный вход XYZ "
 							+ site.x()+" "+(site.y()+1)+" "+(site.z()+320)
 							+" · ось X "+site.x()+" Z "+site.z()

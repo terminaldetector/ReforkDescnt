@@ -7,6 +7,7 @@ import com.terminaldetector.drmd.entity.SupporterService;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EntityType;
+import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.mob.ZombieEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
@@ -27,7 +28,9 @@ public final class SupporterGameTests {
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "supporter-orders", tickLimit = 560)
     public void oneCompanionPlacesRealTorchAndOnlyDefendsWithModule(TestContext c) {
         var world = c.getWorld();
-        var at = c.getAbsolutePos(new BlockPos(608000,164,65000));
+        // Do not share the scanner, fragment and flying tripod columns. Their
+        // entities and physics continue ticking when another ticket brings them back.
+        var at = new BlockPos(1417001,104,1417001);
         // Outside the placed torch's light radius, but within the player's 32-block aiming range.
         var wall = at.south(20).up();
         var hit = wall.north();
@@ -73,7 +76,9 @@ public final class SupporterGameTests {
                     zombie.setTarget(owner);
                     c.assertTrue(companion.isAlive() && owner.isAlive(), "companion and owner survive the encounter");
                     if (elapsed<=50) {
-                        c.assertTrue(zombie.getHealth()==initialHealth, "unarmed supporter must remain passive");
+                        c.assertTrue(!companion.upgraded() && zombie.getHealth()==initialHealth,
+                                "unarmed supporter must remain passive, tick="+elapsed+" source="+zombie.getRecentDamageSource()
+                                +" attacker="+zombie.getAttacker()+" pos="+zombie.getPos());
                         if (elapsed==50) {
                             c.assertTrue(companion.age>=45 && zombie.age>=45, "both actors really ticked during passive phase");
                             owner.getInventory().setStack(12,new ItemStack(ModItems.SUPPORTER_DEFENSE_MODULE));
@@ -205,6 +210,9 @@ public final class SupporterGameTests {
                 c.assertTrue(placed==1 && owner.getInventory().count(Items.TORCH)==2,
                         "one torch transferred from the Survival inventory to the deck");
                 zombie=EntityType.ZOMBIE.create(world);
+                // Avoid a daylight ignition while the new roof is still propagating skylight.
+                // A pumpkin has no armour points. Both phases still require actual health checks.
+                zombie.equipStack(EquipmentSlot.HEAD,new ItemStack(Items.CARVED_PUMPKIN));
                 zombie.setPersistent();
                 zombie.setAiDisabled(true);
                 zombie.setPosition(Vec3d.ofBottomCenter(at.west(2)));

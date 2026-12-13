@@ -34,10 +34,20 @@ public final class WireMapRenderer {
     private long contactTick=Long.MIN_VALUE;
     private Vec3d contactOrigin;
 
+    /** The server nominates a destination. Its presence does not imply a loaded terrain sample. */
+    public record Waypoint(Vec3d target,int objective) {
+        public int color(){return objective==5?0xffab98c5:objective==6?0xffff8cdb:0xffdc9dff;}
+    }
+
     public WireMapRenderer() {}
 
     public void draw(DrawContext ctx,MinecraftClient mc,WireMapSurvey survey,int left,int top,int width,int height,
                      float yaw,float pitch,float zoom,int slice,int mode) {
+        draw(ctx,mc,survey,left,top,width,height,yaw,pitch,zoom,slice,mode,null);
+    }
+
+    public void draw(DrawContext ctx,MinecraftClient mc,WireMapSurvey survey,int left,int top,int width,int height,
+                     float yaw,float pitch,float zoom,int slice,int mode,Waypoint waypoint) {
         if(width<8 || height<8 || mc.player==null || mc.world==null || survey.origin()==null
                 || !Float.isFinite(yaw) || !Float.isFinite(pitch) || !(zoom>0) || !Float.isFinite(zoom))return;
         Vec3d origin=survey.progress()==0 ? mc.player.getPos() : survey.origin();
@@ -60,7 +70,9 @@ public final class WireMapRenderer {
                 }
             }
             Vec3d aim=DescentClientState.attitudeValid ? ShipAttitudeClient.get().forward() : mc.player.getRotationVec(1);
-            view.pilot(mc.player.getPos().subtract(origin),aim);
+            Vec3d pilot=mc.player.getPos().subtract(origin);
+            if(waypoint!=null)view.waypoint(pilot,waypoint.target().subtract(origin),waypoint);
+            view.pilot(pilot,aim);
             ctx.draw();
         } finally {
             ctx.disableScissor();
@@ -227,6 +239,80 @@ public final class WireMapRenderer {
                 if(helper)line(px-1,py,px+1,py,2,color);
             }
         }
+        void waypoint(Vec3d pilot,Vec3d target,Waypoint mark){
+            // Preserve the sub-block delta before casting anything to GUI floats.
+            var delta=target.subtract(pilot);
+            double distance=delta.length();
+            if(!Double.isFinite(distance))return;
+            int color=mark.color();
+            float x=(float)target.x,y=(float)target.y,z=(float)target.z;
+            float px=sx((float)pilot.x,(float)pilot.z),py=sy((float)pilot.x,(float)pilot.y,(float)pilot.z);
+            float tx=sx(x,z),ty=sy(x,y,z);
+            float inset=Math.min(13,Math.min(right-left,bottom-top)*.22f);
+            float minX=left+inset,maxX=right-inset,minY=top+inset,maxY=bottom-inset;
+            boolean local=Math.abs(x)<=RANGE && Math.abs(z)<=RANGE && Math.abs(y)<=HALF_HEIGHT
+                    && tx>=minX && tx<=maxX && ty>=minY && ty<=maxY;
+            if(local){
+                // Connect the POI to the pilot's horizontal plane, not to an invented surface.
+                float base=sy(x,(float)pilot.y,z);
+                line(tx,base,tx,ty,.85f,0x985e3f85);
+                if(Math.abs(ty-base)>10)line(tx-2,base,tx+2,base,1,0x9bdc9dff);
+                boolean overlap=Math.hypot(tx-px,ty-py)<13;
+                float r=overlap?9:5;
+                for(int sign=-1;sign<=1;sign+=2){
+                    for(int side=-1;side<=1;side+=2){
+                        float cornerX=tx+sign*r,cornerY=ty+side*r;
+                        outline(cornerX,cornerY,cornerX-sign*3,cornerY,color);
+                        outline(cornerX,cornerY,cornerX,cornerY-side*3,color);
+                    }
+                }
+                if(!overlap) {
+                    if(mark.objective()==5){
+                        outline(tx-2,ty,tx-.6f,ty+1.6f,color);
+                        outline(tx-.6f,ty+1.6f,tx+2,ty-1.6f,color);
+                    } else if(mark.objective()==6){
+                        outline(tx-2,ty-2,tx+2,ty+2,color);
+                        outline(tx-2,ty+2,tx+2,ty-2,color);
+                    } else line(tx-1,ty,tx+1,ty,2,color);
+                }
+                // A vertical bearing remains visible in a top-down slice too.
+                if(Math.abs(delta.y)>=.75 || y>slice) {
+                    float sign=delta.y>0?-1:1;
+                    float a=ty+sign*(r+3);
+                    outline(tx-2,a-sign*2,tx,a,color);
+                    outline(tx+2,a-sign*2,tx,a,color);
+                }
+                return;
+            }
+
+            // Project the relative vector, not rounded absolute screen coordinates. If a
+            // vertical destination collapses onto the pilot in top view, steer by altitude.
+            double dx=cosYaw*delta.x-sinYaw*delta.z;
+            double along=sinYaw*delta.x+cosYaw*delta.z;
+            double dy=sinPitch*along-cosPitch*delta.y;
+            double length=Math.hypot(dx,dy);
+            if(length<Math.max(.001,distance*1e-6) || (Math.abs(delta.y)>1 && Math.hypot(delta.x,delta.z)<.75)){
+                dx=0;
+                dy=Math.abs(delta.y)>=.5?-Math.signum(delta.y):Math.copySign(1,along);
+                length=1;
+            }
+            float ux=(float)(dx/length),uy=(float)(dy/length);
+            // At high zoom the survey origin may lag the pilot by several blocks.
+            // Keep the ray's origin inside the map while retaining the true bearing.
+            px=MathHelper.clamp(px,minX,maxX);py=MathHelper.clamp(py,minY,maxY);
+            float travel=Math.min(edgeDistance(px,ux,minX,maxX),edgeDistance(py,uy,minY,maxY));
+            tx=px+travel*ux;ty=py+travel*uy;
+            for(int i=0;i<2;i++){
+                float a=tx-ux*i*4,b=ty-uy*i*4;
+                outline(a-ux*4+uy*3,b-uy*4-ux*3,a,b,color);
+                outline(a-ux*4-uy*3,b-uy*4+ux*3,a,b,color);
+            }
+        }
+        private static float edgeDistance(float coordinate,float direction,float min,float max){
+            if(Math.abs(direction)<1e-6f)return Float.POSITIVE_INFINITY;
+            return ((direction>0?max:min)-coordinate)/direction;
+        }
+
         void pilot(Vec3d pos,Vec3d aim) {
             float x=(float)pos.x,y=(float)pos.y,z=(float)pos.z;
             float px=sx(x,z),py=sy(x,y,z);
