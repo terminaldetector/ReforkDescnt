@@ -1,3 +1,7 @@
+## Ungravity Sol · Minecraft Forge 1.21.1
+
+[Установка Forge 52.1.2, сборка и ограничения](FORGE.md). Команда `./gradlew packageForge` собирает один игровой JAR для клиента и выделенного сервера. Для проверки используйте новый мир. Поддержка прежних кубических сохранений пока остаётся в Fabric FULL.
+
 ## Текущая работа и следующая задача
 
 [63/99 закрыто, 36 открыто](docs/v8/TASK20_ROUND3_2026-11-19.md) · [План направлений от 18 ноября](docs/v8/REMAINING_WORK_2026-11-18.md) · [Реестр 99 задач](docs/v8/TASKS.yaml) · [Сборка9226e7a0](dist/snapshots/2026-11-18-9226e7a0/README.md). Для следующей задачи выбрать ветку `main`. Полные ТЗ остаются открытыми; точные границы текущих проверок сохранены в отчёте и snapshot.
@@ -7,7 +11,7 @@
 Descent/Prey-inspired 6DoF game project built on Minecraft as a technical base. Minecraft is not the
 design target: flight, combat, traversal and rendering are being reshaped around the project.
 
-Target: **Minecraft 1.21.1, Fabric, Java 21**. Minecraft 26.3 is outside the declared compatibility
+The original Fabric build targets **Minecraft 1.21.1 and Java 21**. Minecraft 26.3 is outside the declared compatibility
 range. The current implementation and its limits are tracked in
 [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md); design and migration notes are linked there.
 
@@ -16,7 +20,7 @@ The JAR is committed directly to this repository with installation notes, SHA-25
 exact locally tested source revision. See [available builds](dist/README.md) for download links
 and acceptance limits. GitHub Actions results are recorded separately from the local checks.
 
-## Build
+## Fabric build
 
 Use JDK 21:
 
@@ -27,7 +31,7 @@ Use JDK 21:
 The jar is written to `build/libs/`. GitHub Actions also runs a real-client render check and publishes
 build artifacts under **Actions → Build DRMD 6DOF**.
 
-## Install
+## Fabric installation
 
 Use Minecraft **1.21.1** with Fabric Loader, Fabric API for 1.21.1, and the same DRMD jar on client and server.
 Use a fresh save when testing world-generation settings; existing saves retain their generated height
