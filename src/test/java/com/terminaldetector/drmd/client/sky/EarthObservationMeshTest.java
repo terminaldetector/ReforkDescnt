@@ -57,6 +57,23 @@ class EarthObservationMeshTest {
         assertTrue(patches(revoked).isEmpty());
     }
 
+    @Test void localDepressionSurvivesWithFlatNeighbourAndSharedEndpoints() {
+        var detailed = EarthObservationMesh.sample(-16, -16, 2, -64, 320,
+                (x,z) -> 80, (x,z) -> 0x888888, (x,z) -> x == -16 && z == -16 ? 256L : 0L);
+        var pieces = new ArrayList<Patch>();
+        detailed.forEachFacet((x,z,size,rgb,nw,sw,se,ne) -> {
+            assertEquals(x < 0 && z < 0 ? 8 : 16, size);
+            pieces.add(new Patch(x,z,rgb,nw,sw,se,ne));
+        });
+        assertEquals(7, pieces.size());
+        assertEquals(79.75f, pieces.getFirst().southeast());
+        assertTrue(pieces.getFirst().colour() < 0x888888);
+        assertEquals(0x888888, pieces.get(1).colour());
+        assertEquals(pieces.get(1).northeast(), pieces.get(4).northwest());
+        assertEquals(pieces.get(3).southeast(), pieces.get(4).southwest());
+        assertEquals((pieces.get(4).northwest() + pieces.get(4).southwest()) / 2, pieces.get(1).southeast());
+    }
+
     private static List<Patch> patches(EarthObservationMesh mesh) {
         List<Patch> output = new ArrayList<>();
         mesh.forEachPatch((x, z, colour, nw, sw, se, ne) -> output.add(new Patch(x, z, colour, nw, sw, se, ne)));

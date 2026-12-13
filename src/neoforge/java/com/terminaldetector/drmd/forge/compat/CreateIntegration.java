@@ -4,6 +4,8 @@ import com.simibubi.create.api.contraption.BlockMovementChecks;
 import com.simibubi.create.api.contraption.BlockMovementChecks.CheckResult;
 import com.simibubi.create.content.kinetics.base.IRotate;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
+import com.simibubi.create.content.kinetics.gearbox.GearboxBlockEntity;
+import com.simibubi.create.content.kinetics.transmission.SplitShaftBlockEntity;
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
@@ -60,13 +62,39 @@ public final class CreateIntegration {
         if (chunk == null) return Double.NaN;
         var state = chunk.getBlockState(shaft);
         if (!(state.getBlock() instanceof IRotate rotate)
-                || rotate.getRotationAxis(state) != towardsDrive.getAxis()
                 || !rotate.hasShaftTowards(world, shaft, state, towardsDrive)) return Double.NaN;
         var entity = chunk.getBlockEntity(shaft, WorldChunk.CreationType.CHECK);
-        if (!(entity instanceof KineticBlockEntity kinetic) || entity.isRemoved() || entity.getWorld() != world)
+        if (!(entity instanceof KineticBlockEntity kinetic) || entity.isRemoved() || entity.getWorld() != world
+                || !entity.getPos().equals(shaft) || entity.getCachedState() != state) return Double.NaN;
+        // A gearbox's block axis is the pair of faces WITHOUT shafts. Other
+        // supported drives expose only their rotation axis to this adapter.
+        if (!(kinetic instanceof GearboxBlockEntity) && rotate.getRotationAxis(state) != towardsDrive.getAxis())
             return Double.NaN;
         if (!kinetic.hasNetwork() || kinetic.needsSpeedUpdate() || kinetic.isOverStressed()) return 0;
-        return KineticBlockEntity.convertToDirection(kinetic.getSpeed(), towardsDrive);
+        float speed = kinetic.getSpeed();
+        if (speed == 0 || !Float.isFinite(speed)) return 0;
+        if (kinetic.hasSource()) {
+            // The saved network id alone is insufficient during a chunk reload.
+            // Never ticket a source column or wake a missing upstream machine.
+            var source = kinetic.source;
+            var upstream = CubicAvailability.fullColumnAt(world,
+                    D6ChunkPos.ofBlock(source.getX(),source.getY(),source.getZ()));
+            if (upstream == null || !(upstream.getBlockEntity(source, WorldChunk.CreationType.CHECK)
+                    instanceof KineticBlockEntity input) || input.isRemoved() || input.getWorld() != world
+                    || !kinetic.network.equals(input.network) || input.needsSpeedUpdate() || input.isOverStressed()
+                    || input.getSpeed() == 0) return 0;
+        } else if (!kinetic.isSource()) return 0;
+
+        // The parent BE stores the input RPM, even while the output clutch is
+        // disconnected or a gearshift is reversing. Read the contacting face.
+        if (kinetic instanceof SplitShaftBlockEntity split) {
+            if (!split.hasSource()) return 0;
+            speed *= split.getRotationSpeedModifier(towardsDrive);
+        } else if (kinetic instanceof GearboxBlockEntity gearbox) {
+            if (!gearbox.hasSource()) return 0;
+            speed *= ShaftDrive.gearboxModifier(gearbox.getSourceFacing(), towardsDrive);
+        }
+        return Float.isFinite(speed) ? KineticBlockEntity.convertToDirection(speed, towardsDrive) : 0;
     }
 
     // Keep active scheduled work and spatial links at their source coordinates.

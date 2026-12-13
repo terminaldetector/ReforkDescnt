@@ -26,6 +26,11 @@ public final class SurfaceSection {
 	// Optional two bits per cell give the drop from the integral top in quarters. Keep
 	// writing the original format for entire sections with no lowered silhouettes.
 	private static final byte QUARTERS = 2;
+	private static final byte RELIEF = 3;
+	private static final int DETAIL_START = 1 + AREA * 5 + AREA / 4;
+	private static final int ENTRY = 10; // unsigned cell index + four unsigned shorts
+	private long[] relief;
+	private int detailedCells;
 	private static final int BYTES = 1 + AREA * 2 + AREA * 3;
 
 	private final short[] height = new short[AREA];
@@ -39,6 +44,8 @@ public final class SurfaceSection {
 
 	/** Rebuild changed quadrants without mutating a previously published section. */
 	SurfaceSection(SurfaceSection previous) {
+		if (previous.relief != null) relief = previous.relief.clone();
+		detailedCells = previous.detailedCells;
 		System.arraycopy(previous.height, 0, height, 0, AREA);
 		System.arraycopy(previous.colour, 0, colour, 0, AREA);
 	}
@@ -58,6 +65,24 @@ public final class SurfaceSection {
 	public float surfaceY(int cellX, int cellZ) {
 		int i = index(cellX, cellZ);
 		return height[i] - (colour[i] >>> 24) * 0.25f;
+	}
+
+	public long relief(int cellX, int cellZ) {
+		return relief == null ? 0L : relief[index(cellX, cellZ)];
+	}
+
+	public float reliefY(int cellX, int cellZ) {
+		return surfaceY(cellX, cellZ) - SurfaceRelief.mean(relief(cellX, cellZ));
+	}
+
+	private boolean setRelief(int i, long value) {
+		long old = relief == null ? 0L : relief[i];
+		if (old == value) return false;
+		if (relief == null) relief = new long[AREA];
+		if (old == 0) detailedCells++;
+		relief[i] = value;
+		if (value == 0 && --detailedCells == 0) relief = null;
+		return true;
 	}
 
 	public boolean known(int cellX, int cellZ) {
@@ -83,11 +108,16 @@ public final class SurfaceSection {
 	}
 
 	boolean set(int cellX, int cellZ, int worldHeight, int rgb, int drop) {
+		return set(cellX, cellZ, worldHeight, rgb, drop, 0);
+	}
+
+	public boolean set(int cellX, int cellZ, int worldHeight, int rgb, int drop, long detail) {
+		if (!SurfaceRelief.valid(detail)) throw new IllegalArgumentException("Invalid relief");
 		if (drop < 0 || drop > 3) throw new IllegalArgumentException("Invalid quarter drop");
 		int i = index(cellX, cellZ);
 		short h = encodeHeight(worldHeight);
 		int packed = (drop << 24) | (rgb & 0xffffff);
-		if (height[i] == h && colour[i] == packed) return false;
+		if (!setRelief(i, detail) && height[i] == h && colour[i] == packed) return false;
 		height[i] = h;
 		colour[i] = packed;
 		dirty = true;
@@ -102,6 +132,7 @@ public final class SurfaceSection {
 	boolean forget(int cellX, int cellZ) {
 		int i = index(cellX, cellZ);
 		if (height[i] == NO_HEIGHT) return false;
+		setRelief(i, 0);
 		height[i] = NO_HEIGHT;
 		colour[i] = 0;
 		dirty = true;
@@ -110,7 +141,7 @@ public final class SurfaceSection {
 
 	public boolean sameData(SurfaceSection other) {
 		return other != null && java.util.Arrays.equals(height,other.height)
-				&& java.util.Arrays.equals(colour,other.colour);
+				&& java.util.Arrays.equals(colour,other.colour) && java.util.Arrays.equals(relief, other.relief);
 	}
 
 	/** True once anything at all has been seen over this section. */
@@ -137,6 +168,7 @@ public final class SurfaceSection {
 			for (int cz = 0; cz < CELLS / 2; cz++) {
 				short best = NO_HEIGHT;
 				int bestColour = 0;
+				long detail = 0;
 				for (int dx = 0; dx < 2; dx++) {
 					for (int dz = 0; dz < 2; dz++) {
 						int ci = index(cx * 2 + dx, cz * 2 + dz);
@@ -145,12 +177,15 @@ public final class SurfaceSection {
 						if (h > best || h == best && (child.colour[ci] >>> 24) < (bestColour >>> 24)) {
 							best = h;
 							bestColour = child.colour[ci];
+							detail = 0;
 						}
+						if (child.relief != null && h == best && (child.colour[ci] >>> 24) == (bestColour >>> 24))
+							detail |= SurfaceRelief.reduce(child.relief[ci], dx + 2 * dz);
 					}
 				}
 				// A present, now-empty child revokes its old peaks. A missing child never calls mipFrom.
 				int i = index(offsetX + cx, offsetZ + cz);
-				if (height[i] == best && colour[i] == bestColour) continue;
+				if (!setRelief(i, detail) && height[i] == best && colour[i] == bestColour) continue;
 				height[i] = best;
 				colour[i] = bestColour;
 				dirty = true;
@@ -161,9 +196,9 @@ public final class SurfaceSection {
 	public byte[] toBytes() {
 		int flags = 0;
 		for (int c : colour) flags |= c;
-		boolean fractional = (flags >>> 24) != 0;
-		byte[] out = new byte[fractional ? BYTES + AREA / 4 : BYTES];
-		out[0] = fractional ? QUARTERS : FORMAT;
+		boolean fractional = (flags >>> 24) != 0 || relief != null;
+		byte[] out = new byte[fractional ? DETAIL_START + detailedCells * ENTRY : BYTES];
+		out[0] = relief != null ? RELIEF : fractional ? QUARTERS : FORMAT;
 		int p = 1;
 		for (short h : height) {
 			out[p++] = (byte) (h >> 8);
@@ -179,13 +214,24 @@ public final class SurfaceSection {
 				out[BYTES + (i >> 2)] |= (byte) ((colour[i] >>> 24) << ((i & 3) * 2));
 			}
 		}
+		if (relief != null) {
+			p = DETAIL_START;
+			for (int i = 0; i < AREA; i++) {
+				if (relief[i] == 0) continue;
+				out[p++] = (byte) (i >>> 8);
+				out[p++] = (byte) i;
+				for (int shift = 56; shift >= 0; shift -= 8) out[p++] = (byte) (relief[i] >>> shift);
+			}
+		}
 		return out;
 	}
 
 	/** Reads a stored section, or {@code null} for anything this build cannot make sense of. */
 	public static SurfaceSection fromBytes(byte[] data) {
 		if (data == null || data.length < BYTES) return null;
-		boolean fractional = data[0] == QUARTERS && data.length == BYTES + AREA / 4;
+		boolean detailed = data[0] == RELIEF && data.length > DETAIL_START
+				&& data.length <= DETAIL_START + AREA * ENTRY && (data.length - DETAIL_START) % ENTRY == 0;
+		boolean fractional = detailed || data[0] == QUARTERS && data.length == DETAIL_START;
 		if (!fractional && (data[0] != FORMAT || data.length != BYTES)) return null;
 		SurfaceSection s = new SurfaceSection();
 		int p = 1;
@@ -200,6 +246,19 @@ public final class SurfaceSection {
 				int drop = (data[BYTES + (i >> 2)] >>> ((i & 3) * 2)) & 3;
 				if (drop != 0 && s.height[i] == NO_HEIGHT) return null;
 				s.colour[i] |= drop << 24;
+			}
+		}
+		if (detailed) {
+			int last = -1;
+			p = DETAIL_START;
+			while (p < data.length) {
+				int i = (data[p++] & 255) << 8 | (data[p++] & 255);
+				if (i <= last || i >= AREA || s.height[i] == NO_HEIGHT) return null;
+				long value = 0;
+				for (int b = 0; b < 8; b++) value = value << 8 | (data[p++] & 255);
+				if (value == 0 || !SurfaceRelief.valid(value)) return null;
+				s.setRelief(i, value);
+				last = i;
 			}
 		}
 		return s;

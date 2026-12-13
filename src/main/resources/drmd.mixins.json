@@ -25,6 +25,7 @@
     "OrbitalRuinDecorationMixin",
     "NativeCubicScheduleBudgetMixin",
     "CubicDhVerticalAdjacencyMixin",
+    "CubicDhCarvedSnapshotMixin",
     "MicroExplosionMixin",
     "NaturalGeometryMixin",
     "ConstructionBlockItemMixin",

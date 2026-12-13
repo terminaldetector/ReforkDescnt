@@ -13,11 +13,11 @@ public final class PendingImpactMap {
     public static final long NONE = Long.MIN_VALUE;
     private final long[] points;
     private final LongOpenHashSet[] byLevel = new LongOpenHashSet[SectionKey.MAX_LEVEL + 1];
-    private final boolean touchesEarth;
+    // Earth draws L0 colours only inside its fixed survey footprint.
+    private final LongOpenHashSet earthCells = new LongOpenHashSet(0);
 
     PendingImpactMap(List<Long> columns) {
         points = new long[columns.size()];
-        boolean earth = false;
         if (!columns.isEmpty()) {
             for (int i = 0; i < byLevel.length; i++) byLevel[i] = new LongOpenHashSet(columns.size());
             for (int i = 0; i < points.length; i++) {
@@ -25,12 +25,11 @@ public final class PendingImpactMap {
                 points[i] = point;
                 int x = (int)(point >> 32), z = (int) point;
                 int r = EarthSurfaceWindow.RADIUS;
-                if (x >= -r && x < r && z >= -r && z < r) earth = true;
+                if (x >= -r && x < r && z >= -r && z < r) earthCells.add(cell(x, z, 0));
                 for (int level = 0; level < byLevel.length; level++)
                     byLevel[level].add(cell(x, z, level));
             }
         }
-        touchesEarth = earth;
     }
 
     private static long cell(int x, int z, int level) {
@@ -44,7 +43,12 @@ public final class PendingImpactMap {
         return true;
     }
 
-    boolean touchesEarth() { return touchesEarth; }
+    boolean sameEarth(PendingImpactMap other) { return earthCells.equals(other.earthCells); }
+    boolean sameTints(PendingImpactMap other) {
+        if (points.length == 0 || other.points.length == 0) return points.length == other.points.length;
+        // All coarser grids are dyadic reductions of these exact L0 footprints.
+        return byLevel[0].equals(other.byLevel[0]);
+    }
 
     /** One colour cue per covered patch. Reduce contrast when many chunks share a coarse pixel. */
     int tint(int x, int z, int level, int rgb) {

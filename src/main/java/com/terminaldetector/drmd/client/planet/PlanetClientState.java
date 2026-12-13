@@ -75,7 +75,8 @@ public final class PlanetClientState {
 		return thread;
 	});
 	/** Sections the server has sent — the world as actually seen, where it has been seen. */
-	private volatile SurfaceStore observed = new SurfaceStore(new MemorySectionStorage());
+	private final RecentSurfaceTiles recent = new RecentSurfaceTiles();
+	private volatile SurfaceStore observed = new SurfaceStore(MemorySectionStorage.streamed());
 
 	private PlanetClientState() {}
 
@@ -94,9 +95,9 @@ public final class PlanetClientState {
 		boolean changed = false;
 		if (!pending.matches(targets)) {
 			var next = targets.isEmpty() ? PendingImpactMap.EMPTY : new PendingImpactMap(targets);
-			if (pending.touchesEarth() || next.touchesEarth()) earthRevision++;
+			if (!pending.sameEarth(next)) earthRevision++;
+			changed = !pending.sameTints(next);
 			pending = next;
-			changed = true;
 		}
 		if (this.seed != seed || !hasSeed) {
             worldEpoch.incrementAndGet();
@@ -106,7 +107,8 @@ public final class PlanetClientState {
 			// invalidates observations that have already been accepted here.
 			if (hasSeed) {
 				relief = null;
-				observed = new SurfaceStore(new MemorySectionStorage());
+				recent.clear();
+				observed = new SurfaceStore(MemorySectionStorage.streamed());
 				earthRevision++;
 			}
 			this.seed = seed;
@@ -142,9 +144,15 @@ public final class PlanetClientState {
 
 	/** A section arrived. Anything already built is stale, because the ground under it changed. */
 	public synchronized void acceptSection(long key, byte[] data) {
+		if (!SectionKey.isColumn(key) || SectionKey.level(key) > SectionKey.MAX_LEVEL) return;
 		SurfaceSection section = SurfaceSection.fromBytes(data);
-		if (section == null || section.sameData(observed.peek(key))) return;
+		if (section == null) return;
+		boolean unchanged = section.sameData(observed.peek(key));
+		// A retransmission renews the backing slot even when the decoded resident
+		// copy survived eviction. Keep packet order aligned without a redundant build.
 		observed.put(key, section);
+		if (unchanged) return;
+		recent.received(key, section);
 		if (EarthSurfaceWindow.contains(key)) earthRevision++;
 		invalidate();
 	}
@@ -161,6 +169,9 @@ public final class PlanetClientState {
 		return observed.surfaceY((int) Math.floor(worldX), (int) Math.floor(worldZ), level);
 	}
 
+	public float reliefY(int x, int z) { return observed.reliefY(x, z, 0); }
+	public long observedRelief(int x, int z) { return observed.relief(x, z, 0); }
+
 	public PendingImpactMap pendingImpacts() { return pending; }
 
 	public int earthColour(int x, int z) {
@@ -173,8 +184,8 @@ public final class PlanetClientState {
 
     /** New reader for one worker build. The revision/epoch check still governs publication. */
     MeshSurfaceReader readForMesh() { return readForMesh(false); }
-    MeshSurfaceReader readForMesh(boolean includeRelief) {
-        return new MeshSurfaceReader(observed, includeRelief ? relief : null);
+    synchronized MeshSurfaceReader readForMesh(boolean includeRelief) {
+        return new MeshSurfaceReader(observed, (includeRelief || relief != null && relief.flat()) ? relief : null, recent.snapshot());
     }
 
 	/** Ignore unrelated edits, orbital catalogue packets and coarser tiles when sampling Earth. */
@@ -204,7 +215,8 @@ public final class PlanetClientState {
 		scars.clear();
 		landmarks = List.of();
         landmarkMembership=Set.of();
-		observed = new SurfaceStore(new MemorySectionStorage());
+		recent.clear();
+		observed = new SurfaceStore(MemorySectionStorage.streamed());
 		// The one case where the field really does go: the world it described is gone.
 		mesh = null;
 		invalidate();

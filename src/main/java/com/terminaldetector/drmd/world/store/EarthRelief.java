@@ -18,7 +18,26 @@ public final class EarthRelief {
     private static final int SCALE = 8;
     public static final int RADIUS = SCALE * HALF * HALF;
     public static final int BYTES = SIDE * SIDE * Short.BYTES;
-    private final short[] heights = new short[SIDE * SIDE];
+    private final short[] heights;
+    private final int flatColour;
+    public static final int FLAT_BYTES = 8;
+    public static final int FLAT_TAG = 0xfa71;
+
+    private EarthRelief(short y, int colour) {
+        scale = null;
+        salt = OptionalLong.empty();
+        heights = new short[]{y};
+        flatColour = colour;
+    }
+
+    public static EarthRelief flat(int y, int colour) {
+        if (y <= SurfaceSection.NO_HEIGHT || y > Short.MAX_VALUE || (colour & ~0xffffff) != 0)
+            throw new IllegalArgumentException("Invalid flat horizon");
+        return new EarthRelief((short)y, colour);
+    }
+
+    public boolean flat() { return heights.length == 1; }
+    public int flatColour() { return flatColour; }
 
     // Older grids store absolute Y. For spherical worlds use radial elevations:
     // an ocean at a large X/Z can be kilometres below Y=0 even near the pole.
@@ -28,6 +47,8 @@ public final class EarthRelief {
     private EarthRelief(PlanetScale scale, OptionalLong salt) {
         this.scale = scale;
         this.salt = salt;
+        heights = new short[SIDE * SIDE];
+        flatColour = 0;
     }
 
     public OptionalLong coastSalt(PlanetScale expected) {
@@ -97,6 +118,7 @@ public final class EarthRelief {
     }
 
     public short elevation(int x, int z) {
+        if (flat()) return heights[0];
         if (x < -RADIUS || x > RADIUS || z < -RADIUS || z > RADIUS) return SurfaceSection.NO_HEIGHT;
         int i = lower(x), j = lower(z), k = j * SIDE + i;
         double u = weight(x, i), v = weight(z, j);
@@ -133,6 +155,8 @@ public final class EarthRelief {
     }
 
     public byte[] encode() {
+        if (flat()) return ByteBuffer.allocate(FLAT_BYTES).putShort((short)FLAT_TAG)
+                .putShort(heights[0]).putInt(flatColour).array();
         ByteBuffer b = ByteBuffer.allocate(BYTES);
         if (scale == null) b.asShortBuffer().put(heights);
         else {
@@ -149,6 +173,11 @@ public final class EarthRelief {
     }
 
     public static EarthRelief decode(byte[] bytes) {
+        if (bytes.length == FLAT_BYTES) {
+            var flat = ByteBuffer.wrap(bytes);
+            if (Short.toUnsignedInt(flat.getShort()) != FLAT_TAG) throw new IllegalArgumentException("Invalid flat tag");
+            return flat(flat.getShort(), flat.getInt());
+        }
         if (bytes.length != BYTES) throw new IllegalArgumentException("Invalid relief size");
         var buf = ByteBuffer.wrap(bytes);
         if (bytes[0] < 0) {

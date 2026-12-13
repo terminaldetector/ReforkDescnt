@@ -31,6 +31,21 @@ public final class SurfaceStore {
 	private final Map<Long, SurfaceSection> live = new ConcurrentHashMap<>();
 	private final Deque<Long> residency = new ArrayDeque<>();
 	private final Map<Long, Integer> dirtyParents = new ConcurrentHashMap<>();
+	// Server thread. Count queued folds beneath each ancestor, including itself.
+	// New subscribers must not receive an old parent after an edited child while
+	// the budgeted rebuild is still climbing up the tree.
+	private final Map<Long, Integer> pendingFolds = new java.util.HashMap<>();
+
+	boolean pending(long key) { return !pendingFolds.isEmpty() && pendingFolds.containsKey(key); }
+
+	private void accountFold(long key, int delta) {
+		while (true) {
+			if (pendingFolds.merge(key, delta, Integer::sum) == 0) pendingFolds.remove(key);
+			long next = SectionKey.parent(key);
+			if (next == key) return;
+			key = next;
+		}
+	}
 
 	public SurfaceStore(SectionStorage storage) {
 		this.storage = storage;
@@ -85,10 +100,14 @@ public final class SurfaceStore {
 	}
 
 	boolean set(int blockX, int blockZ, int worldHeight, int rgb, int drop) {
+		return set(blockX, blockZ, worldHeight, rgb, drop, 0);
+	}
+
+	boolean set(int blockX, int blockZ, int worldHeight, int rgb, int drop, long detail) {
 		long key = SectionKey.of(0, SectionKey.sectionOf(blockX, 0), SectionKey.sectionOf(blockZ, 0));
 		boolean changed = section(key).set(
 				SectionKey.cellInSection(blockX, 0), SectionKey.cellInSection(blockZ, 0),
-				worldHeight, rgb, drop);
+				worldHeight, rgb, drop, detail);
 		// Only the immediate parent. Rebuilding it marks *its* parent, so the change climbs the
 		// levels one pass at a time. Marking the whole chain at once looks equivalent and is not:
 		// the dirty set has no order, so level 2 could be rebuilt before level 1 exists, find no
@@ -102,7 +121,13 @@ public final class SurfaceStore {
 	 * An unloaded replacement is unknown, never a zero-height measurement. */
 	boolean forgetAffectedPeak(int blockX, int blockZ, int highestChangedY) {
 		short old = heightAt(blockX, blockZ, 0);
-		return old != SurfaceSection.NO_HEIGHT && highestChangedY >= old - 1 && forget(blockX, blockZ);
+		if (old == SurfaceSection.NO_HEIGHT) return false;
+		if (highestChangedY >= old - 1) return forget(blockX, blockZ);
+		// A change to the bed beneath the rim can invalidate the shallow survey
+		// without moving the peak. Withdraw just the detail until remeasurement.
+		if (highestChangedY < old - 4 || relief(blockX, blockZ, 0) == 0) return false;
+		int drop = Math.round((old - surfaceY(blockX, blockZ, 0)) * 4);
+		return set(blockX, blockZ, old, colourAt(blockX, blockZ, 0), drop, 0);
 	}
 
 	boolean forget(int blockX, int blockZ) {
@@ -117,7 +142,9 @@ public final class SurfaceStore {
 		long parent = SectionKey.parent(key);
 		if (parent == key) return;
 		int bit = quadrant(SectionKey.sectionX(key) & 1, SectionKey.sectionZ(key) & 1);
-		dirtyParents.merge(parent, bit, (oldMask, added) -> oldMask | added);
+		Integer existing = dirtyParents.putIfAbsent(parent, bit);
+		if (existing == null) accountFold(parent, 1);
+		else if ((existing & bit) == 0) dirtyParents.put(parent, existing | bit);
 	}
 
 	private static int quadrant(int x, int z) {
@@ -138,6 +165,17 @@ public final class SurfaceStore {
 				SectionKey.sectionOf(blockX, level), SectionKey.sectionOf(blockZ, level)));
 		if (s == null) return SurfaceSection.NO_HEIGHT;
 		return s.surfaceY(SectionKey.cellInSection(blockX, level), SectionKey.cellInSection(blockZ, level));
+	}
+
+	public long relief(int blockX, int blockZ, int level) {
+		var section = peek(SectionKey.of(level, SectionKey.sectionOf(blockX, level), SectionKey.sectionOf(blockZ, level)));
+		return section == null ? 0 : section.relief(SectionKey.cellInSection(blockX, level), SectionKey.cellInSection(blockZ, level));
+	}
+
+	public float reliefY(int blockX, int blockZ, int level) {
+		var section = peek(SectionKey.of(level, SectionKey.sectionOf(blockX, level), SectionKey.sectionOf(blockZ, level)));
+		return section == null ? SurfaceSection.NO_HEIGHT :
+				section.reliefY(SectionKey.cellInSection(blockX, level), SectionKey.cellInSection(blockZ, level));
 	}
 
 	/** Colour at a position and level. Only meaningful where {@link #heightAt} is known. */
@@ -165,7 +203,9 @@ public final class SurfaceStore {
 			long key = it.next();
 			Integer changes = dirtyParents.remove(key);
 			if (changes == null) continue;
-			if (rebuild(key, changes)) published.accept(key);
+			boolean changed = rebuild(key, changes);
+			accountFold(key, -1);
+			if (changed) published.accept(key);
 			done++;
 		}
 		return done;
@@ -231,6 +271,7 @@ public final class SurfaceStore {
 	public void reset() {
 		live.clear();
 		dirtyParents.clear();
+		pendingFolds.clear();
 		synchronized (residency) {
 			residency.clear();
 		}
@@ -251,6 +292,7 @@ public final class SurfaceStore {
 		storage.close();
 		live.clear();
 		dirtyParents.clear();
+		pendingFolds.clear();
 		synchronized (residency) {
 			residency.clear();
 		}

@@ -8,39 +8,67 @@ import com.terminaldetector.drmd.world.store.EarthRelief;
 import com.terminaldetector.drmd.world.planet.PlanetMap;
 import java.util.Arrays;
 
-/** Keeps the current 32×32 tile at each detail level while a worker traverses the horizon rings. */
+/** Keeps neighbouring footprints at each detail level while a worker traverses the horizon rings. */
 final class MeshSurfaceReader {
     private final SurfaceStore source;
-    private final long[] keys = new long[SectionKey.MAX_LEVEL + 1];
+    // Each corner consults four cells. At the coarsest pitches a footprint is only one
+    // cell, so remembering a single entry would repeat all lookups for every corner.
+    private final long[] keys = new long[(SectionKey.MAX_LEVEL + 1) * 16];
     private final SurfaceSection[] sections = new SurfaceSection[keys.length];
+    private final long[] parentKeys = new long[SectionKey.MAX_LEVEL + 1];
+    private final SurfaceSection[] parents = new SurfaceSection[parentKeys.length];
 
     private final EarthRelief relief;
+    private final RecentSurfaceTiles.Snapshot recent;
 
     MeshSurfaceReader(SurfaceStore source) { this(source, null); }
 
     MeshSurfaceReader(SurfaceStore source, EarthRelief relief) {
+        this(source, relief, null);
+    }
+
+    MeshSurfaceReader(SurfaceStore source, EarthRelief relief, RecentSurfaceTiles.Snapshot recent) {
+        this.recent = recent;
         this.relief = relief;
         this.source = source;
         Arrays.fill(keys, Long.MIN_VALUE);
+        Arrays.fill(parentKeys, Long.MIN_VALUE);
     }
 
     private SurfaceSection section(int x, int z, int level) {
-        long key = SectionKey.of(level, SectionKey.sectionOf(x, level), SectionKey.sectionOf(z, level));
-        if (keys[level] != key) {
-            sections[level] = source.peek(key);
-            keys[level] = key;
+        int footprint = recent == null ? level : Math.max(0, level - RecentSurfaceTiles.LEVELS);
+        int sx = SectionKey.sectionOf(x, footprint), sz = SectionKey.sectionOf(z, footprint);
+        int slot = 16 * level + 4 * (sz & 3) + (sx & 3);
+        long key = SectionKey.of(footprint, sx, sz);
+        if (keys[slot] != key) {
+            SurfaceSection local = level == 0 || recent == null ? null : recent.projected(x, z, level);
+            if (local == null) {
+                long parent = footprint == level ? key : SectionKey.of(level, sx >> (level - footprint), sz >> (level - footprint));
+                if (parentKeys[level] != parent) {
+                    parents[level] = source.peek(parent);
+                    parentKeys[level] = parent;
+                }
+                local = parents[level];
+            }
+            sections[slot] = local;
+            keys[slot] = key;
         }
-        return sections[level];
+        return sections[slot];
     }
 
     float height(double worldX, double worldZ, int level) {
         int x = (int) Math.floor(worldX), z = (int) Math.floor(worldZ);
         SurfaceSection section = section(x, z, level);
         float h = section == null ? SurfaceSection.NO_HEIGHT
-                : section.surfaceY(SectionKey.cellInSection(x, level), SectionKey.cellInSection(z, level));
+                : section.reliefY(SectionKey.cellInSection(x, level), SectionKey.cellInSection(z, level));
         if (h != SurfaceSection.NO_HEIGHT || relief == null) return h;
         short estimate = relief.height(x, z);
-        return relief.spherical() || estimate == SurfaceSection.NO_HEIGHT ? estimate : (short) Math.max(PlanetMap.SEA_LEVEL, estimate);
+        return relief.flat() || relief.spherical() || estimate == SurfaceSection.NO_HEIGHT ? estimate : (short) Math.max(PlanetMap.SEA_LEVEL, estimate);
+    }
+
+    long relief(int x, int z, int level) {
+        var section = section(x, z, level);
+        return section == null ? 0L : section.relief(SectionKey.cellInSection(x, level), SectionKey.cellInSection(z, level));
     }
 
     int colour(double worldX, double worldZ, int level) {
@@ -49,6 +77,7 @@ final class MeshSurfaceReader {
         int col = SectionKey.cellInSection(x, level), row = SectionKey.cellInSection(z, level);
         if (section != null && section.known(col, row)) return section.colour(col, row);
         if (relief == null) return 0;
+        if (relief.flat()) return relief.flatColour();
         short h = relief.elevation(x, z);
         if (h == SurfaceSection.NO_HEIGHT) return 0;
         if (relief.spherical()) {

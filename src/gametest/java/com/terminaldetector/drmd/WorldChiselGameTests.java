@@ -10,6 +10,9 @@ import net.minecraft.block.Blocks;
 import net.minecraft.nbt.NbtCompound;
 import com.terminaldetector.drmd.world.sync.DimensionSyncState;
 import com.terminaldetector.drmd.world.scar.ScarMapState;
+import com.terminaldetector.drmd.world.store.SurfaceIngest;
+import com.terminaldetector.drmd.world.store.SurfaceSection;
+import com.terminaldetector.drmd.world.store.SectionKey;
 import net.minecraft.item.Items;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
@@ -46,7 +49,22 @@ public final class WorldChiselGameTests {
                 for (var pos : BlockPos.iterate(at.add(-1,-1,-1), at.add(1,0,1)))
                     world.setBlockState(pos.toImmutable(), Blocks.DIRT.getDefaultState(), 2);
                 world.setBlockState(at.east(), Blocks.BEDROCK.getDefaultState(), 2);
+                // A whole 16x16 rim stays at the same peak even after the fall.
+                // The impact lands in the NW corner of this tile on an XYZ seam.
+                for (var pos : BlockPos.iterate(at, at.add(15,0,15)))
+                    if (world.getBlockState(pos).isAir()) world.setBlockState(pos.toImmutable(), Blocks.DIRT.getDefaultState(), 2);
+                int x = at.getX(), z = at.getZ();
+                var column = com.terminaldetector.drmd.world.access.CubicAvailability.loadedColumn(world,x >> 4,z >> 4);
+                var observations = SurfaceIngest.store();
+                SurfaceIngest.onChunkLoad(world, column);
+                c.assertTrue(observations.relief(x,z,0)==0 && observations.surfaceY(x,z,0)==161, "flat rim before landing");
                 saved.resolveLandings(world);
+                SurfaceIngest.onChunkLoad(world, column);
+                var tile = observations.peek(SectionKey.of(0, SectionKey.sectionOf(x,0), SectionKey.sectionOf(z,0)));
+                var wire = SurfaceSection.fromBytes(tile.toBytes());
+                int u = SectionKey.cellInSection(x,0), v = SectionKey.cellInSection(z,0);
+                c.assertTrue(wire.surfaceY(u,v)==161 && wire.reliefY(u,v)<161 && (wire.relief(u,v) >>> 16)==0,
+                        "landing must change only the NW survey while the rim stands");
                 c.assertTrue(saved.pendingLandings()==0 && world.getBlockState(at).isAir(), "missing crater");
                 c.assertTrue(world.getBlockState(at.east()).isOf(Blocks.BEDROCK), "protected cell");
                 for (var pos : new BlockPos[]{at.west(), at.north(), at.down()})
@@ -74,10 +92,17 @@ public final class WorldChiselGameTests {
                 repaired.scarBlock(at.getX(), at.getZ());
                 repaired.advance(world);
                 c.assertTrue(repaired.pendingCount()==0 && world.getBlockState(at).isOf(Blocks.DIRT), "repair lost");
+                for (var pos : BlockPos.iterate(at, at.add(1,0,1)))
+                    if (!pos.equals(at.east())) world.setBlockState(pos.toImmutable(), Blocks.DIRT.getDefaultState(), 2);
+                SurfaceIngest.onChunkLoad(world,column);
+                c.assertTrue(observations.relief(x,z,0)==0 && observations.reliefY(x,z,0)==161, "orbital repair lost");
+                System.out.println("HYRENDER_RELIEF_PASS rim=161 nw="+wire.relief(u,v)+" transmitted=true repair=true");
                 System.out.println("HYRENDER_METEOR_PASS cold=true loadForced=false reload=true xyz=true replay=false repairs=true");
                 c.complete();
             } finally {
                 physics.set(old);
+                for (var pos : BlockPos.iterate(at, at.add(15,0,15)))
+                    world.setBlockState(pos.toImmutable(), Blocks.AIR.getDefaultState(), 2);
                 for (var pos : BlockPos.iterate(at.add(-1,-1,-1), at.add(1,1,1)))
                     world.setBlockState(pos.toImmutable(), Blocks.AIR.getDefaultState(), 2);
                 lease.close();

@@ -33,6 +33,22 @@ class ShaftDriveTest {
         assertNull(ShaftDrive.socket(face, east, new Vec3d(Double.NaN, 0, 0)));
     }
 
+    @Test void gearboxOutputsPreserveTheFaceReferenceOnAllSixInputSides() {
+        for (var input : Direction.values()) {
+            assertEquals(1f, ShaftDrive.gearboxModifier(input,input));
+            assertEquals(-1f, ShaftDrive.gearboxModifier(input,input.getOpposite()));
+            for (var output : Direction.values()) {
+                if (output.getAxis() == input.getAxis()) continue;
+                var opposite = output.getOpposite();
+                float face = ShaftDrive.gearboxModifier(input, output);
+                assertEquals(-face, ShaftDrive.gearboxModifier(input, opposite));
+                assertEquals(-face, ShaftDrive.gearboxModifier(input.getOpposite(), output));
+                int axisSign = output.getDirection() == Direction.AxisDirection.POSITIVE ? 1 : -1;
+                assertEquals(input.getDirection() == Direction.AxisDirection.POSITIVE ? -1f : 1f, face * axisSign);
+            }
+        }
+    }
+
     @Test void reducerAndScrewConvertSignedRpmIntoBoundedSolverUnits() {
         assertEquals(Math.PI / 12, ShaftDrive.targetSpeed(60, false, false), 1e-12);
         assertEquals(-Math.PI / 12, ShaftDrive.targetSpeed(60, false, true), 1e-12);

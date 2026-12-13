@@ -6,6 +6,9 @@ import com.terminaldetector.drmd.forge.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.world.World;
+import net.minecraft.world.gen.chunk.FlatChunkGenerator;
+import net.minecraft.world.EmptyBlockView;
+import net.minecraft.util.math.BlockPos;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -19,10 +22,8 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Sends observed sections to the pilots who are about to look at them.
  *
- * <p>The rule that keeps this from becoming the thing it replaces: a section goes out <b>once</b>.
- * The client keeps what it is given, terrain nobody changes never needs re-sending, and the traffic
- * for a stationary player falls to nothing. The pipeline this succeeds streamed six hundred cells
- * every player tick and drew a shelf with them.
+ * <p>Each connection mirrors the client's bounded packet history. Stationary pilots
+ * receive only changed sections. Revisiting terrain after eviction streams it again.
  *
  * <p>What a pilot wants is a neighbourhood at each level: fine sections nearby, coarse ones far
  * out — which is the same shape the horizon's rings have, because both come from the same idea that
@@ -59,16 +60,35 @@ public final class SurfaceStreamer {
 		offsets.sort(Comparator.comparingInt(o -> Math.abs(o[0]) + Math.abs(o[1])));
 		return offsets.toArray(new int[0][]);
 	}
-	/** Sections sent per pilot per pass — a few kilobytes, not a burst. */
+	/** At most six surface packets per pilot per pass, under 92 KiB of raw section data. */
 	private static final int PER_PASS = 6;
 	/** Ticks between passes. */
 	private static final int INTERVAL = 20;
 
 	private static final EarthReliefTask relief = new EarthReliefTask();
 
+	static final class Delivered {
+		private final MemorySectionStorage.PacketWindow window = new MemorySectionStorage.PacketWindow();
+		private final Set<Long> current = new HashSet<>();
+
+		boolean contains(long key) { return current.contains(key); }
+
+		void sent(long key) {
+			Long evicted = window.received(key);
+			if (evicted != null) current.remove(evicted);
+			current.add(key);
+		}
+
+		void invalidate(long key) {
+			// The client still holds the old bytes until a replacement arrives. Removing
+			// their slot now would make the server skip the wrong key at the next eviction.
+			current.remove(key);
+		}
+	}
+
 	private static final class Subscription {
 		boolean reliefSent;
-		final Set<Long> delivered = new HashSet<>();
+		final Delivered delivered = new Delivered();
 		final EarthSurfaceWindow earth = new EarthSurfaceWindow();
 	}
 
@@ -109,14 +129,27 @@ public final class SurfaceStreamer {
 		int px = player.getBlockX();
 		int pz = player.getBlockZ();
 
-		// Start once in the native Overworld. Do not issue a ticket or wait on generation.
-		if (!subscription.reliefSent && ContinuumAltitudeProfile.applies(player.getWorld())
+		// A stock superflat world has no procedural ocean beyond the loaded edge.
+		// Read the generator recipe, including air gaps, without requesting any chunk.
+		if (!subscription.reliefSent && player.getWorld().getRegistryKey() == World.OVERWORLD
 				&& ServerPlayNetworking.canSend(player, ModNetworking.ReliefPayload.ID)) {
-			var snapshot = relief.poll(player.getServerWorld());
-			if (snapshot != null) {
-				ServerPlayNetworking.send(player, new ModNetworking.ReliefPayload(snapshot));
+			var world = player.getServerWorld();
+			if (ContinuumAltitudeProfile.applies(world)) {
+				var snapshot = relief.poll(world);
+				if (snapshot != null) {
+					ServerPlayNetworking.send(player, new ModNetworking.ReliefPayload(snapshot));
+					subscription.reliefSent = true;
+					budget -= 2;
+				}
+			} else {
+				if (world.getChunkManager().getChunkGenerator() instanceof FlatChunkGenerator flat) {
+					var snapshot = flatSurface(flat, world.getBottomY(), world.getTopY());
+					if (snapshot != null) {
+						ServerPlayNetworking.send(player, new ModNetworking.ReliefPayload(snapshot));
+						budget--;
+					}
+				}
 				subscription.reliefSent = true;
-				budget -= 2;
 			}
 		}
 
@@ -139,6 +172,23 @@ public final class SurfaceStreamer {
 		}
 	}
 
+	private static EarthRelief flatSurface(FlatChunkGenerator flat, int bottom, int top) {
+		int y = bottom;
+		net.minecraft.block.BlockState surface = null;
+		int height = bottom;
+		for (var layer : flat.getConfig().getLayers()) {
+			if (y >= top) break;
+			y = Math.min(top, y + layer.getThickness());
+			if (layer.getThickness() > 0 && !layer.getBlockState().isAir()) {
+				height = y;
+				surface = layer.getBlockState();
+			}
+		}
+		if (surface == null || height <= Short.MIN_VALUE || height > Short.MAX_VALUE) return null;
+		var colour = surface.getMapColor(EmptyBlockView.INSTANCE, BlockPos.ORIGIN);
+		return EarthRelief.flat(height, colour == null ? 0x4c7638 : colour.color & 0xffffff);
+	}
+
 	private static boolean deliver(ServerPlayerEntity player, Subscription subscription, long key) {
 		if (subscription.delivered.contains(key)) return false;
 		SurfaceSection section = lookup.read(key);
@@ -146,7 +196,7 @@ public final class SurfaceStreamer {
 		if (section == null) return false;
 		if (!ServerPlayNetworking.canSend(player, ModNetworking.SurfacePayload.ID)) return false;
 		ServerPlayNetworking.send(player, new ModNetworking.SurfacePayload(key, section.toBytes()));
-		subscription.delivered.add(key);
+		subscription.delivered.sent(key);
 		return true;
 	}
 
@@ -159,7 +209,7 @@ public final class SurfaceStreamer {
 	public static void invalidate(long key) {
 		lookup.invalidate(key);
 		for (var subscription : sent.values()) {
-			subscription.delivered.remove(key);
+			subscription.delivered.invalidate(key);
 		}
 	}
 }

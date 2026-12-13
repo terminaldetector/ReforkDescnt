@@ -47,7 +47,7 @@ import java.util.function.IntFunction;
 /**
  * Turns chunks the server loads into the observed surface the horizon draws.
  *
- * <p>One chunk is one level-0 cell, so a load produces exactly one number and one colour and
+ * <p>One chunk is one level-0 cell. A load measures the silhouette, material and shallow relief and
  * replaces whatever was there — which is what lets the map follow demolition instead of remembering
  * the tallest thing that ever stood in it.
  *
@@ -238,7 +238,8 @@ public final class SurfaceIngest {
 		}
 		var peak = peakAt(chunk, top, orbital);
 		int rgb = colourAt(world, chunk, peak.pos());
-		if (live.set(baseX, baseZ, storedSurfaceHeight(bestY, world.getBottomY()), rgb, peak.drop()))
+		if (live.set(baseX, baseZ, storedSurfaceHeight(bestY, world.getBottomY()), rgb, peak.drop(),
+				surveyRelief(world, chunk, peak, orbital)))
 			SurfaceStreamer.invalidate(SectionKey.of(0,SectionKey.sectionOf(baseX,0),SectionKey.sectionOf(baseZ,0)));
 		if (world == storeWorld) nativePending.acknowledge(chunk.getPos().toLong());
 	}
@@ -291,7 +292,7 @@ public final class SurfaceIngest {
 		var peak = top == null ? null : peakAt(chunk, top, null);
 		boolean changed = peak == null ? live.forget(x, z)
 				: live.set(x, z, storedSurfaceHeight(top.getY(), world.getBottomY()),
-						residentColourAt(chunk, peak.pos()), peak.drop());
+						residentColourAt(chunk, peak.pos()), peak.drop(), surveyRelief(world, chunk, peak, null));
 		if (changed) SurfaceStreamer.invalidate(SectionKey.of(0, SectionKey.sectionOf(x, 0), SectionKey.sectionOf(z, 0)));
 		if (world == storeWorld) nativePending.acknowledge(pos.toLong());
 	}
@@ -330,16 +331,81 @@ public final class SurfaceIngest {
 		return pendingDrop(chunk.getBlockEntityNbt(pos));
 	}
 
+	/** Survey four rows below the peak, never crossing into an unknown section.
+	 * A solid column terminates immediately. Undercuts below it cannot change a top view.
+	 * The winning height and material remain available to silhouette consumers. */
+	private static long surveyRelief(ServerWorld world, WorldChunk chunk, Peak peak, OrbitalGroundColumns orbital) {
+		int y = peak.pos().getY();
+		var pos = chunk.getPos();
+		var upper = chunk.getSection(world.getSectionIndex(y));
+		if (upper == null || upper.isEmpty()) return 0;
+		net.minecraft.world.chunk.ChunkSection lower = null;
+		boolean checked = false;
+		var at = new BlockPos.Mutable();
+		int topColumns = 0;
+		int[] sums = new int[4];
+		for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+			int wx = pos.getStartX() + x, wz = pos.getStartZ() + z;
+			int loss = 0;
+			for (int dy = 0; dy < 4; dy++) {
+				int row = y - dy;
+				boolean below = (row >> 4) != (y >> 4);
+				if (below && !checked) {
+					checked = true;
+					if (row >= world.getBottomY() && CubicAvailability.available(world, new D6ChunkPos(pos.x, row >> 4, pos.z)))
+						lower = chunk.getSection(world.getSectionIndex(row));
+				}
+				var section = below ? lower : upper;
+				if (section == null) break;
+				var state = section.getBlockState(x, row & 15, z);
+				if (state.isAir() || orbital != null && orbital.contains(wx, row, wz)) {
+					loss += 64;
+					continue;
+				}
+				if (dy == 0) topColumns++;
+				if (state.getBlock() instanceof CarvedBlock && state.getFluidState().isEmpty()) {
+					at.set(wx, row, wz);
+					if (chunk.getBlockEntities().get(at) instanceof CarvedBlockEntity cell) {
+						if (!cell.geometryReadOnly()) loss += skyLoss(cell.mask());
+					} else {
+						var tag = chunk.getBlockEntityNbt(at);
+						if (validPendingMask(tag)) loss += skyLoss(tag.getLong("mask"));
+					}
+				}
+				break;
+			}
+			sums[(x >> 3) + 2 * (z >> 3)] += Math.max(0, loss - peak.drop() * 16);
+		}
+		long detail = 0;
+		for (int q = 0; q < 4; q++) detail |= (long) ((sums[q] + 8) / 16) << (q * 16);
+		return SurfaceRelief.finish(detail, topColumns);
+	}
+
+	/** Count empty microvoxels visible from above, excluding sealed cavities. */
+	static int skyLoss(long mask) {
+		if (mask == 0) return 0; // missing owner
+		int open = 0xffff, loss = 0;
+		for (int shift = 48; shift >= 0 && open != 0; shift -= 16) {
+			open &= ~(int) (mask >>> shift);
+			loss += Integer.bitCount(open);
+		}
+		return loss;
+	}
+
 	static int pendingDrop(NbtCompound pending) {
+		return validPendingMask(pending) ? missingLayers(pending.getLong("mask")) : 0;
+	}
+
+	private static boolean validPendingMask(NbtCompound pending) {
 		if (pending == null || !"drmd:carved".equals(pending.getString("id"))
-				|| !pending.contains("mask", NbtElement.LONG_TYPE)) return 0;
+				|| !pending.contains("mask", NbtElement.LONG_TYPE)) return false;
 		if (pending.contains("hyRender")) {
 			var info = pending.getCompound("hyRender");
 			if (!info.contains("schema", NbtElement.INT_TYPE) || info.getInt("schema") != CellSnapshot.SCHEMA
 					|| !info.contains("revision", NbtElement.LONG_TYPE) || info.getLong("revision") < 0
-					|| info.getLong("revision") == Long.MAX_VALUE || !info.contains("operation", NbtElement.LONG_TYPE)) return 0;
+					|| info.getLong("revision") == Long.MAX_VALUE || !info.contains("operation", NbtElement.LONG_TYPE)) return false;
 		}
-		return missingLayers(pending.getLong("mask"));
+		return true;
 	}
 
 	/** MicroGrid stores 16 contiguous bits per Y layer. Zero is an absent/invalid owner,

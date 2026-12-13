@@ -6,6 +6,7 @@ import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
 import com.terminaldetector.drmd.hyrender.core.EditRequest;
 import com.terminaldetector.drmd.physics.PhysicsProfileState;
 import com.terminaldetector.drmd.physics.collision.OrientedBox;
+import com.terminaldetector.drmd.world.compat.CubicDhProjection;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodyShapeCodec;
 import com.terminaldetector.drmd.entity.ModEntities;
@@ -23,6 +24,8 @@ import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
 import com.terminaldetector.drmd.world.micro.MicroStore;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.BlockState;
+import net.minecraft.world.chunk.PalettedContainer;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.ItemEntity;
@@ -81,6 +84,7 @@ public final class HyRenderGameTests {
                 System.out.println("HYRENDER_EDIT_PASS blocks=2 material=stone seamX=0 remaining=48/64"
                         + " collision=true raycast=true mesh=true forgeSnapshot=true nbt=true replayRejected=true migration=true unknownRetained=true");
                 verifySightChanges(c, entry, exit);
+                verifyCubicDhProjection(c, entry.west(4).up());
                 GrappleAnchorChecks.verify(c, new BlockPos(6, 136, 1536088));
                 chunks.close();
                 c.complete();
@@ -783,6 +787,47 @@ public final class HyRenderGameTests {
                 throw failure;
             }
         });
+    }
+
+    /** Exercise BCC's copied palette contract even when the optional provider is absent. */
+    @SuppressWarnings("unchecked")
+    private static void verifyCubicDhProjection(TestContext c, BlockPos pos) {
+        var world = c.getWorld();
+        long wall = MicroGrid.build((x, y, z) -> x == 0);
+        var owner = cut(c, pos, ~wall, 129);
+        try {
+            var chunk = world.getChunkManager().getWorldChunk(pos.getX() >> 4, pos.getZ() >> 4);
+            var live = chunk.getSectionArray()[chunk.getSectionIndex(pos.getY())].getBlockStateContainer();
+            int x = pos.getX() & 15, y = pos.getY() & 15, z = pos.getZ() & 15;
+            int cubeY = pos.getY() >> 4, index = cubeY & 3;
+            var carrier = live.get(x,y,z);
+            var snapshots = (PalettedContainer<BlockState>[]) new PalettedContainer<?>[4];
+            snapshots[index] = live;
+            CubicDhProjection.apply(chunk, cubeY - index, snapshots);
+            c.assertTrue(snapshots[index] == live && live.get(x,y,z) == carrier, "refuse an aliased world palette");
+            var original = live.copy();
+            snapshots[index] = original;
+            CubicDhProjection.apply(chunk, cubeY - index, snapshots);
+            var panel = snapshots[index];
+            c.assertTrue(panel.get(x,y,z).isOf(Blocks.STONE) && original.get(x,y,z) == carrier
+                    && owner.mask() == wall, "quarter-thick panel has full silhouette and source material");
+
+            owner.setMask(1);
+            snapshots[index] = live.copy();
+            CubicDhProjection.apply(chunk, cubeY - index, snapshots);
+            c.assertTrue(snapshots[index].get(x,y,z).isAir() && panel.get(x,y,z).isOf(Blocks.STONE)
+                    && live.get(x,y,z) == carrier, "mask-only erosion updates the next copy and preserves earlier data");
+
+            var wet = CarvedBlock.withFluid(carrier, Blocks.WATER.getDefaultState().getFluidState());
+            world.setBlockState(pos, wet, 2);
+            snapshots[index] = live.copy();
+            CubicDhProjection.apply(chunk, cubeY - index, snapshots);
+            c.assertTrue(snapshots[index].get(x,y,z).isOf(Blocks.WATER) && live.get(x,y,z) == wet
+                    && owner.mask() == 1, "water survives distant reduction of a small remnant");
+            System.out.println("HYRENDER_DH_PALETTE_PASS panel=stone residue=air wet=water detached=true");
+        } finally {
+            world.setBlockState(pos, Blocks.AIR.getDefaultState(), 2);
+        }
     }
 
     private static void verifySightChanges(TestContext c, BlockPos entry, BlockPos exit) {

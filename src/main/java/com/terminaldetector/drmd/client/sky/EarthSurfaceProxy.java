@@ -122,7 +122,7 @@ final class EarthSurfaceProxy {
                 var mesh = EarthObservationMesh.sample(-RADIUS, -RADIUS, 2 * RADIUS / CELL,
                         LunarTerrain.GROUND_MIN_Y, ContinuumTerrain.SURFACE_LIMIT_Y,
                         (x, z) -> observations.observedSurfaceY(x, z, 0),
-                        observations::earthColour);
+                        observations::earthColour, observations::observedRelief);
                 if (epoch == worldEpoch && revision == observations.earthRevision()) {
                     ready = new SurfaceTiles(epoch, revision, mesh);
                 }
@@ -142,11 +142,11 @@ final class EarthSurfaceProxy {
         var vertices = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
         // Scaled worlds already encode the curvature in their measured heights.
         boolean curved = PlanetScale.of(sourceWorld) != null;
-        sampled.mesh().forEachPatch((x, z, rgb, northwest, southwest, southeast, northeast) -> {
+        sampled.mesh().forEachFacet((x, z, size, rgb, northwest, southwest, southeast, northeast) -> {
             vertex(vertices, x, northwest, z, rgb, curved);
-            vertex(vertices, x, southwest, z + CELL, rgb, curved);
-            vertex(vertices, x + CELL, southeast, z + CELL, rgb, curved);
-            vertex(vertices, x + CELL, northeast, z, rgb, curved);
+            vertex(vertices, x, southwest, z + size, rgb, curved);
+            vertex(vertices, x + size, southeast, z + size, rgb, curved);
+            vertex(vertices, x + size, northeast, z, rgb, curved);
         });
         var data = vertices.endNullable();
         if (data == null) closeBuffer();
@@ -160,7 +160,8 @@ final class EarthSurfaceProxy {
 
     private static void vertex(BufferBuilder out, float x, float y, float z, int rgb, boolean curved) {
         // A presentation curve at sky depth leaves the saved terrain and physics untouched.
-        float drop = curved ? 0f : (x * x + z * z) / 32_768f;
+        // Evaluate the chord at half-cell vertices so curved and unsplit edges meet.
+        float drop = curved ? 0f : (chord(x) + chord(z)) / 32_768f;
         float opacity = (float) (1 - LunarCelestialRenderer.smoothstep(RADIUS * 0.85, RADIUS, Math.hypot(x, z)));
         // Keep the same air colour on the surveyed projection outside the local LOD footprint.
         float rim = 2.6f * opacity * (1 - opacity);
@@ -169,6 +170,11 @@ final class EarthSurfaceProxy {
         int blue = Math.round(MathHelper.lerp(rim, (float)(rgb & 255), 255f));
         out.vertex(x, y - ContinuumAltitudeProfile.EARTH_REFERENCE_Y - drop, z)
                 .color(red, green, blue, Math.round(opacity * 255));
+    }
+
+    private static float chord(float coordinate) {
+        int offset = Math.floorMod((int) coordinate, CELL);
+        return coordinate * coordinate + offset * (CELL - offset);
     }
 
     private static void release() {

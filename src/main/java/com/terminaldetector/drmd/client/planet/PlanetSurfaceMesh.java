@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.client.planet;
 import com.terminaldetector.drmd.world.planet.PlanetMap;
 import com.terminaldetector.drmd.world.planet.OrbitalObjectGeometry;
 import com.terminaldetector.drmd.world.store.SurfaceSection;
+import com.terminaldetector.drmd.world.store.SurfaceRelief;
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 
 import java.util.Arrays;
@@ -112,9 +113,8 @@ public final class PlanetSurfaceMesh {
 		// for why altitude now refines the grid instead of coarsening it.
 		var observations = PlanetClientState.INSTANCE.readForMesh(observedOnly);
 		float observed = observations.height(camX, camZ, 0);
-		double ground = observedOnly
-				? (observed == SurfaceSection.NO_HEIGHT ? PlanetMap.SEA_LEVEL : observed)
-				: PlanetMap.height(seed, camX, camZ);
+		double ground = observed != SurfaceSection.NO_HEIGHT ? observed
+				: observedOnly ? PlanetMap.SEA_LEVEL : Math.max(PlanetMap.SEA_LEVEL, PlanetMap.height(seed, camX, camZ));
 		double drop = camY - ground;
 		HorizonGrid.Plan plan = HorizonGrid.plan(0, HorizonProjection.MAX_TRUE_RADIUS, drop);
 		var rings = new HorizonGrid.Bounds[plan.rings()];
@@ -130,6 +130,10 @@ public final class PlanetSurfaceMesh {
 		}
 		int initialBudget = observedOnly ? 4096 : MAX_QUADS;
 		Builder b = new Builder(seed, camX, camY, camZ, scarCells, Math.min(initialBudget, terrainQuads), observedOnly, observations);
+
+		// A detailed patch replaces one quad with nine. Reserve all original
+		// coverage first, including the outer ring and space for landmarks.
+		b.detailBudget = Math.max(0, Math.min(2048, (MAX_QUADS - terrainQuads - 4096) / 8));
 
 		HorizonGrid.Bounds inner = null;
 		for (int ring = 0; ring < rings.length; ring++) {
@@ -167,6 +171,9 @@ public final class PlanetSurfaceMesh {
 		private final Long2DoubleOpenHashMap heights;
 		private final MeshSurfaceReader observations;
 		private final PendingImpactMap impacts;
+		private int detailBudget;
+		private final double[] patch = new double[16];
+		private static final double[] STEPS = {0, .25, .75, 1};
 
 		Builder(long seed, double camX, double camY, double camZ, Set<Long> scarCells,
 				int terrainQuads, boolean observedOnly, MeshSurfaceReader observations) {
@@ -220,7 +227,44 @@ public final class PlanetSurfaceMesh {
 					double y11 = terrainHeight(x1, z1, bounds, cell, outsidePitch);
 					double y01 = terrainHeight(x0, z1, bounds, cell, outsidePitch);
 					if (observedOnly && !Double.isFinite(y00 + y10 + y11 + y01)) continue;
-					quad(x0, y00, z0, x1, y10, z0, x1, y11, z1, x0, y01, z1, argb(rgb, 1f, 1f));
+					long relief = measured == SurfaceSection.NO_HEIGHT ? 0L : observations.relief(x0, z0, level);
+					if (relief != 0 && level <= 1 && detailBudget > 0) {
+						detailBudget--;
+						emitRelief(x0, z0, cell, y00, y10, y11, y01, measured, relief, rgb);
+					} else {
+						int shaded = relief == 0 ? rgb : SurfaceRelief.shade(rgb, SurfaceRelief.mean(relief) * 256f);
+						quad(x0, y00, z0, x1, y10, z0, x1, y11, z1, x0, y01, z1, 0xff000000 | shaded);
+					}
+				}
+			}
+		}
+
+		/** Keep every outer edge on the original source-space line. The four interior
+		 * vertices are the real quadrant samples, never displaced by a deferred marker.
+		 * Subtract from the peak once, not from the already lowered mean. */
+		private void emitRelief(int x, int z, int cell, double nw, double ne, double se, double sw,
+								float mean, long profile, int rgb) {
+			double peak = mean + SurfaceRelief.mean(profile);
+			for (int i = 0; i < 4; i++) {
+				patch[i] = interpolate(nw, ne, STEPS[i]);
+				patch[12 + i] = interpolate(sw, se, STEPS[i]);
+				patch[4 * i] = interpolate(nw, sw, STEPS[i]);
+				patch[4 * i + 3] = interpolate(ne, se, STEPS[i]);
+				patch[5 + (i & 1) + 4 * (i >> 1)] = peak - SurfaceRelief.units(profile, i) / 256.0;
+			}
+			for (int row = 0; row < 3; row++) {
+				double z0 = z + cell * STEPS[row], z1 = z + cell * STEPS[row + 1];
+				int north = (row >> 1) * 2, south = ((row + 1) >> 1) * 2;
+				for (int col = 0; col < 3; col++) {
+					double x0 = x + cell * STEPS[col], x1 = x + cell * STEPS[col + 1];
+					int i = col + 4 * row;
+					// Blend only measured loss across quadrant borders. The edge vertices
+					// contain neighbouring elevations, which would darken intact slopes.
+					int left = col >> 1, right = (col + 1) >> 1;
+					float loss = (SurfaceRelief.units(profile, north + left) + SurfaceRelief.units(profile, north + right)
+							+ SurfaceRelief.units(profile, south + left) + SurfaceRelief.units(profile, south + right)) * .25f;
+					quad(x0, patch[i], z0, x1, patch[i + 1], z0, x1, patch[i + 5], z1,
+							x0, patch[i + 4], z1, 0xff000000 | SurfaceRelief.shade(rgb, loss));
 				}
 			}
 		}
@@ -321,9 +365,8 @@ public final class PlanetSurfaceMesh {
 
 
 				float observed = observations.height(mark.x(), mark.z(), 0);
-				double base = observedOnly
-						? (observed == SurfaceSection.NO_HEIGHT ? Double.NaN : observed)
-						: Math.max(PlanetMap.height(seed, mark.x(), mark.z()), PlanetMap.SEA_LEVEL);
+				double base = observed != SurfaceSection.NO_HEIGHT ? observed
+						: observedOnly ? Double.NaN : Math.max(PlanetMap.height(seed, mark.x(), mark.z()), PlanetMap.SEA_LEVEL);
 				double groundTop = mark.baseY(base);
 				if (!Double.isFinite(groundTop)) continue;
 				float alpha = 1f;
@@ -409,9 +452,9 @@ public final class PlanetSurfaceMesh {
 			long key = ((long) x << 32) ^ (z & 0xffffffffL);
 			double value = heights.get(key);
 			if (Double.isNaN(value)) {
-				value = Math.max(PlanetMap.SEA_LEVEL, SurfaceInterpolation.groundHeight(x, z,
-						HorizonGrid.MIN_CELL, observations::height,
-						(sx, sz) -> PlanetMap.height(seed, sx, sz)));
+				// Only an unsurveyed procedural ocean has a synthetic sea-level floor.
+				value = SurfaceInterpolation.groundHeight(x, z, HorizonGrid.MIN_CELL,
+						observations::height, (sx, sz) -> Math.max(PlanetMap.SEA_LEVEL, PlanetMap.height(seed, sx, sz)));
 				heights.put(key, value);
 			}
 			return value;

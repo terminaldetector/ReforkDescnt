@@ -23,6 +23,8 @@ CREATE_URL = 'https://cdn.modrinth.com/data/LNytGWDc/versions/UjX6dr61/create-1.
 CREATE_TYPES = (
     'api/contraption/BlockMovementChecks', 'content/equipment/wrench/IWrenchable',
     'content/kinetics/base/IRotate', 'content/kinetics/base/KineticBlockEntity',
+    'content/kinetics/base/DirectionalShaftHalvesBlockEntity',
+    'content/kinetics/transmission/SplitShaftBlockEntity', 'content/kinetics/gearbox/GearboxBlockEntity',
     'foundation/blockEntity/SmartBlockEntity', 'foundation/blockEntity/CachedRenderBBBlockEntity',
     'foundation/blockEntity/SyncedBlockEntity', 'foundation/utility/IInteractionChecker',
     'api/equipment/goggles/IHaveGoggleInformation', 'api/equipment/goggles/IHaveHoveringInformation',
@@ -168,7 +170,7 @@ def adapt(path, source):
     return neo_client.transform(path, source)
 
 
-def compile_mod(work):
+def compile_mod(work, *, shaft_probe=False):
     main, overlay = Path('src/main/java'), Path('src/neoforge/java')
     generated, classes = work/'sources', work/'classes'
     for path in [generated, classes]:
@@ -176,6 +178,10 @@ def compile_mod(work):
             shutil.rmtree(path)
         path.mkdir()
     files = list(overlay.rglob('*.java'))
+    # Dedicated, throwaway NeoForge test server only. Never add its world
+    # fixture or event handler to the normal compiler or distribution.
+    if shaft_probe:
+        files.append(Path('src/neotest/java/com/terminaldetector/drmd/forge/compat/CreateShaftProbe.java'))
     for f in main.rglob('*.java'):
         rel = f.relative_to(main)
         if (overlay/rel).exists():
@@ -194,6 +200,8 @@ def compile_mod(work):
 
 
 def package(forge, work, resources, target, version):
+    if (work/'classes/com/terminaldetector/drmd/forge/compat/CreateShaftProbe.class').exists():
+        raise ValueError('Recompile without the dedicated server test fixture before packaging')
     prod = work/'neoforge-mojmap.jar'
     prod.unlink(missing_ok=True)
     remap(forge, 'prod', work/'game.jar', prod, work/'classes')

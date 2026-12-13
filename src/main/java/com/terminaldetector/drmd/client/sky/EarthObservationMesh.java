@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.client.sky;
 
 import com.terminaldetector.drmd.world.store.SectionKey;
+import com.terminaldetector.drmd.world.store.SurfaceRelief;
 import com.terminaldetector.drmd.world.store.SurfaceSection;
 
 import java.util.Arrays;
@@ -14,6 +15,7 @@ final class EarthObservationMesh {
     private final int cells;
     private final float[] heights;
     private final int[] colours;
+    private long[] details;
 
     private EarthObservationMesh(int originX, int originZ, int cells) {
         this.originX = originX;
@@ -26,6 +28,11 @@ final class EarthObservationMesh {
 
     static EarthObservationMesh sample(int originX, int originZ, int cells, int minY, int maxY,
                                        HeightSampler heights, ColourSampler colours) {
+        return sample(originX, originZ, cells, minY, maxY, heights, colours, (x, z) -> 0);
+    }
+
+    static EarthObservationMesh sample(int originX, int originZ, int cells, int minY, int maxY,
+                                       HeightSampler heights, ColourSampler colours, DetailSampler details) {
         var mesh = new EarthObservationMesh(originX, originZ, cells);
         for (int z = 0; z < cells; z++) {
             int worldZ = originZ + z * CELL_SIZE;
@@ -34,7 +41,12 @@ final class EarthObservationMesh {
                 float height = heights.height(worldX, worldZ);
                 if (height == SurfaceSection.NO_HEIGHT || height < minY || height > maxY) continue;
                 int index = z * cells + x;
-                mesh.heights[index] = height;
+                long detail = details.relief(worldX, worldZ);
+                if (detail != 0) {
+                    if (mesh.details == null) mesh.details = new long[cells * cells];
+                    mesh.details[index] = detail;
+                }
+                mesh.heights[index] = height - SurfaceRelief.mean(detail);
                 mesh.colours[index] = colours.colour(worldX, worldZ);
             }
         }
@@ -43,7 +55,8 @@ final class EarthObservationMesh {
 
     boolean sameSurface(EarthObservationMesh other) {
         return originX == other.originX && originZ == other.originZ && cells == other.cells
-                && Arrays.equals(heights, other.heights) && Arrays.equals(colours, other.colours);
+                && Arrays.equals(heights, other.heights) && Arrays.equals(colours, other.colours)
+                && Arrays.equals(details, other.details);
     }
 
     void forEachPatch(PatchConsumer consumer) {
@@ -55,6 +68,33 @@ final class EarthObservationMesh {
                         cornerHeight(x, z), cornerHeight(x, z + 1), cornerHeight(x + 1, z + 1), cornerHeight(x + 1, z));
             }
         }
+    }
+
+    /** Preserve the four outside edges shared with unrefined cells. The central
+     * vertex follows the survey and each quarter shades by its own depth. */
+    void forEachFacet(FacetConsumer consumer) {
+        forEachPatch((x, z, rgb, nw, sw, se, ne) -> {
+            int index = (z - originZ) / CELL_SIZE * cells + (x - originX) / CELL_SIZE;
+            long relief = details == null ? 0 : details[index];
+            if (relief == 0) {
+                consumer.accept(x, z, CELL_SIZE, rgb, nw, sw, se, ne);
+                return;
+            }
+            int half = CELL_SIZE / 2;
+            float n = (nw + ne) * .5f, s = (sw + se) * .5f;
+            float w = (nw + sw) * .5f, e = (ne + se) * .5f;
+            float middle = heights[index];
+            consumer.accept(x, z, half, SurfaceRelief.shade(rgb, SurfaceRelief.units(relief, 0)), nw, w, middle, n);
+            consumer.accept(x + half, z, half, SurfaceRelief.shade(rgb, SurfaceRelief.units(relief, 1)), n, middle, e, ne);
+            consumer.accept(x, z + half, half, SurfaceRelief.shade(rgb, SurfaceRelief.units(relief, 2)), w, sw, s, middle);
+            consumer.accept(x + half, z + half, half, SurfaceRelief.shade(rgb, SurfaceRelief.units(relief, 3)), middle, s, se, e);
+        });
+    }
+
+    interface DetailSampler { long relief(int x, int z); }
+
+    interface FacetConsumer {
+        void accept(int x, int z, int size, int rgb, float nw, float sw, float se, float ne);
     }
 
     private float cornerHeight(int x, int z) {

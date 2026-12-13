@@ -73,7 +73,7 @@ final class GroundHorizonCoverage {
     }
 
     private static double groundHeight(long seed, double x, double z, boolean observedOnly) {
-        float observed = PlanetClientState.INSTANCE.observedSurfaceY(x, z, 0);
+        float observed = PlanetClientState.INSTANCE.reliefY((int)Math.floor(x), (int)Math.floor(z));
         if (observed != SurfaceSection.NO_HEIGHT) return observed;
         return observedOnly ? Double.NaN : Math.max(PlanetMap.SEA_LEVEL, PlanetMap.height(seed, x, z));
     }

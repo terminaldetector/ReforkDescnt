@@ -62,6 +62,14 @@ public final class ShaftDrive {
         return rear.squaredDistanceTo(port) <= SOCKET_TOLERANCE * SOCKET_TOLERANCE ? new Socket(shaft, toward) : null;
     }
 
+    /** Create 6 gearbox outputs use the input port as reference. Both opposite
+     * ports on a cross-axis pair turn the same way viewed from outside the box.
+     * The adapter converts world-axis RPM into the drive's frame exactly once. */
+    public static float gearboxModifier(Direction input, Direction output) {
+        if (input.getAxis() == output.getAxis()) return input == output ? 1 : -1;
+        return input.getDirection() == output.getDirection() ? -1 : 1;
+    }
+
     /** Rotary reducer 24:1 or lead screw advancing a quarter block per revolution. */
     static double targetSpeed(double rpm, boolean linear, boolean inverted) {
         if (!Double.isFinite(rpm) || rpm == 0) return 0;

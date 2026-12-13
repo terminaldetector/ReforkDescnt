@@ -288,7 +288,8 @@ public final class ModNetworking {
 		public static final Id<ReliefPayload> ID = new Id<>(Identifier.of(DescentMod.MOD_ID, "earth_relief"));
 		public static final PacketCodec<RegistryByteBuf, ReliefPayload> CODEC = PacketCodec.of(
 				(p, buf) -> buf.writeBytes(p.relief.encode()), buf -> {
-					byte[] data = new byte[EarthRelief.BYTES];
+					boolean flat = buf.getUnsignedShort(buf.readerIndex()) == EarthRelief.FLAT_TAG;
+					byte[] data = new byte[flat ? EarthRelief.FLAT_BYTES : EarthRelief.BYTES];
 					buf.readBytes(data);
 					return new ReliefPayload(EarthRelief.decode(data));
 				});

@@ -23,6 +23,7 @@ final class SurfaceLookupBudget {
     }
 
     SurfaceSection read(long key) {
+        if (store.pending(key)) return null;
         var resident = store.resident(key);
         if (resident != null || remaining == 0) return resident;
         Integer last = missing.get(key);
