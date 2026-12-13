@@ -5,17 +5,17 @@ import net.minecraft.nbt.NbtElement;
 import net.minecraft.util.math.BlockPos;
 
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 /** Overworld workshops share stock across all heralds in the same settlement.
  * Only partially stocked cells need a save entry. No restocking on block placement or chunk load. */
 final class EnclaveSupply {
     private final Map<Long, Integer> remaining = new HashMap<>();
-    private final Set<UUID> served = new HashSet<>();
-    private int lastTick;
+    // Cover a delayed duplicate and the first vanilla held-use repeat (four ticks).
+    private static final int EXCHANGE_TICKS = 5;
+    private final Map<UUID, Integer> served = new HashMap<>();
+    private int lastSweep;
 
     static long cell(BlockPos pos) {
         int x = Math.floorDiv(pos.getX(), EnclaveSite.CELL);
@@ -37,11 +37,14 @@ final class EnclaveSupply {
         int max = capacity(site);
         int next = stock(site) + (restock ? 1 : -1);
         if (next < 0 || next > max) return false;
-        if (tick != lastTick) {
-            served.clear();
-            lastTick = tick;
+        // Unsigned elapsed time also works across the server tick counter's signed wrap.
+        if (Integer.compareUnsigned(tick - lastSweep, 20) >= 0) {
+            served.values().removeIf(previous -> Integer.compareUnsigned(tick - previous, EXCHANGE_TICKS) >= 0);
+            lastSweep = tick;
         }
-        if (!served.add(owner)) return false;
+        Integer previous = served.get(owner);
+        if (previous != null && Integer.compareUnsigned(tick - previous, EXCHANGE_TICKS) < 0) return false;
+        served.put(owner, tick);
         long key = cell(site.anchor);
         if (next == max) remaining.remove(key);
         else remaining.put(key, next);

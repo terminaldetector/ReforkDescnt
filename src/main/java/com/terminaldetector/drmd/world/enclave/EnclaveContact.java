@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.enclave;
 
 import com.terminaldetector.drmd.network.BabelSync;
+import com.terminaldetector.drmd.world.event.WorldEventState;
 import com.terminaldetector.drmd.network.SubspaceSync;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.babel.BabelSystem;
@@ -154,11 +155,23 @@ final class EnclaveContact {
         if(gate!=null) report=new EnclaveReport(Topic.EXPEDITION,gate,e.target(),pos,site.origin,npc.role(),npc.id(),world.getTime());
         if(lift!=null && (report==null || report.sameSourceAndNews(memory.report(owner,Topic.EXPEDITION))))
             report=new EnclaveReport(Topic.BABEL,lift,b.target(),pos,site.origin,npc.role(),npc.id(),world.getTime());
+        var impact=OrbitalSurvey.lead(WorldEventState.get(world).recentImpacts(),memory.report(owner,Topic.ORBITAL),pos,survey);
+        if(impact!=null){
+            String clue=switch(impact.kind()){
+                case STATION -> "station";
+                case DEBRIS -> "debris";
+                case UNKNOWN -> "impact";
+            };
+            report=new EnclaveReport(Topic.ORBITAL,clue,impact.changed().getFirst(),pos,site.origin,npc.role(),npc.id(),
+                    world.getTime(),impact.id(),impact.tick(),false);
+        }
         if(report==null) say(player,npc,EnclaveDialogue.line(site,world.getTime()));
         else {
             boolean fresh=memory.recordReport(owner,report);
             say(player,npc,text(report.clue(),report.target().toShortString()));
             if(fresh){
+                if(report.topic()==Topic.ORBITAL && !OrbitalSurvey.complete(player,memory))
+                    player.sendMessage(text("survey_task",report.eventId()),false);
                 com.terminaldetector.drmd.network.IntelSync.send(player, EnclaveReport.view(memory, owner));
                 player.sendMessage(text("stored"),true);
             }
@@ -184,6 +197,8 @@ final class EnclaveContact {
             var source=text("origin."+report.origin().id);
             player.sendMessage(text("record",source,role,report.herald().toShortString(),report.tick()/24000+1,
                 text(report.clue(),report.target().toShortString())),false);
+            if(topic==Topic.ORBITAL)
+                player.sendMessage(text(report.inspected()?"survey_seen":"survey_task",report.eventId()),false);
             shown++;
         }
         if(shown==0)player.sendMessage(text("empty"),false);

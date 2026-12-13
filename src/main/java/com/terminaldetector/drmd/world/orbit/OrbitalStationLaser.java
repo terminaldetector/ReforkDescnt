@@ -12,6 +12,7 @@ import com.terminaldetector.drmd.world.contraption.boarding.BoardingPose;
 import com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem;
 import com.terminaldetector.drmd.world.contraption.mechanism.MountedWeaponEmitter;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
+import com.terminaldetector.drmd.world.event.TerrainImpactRecord;
 import com.terminaldetector.drmd.world.event.WorldEventState;
 import com.terminaldetector.drmd.world.micro.BlockDamage;
 import net.minecraft.entity.LivingEntity;
@@ -217,7 +218,8 @@ final class OrbitalStationLaser {
                 if (WorldEditSafety.permitsNaturalDebris(world, pos) && WorldEditSafety.mayChange(world, pos, player)
                         && BlockDamage.carveSurfaceStroke(world, pos, closest, closest.add(direction.multiply(.32)), 24)) {
                     long revision = source.dock() == null ? 0 : source.dock().shapeRevision();
-                    WorldEventState.get(world).recordImpact(world.getTime(), source.id(), source.id(), revision, List.of(pos));
+                    WorldEventState.get(world).recordImpact(world.getTime(), source.id(), source.id(),
+                            revision, List.of(pos), TerrainImpactRecord.Kind.STATION);
                     CubicTerrainEdits.changed(world, D6ChunkPos.ofBlock(pos.getX(), pos.getY(), pos.getZ()));
                     TerrainImpactSync.changed(world);
                     return new Shot(closest, "TERRAIN_CHANGED");

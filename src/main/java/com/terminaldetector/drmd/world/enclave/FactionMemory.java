@@ -26,6 +26,7 @@ public class FactionMemory extends PersistentState {
 	/** The claim receipt and its reputation effect live in this same PersistentState. */
 	// Only the latest account per route. Destruction of a messenger cannot erase a player's knowledge.
 	private final Map<UUID, EnumMap<EnclaveReport.Topic,EnclaveReport>> reports = new HashMap<>();
+	final OrbitalSurvey survey = new OrbitalSurvey();
 	private final EnclaveSupply supply = new EnclaveSupply();
 	private EnclaveMissionLedger missions = new EnclaveMissionLedger();
 
@@ -71,6 +72,7 @@ public class FactionMemory extends PersistentState {
 			}
 		}
 		s.supply.read(nbt);
+		s.survey.read(nbt);
 		s.missions = EnclaveMissionLedger.read(nbt.get("missions"));
 		return s;
 	}
@@ -107,6 +109,7 @@ public class FactionMemory extends PersistentState {
 			nbt.put("reports",accounts);
 		} else nbt.remove("reports");
 		supply.write(nbt);
+		survey.write(nbt);
 		var missionTag = missions.write();
 		if (missionTag == null) nbt.remove("missions"); else nbt.put("missions", missionTag);
 		return nbt;
@@ -120,13 +123,25 @@ public class FactionMemory extends PersistentState {
 		return notes==null ? null : notes.get(topic);
 	}
 	boolean recordReport(UUID owner,EnclaveReport news) {
-		if(news.sameSourceAndNews(report(owner,news.topic())))return false;
+		var old = report(owner,news.topic());
+		if(news.topic() == EnclaveReport.Topic.ORBITAL) {
+		    if(news.inspected() || old != null && (!old.inspected() || old.eventId() >= news.eventId()))return false;
+		} else if(news.sameSourceAndNews(old))return false;
 		notes(owner).put(news.topic(),news);
 		markDirty();
 		return true;
 	}
 
-	int stock(EnclaveSite site) { return supply.stock(site); }
+    // Completion and reputation share a single save and cannot be replayed by another herald.
+    boolean completeSurvey(UUID owner) {
+        var active=report(owner, EnclaveReport.Topic.ORBITAL);
+        if(active==null || active.inspected() || !survey.observed(owner,active.eventId()))return false;
+        notes(owner).put(EnclaveReport.Topic.ORBITAL,active.complete());
+        addRep(owner,active.origin(),1);
+        return true;
+    }
+
+    int stock(EnclaveSite site) { return supply.stock(site); }
 
 	boolean exchangeKit(EnclaveSite site, UUID owner, int tick, boolean restock) {
 		if (!supply.exchange(site, owner, tick, restock)) return false;

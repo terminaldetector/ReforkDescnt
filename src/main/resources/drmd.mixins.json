@@ -109,6 +109,8 @@
     "client.BoardingClientTeleportMixin",
     "client.UfoWeaponInputMixin",
     "client.FlightRollKeyOwnershipMixin",
+    "client.WorkshopKeyMixin",
+    "client.WorkshopUseMixin",
     "forge.ForgeRenderMixin",
     "forge.ForgeCloseMixin",
     "client.CarvedFluidForgeMixin"

@@ -13,7 +13,12 @@ import net.minecraft.util.math.BlockPos;
 public final class IntelSync {
     private IntelSync() {}
 
-    public record Note(String clue, BlockPos target, BlockPos herald, String origin, String role, long tick) {
+    public record Note(String clue, BlockPos target, BlockPos herald, String origin, String role, long tick,
+                       long eventId, long eventTick, boolean inspected) {
+        public Note(String clue, BlockPos target, BlockPos herald, String origin, String role, long tick) {
+            this(clue,target,herald,origin,role,tick,0,0,false);
+        }
+
         public Note {
             target = target.toImmutable();
             herald = herald.toImmutable();
@@ -25,8 +30,12 @@ public final class IntelSync {
         }
     }
 
-    public record View(Note babel, Note expedition) {
-        boolean contains(Note n) { return n != null && (n.equals(babel) || n.equals(expedition)); }
+    public record View(Note babel, Note expedition, Note orbital) {
+        public View(Note babel, Note expedition) { this(babel, expedition, null); }
+        public View {
+            if (orbital != null && orbital.eventId <= 0) throw new IllegalArgumentException("Invalid event ID");
+        }
+        boolean contains(Note n) { return n != null && (n.equals(babel) || n.equals(expedition) || n.equals(orbital)); }
     }
 
     private static final Identifier OVERWORLD = Identifier.of("minecraft", "overworld");
@@ -44,7 +53,7 @@ public final class IntelSync {
         return new BlockPos(b.readInt(), b.readInt(), b.readInt());
     }
 
-    private static void writeNote(RegistryByteBuf b, Note n) {
+    private static void writeNote(RegistryByteBuf b, Note n, boolean orbital) {
         b.writeBoolean(n != null);
         if (n == null) return;
         b.writeString(n.clue, 32);
@@ -53,19 +62,26 @@ public final class IntelSync {
         b.writeString(n.origin, 32);
         b.writeString(n.role, 32);
         b.writeLong(n.tick);
+        if (orbital) {
+            b.writeVarLong(n.eventId);
+            b.writeLong(n.eventTick);
+            b.writeBoolean(n.inspected);
+        }
     }
 
-    private static Note readNote(RegistryByteBuf b) {
+    private static Note readNote(RegistryByteBuf b, boolean orbital) {
         if (!b.readBoolean()) return null;
-        return new Note(b.readString(32), readPos(b), readPos(b), b.readString(32), b.readString(32), b.readLong());
+        return new Note(b.readString(32), readPos(b), readPos(b), b.readString(32), b.readString(32), b.readLong(),
+                orbital ? b.readVarLong() : 0, orbital ? b.readLong() : 0, orbital && b.readBoolean());
     }
 
     public record Snapshot(View view) implements CustomPayload {
-        public static final Id<Snapshot> ID = new Id<>(Identifier.of("drmd", "enclave_notes"));
+        public static final Id<Snapshot> ID = new Id<>(Identifier.of("drmd", "enclave_notes_v2"));
         public static final PacketCodec<RegistryByteBuf, Snapshot> CODEC = PacketCodec.of((s, b) -> {
-            writeNote(b, s.view.babel);
-            writeNote(b, s.view.expedition);
-        }, b -> new Snapshot(new View(readNote(b), readNote(b))));
+            writeNote(b, s.view.babel, false);
+            writeNote(b, s.view.expedition, false);
+            writeNote(b, s.view.orbital, true);
+        }, b -> new Snapshot(new View(readNote(b,false), readNote(b,false), readNote(b,true))));
         @Override public Id<? extends CustomPayload> getId() { return ID; }
     }
 
@@ -80,7 +96,10 @@ public final class IntelSync {
     public static void receive(Snapshot snapshot) {
         notes = snapshot == null ? EMPTY : snapshot.view;
         // A fresh account never moves a manually selected waypoint to a different location.
-        if (!notes.contains(marked)) marked = null;
+        if (marked != null && notes.orbital != null && marked.eventId == notes.orbital.eventId
+                && marked.herald.equals(notes.orbital.herald) && marked.target.equals(notes.orbital.target)) {
+            marked = notes.orbital;
+        } else if (!notes.contains(marked)) marked = null;
     }
 
     public static View current(Identifier world) {

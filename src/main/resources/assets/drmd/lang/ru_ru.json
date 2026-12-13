@@ -864,5 +864,16 @@
   "drmd.babel.journal.history": "Сведения на день разговора. Обстановка могла измениться.",
   "dialogue.drmd.contact.kits": "Ремкомплекты поселения %s/%s. Для пополнения возьми рудное железо в основную руку и освободи вторую. За раз уйдёт одна единица.",
   "dialogue.drmd.contact.stock_full": "Склад полон. Оставь железо себе.",
-  "dialogue.drmd.contact.supplied": "Приняли рудное железо. В мастерской стало на один ремкомплект больше."
+  "dialogue.drmd.contact.supplied": "Приняли рудное железо. В мастерской стало на один ремкомплект больше.",
+  "drmd.babel.journal.orbit": "Орбита",
+  "drmd.babel.journal.impact": "Удар №%s  ·  День %s",
+  "drmd.babel.journal.contact": "Разговор в день %s  ·  %s  ·  %s",
+  "drmd.babel.journal.inspect": "В выживании подойдите к месту удара на 8 блоков или ближе.",
+  "drmd.babel.journal.inspected": "Вы осмотрели место удара. Задача выполнена.",
+  "dialogue.drmd.contact.station": "Станция оставила след на поверхности. Проверь координаты %s.",
+  "dialogue.drmd.contact.debris": "Обломки повредили поверхность. Проверь место падения %s.",
+  "dialogue.drmd.contact.impact": "На поверхности остался след удара. Причина неизвестна. Координаты %s.",
+  "dialogue.drmd.contact.survey_task": "Осмотрите место удара №%s в радиусе 8 блоков. Метка в журнале → Сведения → Орбита.",
+  "dialogue.drmd.contact.survey_seen": "Место удара №%s осмотрено.",
+  "dialogue.drmd.contact.survey_done": "Осмотр места удара №%s завершён. %s · репутация %s"
 }

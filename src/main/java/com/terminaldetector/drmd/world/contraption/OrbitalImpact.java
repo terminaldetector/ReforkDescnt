@@ -5,6 +5,7 @@ import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.network.TerrainImpactSync;
 import com.terminaldetector.drmd.physics.PhysicsProfileState;
 import com.terminaldetector.drmd.world.compat.CubicTerrainEdits;
+import com.terminaldetector.drmd.world.event.TerrainImpactRecord;
 import com.terminaldetector.drmd.world.event.WorldEventState;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.terminaldetector.drmd.world.micro.BlockDamage;
@@ -81,7 +82,8 @@ final class OrbitalImpact {
         changed.add(hit.block());
         if (length >= 1e-6) extend(world, budget, hit, end, damage, changed);
 
-        WorldEventState.get(world).recordImpact(world.getTime(), body.getUuid(), body.orbitalConstructionId(), body.shapeRevision(), changed);
+        WorldEventState.get(world).recordImpact(world.getTime(), body.getUuid(), body.orbitalConstructionId(),
+                body.shapeRevision(), changed, TerrainImpactRecord.Kind.DEBRIS);
         TerrainImpactSync.changed(world);
         var cubes = new HashSet<D6ChunkPos>();
         for (var pos : changed) {

@@ -23,8 +23,10 @@ public final class BabelJournalScreen extends Screen {
     private final ClientWorld source;
     private int left,top,right,bottom;
     private boolean returning;
-    private boolean reports, expedition;
-    private JournalButton map,babelTab,expeditionTab,targetPin,sourcePin;
+    private enum Topic { BABEL, EXPEDITION, ORBIT }
+    private Topic topic=Topic.BABEL;
+    private boolean reports;
+    private JournalButton map,babelTab,expeditionTab,orbitTab,targetPin,sourcePin;
 
     public BabelJournalScreen(InventoryScreen parent,ClientWorld world){
         super(label("title"));
@@ -52,24 +54,31 @@ public final class BabelJournalScreen extends Screen {
             returning=true;
             client.setScreen(new WireMapScreen(parent,source));
         }));
-        int mid=(left+right)/2;
-        babelTab=addDrawableChild(new JournalButton(left+8,top+32,mid-left-10,Text.literal("BABEL"),b->{
-            expedition=false;
-            refreshReports();
-        }));
-        expeditionTab=addDrawableChild(new JournalButton(mid+2,top+32,right-mid-10,
-                Text.translatable("drmd.expedition.title"),b->{
-            expedition=true;
-            refreshReports();
-        }));
+        // Keep the longer translated expedition name in the wider central tab.
+        int tabWidth=(right-left-24)*3/10;
+        babelTab=reportTab(left+8,tabWidth,Text.literal("BABEL"),Topic.BABEL);
+        expeditionTab=reportTab(left+12+tabWidth,right-left-24-2*tabWidth,
+                Text.translatable("drmd.expedition.title"),Topic.EXPEDITION);
+        orbitTab=reportTab(right-8-tabWidth,tabWidth,label("orbit"),Topic.ORBIT);
         targetPin=addDrawableChild(new JournalButton(right-100,bottom-78,92,label("pin"),b->pin(false)));
         sourcePin=addDrawableChild(new JournalButton(right-100,bottom-54,92,label("pin"),b->pin(true)));
         refreshReports();
     }
 
+    private JournalButton reportTab(int x,int width,Text title,Topic selection){
+        return addDrawableChild(new JournalButton(x,top+32,width,title,b->{
+            topic=selection;
+            refreshReports();
+        }));
+    }
+
     private IntelSync.Note note(){
         var view=IntelSync.current(source.getRegistryKey().getValue());
-        return expedition?view.expedition():view.babel();
+        return switch(topic){
+            case BABEL -> view.babel();
+            case EXPEDITION -> view.expedition();
+            case ORBIT -> view.orbital();
+        };
     }
 
     private void pin(boolean fromSource){
@@ -80,13 +89,15 @@ public final class BabelJournalScreen extends Screen {
     }
 
     private void refreshReports(){
-        map.visible=babelTab.visible=expeditionTab.visible=reports;
+        map.visible=babelTab.visible=expeditionTab.visible=orbitTab.visible=reports;
         var view=IntelSync.current(source.getRegistryKey().getValue());
         babelTab.active=view.babel()!=null;
         expeditionTab.active=view.expedition()!=null;
-        if(!babelTab.active || !expeditionTab.active)expedition=expeditionTab.active;
-        babelTab.marked=babelTab.active&&!expedition;
-        expeditionTab.marked=expeditionTab.active&&expedition;
+        orbitTab.active=view.orbital()!=null;
+        if(note()==null)topic=babelTab.active?Topic.BABEL:expeditionTab.active?Topic.EXPEDITION:Topic.ORBIT;
+        babelTab.marked=babelTab.active&&topic==Topic.BABEL;
+        expeditionTab.marked=expeditionTab.active&&topic==Topic.EXPEDITION;
+        orbitTab.marked=orbitTab.active&&topic==Topic.ORBIT;
         var note=note();
         sourcePin.visible=targetPin.visible=reports && note!=null;
         if(!targetPin.visible)return;
@@ -180,13 +191,24 @@ public final class BabelJournalScreen extends Screen {
         int space=right-left-20;
         var origin=Text.translatable("dialogue.drmd.contact.origin."+note.origin());
         var role=Text.translatable("dialogue.drmd.contact.role."+note.role());
-        fitted(ctx,label("speaker",note.tick()/24000+1,origin,role),left+10,top+64,space,CYAN,false);
+        boolean orbital=topic==Topic.ORBIT;
+        if(orbital)fitted(ctx,label("impact",note.eventId(),note.eventTick()/24000+1),
+                left+10,top+63,space,WHITE,false);
+        int speakerY=top+(orbital?78:64);
+        fitted(ctx,label(orbital?"contact":"speaker",note.tick()/24000+1,origin,role),
+                left+10,speakerY,space,CYAN,false);
+        int bodyY=speakerY+(orbital?15:20);
         paragraph(ctx,Text.translatable("dialogue.drmd.contact."+note.clue(),note.target().toShortString()),
-                top+84,bottom-top-175);
+                bodyY,bottom-91-bodyY);
         point(ctx,targetPin,label("target"),note.target());
         point(ctx,sourcePin,label("source"),note.herald());
         ctx.fill(left,bottom-29,right,bottom,0xff112833);
-        fitted(ctx,label("history"),left+10,bottom-19,space,AMBER,false);
+        if(orbital){
+            // Only the server may confirm an inspection, including one made before the conversation.
+            int color=note.inspected()?GREEN:AMBER;
+            ctx.fill(left,bottom-29,left+2,bottom,0xff000000|color);
+            fitted(ctx,label(note.inspected()?"inspected":"inspect"),left+10,bottom-19,space,color,false);
+        }else fitted(ctx,label("history"),left+10,bottom-19,space,AMBER,false);
     }
 
     private void point(DrawContext ctx,JournalButton button,Text name,BlockPos pos){

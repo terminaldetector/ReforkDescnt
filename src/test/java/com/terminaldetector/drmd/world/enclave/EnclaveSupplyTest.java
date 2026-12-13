@@ -48,9 +48,28 @@ class EnclaveSupplyTest {
         assertEquals(0, loaded.stock(b));
         assertTrue(loaded.exchangeKit(b, first, 14, true));
         assertEquals(1, loaded.stock(a));
-        assertTrue(loaded.exchangeKit(a, first, 15, true));
-        assertFalse(loaded.exchangeKit(a, second, 15, true));
+        assertFalse(loaded.exchangeKit(a, first, 15, true));
+        assertEquals(1, loaded.stock(a));
+        assertTrue(loaded.exchangeKit(a, first, 19, true));
+        assertFalse(loaded.exchangeKit(a, second, 19, true));
         assertFalse(loaded.writeNbt(saved, null).contains("repairStock"));
+    }
+
+    @Test void delayedDuplicatesDoNotChargeTwiceOrBlockOtherPilotsAcrossTickWrap() {
+        var memory = new FactionMemory();
+        var camp = site(11, 21, 1, 2);
+        int now = Integer.MAX_VALUE - 2;
+        assertTrue(memory.exchangeKit(camp, first, now, false));
+        for (int i = 0; i <= 4; i++) {
+            assertFalse(memory.exchangeKit(camp, first, now + i, false));
+            assertFalse(memory.exchangeKit(camp, first, now + i, true));
+        }
+        assertEquals(4, memory.stock(camp));
+        assertTrue(memory.exchangeKit(camp, second, now + 4, false));
+        assertTrue(memory.exchangeKit(camp, first, now + 5, false));
+        assertEquals(2, memory.stock(camp));
+        assertTrue(memory.exchangeKit(camp, first, now + 22, true));
+        assertEquals(3, memory.stock(camp));
     }
 
     @Test void priorSavesStartFullAndInvalidCountsCannotCreateSupply() {

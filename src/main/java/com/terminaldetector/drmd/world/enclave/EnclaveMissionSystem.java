@@ -1,6 +1,8 @@
 package com.terminaldetector.drmd.world.enclave;
 
 import com.terminaldetector.drmd.network.IntelSync;
+import com.terminaldetector.drmd.world.event.WorldEventState;
+import com.terminaldetector.drmd.world.event.TerrainImpactRecord;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
@@ -225,7 +227,15 @@ public final class EnclaveMissionSystem {
         var memory=existing(world);if(memory!=null)memory.missions().pause(owner);
     }
     private static void tick(ServerWorld world){
-        var memory=existing(world);if(memory==null||!memory.missions().available())return;var ledger=memory.missions();
+        var memory=existing(world);
+        if(memory==null)return;
+        if(world.getTime()%10==0 && !world.getPlayers().isEmpty() && world.getRegistryKey().equals(net.minecraft.world.World.OVERWORLD)){
+            var events=WorldEventState.get(world);
+            List<TerrainImpactRecord> recent=events.latestImpactId()==0?List.of():events.recentImpacts();
+            for(var player:world.getPlayers())if(survivor(world,player))memory.survey.check(player,memory,recent);
+        }
+        if(!memory.missions().available())return;
+        var ledger=memory.missions();
         for(var owner:ledger.activeOwners()){
             var progress=ledger.active(owner).orElse(null);if(progress==null)continue;
             var bound=ledger.site(progress.site()).orElse(null);

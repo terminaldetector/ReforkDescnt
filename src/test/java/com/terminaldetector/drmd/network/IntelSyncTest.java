@@ -20,7 +20,11 @@ class IntelSyncTest {
     @AfterEach void close() { IntelSync.receive(null); }
 
     private void deliver(IntelSync.Note babel, IntelSync.Note expedition) {
-        var packet = new IntelSync.Snapshot(new IntelSync.View(babel, expedition));
+        deliver(babel,expedition,null);
+    }
+
+    private void deliver(IntelSync.Note babel, IntelSync.Note expedition, IntelSync.Note orbital) {
+        var packet = new IntelSync.Snapshot(new IntelSync.View(babel, expedition, orbital));
         var b = new RegistryByteBuf(Unpooled.buffer(),DynamicRegistryManager.EMPTY);
         try {
             IntelSync.Snapshot.CODEC.encode(b,packet);
@@ -62,6 +66,18 @@ class IntelSyncTest {
         assertNull(IntelSync.pin(world));
         IntelSync.pin(world,babel,false);
         deliver(null,null);
+        assertNull(IntelSync.pin(world));
+    }
+
+    @Test void inspectingAPinnedImpactKeepsItsLocationButANewIncidentClearsIt() {
+        var pending=new IntelSync.Note("station",gate.target(),herald,"miners","smith",45000,45,23000,false);
+        var inspected=new IntelSync.Note("station",gate.target(),herald,"miners","smith",45000,45,23000,true);
+        deliver(null,gate,pending);
+        IntelSync.pin(world,pending,false);
+        deliver(null,gate,inspected);
+        assertTrue(IntelSync.selected(world,inspected,false));
+        assertEquals(gate.target(),IntelSync.pin(world).pos());
+        deliver(null,gate,new IntelSync.Note("debris",gate.target(),herald,"miners","smith",83000,46,81000,false));
         assertNull(IntelSync.pin(world));
     }
 }

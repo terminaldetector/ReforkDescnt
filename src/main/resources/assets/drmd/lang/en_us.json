@@ -900,5 +900,16 @@
   "drmd.babel.journal.history": "Recorded at the time of the conversation. Conditions may have changed.",
   "dialogue.drmd.contact.kits": "Workshop kits %s/%s. Hold raw iron in your main hand and empty your off hand. One piece adds one kit.",
   "dialogue.drmd.contact.stock_full": "We have a full stock of kits. Keep your iron.",
-  "dialogue.drmd.contact.supplied": "We received your raw iron and added one repair kit to the workshop."
+  "dialogue.drmd.contact.supplied": "We received your raw iron and added one repair kit to the workshop.",
+  "drmd.babel.journal.orbit": "Orbit",
+  "drmd.babel.journal.impact": "Impact #%s  ·  Day %s",
+  "drmd.babel.journal.contact": "Conversation on day %s  ·  %s  ·  %s",
+  "drmd.babel.journal.inspect": "In Survival, get within 8 blocks of the impact site.",
+  "drmd.babel.journal.inspected": "You inspected the impact site. Task complete.",
+  "dialogue.drmd.contact.station": "The station struck the ground. Investigate the site at %s.",
+  "dialogue.drmd.contact.debris": "Debris damaged the surface. Investigate the impact at %s.",
+  "dialogue.drmd.contact.impact": "An impact scar was recorded at %s. Its cause is unknown.",
+  "dialogue.drmd.contact.survey_task": "Inspect impact #%s within 8 blocks. Pin it under Journal → Reports → Orbit.",
+  "dialogue.drmd.contact.survey_seen": "Impact #%s inspected.",
+  "dialogue.drmd.contact.survey_done": "Impact #%s inspected. %s · reputation %s"
 }

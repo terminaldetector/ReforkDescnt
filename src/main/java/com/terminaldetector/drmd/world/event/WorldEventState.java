@@ -48,12 +48,22 @@ public class WorldEventState extends PersistentState {
 	public static final int IMPACT_HISTORY = 64;
 	private final ArrayDeque<TerrainImpactRecord> impacts = new ArrayDeque<>();
 
+	public long latestImpactId() {
+		var last = impacts.peekLast();
+		return last == null ? 0L : last.id();
+	}
+
 	public List<TerrainImpactRecord> recentImpacts() {
 		return List.copyOf(impacts);
 	}
 
 	public TerrainImpactRecord recordImpact(long tick, UUID body, UUID construction, long bodyRevision, List<BlockPos> changed) {
-		var report = new TerrainImpactRecord(nextId, tick, body, construction, bodyRevision, changed);
+		return recordImpact(tick, body, construction, bodyRevision, changed, TerrainImpactRecord.Kind.UNKNOWN);
+	}
+
+	public TerrainImpactRecord recordImpact(long tick, UUID body, UUID construction, long bodyRevision,
+	                                        List<BlockPos> changed, TerrainImpactRecord.Kind kind) {
+		var report = new TerrainImpactRecord(nextId, tick, body, construction, bodyRevision, changed, kind);
 		nextId++;
 		if (impacts.size() == IMPACT_HISTORY) impacts.removeFirst();
 		impacts.addLast(report);

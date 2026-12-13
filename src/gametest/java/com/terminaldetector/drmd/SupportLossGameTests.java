@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.physics.PhysicsProfileState;
+import com.terminaldetector.drmd.world.enclave.OrbitalSurveyFixture;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import net.minecraft.block.Blocks;
@@ -77,6 +78,27 @@ public final class SupportLossGameTests {
             bodies.forEach(BlockBodyEntity::discard);
             chunks.close();
             c.complete();
+        });
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="enclave-orbit",tickLimit=300)
+    public void anImpactCanBeReportedAndInspectedOnlyOnce(TestContext c) {
+        var herald = new BlockPos(1536072, 124, 1536072);
+        var ground = herald.east(24);
+        var chunks = new AiFixtureChunks(c.getWorld(), herald.east(12), 1);
+        var survey = new OrbitalSurveyFixture(c, herald, ground);
+        c.runAtEveryTick(() -> {
+            c.getWorld().resetIdleTimeout();
+            try {
+                c.assertTrue(c.getTick() < 290, "timed out waiting for the orbital report or inspection");
+                if (!chunks.entityTicking(herald, ground) || !survey.tick()) return;
+                survey.close();
+                chunks.close();
+                c.complete();
+            } catch (Throwable failure) {
+                try { survey.close(); } finally { chunks.close(); }
+                throw failure;
+            }
         });
     }
 
