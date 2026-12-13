@@ -12,7 +12,12 @@ def prepareForge = tasks.register('prepareForge', Exec) {
     commandLine python, 'scripts/forge/build.py', 'prepare', work, gradle.gradleUserHomeDir, gradle.startParameter.offline
 }
 
+evaluationDependsOn(':hyrender-core')
+def core = project(':hyrender-core').sourceSets.main
+sourceSets.main.java.exclude '**/drmd/hyrender/core/**', '**/drmd/world/micro/MicroGrid.java'
+sourceSets.test.java.exclude '**/drmd/hyrender/core/**'
 dependencies {
+    implementation project(':hyrender-core')
     implementation files(providers.provider {
         def cp = new File(work, 'compile.cp')
         cp.exists() ? cp.readLines() : []
@@ -28,6 +33,7 @@ tasks.withType(JavaCompile).configureEach {
     options.compilerArgs.add('-proc:none')
 }
 test {
+    dependsOn ":hyrender-core:test"
     useJUnitPlatform()
     testLogging { events 'failed'; exceptionFormat 'full' }
 }
@@ -128,10 +134,10 @@ def releaseName = "${project.archives_base_name}-${project.version}"
 def artifact = layout.buildDirectory.file("libs/${releaseName}.jar").get().asFile
 def packageForge = tasks.register('packageForge', Exec) {
     dependsOn classes, prepareForge
-    inputs.files(sourceSets.main.output, fileTree('scripts/forge') { include '*.py', '*.java' }, file('LICENSE'))
+    inputs.files(core.output, sourceSets.main.output, fileTree('scripts/forge') { include '*.py', '*.java' }, file('LICENSE'))
     outputs.file(artifact)
     commandLine python, 'scripts/forge/build.py', 'package', work, sourceSets.main.output.resourcesDir,
-            artifact, compileJava.destinationDirectory.get().asFile, project.version
+            artifact, compileJava.destinationDirectory.get().asFile, project.version, core.output.classesDirs.singleFile
 }
 assemble.dependsOn(packageForge)
 
@@ -152,7 +158,7 @@ tasks.register('packageNeoForge', Exec) {
     def neoVersion = project.version.toString().replace('-forge.', '-neoforge.')
     def neoWork = file(findProperty('neoWorkDir') ?: new File(work, 'neo-21.1.219'))
     def output = new File(artifact.parent, "${project.archives_base_name}-${neoVersion}.jar")
-    inputs.files(sourceSets.main.allSource, fileTree('src/neoforge'), fileTree('scripts/forge') {
+    inputs.files(core.allSource, sourceSets.main.allSource, fileTree('src/neoforge'), fileTree('scripts/forge') {
         include '*.py', '*.java'
     }, file('LICENSE'), sourceSets.main.output.resourcesDir)
     outputs.file(output)

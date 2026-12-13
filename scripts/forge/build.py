@@ -101,7 +101,7 @@ def prepare_forge(work, home, offline):
         (work/f'{name}.cp').write_text('\n'.join(map(str, dict.fromkeys(paths))))
 
 
-def release(work, resources, output, classes, edition):
+def release(work, resources, output, classes, edition, core):
     output.parent.mkdir(exist_ok=True, parents=True)
     tiny, game = work/'dev.tiny', work/'game.jar'
     extras = work/'mixinextras.jar'
@@ -109,7 +109,7 @@ def release(work, resources, output, classes, edition):
     remap = ['java', '-Xmx1200m', '-cp', toolcp, 'ForgeRemap']
     prod = work/'forge-mojmap.jar'
     prod.unlink(missing_ok=True)
-    subprocess.run([*remap, 'prod', tiny, game, prod, classes], check=True)
+    subprocess.run([*remap, 'prod', tiny, game, prod, classes, core], check=True)
     draft = work/'forge-package.jar'
     package(prod, extras, resources, draft, edition)
     shutil.copyfile(draft, output)
@@ -120,6 +120,6 @@ if __name__ == '__main__':
     if sys.argv[1] == 'prepare':
         prepare_forge(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4].lower() == 'true')
     elif sys.argv[1] == 'package':
-        release(*map(Path, sys.argv[2:6]), sys.argv[6])
+        release(*map(Path, sys.argv[2:6]), sys.argv[6], Path(sys.argv[7]))
     else:
         sys.exit('Expected prepare or package')

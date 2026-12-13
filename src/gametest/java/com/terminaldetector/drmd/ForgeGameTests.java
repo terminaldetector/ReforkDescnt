@@ -42,6 +42,7 @@ public final class ForgeGameTests {
 
     private static void registerSupportTests(RegisterGameTestsEvent event) {
         event.register(SupportLossGameTests.class);
+        event.register(HyRenderGameTests.class);
         event.register(TripodPhysicsGameTests.class);
         event.register(TripodCargoGameTests.class);
         event.register(UfoBeaconGameTests.class);

@@ -59,7 +59,7 @@ public final class BlockDamage {
 		if (state.isAir() || !isDamageable(world, pos, state)) return HitResult.UNCHANGED;
 
 		var carved = world.getBlockEntity(pos) instanceof CarvedBlockEntity existing ? existing : null;
-		if (strokeEnd != null && carved != null && carved.thermalReadOnly()) return HitResult.UNCHANGED;
+		if (carved != null && carved.thermalReadOnly()) return HitResult.UNCHANGED;
 		long before = carved != null ? carved.mask() : MicroGrid.FULL;
 		double radius = radiusFor(state, world, pos, damage);
 		if (radius <= 0) return HitResult.UNCHANGED;
@@ -77,15 +77,12 @@ public final class BlockDamage {
 		}
 		if (after == before) return HitResult.UNCHANGED;
 
-		MicroStore store = MicroStore.get(world);
 		if (MicroGrid.isEmpty(after)) {
 			destroy(world, pos, sourceOf(world, pos, state));
-			store.clear(pos);
 			return HitResult.DESTROYED;
 		}
 
 		if (!applyShape(world, pos, state, after)) return HitResult.UNCHANGED;
-		store.set(pos, after);
 		var stage = MicroGrid.stage(after);
 		if (stage != MicroGrid.stage(before)) announceStage(world, pos, sourceOf(world, pos, state), stage);
 		return HitResult.CARVED;
@@ -103,13 +100,14 @@ public final class BlockDamage {
 	 */
 	private static boolean applyShape(ServerWorld world, BlockPos pos, BlockState state, long mask) {
 		if (state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.CARVED)) {
-			if (world.getBlockEntity(pos) instanceof CarvedBlockEntity carved) carved.setMask(mask);
-			else return false;
+			if (!(world.getBlockEntity(pos) instanceof CarvedBlockEntity carved)) return false;
+            var before = carved.geometry();
+            if (!carved.submit(new com.terminaldetector.drmd.hyrender.core.EditRequest(
+                    before.nextOperation(), before.revision(), before.mask() & ~mask, 0))) return false;
 		} else {
 			if (CarvedBlock.replace(world, pos, state, mask) == null) return false;
 		}
 		world.setBlockBreakingInfo(breakerId(pos), pos, MicroGrid.crackStage(mask));
-		com.terminaldetector.drmd.world.store.SurfaceIngest.onGroundChanged(world, pos);
 		return true;
 	}
 
@@ -139,7 +137,6 @@ public final class BlockDamage {
 		long after = MicroGrid.carve(before, .5+toward.x, .5+toward.y, .5+toward.z, radius);
 		if (after == before || MicroGrid.isEmpty(after)) return false;
 		if (!applyShape(world,pos,state,after)) return false;
-		MicroStore.get(world).set(pos,after);
 		return true;
 	}
 
@@ -166,7 +163,9 @@ public final class BlockDamage {
 
 	public static boolean isDamageable(ServerWorld world, BlockPos pos, BlockState state) {
 		if (loadedState(world,pos).isEmpty()) return false;
-		if (state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.CARVED) || state.getBlock() instanceof com.terminaldetector.drmd.world.geometry.OrganicBlock) return true;
+		if (state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.CARVED))
+            return world.getBlockEntity(pos) instanceof CarvedBlockEntity c && !c.thermalReadOnly();
+        if (state.getBlock() instanceof com.terminaldetector.drmd.world.geometry.OrganicBlock) return true;
 		// Generic carving cannot preserve inventories, fluids or the geometry of partial blocks.
 		if (world.getBlockEntity(pos) != null || !state.getFluidState().isEmpty()
 				|| !state.isFullCube(world, pos) || state.isOf(net.minecraft.block.Blocks.TNT)) return false;

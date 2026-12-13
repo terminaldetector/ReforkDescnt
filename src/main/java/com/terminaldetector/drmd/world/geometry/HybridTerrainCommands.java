@@ -5,6 +5,9 @@ import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
 import com.terminaldetector.drmd.forge.command.v2.CommandRegistrationCallback;
+import com.terminaldetector.drmd.hyrender.core.EditRequest;
+import com.terminaldetector.drmd.world.edit.WorldEditSafety;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import net.minecraft.block.Block;
 import net.minecraft.command.argument.BlockPosArgumentType;
 import net.minecraft.registry.RegistryKeys;
@@ -36,9 +39,64 @@ public final class HybridTerrainCommands {
                         }
                     }))));
             }
+            // Inclusive X/Y/Z indices in the existing 4³ lattice. Never expose direct BE writes to a client.
+            var cut = argument("cell", BlockPosArgumentType.blockPos());
+            var tail = argument("z1", IntegerArgumentType.integer(0, 3)).executes(ctx -> {
+                var source = ctx.getSource();
+                var world = source.getWorld();
+                var pos = BlockPosArgumentType.getLoadedBlockPos(ctx, "cell");
+                if (!WorldEditSafety.mayChange(world, pos, source.getEntity())) return 0;
+                int x = IntegerArgumentType.getInteger(ctx, "x0"), y = IntegerArgumentType.getInteger(ctx, "y0"),
+                        z = IntegerArgumentType.getInteger(ctx, "z0");
+                int u = IntegerArgumentType.getInteger(ctx, "x1"), v = IntegerArgumentType.getInteger(ctx, "y1"),
+                        w = IntegerArgumentType.getInteger(ctx, "z1");
+                long removed = MicroGrid.build((i,j,k) -> between(i,x,u) && between(j,y,v) && between(k,z,w));
+                var piece = cut(world,pos,removed);
+                if (piece == null) {
+                    source.sendError(Text.literal("No change. Select a loaded, carvable block and leave some material."));
+                    return 0;
+                }
+                return inspect(source,piece);
+            });
+            for (String name : new String[]{"y1","x1","z0","y0","x0"})
+                tail = argument(name, IntegerArgumentType.integer(0, 3)).then(tail);
+            root.then(literal("cut").then(cut.then(tail)));
+            root.then(literal("inspect").then(argument("cell",BlockPosArgumentType.blockPos()).executes(ctx -> {
+                var pos = BlockPosArgumentType.getLoadedBlockPos(ctx,"cell");
+                var source = ctx.getSource();
+                if (!(source.getWorld().getBlockEntity(pos) instanceof CarvedBlockEntity piece)) return 0;
+                return inspect(source,piece);
+            })));
             dispatcher.register(root);
         });
     }
+    private static boolean between(int n, int a, int b) {
+        return n >= Math.min(a,b) && n <= Math.max(a,b);
+    }
+
+    private static int inspect(net.minecraft.server.command.ServerCommandSource source, CarvedBlockEntity piece) {
+        var snapshot = piece.geometry();
+        int count = Long.bitCount(snapshot.mask());
+        String profile = piece.organic() ? "smooth" : piece.authoredRigid() ? "rigid" : "fracture";
+        source.sendFeedback(() -> Text.literal("HyRender · " + profile + " · " + count + "/64 · revision "
+                + snapshot.revision() + " · " + piece.getPos().toShortString()), false);
+        return count;
+    }
+
+    private static CarvedBlockEntity cut(ServerWorld world, BlockPos pos, long removed) {
+        var state = world.getBlockState(pos);
+        if (!BlockDamage.isDamageable(world,pos,state)) return null;
+        var piece = world.getBlockEntity(pos) instanceof CarvedBlockEntity c ? c : null;
+        long before = piece == null ? MicroGrid.FULL : piece.mask();
+        if ((before & removed) == 0 || (before & ~removed) == 0) return null;
+        if (piece == null) piece = CarvedBlock.replace(world,pos,state,MicroGrid.FULL);
+        if (piece == null || piece.thermalReadOnly()) return null;
+        var snapshot = piece.geometry();
+        if (!piece.submit(new EditRequest(snapshot.nextOperation(),snapshot.revision(),removed,0))) return null;
+        world.getChunkManager().getLightingProvider().checkBlock(pos);
+        return piece;
+    }
+
     public static int apply(ServerWorld world,BlockPos from,BlockPos to,boolean organic) {
         if (!com.terminaldetector.drmd.world.access.CubicAvailability.onWorldThread(world))
             throw new IllegalArgumentException("Terrain authoring requires the world owner thread");

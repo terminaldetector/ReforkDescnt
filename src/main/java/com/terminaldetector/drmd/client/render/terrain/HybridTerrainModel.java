@@ -195,7 +195,10 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         long seed = data.source().getRenderingSeed(pos);
         random.setSeed(seed);
         var unculled = source.getQuads(data.source(), null, random, extra, layer);
-        var out = new ArrayList<BakedQuad>(faces.size() * 2);
+        // A rigid patch is exactly planar, including around holes. Preserve the
+        // source UVs and flat normals in one quad instead of two padded triangles.
+        boolean triangulate = !data.rigid() && (data.organic() || data.mask() != MicroGrid.FULL);
+        var out = new ArrayList<BakedQuad>(faces.size() * (triangulate ? 2 : 1));
         var client = MinecraftClient.getInstance();
         // HybridMesh groups faces by direction. Resolve template quads only for visible sides.
         int last = -1;
@@ -232,7 +235,7 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
             for (int index=0;index<templates.size();index++) {
                 var template=templates.get(index);
                 int colour=colours[index];
-                if (data.organic() || data.mask() != MicroGrid.FULL) {
+                if (triangulate) {
                     emit(out, face, TRIANGLE_A, template, colour, source, data.heat() > 0, lighting);
                     emit(out, face, TRIANGLE_B, template, colour, source, data.heat() > 0, lighting);
                 } else {

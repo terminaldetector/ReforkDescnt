@@ -10,18 +10,19 @@ def gameTests = sourceSets.create('gametest') {
 tasks.named('check') { dependsOn gameTests.classesTaskName }
 dependencies { gametestCompileOnly "com.google.code.findbugs:jsr305:3.0.2" }
 
+def coreClasses = project(':hyrender-core').sourceSets.main.output.classesDirs
 def forgeCache = file(findProperty('forgeWorkDir') ?: new File(gradle.gradleUserHomeDir, 'caches/ungravity/forge-52.1.2'))
 def mapped = layout.buildDirectory.file('forge-checks/gametest/classes.jar').get().asFile
 def remap = tasks.register('remapGametestClasses', JavaExec) {
     dependsOn gameTests.classesTaskName, 'prepareForge'
-    inputs.files(gameTests.output.classesDirs, sourceSets.main.output.classesDirs,
+    inputs.files(coreClasses, gameTests.output.classesDirs, sourceSets.main.output.classesDirs,
             file('scripts/forge/ForgeRemap.java'), file('scripts/forge/map_join.py'))
     outputs.file(mapped)
     mainClass = 'ForgeRemap'
     maxHeapSize = '1000m'
     classpath = files(providers.provider { new File(forgeCache, 'tool.cp').readLines() })
     args 'prod', new File(forgeCache, 'dev.tiny'), new File(forgeCache, 'game.jar'), mapped,
-            sourceSets.main.output.classesDirs.singleFile, gameTests.output.classesDirs.singleFile
+            sourceSets.main.output.classesDirs.singleFile, gameTests.output.classesDirs.singleFile, coreClasses.singleFile
     doFirst {
         mapped.parentFile.mkdirs()
         Files.deleteIfExists(mapped.toPath())

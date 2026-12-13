@@ -33,9 +33,13 @@ public final class HybridTerrain {
     }
 
     /** Immutable snapshot; a mesh worker must never retain a live block entity. */
-    public record Data(BlockState source,long mask,boolean organic,java.util.List<com.terminaldetector.drmd.world.micro.ThermalBore> bores,int heat) {
+    public record Data(BlockState source,long mask,boolean organic,java.util.List<com.terminaldetector.drmd.world.micro.ThermalBore> bores,int heat,
+                       long revision, boolean rigid) {
+        public Data(BlockState source, long mask, boolean organic, java.util.List<com.terminaldetector.drmd.world.micro.ThermalBore> bores, int heat) {
+            this(source,mask,organic,bores,heat,0,false);
+        }
         public Data(BlockState source,long mask,boolean organic){this(source,mask,organic,java.util.List.of(),0);}
-        public Data {bores=java.util.List.copyOf(bores);if(bores.size()>2||heat<0||heat>3)throw new IllegalArgumentException("thermal render bounds");}
+        public Data {bores=java.util.List.copyOf(bores);if(revision<0||rigid&&organic||bores.size()>2||heat<0||heat>3)throw new IllegalArgumentException("thermal render bounds");}
         public HybridMaterialPolicy material(){return HybridMaterialPolicy.of(organic,mask,heat,!bores.isEmpty(),false);}
         private HybridMesh.Block meshBlock(boolean occludes,boolean anchorEmpty){
             if (organic && mask == MicroGrid.FULL && heat == 0 && bores.isEmpty()) return naturalBlock(source, occludes);
@@ -44,7 +48,7 @@ public final class HybridTerrain {
                     ? HybridMaterialPolicy.Relief.forHardness(source.getHardness(EmptyBlockView.INSTANCE, BlockPos.ORIGIN))
                     : HybridMaterialPolicy.Relief.DENSE;
             return new HybridMesh.Block(mask, policy.smooth(), policy.anchor(), occludes, bores,
-                    NaturalGeometry.logAxis(source), relief);
+                    NaturalGeometry.logAxis(source), relief, rigid);
         }
     }
 

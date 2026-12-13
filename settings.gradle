@@ -1,1 +1,2 @@
 rootProject.name = 'drmd-6dof'
+include 'hyrender-core'

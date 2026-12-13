@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.geometry;
 
 import com.terminaldetector.drmd.world.micro.MicroGrid;
+import com.terminaldetector.drmd.hyrender.render.QuarterFaces;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -9,7 +10,12 @@ public final class HybridMesh {
     public enum LogAxis {NONE, X, Y, Z}
     public record Block(long mask, boolean organic, boolean anchor, boolean occludes,
                         List<com.terminaldetector.drmd.world.micro.ThermalBore> bores, LogAxis logAxis,
-                        HybridMaterialPolicy.Relief relief) {
+                        HybridMaterialPolicy.Relief relief, boolean rigid) {
+        public Block(long mask, boolean organic, boolean anchor, boolean occludes,
+                     List<com.terminaldetector.drmd.world.micro.ThermalBore> bores, LogAxis logAxis,
+                     HybridMaterialPolicy.Relief relief) {
+            this(mask, organic, anchor, occludes, bores, logAxis, relief, false);
+        }
         public Block(long mask,boolean organic,boolean anchor,boolean occludes){this(mask,organic,anchor,occludes,List.of(),LogAxis.NONE);}
         public Block(long mask,boolean organic,boolean anchor,boolean occludes,List<com.terminaldetector.drmd.world.micro.ThermalBore> bores){this(mask,organic,anchor,occludes,bores,LogAxis.NONE);}
         public Block(long mask, boolean organic, boolean anchor, boolean occludes,
@@ -18,6 +24,10 @@ public final class HybridMesh {
         }
         public Block {
             bores = List.copyOf(bores);
+            if (rigid) {
+                if (organic || !bores.isEmpty()) throw new IllegalArgumentException("projected rigid cell");
+                anchor = true;
+            }
             java.util.Objects.requireNonNull(logAxis);
             java.util.Objects.requireNonNull(relief);
             if (bores.size() > 2) throw new IllegalArgumentException("thermal shape budget");
@@ -55,6 +65,14 @@ public final class HybridMesh {
             points[index(x,y,z)] = new Point(x*.25,y*.25,z*.25);
         return points;
     }
+    // The cold, authored lattice never moves. Share its immutable vertex attributes
+    // across blocks and mesh workers. ZERO selects the per-face normal in the baker.
+    private static final Vertex[] RIGID_VERTICES = rigidVertices();
+    private static Vertex[] rigidVertices() {
+        var result = new Vertex[LATTICE.length];
+        for (int i=0; i<result.length; i++) result[i] = new Vertex(LATTICE[i], LATTICE[i], ZERO);
+        return result;
+    }
     private final Neighbourhood neighbours;
     private final Block self;
     private final boolean thermal, axisAware, fracture;
@@ -69,6 +87,10 @@ public final class HybridMesh {
     public HybridMesh(Neighbourhood neighbours) {
         this.neighbours = neighbours;
         self = neighbours.at(0,0,0);
+        if (self.rigid) {
+            thermal = axisAware = fracture = smoothLighting = false;
+            return;
+        }
         boolean hasBore = false, hasLog = false, hasCut = false;
         for (Block block : neighbours.blocks) {
             hasBore |= !block.bores.isEmpty();
@@ -174,7 +196,7 @@ public final class HybridMesh {
         for (int dy=0; dy<2; dy++) for (int dz=0; dz<2; dz++) for (int dx=0; dx<2; dx++) {
             int qx=x+dx-1, qy=y+dy-1, qz=z+dz-1;
             Block block=neighbours.at(qx >> 2, qy >> 2, qz >> 2);
-            if (block.logAxis != LogAxis.NONE || (block.anchor && block.mask == MicroGrid.FULL)) return ZERO;
+            if (block.rigid || block.logAxis != LogAxis.NONE || (block.anchor && block.mask == MicroGrid.FULL)) return ZERO;
             damaged |= (block.mask != 0 && block.mask != MicroGrid.FULL) || !block.bores.isEmpty();
             if (!MicroGrid.get(block.mask, qx & 3, qy & 3, qz & 3)) continue;
             gx += 1 - 2*dx;
@@ -230,30 +252,33 @@ public final class HybridMesh {
      * Intact engineered interfaces, log cross-sections and analytic thermal rims remain authoritative.
      * This is a small relaxation of the existing damage lattice, never a change to its occupancy mask. */
     private Point cavityOffset(int x,int y,int z) {
-        boolean[] solid=new boolean[8];boolean damaged=false;
+        int solid=0;boolean damaged=false;
         double smoothing = 0;
         int occupiedCells = 0;
         for(int dy=0;dy<2;dy++)for(int dz=0;dz<2;dz++)for(int dx=0;dx<2;dx++) {
             int qx=x+dx-1,qy=y+dy-1,qz=z+dz-1;
             var block=neighbours.at(Math.floorDiv(qx,4),Math.floorDiv(qy,4),Math.floorDiv(qz,4));
-            if(block.anchor&&block.mask==MicroGrid.FULL||!block.bores.isEmpty()||block.logAxis!=LogAxis.NONE)return ZERO;
+            if(block.rigid||block.anchor&&block.mask==MicroGrid.FULL||!block.bores.isEmpty()||block.logAxis!=LogAxis.NONE)return ZERO;
             damaged|=block.mask!=0&&block.mask!=MicroGrid.FULL;
             int index = (dy*2+dz)*2+dx;
-            solid[index] = MicroGrid.get(block.mask,Math.floorMod(qx,4),Math.floorMod(qy,4),Math.floorMod(qz,4));
-            if (solid[index]) {
+            if (MicroGrid.get(block.mask, qx&3, qy&3, qz&3)) {
+                solid |= 1 << index;
                 smoothing += block.relief.smoothing();
                 occupiedCells++;
             }
         }
         if(!damaged || occupiedCells == 0)return ZERO;
-        Point sum=ZERO;int count=0;
+        int a=0, b=0, c=0, count=0;
         for(int dy=0;dy<2;dy++)for(int dz=0;dz<2;dz++)for(int dx=0;dx<2;dx++) {
             int i=(dy*2+dz)*2+dx;
-            if(dx==0&&solid[i]!=solid[i+1]){sum=sum.plus(new Point(0,dy-.5,dz-.5));count++;}
-            if(dy==0&&solid[i]!=solid[i+4]){sum=sum.plus(new Point(dx-.5,0,dz-.5));count++;}
-            if(dz==0&&solid[i]!=solid[i+2]){sum=sum.plus(new Point(dx-.5,dy-.5,0));count++;}
+            int bit=(solid>>i)&1;
+            if(dx==0 && bit!=((solid>>(i+1))&1)){b+=2*dy-1;c+=2*dz-1;count++;}
+            if(dy==0 && bit!=((solid>>(i+4))&1)){a+=2*dx-1;c+=2*dz-1;count++;}
+            if(dz==0 && bit!=((solid>>(i+2))&1)){a+=2*dx-1;b+=2*dy-1;count++;}
         }
-        return count == 0 ? ZERO : sum.times(.375 * MicroGrid.CELL_SIZE * smoothing / (occupiedCells * count));
+        if (count==0 || (a|b|c)==0) return ZERO;
+        double scale=.1875 * MicroGrid.CELL_SIZE * smoothing / (occupiedCells * count);
+        return new Point(a*scale,b*scale,c*scale);
     }
 
     /** Same eight world blocks choose the offset on either side of any section boundary. */
@@ -302,6 +327,7 @@ public final class HybridMesh {
     private static int index(int x,int y,int z) { return (y*5+z)*5+x; }
 
     public Point vertex(int x,int y,int z) {
+        if (self.rigid) return LATTICE[index(x,y,z)];
         if (vertices == null) vertices = new Point[125];
         int index = index(x,y,z);
         Point point = vertices[index];
@@ -317,12 +343,6 @@ public final class HybridMesh {
         return vertices[index] = point;
     }
 
-    private boolean occupied(int x,int y,int z) {
-        if (MicroGrid.inRange(x,y,z)) return MicroGrid.get(self.mask,x,y,z);
-        Block b=neighbours.at(Math.floorDiv(x,4),Math.floorDiv(y,4),Math.floorDiv(z,4));
-        return b.occludes && MicroGrid.get(b.mask,Math.floorMod(x,4),Math.floorMod(y,4),Math.floorMod(z,4));
-    }
-
     public List<Face> faces() {
         if (self.mask == 0) return List.of();
         if (self.mask == MicroGrid.FULL) {
@@ -333,47 +353,55 @@ public final class HybridMesh {
             }
             if (buried) return List.of();
         }
-        prepareCorners();
+        if (!self.rigid) prepareCorners();
         boolean featureAware=axisAware||thermal||fracture||bendCount!=0;
         List<Face> out=new ArrayList<>();
         Vertex[] shared=null;
-        for (int d=0;d<6;d++) for (int slice=0;slice<4;slice++) {
-            int plane=slice+(d%2==1?1:0);
-            int visible=0;
-            if (self.mask==MicroGrid.FULL) {
-                if (plane!=0 && plane!=4) continue;
-                var side = neighbours.at(STEPS[d][0],STEPS[d][1],STEPS[d][2]);
-                if (side.occludes && side.mask==MicroGrid.FULL) continue;
-                if (!side.occludes || side.mask==0) visible=0xffff;
-            }
-            if (visible==0) for (int v=0;v<4;v++) for (int u=0;u<4;u++) {
-                int x=d<4?u:slice, y=d<2?slice:v, z=d<2?v:d<4?slice:u;
-                if (MicroGrid.get(self.mask,x,y,z) && !occupied(x+STEPS[d][0],y+STEPS[d][1],z+STEPS[d][2]))
-                    visible |= 1 << (v*4+u);
-            }
-            if (visible==0) continue;
-            boolean merge = featureAware || !self.organic || planar(d,slice);
-            if (visible==0xffff && merge && !featureAware) {
-                out.add(face(d,plane,0,0,4,4,null));
-                continue;
-            }
-            if (shared==null) shared=new Vertex[125];
-            while (visible!=0) {
-                int first=Integer.numberOfTrailingZeros(visible);
-                int u=first&3,v=first>>2,width=1,height=1;
-                // Thermal projection is nonlinear even on engineered material: never replace its
-                // actual rim/crease with a large quad whose interior skips the shared vertices.
-                if (merge) {
-                    while (u+width<4 && (visible & (1 << (first+width)))!=0
-                        &&(!featureAware||mergePatch(d,plane,u,v,width+1,height))) width++;
-                    outer: while (v+height<4) {
-                        for (int i=0;i<width;i++) if ((visible & (1 << (first+height*4+i)))==0) break outer;
-                        if(featureAware&&!mergePatch(d,plane,u,v,width,height+1))break;
-                        height++;
+        for (int d=0;d<6;d++) {
+            var side=neighbours.at(STEPS[d][0],STEPS[d][1],STEPS[d][2]);
+            long exposed=QuarterFaces.exposed(self.mask,side.occludes?side.mask:0,d);
+            if (exposed==0) continue;
+            // A complete cell only contributes its outermost slice.
+            int start=self.mask==MicroGrid.FULL && (d&1)!=0 ? 3 : 0;
+            int end=self.mask==MicroGrid.FULL ? start+1 : 4;
+            for (int slice=start;slice<end;slice++) {
+                int plane=slice+(d&1);
+                int visible=QuarterFaces.slice(exposed,d,slice);
+                if (visible==0) continue;
+                if (self.rigid) {
+                    while (visible!=0) {
+                        int first=Integer.numberOfTrailingZeros(visible);
+                        int rect=QuarterFaces.rectangle(visible);
+                        int width=Integer.bitCount((rect>>>first)&15);
+                        int height=(31-Integer.numberOfLeadingZeros(rect)-first)/4+1;
+                        out.add(face(d,plane,first&3,first>>2,width,height,null));
+                        visible ^= rect;
                     }
+                    continue;
                 }
-                for (int j=0;j<height;j++) visible &= ~(((1 << width)-1) << (first+j*4));
-                out.add(face(d,plane,u,v,width,height,shared));
+                boolean merge = featureAware || !self.organic || planar(d,slice);
+                if (visible==0xffff && merge && !featureAware) {
+                    out.add(face(d,plane,0,0,4,4,null));
+                    continue;
+                }
+                if (shared==null) shared=new Vertex[125];
+                while (visible!=0) {
+                    int first=Integer.numberOfTrailingZeros(visible);
+                    int u=first&3,v=first>>2,width=1,height=1;
+                    // Thermal projection is nonlinear even on engineered material: never replace its
+                    // actual rim/crease with a large quad whose interior skips the shared vertices.
+                    if (merge) {
+                        while (u+width<4 && (visible & (1 << (first+width)))!=0
+                            &&(!featureAware||mergePatch(d,plane,u,v,width+1,height))) width++;
+                        outer: while (v+height<4) {
+                            for (int i=0;i<width;i++) if ((visible & (1 << (first+height*4+i)))==0) break outer;
+                            if(featureAware&&!mergePatch(d,plane,u,v,width,height+1))break;
+                            height++;
+                        }
+                    }
+                    for (int j=0;j<height;j++) visible &= ~(((1 << width)-1) << (first+j*4));
+                    out.add(face(d,plane,u,v,width,height,shared));
+                }
             }
         }
         return List.copyOf(out);
@@ -384,6 +412,7 @@ public final class HybridMesh {
     private Vertex faceVertex(int d,int plane,int u,int v,Vertex[] shared) {
         int x=d<4?u:plane, y=d<2?plane:v, z=d<2?v:d<4?plane:u;
         int key=index(x,y,z);
+        if (self.rigid) return RIGID_VERTICES[key];
         if (shared!=null && shared[key]!=null) return shared[key];
         Point tex=LATTICE[key];
         Vertex vertex=new Vertex(vertex(x,y,z),tex,smoothNormal(tex));

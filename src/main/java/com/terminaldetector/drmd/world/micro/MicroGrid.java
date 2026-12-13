@@ -215,63 +215,33 @@ public final class MicroGrid {
 		}
 	}
 
-	/**
-	 * The shape as boxes, merged.
-	 *
-	 * <p>Sixty-four separate cubes would be a correct collision shape and a ruinous one — every
-	 * entity test walks the list. Runs are merged along X and then rows merged along Z within a
-	 * layer, which is cheap to compute and turns the common cases (an intact block, a block with one
-	 * corner missing, a slab) into one or two boxes.
-	 */
+	/** Greedy X runs, then Z rectangles and Y prisms. Every occupied bit is consumed once. */
 	public static List<Box> boxes(long mask) {
 		List<Box> out = new ArrayList<>();
-		if (mask == EMPTY) return out;
-		if (mask == FULL) {
-			out.add(new Box(0, 0, 0, 1, 1, 1));
-			return out;
-		}
-		for (int y = 0; y < EDGE; y++) {
-			// Rows of X-runs in this layer, then merge identical rows along Z.
-			int z = 0;
-			while (z < EDGE) {
-				int x = 0;
-				while (x < EDGE) {
-					if (!get(mask, x, y, z)) {
-						x++;
-						continue;
-					}
-					int runEnd = x;
-					while (runEnd + 1 < EDGE && get(mask, runEnd + 1, y, z)) runEnd++;
-					// How many following rows have exactly this run.
-					int depth = 1;
-					while (z + depth < EDGE && rowMatches(mask, y, z + depth, x, runEnd)) depth++;
-					out.add(new Box(
-							x * CELL_SIZE, y * CELL_SIZE, z * CELL_SIZE,
-							(runEnd + 1) * CELL_SIZE, (y + 1) * CELL_SIZE, (z + depth) * CELL_SIZE));
-					// Consume the merged rows so they are not emitted again.
-					mask = clearRun(mask, y, z, depth, x, runEnd);
-					x = runEnd + 1;
-				}
-				z++;
+		while (mask != EMPTY) {
+			int first = Long.numberOfTrailingZeros(mask);
+			int x = first % EDGE, z = first / EDGE % EDGE, y = first / (EDGE * EDGE);
+			int width = Math.min(EDGE - x, Long.numberOfTrailingZeros(~(mask >>> first)));
+			long row = ((1L << width) - 1) << first;
+			long layer = row;
+			int depth = 1;
+			while (z + depth < EDGE) {
+				long next = row << (depth * EDGE);
+				if ((mask & next) != next) break;
+				layer |= next;
+				depth++;
 			}
+			mask &= ~layer;
+			int height = 1;
+			while (y + height < EDGE) {
+				long next = layer << (height * EDGE * EDGE);
+				if ((mask & next) != next) break;
+				mask &= ~next;
+				height++;
+			}
+			out.add(new Box(x * CELL_SIZE, y * CELL_SIZE, z * CELL_SIZE,
+					(x + width) * CELL_SIZE, (y + height) * CELL_SIZE, (z + depth) * CELL_SIZE));
 		}
 		return out;
-	}
-
-	private static boolean rowMatches(long mask, int y, int z, int fromX, int toX) {
-		for (int x = 0; x < EDGE; x++) {
-			boolean wanted = x >= fromX && x <= toX;
-			if (get(mask, x, y, z) != wanted) return false;
-		}
-		return true;
-	}
-
-	private static long clearRun(long mask, int y, int z, int depth, int fromX, int toX) {
-		for (int dz = 0; dz < depth; dz++) {
-			for (int x = fromX; x <= toX; x++) {
-				mask = clear(mask, x, y, z + dz);
-			}
-		}
-		return mask;
 	}
 }

@@ -163,8 +163,7 @@ public final class ThermalDrillCut {
                 }
                 boolean wrapped=carved==null;
                 if(wrapped){carved=CarvedBlock.replace(world,pos,state,after);if(carved==null)continue;}
-                else if(after!=mask)carved.setMask(after);
-                carved.setThermal(next);cursor.heated.set(candidate);budget.writes++;
+                carved.setThermal(next,after);cursor.heated.set(candidate);budget.writes++;
                 if(geometry){budget.cuts++;changes++;}
                 if(geometry||wrapped)updates(world,pos);
             }

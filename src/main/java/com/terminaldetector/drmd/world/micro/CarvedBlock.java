@@ -22,10 +22,17 @@ import com.terminaldetector.drmd.world.geometry.NaturalGeometry;
 import com.terminaldetector.drmd.world.geometry.OrganicBlock;
 import com.terminaldetector.drmd.world.geometry.OrganicMaterials;
 import com.terminaldetector.drmd.world.geometry.RigidTerrainBlock;
+import com.google.common.cache.CacheBuilder;
+import com.google.common.cache.CacheLoader;
+import com.google.common.cache.LoadingCache;
+import com.terminaldetector.drmd.hyrender.physics.RigidCellShape;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.util.shape.ArrayVoxelShape;
+import net.minecraft.util.shape.BitSetVoxelSet;
 
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * A block with a hole in it.
@@ -42,11 +49,9 @@ import java.util.concurrent.ConcurrentHashMap;
 public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.Waterloggable {
 	public static final MapCodec<CarvedBlock> CODEC = createCodec(CarvedBlock::new);
 
-	/** Shapes by mask. Bounded by how many distinct shapes the world actually contains. */
-	private static final Map<Long, VoxelShape> SHAPES = new ConcurrentHashMap<>();
-
-	/** Ceiling on the cache, so a pathological world cannot grow it without end. */
-	private static final int MAX_CACHED_SHAPES = 4096;
+	/** Occupancy is the entire key only for flat, authored geometry. Never retain a world or owner. */
+	private static final LoadingCache<Long, VoxelShape> SHAPES = CacheBuilder.newBuilder()
+			.maximumSize(4096).build(CacheLoader.from(mask -> new EngineeredShape(mask)));
 
 	public CarvedBlock(Settings settings) {
 		super(settings);
@@ -185,23 +190,54 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 	private static VoxelShape shapeAt(BlockView world, BlockPos pos) {
 		BlockEntity be = world.getBlockEntity(pos);
 		if (!(be instanceof CarvedBlockEntity carved)) return VoxelShapes.fullCube();
-		return carved.organic() || carved.mask()!=MicroGrid.FULL ? carved.organicShape(world) : shapeOf(carved.mask());
+		if (carved.organic()) return carved.organicShape(world);
+		long mask = carved.geometry().mask();
+		// Legacy cold fractures can have rounded cuts. Explicit rigid construction stays on the lattice.
+		if (carved.authoredRigid() || mask == MicroGrid.FULL) return shapeOf(mask);
+		return carved.organicShape(world);
 	}
 
-	/** The shape for a mask, built once and kept. */
 	public static VoxelShape shapeOf(long mask) {
 		if (mask == MicroGrid.FULL) return VoxelShapes.fullCube();
 		if (mask == MicroGrid.EMPTY) return VoxelShapes.empty();
-		VoxelShape cached = SHAPES.get(mask);
-		if (cached != null) return cached;
-		VoxelShape built = VoxelShapes.empty();
-		for (MicroGrid.Box box : MicroGrid.boxes(mask)) {
-			built = VoxelShapes.union(built, VoxelShapes.cuboid(
-					box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ()));
+		return SHAPES.getUnchecked(mask);
+	}
+
+	/** Vanilla motion queries read the same occupancy bits as the compact box and ray queries. */
+	private static final class EngineeredShape extends ArrayVoxelShape {
+		private final RigidCellShape proxy;
+
+		EngineeredShape(long mask) {
+			super(cells(mask), axis(), axis(), axis());
+			proxy = new RigidCellShape(mask);
 		}
-		built = built.simplify();
-		if (SHAPES.size() < MAX_CACHED_SHAPES) SHAPES.put(mask, built);
-		return built;
+
+		private static double[] axis() {
+			return new double[]{0, .25, .5, .75, 1};
+		}
+
+		private static BitSetVoxelSet cells(long mask) {
+			var cells = new BitSetVoxelSet(MicroGrid.EDGE, MicroGrid.EDGE, MicroGrid.EDGE);
+			for (; mask != 0; mask &= mask - 1) {
+				int bit = Long.numberOfTrailingZeros(mask);
+				cells.set(bit & 3, bit >>> 4, (bit >>> 2) & 3);
+			}
+			return cells;
+		}
+
+		@Override public void forEachBox(VoxelShapes.BoxConsumer visitor) {
+			for (var b : proxy.boxes()) {
+				visitor.consume(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ());
+			}
+		}
+
+		@Override public BlockHitResult raycast(Vec3d start, Vec3d end, BlockPos pos) {
+			var hit = proxy.raycast(start.x - pos.getX(), start.y - pos.getY(), start.z - pos.getZ(),
+					end.x - pos.getX(), end.y - pos.getY(), end.z - pos.getZ());
+			if (hit == null) return null;
+			return new BlockHitResult(start.lerp(end, hit.fraction()),
+					Direction.getFacing(hit.nx(), hit.ny(), hit.nz()), pos, hit.inside());
+		}
 	}
 
 	/**
@@ -221,13 +257,14 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 	public static CarvedBlockEntity replace(ServerWorld world, BlockPos pos, BlockState source, long mask) {
 		if (!com.terminaldetector.drmd.world.access.CubicAvailability.onWorldThread(world)
 				|| com.terminaldetector.drmd.world.access.WorldAccess.of(world).readIfLoaded(pos).isEmpty()) return null;
-		if (!(world.getBlockEntity(pos) instanceof CarvedBlockEntity)
-				&& !BlockDamage.isDamageable(world,pos,source)) return null;
+		var previous = world.getBlockEntity(pos);
+		if (!(previous instanceof CarvedBlockEntity) && !BlockDamage.isDamageable(world,pos,source)) return null;
 		boolean authoredRigid = source.getBlock() instanceof RigidTerrainBlock;
 		boolean organic = !authoredRigid && (source.getBlock() instanceof OrganicBlock || NaturalGeometry.applies(source));
 		BlockState trueSource = OrganicMaterials.materialSource(source);
 		long combinedMask = mask;
-		if (world.getBlockEntity(pos) instanceof CarvedBlockEntity existing) {
+		if (previous instanceof CarvedBlockEntity existing) {
+			if (existing.thermalReadOnly()) return null;
 			trueSource = existing.source();
 			combinedMask = mask & existing.mask();
 			organic = existing.naturalSurface();
@@ -261,14 +298,11 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 	public static void restore(ServerWorld world, BlockPos pos) {
 		if (!com.terminaldetector.drmd.world.access.CubicAvailability.onWorldThread(world)
 				|| com.terminaldetector.drmd.world.access.WorldAccess.of(world).readIfLoaded(pos).isEmpty()) return;
-		BlockEntity be = world.getBlockEntity(pos);
-		BlockState source = Blocks.STONE.getDefaultState();
-		if (be instanceof CarvedBlockEntity carved) {
-			source = carved.source();
-			if (carved.authoredRigid()) {
-				var rigid = OrganicMaterials.rigid(source);
-				if (rigid != null) source = rigid;
-			}
+		if (!(world.getBlockEntity(pos) instanceof CarvedBlockEntity carved) || carved.thermalReadOnly()) return;
+		BlockState source = carved.source();
+		if (carved.authoredRigid()) {
+			var rigid = OrganicMaterials.rigid(source);
+			if (rigid != null) source = rigid;
 		}
 		if (source.getBlock() instanceof CarvedBlock) source = Blocks.STONE.getDefaultState();
 		world.setBlockState(pos, source, Block.NOTIFY_ALL);

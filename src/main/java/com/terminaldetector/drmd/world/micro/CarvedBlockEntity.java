@@ -1,6 +1,14 @@
 package com.terminaldetector.drmd.world.micro;
 
 import com.terminaldetector.drmd.entity.ModBlockEntities;
+import com.terminaldetector.drmd.hyrender.core.CellAddress;
+import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
+import com.terminaldetector.drmd.hyrender.core.EditRequest;
+import com.terminaldetector.drmd.world.access.CubicAvailability;
+import com.terminaldetector.drmd.world.store.SurfaceIngest;
+import net.minecraft.nbt.NbtElement;
+import net.minecraft.server.world.ServerWorld;
+import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.block.BlockState;
 import com.terminaldetector.drmd.world.geometry.ForgeTerrainData;
 import net.minecraftforge.client.model.data.ModelData;
@@ -27,7 +35,14 @@ import net.minecraft.util.math.BlockPos;
  */
 public class CarvedBlockEntity extends BlockEntity {
 	private BlockState source = Blocks.STONE.getDefaultState();
-	private long mask = MicroGrid.FULL;
+	private static final AtomicLong GENERATIONS = new AtomicLong();
+    private volatile CellSnapshot geometry = new CellSnapshot(MicroGrid.FULL, 0, 0);
+    private final CellAddress address;
+    private NbtElement opaqueGeometry;
+
+    public CellSnapshot geometry() { return geometry; }
+    public CellAddress address() { return address; }
+    public boolean geometryReadOnly() { return opaqueGeometry != null; }
 	private boolean organic;
 	private boolean authoredRigid;
 	private ThermalDrillCell thermal;
@@ -39,20 +54,26 @@ public class CarvedBlockEntity extends BlockEntity {
 	public boolean naturalSurface() { return organic; }
 	public boolean authoredRigid() { return authoredRigid; }
 	public ThermalDrillCell thermal(){return thermal;}
-	public boolean thermalReadOnly(){return opaqueThermal!=null;}
+	public boolean thermalReadOnly(){return geometryReadOnly() || opaqueThermal!=null;}
 	public void setThermal(ThermalDrillCell value){
-		if(opaqueThermal!=null)throw new IllegalStateException("opaque thermal metadata cannot be replaced");
-		thermal=value;markDirty();sync();
+		setThermal(value, mask());
+    }
+
+    void setThermal(ThermalDrillCell value, long remaining) {
+        if(thermalReadOnly())throw new IllegalStateException("opaque thermal metadata cannot be replaced");
+		if (java.util.Objects.equals(value, thermal) && mask() == remaining) return;
+        thermal = value;
+        commit(mask() == remaining ? geometry.touch() : geometry.replace(remaining));
 		if(world instanceof net.minecraft.server.world.ServerWorld server&&value!=null&&value.heat()>0)
 			server.scheduleBlockTick(pos,getCachedState().getBlock(),Math.max(1,(int)Math.min(ThermalDrillCell.COOL_TICKS,value.coolAt()-server.getTime())));
 	}
 
 	public boolean authorSurface(boolean smooth) {
+		if (thermalReadOnly()) return false;
 		if (organic == smooth && authoredRigid == !smooth) return false;
 		organic = smooth;
 		authoredRigid = !smooth;
-		markDirty();
-		sync();
+		commit(geometry.touch());
 		return true;
 	}
 
@@ -68,7 +89,9 @@ public class CarvedBlockEntity extends BlockEntity {
     }
 
     public com.terminaldetector.drmd.world.geometry.HybridTerrain.Data getRenderData() {
-		return new com.terminaldetector.drmd.world.geometry.HybridTerrain.Data(source, mask, organic(),thermal==null?java.util.List.of():thermal.bores(),thermal==null?0:thermal.heat());
+		return new com.terminaldetector.drmd.world.geometry.HybridTerrain.Data(source, mask(), organic(),
+                thermal==null ? java.util.List.of() : thermal.bores(), thermal==null ? 0 : thermal.heat(),
+                geometry.revision(), authoredRigid && !organic());
 	}
 
 	public net.minecraft.util.shape.VoxelShape organicShape(net.minecraft.world.BlockView view) {
@@ -84,53 +107,83 @@ public class CarvedBlockEntity extends BlockEntity {
 
 	/** Geometry is rebuilt on damage, not once per block per rendered frame. */
 	public java.util.List<MicroGrid.Box> boxes() {
-		if (cachedBoxes == null || cachedMask != mask) {
-			cachedMask = mask;
-			cachedBoxes = java.util.List.copyOf(MicroGrid.boxes(mask));
+		if (cachedBoxes == null || cachedMask != mask()) {
+			cachedMask = mask();
+			cachedBoxes = java.util.List.copyOf(MicroGrid.boxes(cachedMask));
 		}
 		return cachedBoxes;
 	}
 
 	public CarvedBlockEntity(BlockPos pos, BlockState state) {
 		super(ModBlockEntities.CARVED, pos, state);
+        address = new CellAddress(GENERATIONS.incrementAndGet(), pos.getX(), pos.getY(), pos.getZ());
 	}
 
 	public BlockState source() {
 		return source;
 	}
 
-	public long mask() {
-		return mask;
-	}
+    public long mask() { return geometry.mask(); }
 
-	void init(BlockState source, long mask, boolean organic, boolean authoredRigid) {
-		this.source = source;
-		this.mask = mask;
-		this.organic = organic;
-		this.authoredRigid = authoredRigid;
-		markDirty();
-		sync();
-	}
+    void init(BlockState source, long mask, boolean organic, boolean authoredRigid) {
+        if (geometryReadOnly()) return;
+        boolean changed = source != this.source || organic != this.organic || authoredRigid != this.authoredRigid;
+        this.source = source;
+        this.organic = organic;
+        this.authoredRigid = authoredRigid;
+        var next = geometry.replace(mask);
+        if (changed && next == geometry) next = geometry.touch();
+        if (next != geometry) commit(next);
+    }
 
-	public void setMask(long mask) {
-		if (this.mask == mask) return;
-		this.mask = mask;
-		markDirty();
-		sync();
-	}
+    /** Owner-thread bridge for local edits. Full removal belongs to the world's break/drop path. */
+    public boolean submit(EditRequest edit) {
+        if (!(world instanceof ServerWorld server) || !CubicAvailability.onWorldThread(server)
+                || isRemoved() || thermalReadOnly()) return false;
+        var column = CubicAvailability.fullColumnAt(server,
+                com.terminaldetector.drmd.d6.D6ChunkPos.ofBlock(pos.getX(),pos.getY(),pos.getZ()));
+        if (column == null || column.getBlockEntity(pos) != this) return false;
+        var next = geometry.submit(edit);
+        if (next == geometry || next.mask() == MicroGrid.EMPTY) return false;
+        commit(next);
+        return true;
+    }
 
-	private void sync() {
-		refreshGeometry();
-		if (world != null && !world.isClient) {
-			world.updateListeners(pos, getCachedState(), getCachedState(), 3);
-		}
-	}
+    /** A worker may return only a request based on the exact snapshot it received. */
+    public boolean submit(CellAddress owner, CellSnapshot captured, EditRequest edit) {
+        return owner.accepts(captured, address, geometry) && submit(edit);
+    }
+
+    public void setMask(long mask) {
+        if (mask == mask() || mask == MicroGrid.EMPTY || thermalReadOnly()) return;
+        commit(geometry.replace(mask));
+    }
+
+    private void commit(CellSnapshot next) {
+        boolean occupancyChanged = geometry.mask() != next.mask();
+        geometry = next;
+        markDirty();
+        refreshGeometry();
+        if (world instanceof ServerWorld server) {
+            if (occupancyChanged) MicroStore.get(server).set(pos, next.mask());
+            SurfaceIngest.onGroundChanged(server, pos);
+            server.updateListeners(pos, getCachedState(), getCachedState(), 3);
+        }
+    }
 
 	@Override
 	protected void writeNbt(NbtCompound nbt, RegistryWrapper.WrapperLookup registries) {
 		super.writeNbt(nbt, registries);
 		nbt.put("source", NbtHelper.fromBlockState(source));
-		nbt.putLong("mask", mask);
+		nbt.putLong("mask", mask());
+        if (opaqueGeometry != null) nbt.put("hyRender", opaqueGeometry.copy());
+        else {
+            var info = new NbtCompound();
+            info.putInt("schema", CellSnapshot.SCHEMA);
+            info.putLong("revision", geometry.revision());
+            info.putLong("operation", geometry.lastOperation());
+            nbt.put("hyRender", info);
+        }
 		nbt.putBoolean("organic", organic);
 		if (authoredRigid) nbt.putBoolean("authoredRigid", true);
 		if(opaqueThermal!=null)nbt.put("thermalDrill",opaqueThermal.copy());
@@ -139,14 +192,31 @@ public class CarvedBlockEntity extends BlockEntity {
 
 	@Override
 	protected void readNbt(NbtCompound nbt, RegistryWrapper.WrapperLookup registries) {
-		long previousMask = mask;
+		long previousMask = mask();
 		super.readNbt(nbt, registries);
 		if (nbt.contains("source")) {
 			source = NbtHelper.toBlockState(
 					registries.getWrapperOrThrow(net.minecraft.registry.RegistryKeys.BLOCK),
 					nbt.getCompound("source"));
 		}
-		if (nbt.contains("mask")) mask = nbt.getLong("mask");
+		long material = nbt.contains("mask") ? nbt.getLong("mask") : MicroGrid.FULL;
+        opaqueGeometry = null;
+        if (!nbt.contains("hyRender")) geometry = CellSnapshot.restore(0,material,0,0);
+        else {
+            var info = nbt.getCompound("hyRender");
+            try {
+                if (!info.contains("schema", NbtElement.INT_TYPE) || info.getInt("schema") == 0
+                        || !info.contains("revision", NbtElement.LONG_TYPE)
+                        || !info.contains("operation", NbtElement.LONG_TYPE)
+                        || info.getLong("revision") == Long.MAX_VALUE)
+                    throw new IllegalArgumentException("Invalid geometry metadata");
+                geometry = CellSnapshot.restore(info.getInt("schema"), material,
+                        info.getLong("revision"), info.getLong("operation"));
+            } catch (IllegalArgumentException unknown) {
+                opaqueGeometry = nbt.get("hyRender").copy();
+                geometry = CellSnapshot.restore(0,material,0,0);
+            }
+        }
 		authoredRigid = nbt.getBoolean("authoredRigid");
 		organic = !authoredRigid && nbt.getBoolean("organic");
 		thermal=null;opaqueThermal=null;
@@ -159,7 +229,7 @@ public class CarvedBlockEntity extends BlockEntity {
 		// BE packets change geometry without replacing block state. ClientWorld schedules a one-block halo.
 		if (world != null && world.isClient) {
 			world.updateListeners(pos, getCachedState(), getCachedState(), 3);
-			if (previousMask != mask) com.terminaldetector.drmd.world.compat.CubicTerrainEdits.changed(world,
+			if (previousMask != mask()) com.terminaldetector.drmd.world.compat.CubicTerrainEdits.changed(world,
 					com.terminaldetector.drmd.d6.D6ChunkPos.ofBlock(pos.getX(), pos.getY(), pos.getZ()));
 		}
 	}

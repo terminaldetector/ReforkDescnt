@@ -1,0 +1,22 @@
+plugins { id 'java-library' }
+
+// One source tree for the Forge remapper and the NeoForge source overlay.
+// The core has a JDK-only compile classpath. A platform import here breaks the build.
+java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
+repositories { mavenCentral() }
+sourceSets {
+    main.java {
+        srcDirs = [rootProject.file('src/main/java')]
+        include '**/drmd/hyrender/core/**', '**/drmd/world/micro/MicroGrid.java'
+    }
+    test.java {
+        srcDirs = [rootProject.file('src/test/java')]
+        include '**/drmd/hyrender/core/**'
+    }
+}
+dependencies {
+    testImplementation platform("org.junit:junit-bom:${project.junit_version}")
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+test { useJUnitPlatform() }
