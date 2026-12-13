@@ -50,7 +50,7 @@ public final class BabelLift {
             var player=handler.player;
             var world=player.getServerWorld();
             var site=BabelSystem.site(world);
-            if (site!=null) arrest(world,player,at(site,BabelComplex.LIFT_CENTER),at(site,BabelComplex.LIFT_BOTTOM).getY());
+            if (site!=null) arrest(world,player,BabelSystem.at(site,BabelComplex.LIFT_CENTER),BabelSystem.at(site,BabelComplex.LIFT_BOTTOM).getY());
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler,server) -> {
             if (active(handler.player)) release(handler.player.getServerWorld());
