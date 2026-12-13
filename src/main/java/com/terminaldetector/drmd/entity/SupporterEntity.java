@@ -47,6 +47,7 @@ public final class SupporterEntity extends PathAwareEntity {
     }
     public boolean lighting(){return (dataTracker.get(MODE)&2)!=0;}
     public boolean guiding(){return (dataTracker.get(MODE)&4)!=0;}
+    boolean guidingObjective(){return route!=null && route.objective();}
     public boolean holding(){return (dataTracker.get(MODE)&8)!=0;}
     public boolean upgraded(){return (dataTracker.get(MODE)&16)!=0;}
 
@@ -54,7 +55,8 @@ public final class SupporterEntity extends PathAwareEntity {
         pilot=new WeakReference<>(player);
         flag(16,SupporterService.equipped(player));
     }
-    private void stopRoute(){
+    void stopRoute(){
+        if(route!=null)route.cancel();
         route=null;
         waiting=trail=false;
         flag(4,false);
@@ -65,12 +67,12 @@ public final class SupporterEntity extends PathAwareEntity {
         switch(id){
             case 0,4 -> {returning=id==0 && (holding()||squaredDistanceTo(player)>9);stopRoute();flag(8,false);response="follow";}
             case 1 -> {flag(2,!lighting());response=lighting()?"lights_on":"lights_off";}
-            case 2 -> {
+            case 2,8 -> {
                 if(age<searchAfter)return false;
                 searchAfter=age+40;
                 stopRoute();
-                route=new SupporterRoute(player.getServerWorld(),getPos(),player);
-                flag(4,true);flag(8,false);response="searching";
+                route=new SupporterRoute(player.getServerWorld(),getPos(),player,id==8);
+                flag(4,true);flag(8,false);response=route.expedition()?(route.objective()?"goal":"gate"):"searching";
             }
             case 3 -> {stopRoute();anchor=getPos();flag(8,true);response="hold";}
             case 7 -> {
@@ -169,6 +171,10 @@ public final class SupporterEntity extends PathAwareEntity {
     }
 
     private Vec3d guide(ServerPlayerEntity owner){
+        if(route.expedition()&&!route.inside()){
+            stopRoute();
+            return null;
+        }
         if(squaredDistanceTo(owner)>100){
             if(!waiting)SupporterService.report(owner,"wait");
             waiting=true;
@@ -182,10 +188,17 @@ public final class SupporterEntity extends PathAwareEntity {
         }
         if(route.failed()||route.done()){
             boolean found=route.done()&&!route.failed();
-            SupporterService.report(owner,!found?"no_exit":route.trailOnly()?"returned":"arrived");
+            SupporterService.report(owner,route.expedition() ?
+                    !found?"unavailable":route.returnGate()?"at_gate":"goal_arrived"
+                    : !found?"no_exit":route.trailOnly()?"returned":"arrived");
             stopRoute();
             if(found){anchor=getPos();flag(8,true);}
             return null;
+        }
+        if(route.expedition()&&next!=null&&age%6==0){
+            var point=getBoundingBox().getCenter();
+            owner.getServerWorld().spawnParticles(owner,ParticleTypes.SOUL_FIRE_FLAME,false,
+                    point.x,point.y,point.z,1,0,0,0,0);
         }
         if(route.trailOnly()&&!trail){SupporterService.report(owner,"trail");trail=true;}
         return next;
@@ -216,7 +229,7 @@ public final class SupporterEntity extends PathAwareEntity {
         if(getWorld() instanceof ServerWorld world){
             var owner=pilot.get();
             if(owner==null||owner.isRemoved()||!owner.isAlive()||owner.isSpectator()
-                ||SupporterService.active(owner)!=this||squaredDistanceTo(owner)>96*96){discard();return;}
+                ||SupporterService.active(owner)!=this||squaredDistanceTo(owner)>96*96){stopRoute();discard();return;}
             SupporterRoute.remember(owner);
             flag(16,SupporterService.equipped(owner));
             var hostile=defend(world,owner);

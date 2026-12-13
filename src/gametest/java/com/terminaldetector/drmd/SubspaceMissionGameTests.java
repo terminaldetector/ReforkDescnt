@@ -103,10 +103,22 @@ public final class SubspaceMissionGameTests {
                         c.assertTrue(player.getMainHandStack().isOf(ModItems.SUBSPACE_CALIBRATOR)
                                 && !player.isUsingItem(),"the calibrator survives construction");
                         player.getInventory().clear();
+                        c.assertTrue(SubspaceSystem.sparse(world),"calibrator starts an open-space expedition");
+                        var shortcut=SubspaceSystem.shortcut(world);
+                        c.assertTrue(shortcut.size()==2
+                                && SubspaceSystem.isOpenGate(world,shortcut.getFirst(),shortcut.getLast())
+                                && SubspaceSystem.isOpenGate(world,shortcut.getLast(),shortcut.getFirst())
+                                && !SubspaceSystem.isOpenGate(world,ENTRY,shortcut.getFirst())
+                                && world.getBlockState(shortcut.getFirst()).get(PortalPanelBlock.FACING)==Direction.NORTH
+                                && world.getBlockState(shortcut.getLast()).get(PortalPanelBlock.FACING)==Direction.SOUTH,
+                                "native shortcut is independent and reciprocal");
                         for(var cell:com.terminaldetector.drmd.world.subspace.SubspaceLayout.cells()){
                             var state=world.getBlockState(EXIT.add(cell.x(),cell.y(),cell.z()));
                             var id=net.minecraft.registry.Registries.BLOCK.getId(state.getBlock());
-                            c.assertTrue(id.getNamespace().equals("drmd") && id.getPath().startsWith("subspace_"),
+                            if(cell.kind().mirror()) {
+                                c.assertTrue(state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.MIRROR),
+                                        "mirror wall uses real reflective blocks");
+                            } else c.assertTrue(id.getNamespace().equals("drmd") && id.getPath().startsWith("subspace_"),
                                     "unexpected material "+id);
                         }
                         enterAndActivate(c,player);
@@ -162,7 +174,7 @@ public final class SubspaceMissionGameTests {
                     throw failure;
                 }
                 close();
-                System.out.println("SUBSPACE_MISSION_PASS survival=1 calibrator=true edgeFlight=true lattice=true rejoin=flight,walk cache=true boss=1 retries=2 guards=2 repair=true artifacts=1 returned=true ticks="+ticks);
+                System.out.println("SUBSPACE_MISSION_PASS survival=1 calibrator=true edgeFlight=true lattice=true sparse=true shortcut=true rejoin=flight,walk cache=true boss=1 retries=2 guards=2 repair=true artifacts=1 returned=true ticks="+ticks);
                 c.complete();
             }
 
@@ -210,6 +222,7 @@ public final class SubspaceMissionGameTests {
                 && player.getZ()>EXIT.getZ()+1 && SubspaceSystem.freeFlightInside(player),
                 "a lower-edge crossing preserves the pilot's actual vertical offset");
         var arrival = SubspaceSystem.view(player);
+        SupporterGameTests.checkExpeditionGuide(c,player,EXIT,ENERGY);
         c.assertTrue(arrival.objective()==2 && ENERGY.equals(arrival.target()) && arrival.entered()
                 && !arrival.energy() && !arrival.claimed(),"entry alone gives no reward");
         interact(c,player,ENERGY,Direction.EAST,ModBlocks.SUBSPACE_ENERGY);

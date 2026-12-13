@@ -25,6 +25,7 @@ public final class DescentConfig {
     public static volatile boolean cubismFarView = false;
     /** Use the existing line raster only within a committed expedition. */
     public static volatile boolean subspaceWireframe=false;
+    public static volatile boolean subspaceCalm=false;
     /** Optional client presentation; existing/new clients retain full-resolution Native. */
     public static com.terminaldetector.drmd.client.presentation.PresentationProfile presentationProfile = com.terminaldetector.drmd.client.presentation.PresentationProfile.HYBRID_NATIVE;
     public static int ps1SceneHeight = com.terminaldetector.drmd.client.presentation.PresentationOptions.DEFAULT_HEIGHT;
@@ -142,6 +143,7 @@ public final class DescentConfig {
 			hybridRender = true;
 			cubismFarView = false;
             subspaceWireframe=false;
+            subspaceCalm=false;
 			cloudPolicy = com.terminaldetector.drmd.client.cloud.AltitudeCloudPolicy.read(new Properties());
 			return;
 		} catch (IOException | IllegalArgumentException e) {
@@ -151,6 +153,7 @@ public final class DescentConfig {
 		hybridRender=com.terminaldetector.drmd.config.ProfileDefaults.hybrid(props);
 		cubismFarView = bool(props, "cubismFarView", false);
         subspaceWireframe=bool(props,"subspaceWireframe",false);
+        subspaceCalm=bool(props,"subspaceCalm",false);
         var presentation = com.terminaldetector.drmd.client.presentation.PresentationOptions.read(props);
         presentationProfile = presentation.profile();
         ps1SceneHeight = presentation.sceneHeight();
@@ -196,6 +199,7 @@ public final class DescentConfig {
 		props.setProperty("hybridRender",Boolean.toString(hybridRender));
 		props.setProperty("cubismFarView", Boolean.toString(cubismFarView));
         props.setProperty("subspaceWireframe",Boolean.toString(subspaceWireframe));
+        props.setProperty("subspaceCalm",Boolean.toString(subspaceCalm));
         new com.terminaldetector.drmd.client.presentation.PresentationOptions(presentationProfile, ps1SceneHeight).write(props);
         new com.terminaldetector.drmd.client.presentation.Ps1ColorOptions(ps1ColorLevels, ps1DitherStrength).write(props);
         cloudPolicy.write(props);

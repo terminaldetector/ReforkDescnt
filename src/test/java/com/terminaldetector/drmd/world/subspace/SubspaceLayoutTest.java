@@ -14,17 +14,58 @@ class SubspaceLayoutTest {
     private final Map<Point,Kind> world = new HashMap<>();
 
     SubspaceLayoutTest() {
-        for (var c:cells()) world.put(new Point(c.x(),c.y(),c.z()),c.kind());
+        for (var c:legacyCells()) world.put(new Point(c.x(),c.y(),c.z()),c.kind());
+    }
+
+    @Test void densePlacementStillAcceptsOldCursors() {
+        assertEquals(6229,legacyCells().size());
+        assertTrue(legacyCells().stream().noneMatch(c->c.kind().mirror()));
+    }
+
+    @Test void newRoutesHaveOnlyStationsAndThreeJoinedMirrorWalls() {
+        assertTrue(cells().size()<400);
+        assertThrows(UnsupportedOperationException.class,()->cells().clear());
+        world.clear();
+        for(var c:cells()) {
+            assertTrue(contains(c.x(),c.y(),c.z()));
+            assertNull(world.put(new Point(c.x(),c.y(),c.z()),c.kind()));
+        }
+        verifyStations(cells());
+        bossAndPortalVolumesClear();
+        for(int z=0;z<=41;z++)free(0,0,z);
+        for(int h=-2;h<=2;h++)for(int i=-2;i<=2;i++){
+            assertEquals(Kind.MIRROR_EAST,world.get(new Point(7,h,28+i)));
+            assertEquals(Kind.MIRROR_WEST,world.get(new Point(13,h,28+i)));
+            assertEquals(Kind.MIRROR_NORTH,world.get(new Point(10+i,h,31)));
+        }
+        for(int z=22;z<=29;z++)free(10,0,z);
+    }
+
+    @Test void everyShortcutHasTwoUnobstructedApproaches() {
+        var routes=new HashSet<java.util.List<Anchor>>();
+        for(int i=0;i<VARIANTS;i++){
+            var near=shortcutEnd(i,false);
+            var far=shortcutEnd(i,true);
+            assertTrue(routes.add(java.util.List.of(near,far)));
+            assertTrue(near.z()+5<far.z());
+            for(var a:java.util.List.of(near,far)){
+                assertTrue(contains(a.x()-2,a.y()-2,a.z()-2) && contains(a.x()+2,a.y()+2,a.z()+2));
+                for(var b:cells())assertFalse(Math.abs(a.x()-b.x())<=2 && Math.abs(a.y()-b.y())<=2
+                        && Math.abs(a.z()-b.z())<=2,()->a+" blocked by "+b);
+            }
+        }
+        assertThrows(IllegalArgumentException.class,()->shortcutEnd(-1,false));
+        assertThrows(IllegalArgumentException.class,()->shortcutEnd(VARIANTS,true));
     }
 
     @Test void boundedUniquePlan() {
-        assertTrue(cells().size()<=12_000);
-        assertEquals(cells().size(),world.size());
-        for (var c:cells()) {
+        assertTrue(legacyCells().size()<=12_000);
+        assertEquals(legacyCells().size(),world.size());
+        for (var c:legacyCells()) {
             assertTrue(c.x()>=-18 && c.x()<=18 && c.y()>=-12 && c.y()<=14 && c.z()>=-3 && c.z()<=48);
             assertNotNull(c.kind());
         }
-        assertThrows(UnsupportedOperationException.class, () -> cells().clear());
+        assertThrows(UnsupportedOperationException.class, () -> legacyCells().clear());
     }
 
     @Test void panelsAndBevelsBondByFacesToOneStructure() {
@@ -44,9 +85,12 @@ class SubspaceLayoutTest {
     }
 
     @Test void equipmentHasClearanceAndSupport() {
+        verifyStations(legacyCells());
+    }
+    private void verifyStations(java.util.List<Cell> plan) {
         for (var k:new Kind[]{Kind.ENERGY, Kind.CACHE, Kind.VAULT}) {
             assertEquals(1,world.values().stream().filter(k::equals).count());
-            var c=cells().stream().filter(p->p.kind()==k).findFirst().orElseThrow();
+            var c=plan.stream().filter(p->p.kind()==k).findFirst().orElseThrow();
             assertNotNull(world.get(new Point(c.x(),c.y()-1,c.z())));
             assertNull(world.get(new Point(c.x(),c.y()+1,c.z())));
         }

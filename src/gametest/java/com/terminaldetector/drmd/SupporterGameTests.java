@@ -4,6 +4,7 @@ import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.entity.SupporterEntity;
 import com.terminaldetector.drmd.entity.SupporterFlare;
 import com.terminaldetector.drmd.entity.SupporterService;
+import com.terminaldetector.drmd.entity.SupporterRoute;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EntityType;
@@ -25,6 +26,32 @@ import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 
 @GameTestPrefix("drmd.supportlossgametests")
 public final class SupporterGameTests {
+    /** Executed with a real open expedition and an entered Survival pilot. */
+    static void checkExpeditionGuide(TestContext c,ServerPlayerEntity pilot,BlockPos gate,BlockPos energy) {
+        c.assertTrue(SupporterService.action(pilot,8) && (SupporterService.flags(pilot)&37)==37,
+                "guide to objective deploys the helper with a server-owned route");
+        c.assertTrue(SupporterService.action(pilot,5),"dismiss the guide");
+        c.assertTrue(SupporterService.action(pilot,2) && (SupporterService.flags(pilot)&37)==5,
+                "return order is distinct from the objective order");
+        c.assertTrue(SupporterService.action(pilot,5),"release the second route");
+        // Consume the actual planned hops near both landmarks without changing pilot position.
+        // The guide must continue under open sky instead of accepting daylight as the goal.
+        for(boolean objective:new boolean[]{false,true}) {
+            var at=Vec3d.ofCenter(objective?energy.east(4):gate.south(6));
+            var target=objective?energy:gate.south(2);
+            var route=new SupporterRoute(c.getWorld(),at,pilot,objective);
+            int hops=0;
+            for(int i=0;i<12 && !route.done() && !route.failed();i++) {
+                var next=route.next(at);
+                if(next!=null){at=next;hops++;}
+            }
+            c.assertTrue(route.expedition() && route.done() && hops>1 && !route.trailOnly()
+                    && at.squaredDistanceTo(Vec3d.ofCenter(target))<=(objective?4:1),
+                    "expedition guide reaches "+target+" from the room, at "+at+" hops="+hops);
+        }
+        System.out.println("SUPPORTER_EXPEDITION_PASS route=objective,return autoDeploy=true");
+    }
+
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "supporter-orders", tickLimit = 560)
     public void oneCompanionPlacesRealTorchAndOnlyDefendsWithModule(TestContext c) {
         var world = c.getWorld();

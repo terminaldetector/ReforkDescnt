@@ -30,6 +30,7 @@ import net.minecraft.world.PersistentState;
 import net.minecraft.world.World;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -42,6 +43,51 @@ public final class SubspaceSystem extends PersistentState {
     private Stage stage=Stage.EMPTY;
     private BlockPos entry, exit;
     private int cursor;
+    // Schema 1 always uses the original skin. Schema 2 records an immutable route variant.
+    private int variant=-1;
+    private boolean shortcutInstalled;
+
+    private List<Cell> plan(){return variant<0?legacyCells():cells();}
+
+    static int variant(ServerWorld world,BlockPos origin) {
+        long seed=world.getSeed();
+        seed=31*seed+origin.getX();
+        seed=31*seed+origin.getY();
+        seed=31*seed+origin.getZ();
+        return new java.util.SplittableRandom(seed).nextInt(VARIANTS);
+    }
+
+    static BlockPos anchor(BlockPos origin,int variant,boolean far) {
+        var offset=shortcutEnd(variant,far);
+        return origin.add(offset.x(),offset.y(),offset.z());
+    }
+
+    public static boolean sparse(ServerWorld world){
+        var s=get(world);
+        return s.stage==Stage.OPEN && s.variant>=0;
+    }
+
+    /** Only an entered pilot physically present in the expedition can request local guidance. */
+    public static BlockPos insideOrigin(ServerPlayerEntity player){
+        var s=get(player.getServerWorld());
+        return s.stage==Stage.OPEN && (s.flags(player)&INSIDE)!=0 && s.contains(player)?s.exit:null;
+    }
+
+    private boolean contains(ServerPlayerEntity player){
+        return SubspaceLayout.contains(player.getX()-exit.getX(),player.getY()-exit.getY(),player.getZ()-exit.getZ());
+    }
+
+    /** Immutable world positions of the generated shortcut, excluding missing or unloaded ends. */
+    public static List<BlockPos> shortcut(ServerWorld world){
+        var s=get(world);
+        if(s.stage!=Stage.OPEN || !s.shortcutInstalled)return List.of();
+        var a=anchor(s.exit,s.variant,false);
+        var b=anchor(s.exit,s.variant,true);
+        var access=WorldAccess.of(world);
+        if(access.readIfLoaded(a).isEmpty() || access.readIfLoaded(b).isEmpty()
+                || broken(world,a,b) || broken(world,b,a))return List.of();
+        return List.of(a,b);
+    }
     private int coating=-1;
     private UUID boss;
     private boolean defeated, guardsDeployed;
@@ -65,9 +111,17 @@ public final class SubspaceSystem extends PersistentState {
     private static SubspaceSystem read(NbtCompound tag, RegistryWrapper.WrapperLookup lookup) {
         var s=new SubspaceSystem();
         try {
-            if(tag.getInt("schema")!=1 || !tag.contains("members",NbtElement.COMPOUND_TYPE))
+            int schema=tag.getInt("schema");
+            if((schema!=1 && schema!=2) || !tag.contains("members",NbtElement.COMPOUND_TYPE))
                 throw new IllegalArgumentException("schema");
             s.stage=Stage.valueOf(tag.getString("stage"));
+            if(schema==2) {
+                if(!tag.contains("variant",NbtElement.INT_TYPE))throw new IllegalArgumentException("variant");
+                s.variant=tag.getInt("variant");
+                s.shortcutInstalled=tag.getBoolean("shortcut");
+                if(s.variant<0 || s.variant>=VARIANTS || s.shortcutInstalled && s.stage!=Stage.OPEN)
+                    throw new IllegalArgumentException("route");
+            }
             if(s.stage!=Stage.EMPTY) {
                 s.entry=position(tag,"entry");
                 s.exit=position(tag,"exit");
@@ -76,9 +130,9 @@ public final class SubspaceSystem extends PersistentState {
             s.cursor=tag.getInt("cursor");
             if(tag.contains("coating",NbtElement.INT_TYPE)){
                 s.coating=tag.getInt("coating");
-                if(s.coating< -1||s.coating>cells().size())throw new IllegalArgumentException("coating");
+                if(s.coating< -1||s.coating>s.plan().size() || schema==2 && s.coating!=s.plan().size())throw new IllegalArgumentException("coating");
             }
-            if(s.cursor<0 || s.cursor>(s.stage==Stage.INSPECT?SubspaceScene.VOLUME:cells().size()))
+            if(s.cursor<0 || s.cursor>(s.stage==Stage.INSPECT?SubspaceScene.VOLUME:s.plan().size()))
                 throw new IllegalArgumentException("cursor");
             // An interrupted preflight restarts from the beginning, without editing blocks.
             if(s.stage==Stage.INSPECT)s.cursor=0;
@@ -110,7 +164,11 @@ public final class SubspaceSystem extends PersistentState {
     private static int[] xyz(BlockPos p){return new int[]{p.getX(),p.getY(),p.getZ()};}
     @Override public NbtCompound writeNbt(NbtCompound tag,RegistryWrapper.WrapperLookup lookup) {
         if(unsupported!=null)return unsupported.copy();
-        tag.putInt("schema",1);
+        tag.putInt("schema",variant<0?1:2);
+        if(variant>=0) {
+            tag.putInt("variant",variant);
+            tag.putBoolean("shortcut",shortcutInstalled);
+        }
         tag.putString("stage",stage.name());
         if(stage!=Stage.EMPTY){
             tag.putIntArray("entry",xyz(entry));
@@ -138,7 +196,7 @@ public final class SubspaceSystem extends PersistentState {
     private Text status(){
         var message=Text.translatable("message.drmd.subspace.status",stage.name(),entry==null?"—":entry.toShortString(),
                 exit==null?"—":exit.toShortString(),cursor);
-        if(coating>=0 && coating<cells().size())message.append(Text.translatable("message.drmd.subspace.coating",coating,cells().size()));
+        if(coating>=0 && coating<plan().size())message.append(Text.translatable("message.drmd.subspace.coating",coating,plan().size()));
         return message;
     }
 
@@ -158,7 +216,7 @@ public final class SubspaceSystem extends PersistentState {
                         var source=ctx.getSource();
                         var world=source.getWorld();
                         var s=get(world);
-                        if(s.stage!=Stage.OPEN || s.coating>=0 || !SubspaceScene.loaded(world,s.exit)){
+                        if(s.stage!=Stage.OPEN || s.variant>=0 || s.coating>=0 || !SubspaceScene.loaded(world,s.exit)){
                             source.sendError(Text.translatable("message.drmd.subspace.coating_blocked"));
                             return 0;
                         }
@@ -199,7 +257,9 @@ public final class SubspaceSystem extends PersistentState {
         s.entry=entry.toImmutable();
         s.exit=exit.toImmutable();
         s.cursor=0;
-        s.coating=cells().size();
+        s.variant=variant(world,s.exit);
+        s.shortcutInstalled=false;
+        s.coating=s.plan().size();
         s.stage=Stage.INSPECT;
         s.markDirty();
         return true;
@@ -251,12 +311,16 @@ public final class SubspaceSystem extends PersistentState {
                 stage=Stage.BUILD;
             }
         }else if(stage==Stage.BUILD){
-            int next=SubspaceScene.place(world,exit,cursor);
+            int next=SubspaceScene.place(world,exit,cursor,plan());
             if(next==cursor){retryAt=world.getTime()+20;return;}
             cursor=next;
-            if(cursor==cells().size())stage=Stage.LINK;
+            if(cursor==plan().size())stage=Stage.LINK;
         }else if(stage==Stage.LINK){
             if(!SubspaceGate.install(world,entry,exit)){retryAt=world.getTime()+20;return;}
+            // The shortcut is optional. Never stall the primary route or touch an
+            // occupied end if a player has entered its clearance volume meanwhile.
+            if(variant>=0)shortcutInstalled=SubspaceGate.install(world,
+                    anchor(exit,variant,false),anchor(exit,variant,true));
             stage=Stage.OPEN;
             notifyOperators(world,"opened");
         }
@@ -273,13 +337,13 @@ public final class SubspaceSystem extends PersistentState {
         if(!world.getRegistryKey().equals(World.OVERWORLD))return;
         var s=get(world);
         if(s.stage!=Stage.EMPTY && s.stage!=Stage.OPEN)s.assemble(world);
-        if(s.stage==Stage.OPEN && s.coating>=0 && s.coating<cells().size() && world.getTime()>=s.retryAt){
+        if(s.stage==Stage.OPEN && s.variant<0 && s.coating>=0 && s.coating<s.plan().size() && world.getTime()>=s.retryAt){
             if(SubspaceScene.loaded(world,s.exit)){
                 int next=SubspaceScene.resurface(world,s.exit,s.coating);
                 if(next!=s.coating){
                     s.coating=next;
                     s.markDirty();
-                    if(next==cells().size())notifyOperators(world,"coated");
+                    if(next==s.plan().size())notifyOperators(world,"coated");
                 }else s.retryAt=world.getTime()+20;
             }else s.retryAt=world.getTime()+20;
         }
@@ -309,8 +373,12 @@ public final class SubspaceSystem extends PersistentState {
     public static boolean isOpenGate(ServerWorld world, BlockPos from, BlockPos to) {
         if (!World.OVERWORLD.equals(world.getRegistryKey())) return false;
         var s = get(world);
-        return s.stage == Stage.OPEN && (from.equals(s.entry) && to.equals(s.exit)
-                || from.equals(s.exit) && to.equals(s.entry));
+        if(s.stage!=Stage.OPEN)return false;
+        if(from.equals(s.entry) && to.equals(s.exit) || from.equals(s.exit) && to.equals(s.entry))return true;
+        if(!s.shortcutInstalled)return false;
+        var a=anchor(s.exit,s.variant,false);
+        var b=anchor(s.exit,s.variant,true);
+        return from.equals(a) && to.equals(b) || from.equals(b) && to.equals(a);
     }
 
     /** Only called after PortalTransfer has committed all members of the crossing. */

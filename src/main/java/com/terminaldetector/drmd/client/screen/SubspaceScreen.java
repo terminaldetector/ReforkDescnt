@@ -34,6 +34,8 @@ public final class SubspaceScreen extends Screen {
 
     private static Text rasterLabel(){return label(DescentConfig.subspaceWireframe?"wire.on":"wire.off");}
 
+    private static Text motionLabel(){return label(DescentConfig.subspaceCalm?"sky.still":"sky.moving");}
+
     @Override protected void init(){
         left=Math.max(8,(width-436)/2);
         right=width-left;
@@ -46,6 +48,13 @@ public final class SubspaceScreen extends Screen {
             button.setMessage(rasterLabel());
         }).dimensions(right-208,top+5,80,18).build());
         wire.setTooltip(Tooltip.of(label("wire.hint")));
+        var motion=addDrawableChild(ButtonWidget.builder(motionLabel(),button->{
+            if(!valid())return;
+            DescentConfig.subspaceCalm=!DescentConfig.subspaceCalm;
+            DescentConfig.save();
+            button.setMessage(motionLabel());
+        }).dimensions(right-113,top+29,107,16).build());
+        motion.setTooltip(Tooltip.of(label("sky.hint")));
         map=addDrawableChild(ButtonWidget.builder(label("map"),button->{
             if(!valid()||!hasRoute(view()))return;
             returning=true;
@@ -100,7 +109,7 @@ public final class SubspaceScreen extends Screen {
         ctx.fill(left,top+156,left+2,top+220,0xff000000|accent);
         line(ctx,title,left+10,top+10,right-left-222,WHITE);
         line(ctx,label("journal"),left+10,top+33,split-left-20,DIM);
-        line(ctx,label("route"),split+10,top+33,right-split-20,DIM);
+        line(ctx,label("route"),split+10,top+33,right-split-128,DIM);
         entry(ctx,1,state.entered(),step);
         entry(ctx,2,state.energy(),step);
         entry(ctx,3,state.defeated(),step);

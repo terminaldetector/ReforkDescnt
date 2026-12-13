@@ -630,7 +630,7 @@ public final class ModNetworking {
                     }
                 }
                 case "drone_inventory_close" -> com.terminaldetector.drmd.inventory.DroneLoadout.setMenuOpen(player,false);
-                case "guide0","guide1","guide2","guide3","guide4","guide5","guide6","guide7" -> {
+                case "guide0","guide1","guide2","guide3","guide4","guide5","guide6","guide7","guide8" -> {
                     if(player.currentScreenHandler==player.playerScreenHandler && player.currentScreenHandler.getCursorStack().isEmpty())
                         com.terminaldetector.drmd.entity.SupporterService.action(player,payload.action().charAt(5)-'0');
                 }

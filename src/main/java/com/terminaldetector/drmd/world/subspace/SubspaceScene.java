@@ -2,6 +2,10 @@ package com.terminaldetector.drmd.world.subspace;
 
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.entity.ModBlocks;
+import com.terminaldetector.drmd.entity.ModWorldBlocks;
+import com.terminaldetector.drmd.world.portal.mirror.MirrorBlock;
+import com.terminaldetector.drmd.world.portal.mirror.MirrorEdges;
+import net.minecraft.util.math.Direction;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
@@ -67,6 +71,9 @@ final class SubspaceScene {
             case ENERGY -> ModBlocks.SUBSPACE_ENERGY.getDefaultState();
             case VAULT -> ModBlocks.SUBSPACE_VAULT.getDefaultState();
             case CACHE -> ModBlocks.SUBSPACE_CACHE.getDefaultState();
+            case MIRROR_EAST -> ModWorldBlocks.MIRROR.getDefaultState().with(MirrorBlock.FACING,Direction.EAST);
+            case MIRROR_WEST -> ModWorldBlocks.MIRROR.getDefaultState().with(MirrorBlock.FACING,Direction.WEST);
+            case MIRROR_NORTH -> ModWorldBlocks.MIRROR.getDefaultState().with(MirrorBlock.FACING,Direction.NORTH);
         };
     }
 
@@ -81,12 +88,12 @@ final class SubspaceScene {
             case CYAN -> Blocks.CYAN_CONCRETE.getDefaultState();
             case LIGHT -> Blocks.SEA_LANTERN.getDefaultState();
             case GOLD -> Blocks.YELLOW_CONCRETE.getDefaultState();
-            case ENERGY,VAULT,CACHE -> null;
+            case ENERGY,VAULT,CACHE,MIRROR_NORTH,MIRROR_WEST,MIRROR_EAST -> null;
         };
     }
 
     static int resurface(ServerWorld world,BlockPos origin,int cursor){
-        var plan=SubspaceLayout.cells();
+        var plan=SubspaceLayout.legacyCells();
         int end=Math.min(cursor+PLACE,plan.size());
         for(int i=cursor;i<end;i++){
             var cell=plan.get(i);
@@ -102,8 +109,7 @@ final class SubspaceScene {
     }
 
     /** Each saved cursor covers only finished writes. An interruption must never refill a cache. */
-    static int place(ServerWorld world,BlockPos origin,int cursor) {
-        List<SubspaceLayout.Cell> plan=SubspaceLayout.cells();
+    static int place(ServerWorld world,BlockPos origin,int cursor,List<SubspaceLayout.Cell> plan) {
         int end=Math.min(cursor+PLACE,plan.size());
         var scene=bounds(origin);
         var actors=BodySpatialIndex.otherEntities(world,null,scene,e->!e.isRemoved() && !e.isSpectator());
@@ -112,6 +118,12 @@ final class SubspaceScene {
             var pos=origin.add(cell.x(),cell.y(),cell.z());
             BlockState next=material(cell.kind());
             var old=world.getBlockState(pos);
+            if(cell.kind().mirror()) {
+                // The frame properties change as neighbours arrive. On resume a joined
+                // pane is already complete even when its initial frame no longer matches.
+                if(MirrorEdges.joins(old,next))continue;
+                next=MirrorEdges.update(next,world,pos);
+            }
             if(old.equals(next)) continue;
             if(!old.isAir())return i;
             for(var actor:actors) if(actor.getBoundingBox().intersects(new Box(pos))) return i;

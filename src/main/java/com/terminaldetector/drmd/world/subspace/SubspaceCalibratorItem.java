@@ -93,6 +93,12 @@ public final class SubspaceCalibratorItem extends Item {
         return w.canPlayerModifyAt(p,at) && p.canModifyAt(w,at);
     }
 
+    private static boolean canPlaceShortcut(ServerPlayerEntity p,BlockPos origin) {
+        int variant=SubspaceSystem.variant(p.getServerWorld(),origin);
+        return editable(p,SubspaceSystem.anchor(origin,variant,false))
+                && editable(p,SubspaceSystem.anchor(origin,variant,true));
+    }
+
     private static Text label(String key,Object... args) {
         return Text.translatable("message.drmd.calibrator."+key,args);
     }
@@ -121,7 +127,7 @@ public final class SubspaceCalibratorItem extends Item {
         var survey = new Survey(p,hand,profile);
         if (!SubspaceScene.loaded(w,survey.exit) || !SubspaceGate.ready(w,survey.entry,survey.exit))
             return reject(p,stack,label("blocked"));
-        if (!editable(p,survey.entry) || !editable(p,survey.exit))
+        if (!editable(p,survey.entry) || !editable(p,survey.exit) || !canPlaceShortcut(p,survey.exit))
             return reject(p,stack,label("protected"));
         pending.put(p,survey);
         p.sendMessage(label("preview",survey.entry.toShortString(),survey.exit.toShortString()),false);
@@ -179,7 +185,7 @@ public final class SubspaceCalibratorItem extends Item {
         if (!s.active(p) || s.checked != SubspaceLayout.cells().size()
                 || !p.getStackInHand(s.hand).isOf(this) || !s.profile.equals(Profile.read(w))
                 || w.getDifficulty()==Difficulty.PEACEFUL || !editable(p,s.entry) || !editable(p,s.exit)
-                || !SubspaceSystem.start(w,s.entry,s.exit)) {
+                || !canPlaceShortcut(p,s.exit) || !SubspaceSystem.start(w,s.entry,s.exit)) {
             reject(p,stack,label("blocked"));
             return stack;
         }

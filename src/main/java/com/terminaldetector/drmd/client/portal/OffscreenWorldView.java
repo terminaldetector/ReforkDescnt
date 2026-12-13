@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.client.portal;
 
 import com.terminaldetector.drmd.client.compat.OptiFineBridge;
+import com.terminaldetector.drmd.client.render.SubspacePrism;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.client.config.DescentConfig;
@@ -83,6 +84,8 @@ public final class OffscreenWorldView {
     // Borrow the world depth texture only until GameRenderer returns in the same frame.
     // OptiFine composites into the main framebuffer and clears its depth in the meantime.
     private static Frame deferred;
+    private static Vec3d destinationPlane;
+    public static Vec3d destinationPlane() { return destinationPlane; }
 
     public static void frameStarted() { deferred = null; }
 
@@ -103,7 +106,9 @@ public final class OffscreenWorldView {
         var mc = MinecraftClient.getInstance();
         if (mc.world == null || frame.renderer() != mc.worldRenderer || !GL11.glIsTexture(frame.sceneDepth())
                 || frame.sceneDepth() == mc.getFramebuffer().getDepthAttachment()) return;
-        drawViews(frame, true, true);
+        SubspacePrism.afterShaders(frame);
+        if (!failedView && (PortalSeeThroughRenderer.scannedCount()!=0 || MirrorReflectionRenderer.scannedCount()!=0))
+            drawViews(frame, true, true);
     }
 
     /** A secondary view must start after the primary WorldRenderer has returned.
@@ -117,7 +122,7 @@ public final class OffscreenWorldView {
         boolean surfaces = !failedView && (DescentConfig.portalSeeThrough || DescentConfig.mirrorReflection)
                 && (PortalSeeThroughRenderer.scannedCount() != 0 || MirrorReflectionRenderer.scannedCount() != 0);
         boolean shaders = mode == OptiFineBridge.Mode.SHADERS;
-        if (!surfaces && (shaders || !GuidedMissileClient.wantsVideo())) return;
+        if (!surfaces && (shaders ? SubspacePrism.origin()==null : !GuidedMissileClient.wantsVideo())) return;
         int sceneDepth = shaders ? worldDepth() : 0;
         if (shaders && sceneDepth == 0) return;
         var frame = new Frame(renderer, tickCounter, camera, gameRenderer, lightmap,
@@ -171,7 +176,12 @@ public final class OffscreenWorldView {
 		}
 
         Vec3d originalPos = frame.camera().getPos();
-        drawWorld(frame,accessor,target,viewPos,viewYaw,viewPitch,null,viewMatrix,clipped,frame.projection(),reflected);
+        destinationPlane=clipPoint;
+        try {
+            drawWorld(frame,accessor,target,viewPos,viewYaw,viewPitch,null,viewMatrix,clipped,frame.projection(),reflected);
+        } finally {
+            destinationPlane=null;
+        }
         boolean composited = SurfaceComposite.draw(target,frame.projection(),frame.position(),originalPos,apertures);
         if (composited) DiagTrace.count("view.drawn");
         RenderSystem.enableDepthTest();

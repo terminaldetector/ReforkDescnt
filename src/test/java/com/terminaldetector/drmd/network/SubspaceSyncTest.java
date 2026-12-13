@@ -16,9 +16,13 @@ class SubspaceSyncTest {
     @AfterEach void disconnect(){SubspaceSync.receive(null);}
 
     private void deliver(SubspaceSync.View view, BlockPos origin){
+        deliver(view,origin,0);
+    }
+
+    private void deliver(SubspaceSync.View view, BlockPos origin, int phase){
         var data=new RegistryByteBuf(Unpooled.buffer(),DynamicRegistryManager.EMPTY);
         try {
-            var sent=new SubspaceSync.Snapshot(world,view,origin);
+            var sent=new SubspaceSync.Snapshot(world,view,origin,phase);
             SubspaceSync.Snapshot.CODEC.encode(data,sent);
             var got=SubspaceSync.Snapshot.CODEC.decode(data);
             assertEquals(sent,got);
@@ -50,5 +54,34 @@ class SubspaceSyncTest {
         deliver(broken,exit);
         SubspaceSync.receive(null);
         assertFalse(local(0,0,2));
+    }
+
+    @Test void phaseFollowsOnlyTheCurrentRouteWithoutChangingObjectives(){
+        var v=new SubspaceSync.View(true,true,false,false,false,false,exit.add(-12,6,17),2);
+        for (int phase : new int[]{0, 1, 57, 100, 0, 73}) {
+            deliver(v,exit,phase);
+            assertEquals(phase,SubspaceSync.phase(world));
+            assertEquals(v,SubspaceSync.current(world));
+            assertEquals(0,SubspaceSync.phase(Identifier.of("minecraft","the_end")));
+        }
+        deliver(v,null);
+        assertEquals(0,SubspaceSync.phase(world));
+        deliver(v,exit,100);
+        SubspaceSync.receive(null);
+        assertEquals(0,SubspaceSync.phase(world));
+    }
+
+    @Test void rejectsInvalidIntensityAndRemoteSky(){
+        assertThrows(IllegalArgumentException.class,()->new SubspaceSync.Snapshot(world,SubspaceSync.NONE,null,1));
+        var data=new RegistryByteBuf(Unpooled.buffer(),DynamicRegistryManager.EMPTY);
+        try {
+            data.writeIdentifier(world);
+            data.writeByte(1|2|64);
+            data.writeByte(2);
+            for(int i=0;i<3;i++)data.writeInt(i);
+            data.writeByte(101);
+            for(int i=0;i<3;i++)data.writeInt(i);
+            assertThrows(IllegalArgumentException.class,()->SubspaceSync.Snapshot.CODEC.decode(data));
+        } finally { data.release(); }
     }
 }

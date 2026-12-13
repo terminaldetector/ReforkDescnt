@@ -147,6 +147,8 @@ public final class PortalShaderBridge {
         Vec3d sky = mc.world.getSkyColor(skyAt, frame.tickCounter().getTickDelta(false));
         GL30.glClearBufferfv(GL11.GL_COLOR,0,new float[]{(float)sky.x,(float)sky.y,(float)sky.z,1});
         GL30.glClearBufferfv(GL11.GL_DEPTH,0,new float[]{1});
+        if (mesh == scene)
+            com.terminaldetector.drmd.client.render.SubspacePrism.preview(frame, eye, skyAt, view);
         int previousAtlas = RenderSystem.getShaderTexture(0);
         int previousLightmap = RenderSystem.getShaderTexture(2);
         try {

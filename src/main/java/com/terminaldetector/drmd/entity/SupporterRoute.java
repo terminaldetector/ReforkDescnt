@@ -8,6 +8,9 @@ import com.terminaldetector.drmd.physics.collision.OrientedBox;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import com.terminaldetector.drmd.world.dungeon.FacilityReactorFight;
+import com.terminaldetector.drmd.world.subspace.SubspaceLayout;
+import com.terminaldetector.drmd.world.subspace.SubspaceSystem;
+import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlockEntity;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import net.minecraft.block.BlockState;
@@ -88,6 +91,12 @@ public final class SupporterRoute {
     private final long deadline;
     private BlockPos origin;
     private FacilityReactorFight.Facility mission;
+    private final BlockPos gate;
+    private final boolean objective;
+    private final java.util.List<BlockPos> shortcuts;
+    private BlockPos destination;
+    private long refresh;
+    private boolean returnGate;
     private Node sky, back;
     private int pops, order, backIndex=Integer.MAX_VALUE, retries;
     private boolean done, failed, trailOnly;
@@ -96,11 +105,25 @@ public final class SupporterRoute {
     private double best;
 
     public SupporterRoute(ServerWorld world,Vec3d start,ServerPlayerEntity owner) {
+        this(world,start,owner,false);
+    }
+
+    public SupporterRoute(ServerWorld world,Vec3d start,ServerPlayerEntity owner,boolean objective) {
         this.world=world;
         this.owner=owner;
         deadline=world.getTime()+600;
         budget=BUDGETS.computeIfAbsent(world,w->new RouteWorkBudget(12,48,12));
-        if (!valid(start)) { failed=true; return; }
+        this.objective=objective;
+        gate=valid(start)?SubspaceSystem.insideOrigin(owner):null;
+        shortcuts=gate==null?java.util.List.of():SubspaceSystem.shortcut(world);
+        if (!valid(start) || objective && gate==null) { failed=true; return; }
+        if (gate!=null) {
+            destination=target();
+            if(destination==null){ failed=true; return; }
+            refresh=world.getTime()+20;
+            begin(start);
+            return;
+        }
         remember(owner);
         int index=0;
         for (var p:TRAILS.get(owner).steps) {
@@ -108,6 +131,28 @@ public final class SupporterRoute {
             index++;
         }
         begin(start);
+    }
+
+    public boolean expedition(){return gate!=null;}
+    public boolean objective(){return objective;}
+    boolean returnGate(){return returnGate;}
+    boolean inside(){return gate!=null && gate.equals(SubspaceSystem.insideOrigin(owner));}
+    void cancel(){budget.release(request);}
+
+    // Approach from the room side. The pilot, not the guide, must cross the return plane.
+    private BlockPos target(){
+        var view=SubspaceSystem.view(owner);
+        returnGate=!objective || view.objective()==5;
+        if(returnGate){
+            if(WorldAccess.of(world).readIfLoaded(gate).isEmpty()
+                    || !(world.getBlockEntity(gate) instanceof PortalPanelBlockEntity panel)
+                    || !panel.isLinked() || panel.getLinkPartnerPos()==null || !SubspaceSystem.isOpenGate(world,gate,panel.getLinkPartnerPos()))return null;
+            return gate.south(2);
+        }
+        return switch(view.objective()){
+            case 2,3,4 -> view.target();
+            default -> null;
+        };
     }
 
     public boolean done() { return done; }
@@ -137,6 +182,11 @@ public final class SupporterRoute {
             if (clear(start,centre,false) && clear(centre,centre,true)) { origin=p; break; }
         }
         if (origin==null || !budget.begin(request,world.getTime())) { fail(); return; }
+        if(gate!=null){
+            if(!inRange(destination)){ fail(); return; }
+            add(origin,null,null);
+            return;
+        }
         mission=null;
         int checked=0;
         for (var f:FacilityReactorFight.all()) {
@@ -149,6 +199,16 @@ public final class SupporterRoute {
     }
 
     private boolean inRange(BlockPos p) {
+        if(gate!=null){
+            if(!SubspaceLayout.contains(p.getX()-gate.getX(),p.getY()-gate.getY(),p.getZ()-gate.getZ()))return false;
+            // Never cut through the return aperture or a shortcut while leading a pilot.
+            if(p.getZ()<=gate.getZ() && origin.getZ()>gate.getZ())return false;
+            for(var shortcut:shortcuts){
+                if(Math.abs(shortcut.getX()-p.getX())<=2 && Math.abs(shortcut.getY()-p.getY())<=2
+                        && Math.abs(shortcut.getZ()-p.getZ())<=2
+                        && p.getSquaredDistance(shortcut)<=origin.getSquaredDistance(shortcut))return false;
+            }
+        }
         return Math.abs(origin.getX()-p.getX())<=RANGE && Math.abs(origin.getY()-p.getY())<=RANGE
                 && Math.abs(origin.getZ()-p.getZ())<=RANGE;
     }
@@ -157,7 +217,7 @@ public final class SupporterRoute {
         int distance=previous==null?0:previous.distance()+(door==null?1:2);
         // A mission has a known direction. For a cave the exit can be on any
         // face: prefer rising corridors, still explore horizontal forks and dips.
-        int estimate=mission==null ? origin.getY()-p.getY() : 2*p.getManhattanDistance(mission.exit);
+        int estimate=destination!=null ? 2*p.getManhattanDistance(destination) : mission==null ? origin.getY()-p.getY() : 2*p.getManhattanDistance(mission.exit);
         visited.add(p);
         open.add(new Node(p,previous,distance,distance+estimate,order++,door));
     }
@@ -195,7 +255,8 @@ public final class SupporterRoute {
             // The procedural marker can be solid. Use the same proximity
             // trigger as FacilityReactorFight, with margin for following it.
             if (mission!=null && p.getSquaredDistance(mission.exit)<=4) { finish(n,false); return; }
-            if (sky==null && outside(p)) {
+            if(destination!=null && p.getSquaredDistance(destination)<=(returnGate?1:4)){finish(n,false);return;}
+            if (destination==null && sky==null && outside(p)) {
                 if (mission==null) { finish(n,false); return; }
                 sky=n;
             }
@@ -280,6 +341,18 @@ public final class SupporterRoute {
     public Vec3d next(Vec3d current) {
         if (done || failed) return null;
         if (!valid(current)) { fail(); return null; }
+        if(gate!=null && world.getTime()>=refresh){
+            refresh=world.getTime()+20;
+            if(!inside()){ fail(); return null; }
+            boolean returning=returnGate;
+            var updated=target();
+            if(updated==null){ fail(); return null; }
+            if(returning!=returnGate || updated.getSquaredDistance(destination)>9){
+                destination=updated;
+                begin(current);
+                if(failed)return null;
+            }
+        }
         if (mission!=null && mission.phase!=FacilityReactorFight.Phase.BREACH) {
             if (mission.phase==FacilityReactorFight.Phase.ESCAPED) {
                 budget.release(request); done=true;

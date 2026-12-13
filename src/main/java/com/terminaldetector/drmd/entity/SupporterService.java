@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.entity;
 
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
+import com.terminaldetector.drmd.world.subspace.SubspaceSystem;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.Vec3d;
@@ -28,7 +29,7 @@ public final class SupporterService {
 
     public static int flags(ServerPlayerEntity owner){
         var bot=active(owner);
-        return (equipped(owner)?16:0)|(bot==null?0:1|(bot.lighting()?2:0)|(bot.guiding()?4:0)|(bot.holding()?8:0));
+        return (equipped(owner)?16:0)|(bot==null?0:1|(bot.lighting()?2:0)|(bot.guiding()?4:0)|(bot.holding()?8:0)|(bot.guidingObjective()?32:0));
     }
 
     static void report(ServerPlayerEntity owner,String key){
@@ -37,9 +38,12 @@ public final class SupporterService {
 
     public static boolean action(ServerPlayerEntity owner,int action){
         var world=owner.getServerWorld();
-        if(!world.getServer().isOnThread()||!owner.isAlive()||owner.isSpectator()||action<0||action>7)return false;
+        if(!world.getServer().isOnThread()||!owner.isAlive()||owner.isSpectator()||action<0||action>8)return false;
         var bot=active(owner);
-        if(action==0&&bot==null){
+        boolean expedition=(action==2||action==8)&&SubspaceSystem.insideOrigin(owner)!=null;
+        if(action==8&&!expedition)return false;
+        // The old helper may still be waiting on the far side of a portal.
+        if(action==0&&bot==null || expedition&&(bot==null || bot.squaredDistanceTo(owner)>100)){
             var drone=ModEntities.SUPPORTER.create(world);
             if(drone==null)return false;
             Vec3d eye=owner.getEyePos();
@@ -50,6 +54,8 @@ public final class SupporterService {
                 drone.assign(owner);
                 if(!world.spawnEntity(drone))return false;
                 ACTIVE.put(owner,new WeakReference<>(drone));
+                if(bot!=null){bot.stopRoute();bot.discard();}
+                if(expedition)return drone.order(owner,action);
                 report(owner,"summoned");
                 return true;
             }
@@ -59,6 +65,7 @@ public final class SupporterService {
         if(bot==null){report(owner,"missing");return false;}
         if(action==5){
             ACTIVE.remove(owner);
+            bot.stopRoute();
             bot.discard();
             report(owner,"dismissed");
             return true;

@@ -4,6 +4,7 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.energy.EnergyPreset;
 import com.terminaldetector.drmd.flight.GrappleAnchor;
+import com.terminaldetector.drmd.world.subspace.SubspacePhase;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
@@ -51,6 +52,13 @@ public class DescentPlayerData {
 		STORE.clear();
         CLIENT_STORE.clear();
 	}
+
+    private int subspacePhase;
+    public int subspacePhase() { return subspacePhase; }
+    public void setSubspacePhase(int phase) {
+        if (!SubspacePhase.valid(phase)) throw new IllegalArgumentException("Invalid subspace phase");
+        subspacePhase = phase;
+    }
 
 	// Session-only generation of the portal frame; old in-flight input cannot undo teleport rotation.
 	private int portalEpoch;
@@ -160,6 +168,7 @@ public class DescentPlayerData {
 
 	public void writeNbt(NbtCompound nbt) {
 		NbtCompound d = new NbtCompound();
+        if (subspacePhase != 0) d.putByte("subspacePhase", (byte)subspacePhase);
 		d.putBoolean("enabled", enabled);
 		d.putBoolean("flightAssist", flightAssist);
 		d.putBoolean("alwaysRun", alwaysRun);
@@ -226,10 +235,15 @@ public class DescentPlayerData {
     }
 
 	public void readNbt(NbtCompound nbt) {
+        subspacePhase = 0;
 		savedFlightMode=false;
         clearBoardingResume();
 		if (!nbt.contains("DrmdData")) return;
 		NbtCompound d = nbt.getCompound("DrmdData");
+        if (d.contains("subspacePhase", NbtElement.BYTE_TYPE)) {
+            int value = d.getByte("subspacePhase");
+            if (SubspacePhase.valid(value)) subspacePhase = value;
+        }
 		savedFlightMode=d.contains("enabled");
 		enabled = d.getBoolean("enabled");
         int boardingSchema=d.getInt("boardingResumeSchema");

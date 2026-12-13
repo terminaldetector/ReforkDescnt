@@ -5,11 +5,14 @@ import java.util.List;
 
 /**
  * Portal-local block plan. +Z runs from the return aperture into the vault.
- * The two differently coloured passages are cut through one skin, so a change
- * of route at the fork never crosses a hidden wall or a teleport plane.
+ * New routes have a few isolated landmarks. Legacy shells keep their exact
+ * placement order for worlds saved during construction or resurfacing.
  */
 public final class SubspaceLayout {
-    public enum Kind { FRAME, DARK, GLASS, VIOLET, CYAN, LIGHT, GOLD, ENERGY, CACHE, VAULT }
+    public enum Kind { FRAME, DARK, GLASS, VIOLET, CYAN, LIGHT, GOLD, ENERGY, CACHE, VAULT,
+        MIRROR_EAST, MIRROR_WEST, MIRROR_NORTH;
+        public boolean mirror() {return this==MIRROR_EAST || this==MIRROR_WEST || this==MIRROR_NORTH;}
+    }
     public record Cell(int x,int y,int z,Kind kind) {}
 
     public static final int BOSS_X=0, BOSS_Y=1, BOSS_Z=36;
@@ -18,11 +21,58 @@ public final class SubspaceLayout {
     public static final int VAULT_X=0, VAULT_Y=1, VAULT_Z=46;
     private static final int X=18, MIN_Y=-12, MAX_Y=14, MIN_Z=-3, MAX_Z=48;
     private static final int WIDTH=2*X+1, HEIGHT=MAX_Y-MIN_Y+1;
-    private static final List<Cell> CELLS=new SubspaceLayout().build();
+    private static final List<Cell> CELLS=voidPlan();
+    private static final class Legacy {
+        private static final List<Cell> CELLS=new SubspaceLayout().build();
+    }
     private final Kind[] grid=new Kind[WIDTH*HEIGHT*(MAX_Z-MIN_Z+1)];
 
     private SubspaceLayout() {}
     public static List<Cell> cells() { return CELLS; }
+
+    static List<Cell> legacyCells() { return Legacy.CELLS; }
+
+    /** Keep both approach lanes, the axis through the boss and the return gate open. */
+    private static List<Cell> voidPlan() {
+        var plan=new ArrayList<Cell>();
+        for (int side : new int[]{-1,1}) {
+            int x=side<0?ENERGY_X:CACHE_X, y=side<0?ENERGY_Y:CACHE_Y;
+            var colour=side<0?Kind.CYAN:Kind.VIOLET;
+            // Half hoops on the outer face of the equipment. The inner side stays open.
+            for (int k=-2;k<=2;k++) {
+                plan.add(new Cell(x,y-1,17+k,k==0?Kind.LIGHT:colour));
+                plan.add(new Cell(x+side,y+3,17+k,k==0?Kind.LIGHT:colour));
+            }
+            for (int end:new int[]{-2,2}) for (int h=-1;h<=2;h++)
+                plan.add(new Cell(x+side,y+h,17+end,h==1?Kind.LIGHT:colour));
+            plan.add(new Cell(x,y,17,side<0?Kind.ENERGY:Kind.CACHE));
+        }
+        // An open U of three real 5x5 mirror walls. No collision-free pretend boundaries.
+        for (int h=-2;h<=2;h++) for (int i=-2;i<=2;i++) {
+            plan.add(new Cell(7,h,28+i,Kind.MIRROR_EAST));
+            plan.add(new Cell(13,h,28+i,Kind.MIRROR_WEST));
+            plan.add(new Cell(10+i,h,31,Kind.MIRROR_NORTH));
+        }
+        // The vault is readable from the entire central flight lane.
+        for (int u=-3;u<=3;u++) for (int v=-3;v<=3;v++)
+            if (Math.max(Math.abs(u),Math.abs(v))==3)
+                plan.add(new Cell(u,VAULT_Y+v,VAULT_Z,u==0 || v==0?Kind.LIGHT:Kind.GOLD));
+        for(int h=1;h<=2;h++)plan.add(new Cell(0,VAULT_Y-h,VAULT_Z,Kind.FRAME));
+        plan.add(new Cell(VAULT_X,VAULT_Y,VAULT_Z,Kind.VAULT));
+        return List.copyOf(plan);
+    }
+
+    /** A stored variant keeps both real aperture locations stable across reloads.
+     * The near gate is on the opposite side of the flight lane from its station.
+     * The far end stands clear of the mirrors and the boss spawn. */
+    static final int VARIANTS=64;
+    public record Anchor(int x,int y,int z) {}
+    static Anchor shortcutEnd(int variant,boolean far) {
+        if(variant<0 || variant>=VARIANTS)throw new IllegalArgumentException("shortcut");
+        int sign=(variant & 1)==0?-1:1;
+        if(far)return new Anchor(-10+(variant>>3 & 1)*3,(variant & 16)==0?-5:7,26+(variant>>5)*3);
+        return new Anchor(sign*((variant & 2)==0?8:12),sign*5,(variant & 4)==0?8:11);
+    }
 
     /** Relative coordinates use the same half-open block volume as the server collision box. */
     public static boolean contains(double x,double y,double z) {

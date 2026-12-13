@@ -21,9 +21,9 @@ public final class DroneInventoryPanel {
             Text.translatable("container.drmd.drone_inventory.reserve"), Text.translatable("container.drmd.drone_inventory.engine")};
     private static final Text SOL_RIGHT = Text.translatable("container.drmd.drone_inventory.sol_right");
     public static final int WIDTH=316;
-    private static final int ACTIVE=1,AUTO_LIGHT=2,GUIDING=4,HOLDING=8,DEFENSE=16;
-    private static final String[] ACTIONS={"summon","light","exit","hold","follow","dismiss","torch","flare"};
-    private static final int[] DISPLAY_ORDER={0,2,4,3,7,6,1,5};
+    private static final int ACTIVE=1,AUTO_LIGHT=2,GUIDING=4,HOLDING=8,DEFENSE=16,OBJECTIVE=32;
+    private static final String[] ACTIONS={"summon","light","exit","hold","follow","dismiss","torch","flare","objective"};
+    private static final int[] DISPLAY_ORDER={0,2,4,3,7,6,1,5,8};
     private final CommandButton[] commands=new CommandButton[ACTIONS.length];
     private final MinecraftClient client=MinecraftClient.getInstance();
     private final PlayerScreenHandler handler;
@@ -31,14 +31,14 @@ public final class DroneInventoryPanel {
     private final int first;
     private DroneLoadoutPreview preview;
     private int previewBank,x,y,displayedFlags=-1;
-    private boolean solPreview,visible;
+    private boolean solPreview,visible,expedition;
     private Text status,defense;
 
     public DroneInventoryPanel(PlayerScreenHandler handler,TextRenderer font){
         this.handler=handler;
         textRenderer=font;
         first=DroneSlot.first(handler);
-        for(int id:DISPLAY_ORDER)commands[id]=new CommandButton(0,0,63,17,id);
+        for(int id:DISPLAY_ORDER)commands[id]=new CommandButton(0,0,id==8?128:63,id==8?14:17,id);
     }
     public ButtonWidget[] buttons(){return commands;}
     public boolean contains(double mx,double my){
@@ -48,8 +48,18 @@ public final class DroneInventoryPanel {
     public void layout(int x,int y,boolean show){
         this.x=x;this.y=y;
         visible=show && first>=0;
+        var player=client.player;
+        boolean inside=visible && player!=null && client.world!=null &&
+                com.terminaldetector.drmd.network.SubspaceSync.inside(client.world.getRegistryKey().getValue(),
+                        player.getX(),player.getY(),player.getZ());
+        if(inside!=expedition){expedition=inside;displayedFlags=-1;}
         for(int i=0;i<DISPLAY_ORDER.length;i++){
             var button=commands[DISPLAY_ORDER[i]];
+            if(DISPLAY_ORDER[i]==8){
+                button.visible=visible&&expedition;
+                button.setPosition(x+183,y+68);
+                continue;
+            }
             button.visible=visible;
             button.setPosition(x+183+(i%2)*65,y+94+(i/2)*19);
         }
@@ -61,19 +71,20 @@ public final class DroneInventoryPanel {
             defense=label(set(flags,DEFENSE)?"equipped":"unarmed");
             for(int id:DISPLAY_ORDER){
                 var button=commands[id];
-                String key=id==0&&set(flags,ACTIVE)?"recall":id==1&&set(flags,AUTO_LIGHT)?"light_off":ACTIONS[id];
+                String key=id==0&&set(flags,ACTIVE)?"recall":id==1&&set(flags,AUTO_LIGHT)?"light_off":id==2&&expedition?"gate":ACTIONS[id];
                 button.setMessage(label(key));
                 button.setTooltip(Tooltip.of(label(key+".hint")));
                 button.marked=set(flags,ACTIVE)&&switch(id){
                     case 1->set(flags,AUTO_LIGHT);
-                    case 2->set(flags,GUIDING);
+                    case 2->set(flags,GUIDING)&&!set(flags,OBJECTIVE);
+                    case 8->set(flags,OBJECTIVE);
                     case 3->set(flags,HOLDING);
                     case 4->!set(flags,HOLDING|GUIDING);
                     default->false;
                 };
             }
         }
-        for(int id:DISPLAY_ORDER)commands[id].active=(id==0||set(flags,ACTIVE))&&handler.getCursorStack().isEmpty();
+        for(int id:DISPLAY_ORDER)commands[id].active=(id==0||set(flags,ACTIVE)||expedition&&(id==2||id==8))&&handler.getCursorStack().isEmpty();
     }
 
     private void command(int id){
@@ -84,6 +95,7 @@ public final class DroneInventoryPanel {
     private static boolean set(int flags,int mask){return (flags&mask)!=0;}
     private String mode(){
         if(!set(displayedFlags,ACTIVE))return "offline";
+        if(set(displayedFlags,OBJECTIVE))return "route";
         return set(displayedFlags,GUIDING)?"guiding":set(displayedFlags,HOLDING)?"holding":"following";
     }
 
@@ -142,7 +154,7 @@ public final class DroneInventoryPanel {
             fitted(ctx,bankLabel(i),sx+8,y+36,24,i==previewBank?0xe0ffff:0xa5d8db);
         }
         ctx.fill(left+5,y+68,x+WIDTH-5,y+69,0xff385664);
-        fitted(ctx,Text.translatable("entity.drmd.supporter"),mid,y+72,128,0xe0edf4);
+        if(!expedition)fitted(ctx,Text.translatable("entity.drmd.supporter"),mid,y+72,128,0xe0edf4);
         fitted(ctx,status,mid,y+83,128,set(displayedFlags,ACTIVE)?0x72e7cf:0xa5becb);
         ctx.fill(left+5,y+172,x+WIDTH-5,y+187,0xff0d1721);
         fitted(ctx,defense,mid,y+176,124,set(displayedFlags,DEFENSE)?0x72e7cf:0xa5becb);

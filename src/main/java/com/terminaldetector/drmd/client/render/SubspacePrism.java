@@ -1,106 +1,118 @@
 package com.terminaldetector.drmd.client.render;
 
-import com.terminaldetector.drmd.client.compat.OptiFineBridge;
-
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.terminaldetector.drmd.client.compat.OptiFineBridge;
+import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
 import com.terminaldetector.drmd.client.presentation.ScenePresentation;
+import com.terminaldetector.drmd.forge.client.rendering.v1.CoreShaderRegistrationCallback;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderContext;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import com.terminaldetector.drmd.network.SubspaceSync;
+import com.terminaldetector.drmd.world.subspace.SubspaceLayout;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gl.ShaderProgram;
 import net.minecraft.client.render.*;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 
-/** Six kinetic rosettes sit beyond the physical shell. Draw before stained walls and after opaque terrain. */
+/** Directional sky enclosed by the expedition volume. Six quads, no block scans or particle entities. */
 public final class SubspacePrism {
-    private SubspacePrism(){}
-    private static final int SIDES=12, RINGS=16;
-    private static final float TAU=(float)(2*Math.PI);
-    // Reuse the same two rings for all faces. Only the render thread touches this scratch space.
-    private static final float[] inner=new float[SIDES*2],outer=new float[SIDES*2];
+    private static ShaderProgram shader;
+    private static final SubspaceSkyState state = new SubspaceSkyState();
+    private static final int[] FACES = {0,1,3,2, 4,6,7,5, 0,4,5,1, 2,3,7,6, 0,2,6,4, 1,5,7,3};
+    private SubspacePrism() {}
 
-    public static void register(){
+    public static void register() {
+        CoreShaderRegistrationCallback.EVENT.register(c -> c.register(Identifier.of("drmd","subspace_prism"),
+                VertexFormats.POSITION, program -> shader=program));
         WorldRenderEvents.BEFORE_ENTITIES.register(SubspacePrism::render);
+        com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            if (origin()==null) state.reset();
+        });
     }
 
-    private static void render(WorldRenderContext ctx){
+    public static BlockPos origin() {
         var mc=MinecraftClient.getInstance();
-        var pilot=mc.player;
-        if(pilot==null || mc.world!=ctx.world() || mc.getCameraEntity()!=pilot || !pilot.isAlive()
-                || pilot.isSpectator() || OffscreenWorldView.busy())return;
-        var origin=SubspaceSync.originAt(ctx.world().getRegistryKey().getValue(),pilot.getX(),pilot.getY(),pilot.getZ());
-        if(origin==null || OptiFineBridge.mode().ownsSky())return;
+        var player=mc.player;
+        if (player==null || mc.world==null || mc.getCameraEntity()!=player || !player.isAlive() || player.isSpectator())
+            return null;
+        return SubspaceSync.originAt(mc.world.getRegistryKey().getValue(),player.getX(),player.getY(),player.getZ());
+    }
 
-        var eye=ctx.camera().getPos();
-        var basis=new Matrix4f(ctx.positionMatrix()).translate(
-                (float)(origin.getX()+.5-eye.x),(float)(origin.getY()+1.5-eye.y),(float)(origin.getZ()+23-eye.z));
-        float time=(ctx.world().getTime()%2400L+ctx.tickCounter().getTickDelta(false))*TAU/2400f;
-        boolean cull=GL11.glIsEnabled(GL11.GL_CULL_FACE),depth=GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
-        boolean write=GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
-        var shader=RenderSystem.getShader();
-        var face=new Matrix4f();
-        try {
-            RenderSystem.disableCull();
-            RenderSystem.enableDepthTest();
-            RenderSystem.depthMask(false);
-            RenderSystem.setShader(GameRenderer::getPositionColorProgram);
-            // An opaque distant background keeps daylight out even when the optional line raster is active.
-            try(var fill=ScenePresentation.fillDebugPostprocess()){
-                var sky=Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS,VertexFormats.POSITION_COLOR);
-                for(int i=0;i<6;i++){
-                    orient(face,basis,i);
-                    sky.vertex(face,-44,-44,44).color(0xff06041d);
-                    sky.vertex(face,44,-44,44).color(0xff110520);
-                    sky.vertex(face,44,44,44).color(0xff03152a);
-                    sky.vertex(face,-44,44,44).color(0xff0e0322);
-                }
-                BufferRenderer.drawWithGlobalProgram(sky.end());
-            }
-            var mesh=Tessellator.getInstance().begin(VertexFormat.DrawMode.DEBUG_LINES,VertexFormats.POSITION_COLOR);
-            for(int i=0;i<6;i++){
-                orient(face,basis,i);
-                flower(mesh,face,time,i);
-            }
-            BufferRenderer.drawWithGlobalProgram(mesh.end());
-        } finally {
-            RenderSystem.depthMask(write);
-            if(cull)RenderSystem.enableCull();
-            if(!depth)RenderSystem.disableDepthTest();
-            RenderSystem.setShader(()->shader);
+    private static void render(WorldRenderContext ctx) {
+        if (OptiFineBridge.mode().ownsSky() || ctx.world()!=MinecraftClient.getInstance().world) return;
+        var origin=origin();
+        if (origin==null) return;
+        if (OffscreenWorldView.busy() && !inRoom(origin,OffscreenWorldView.destinationPlane())) return;
+        draw(origin,ctx.camera().getPos(),ctx.positionMatrix(),ctx.projectionMatrix(),ctx.tickCounter(),0,false);
+    }
+
+    private static boolean inRoom(BlockPos o, Vec3d at) {
+        return at!=null && SubspaceLayout.contains(at.x-o.getX(),at.y-o.getY(),at.z-o.getZ());
+    }
+
+    /** Fill the private terrain target before its opaque tiles, without changing its depth. */
+    public static void preview(OffscreenWorldView.Frame frame,Vec3d eye,Vec3d at,Matrix4f view) {
+        var o=origin();
+        if (o!=null && inRoom(o,at)) draw(o,eye,view,frame.projection(),frame.tickCounter(),0,true);
+    }
+
+    /** Only after the external composite. Sample the actual world depth, never its shadow camera. */
+    public static void afterShaders(OffscreenWorldView.Frame frame) {
+        var o=origin();
+        if (o==null || frame.sceneDepth()==0) return;
+        var main=MinecraftClient.getInstance().getFramebuffer();
+        try (var gl=new OffscreenGlState()) {
+            if (gl.drawFramebuffer()!=main.fbo || !gl.coversTarget(main.textureWidth,main.textureHeight)) return;
+            gl.plainSampler(0);
+            draw(o,frame.camera().getPos(),frame.position(),frame.projection(),frame.tickCounter(),frame.sceneDepth(),false);
         }
     }
 
-    private static void orient(Matrix4f face,Matrix4f basis,int i){
-        face.set(basis);
-        if(i<4)face.rotateY(i*TAU/4);
-        else face.rotateX(i==4?TAU/4:-TAU/4);
-    }
-
-    private static void flower(BufferBuilder mesh,Matrix4f face,float time,int side){
-        float[] last=inner,next=outer;
-        float phase=time+side*TAU/6,spin=(side%2==0?1:-1)*time;
-        for(int k=0;k<RINGS;k++){
-            float r=2+k*2.45f;
-            float twist=spin+.49f*(float)Math.sin(k*.41+phase*2);
-            float pulse=.15f*(float)Math.cos(k*.55-phase*3);
-            float z=41-k*.48f;
-            for(int j=0;j<SIDES;j++){
-                float a=j*TAU/SIDES+twist;
-                float radius=r*(1+(j%2==0?pulse:-pulse));
-                next[2*j]=radius*(float)Math.cos(a);
-                next[2*j+1]=radius*(float)Math.sin(a);
-            }
-            float hue=.5f+.5f*(float)Math.sin(phase*3-k*.58);
-            for(int j=0;j<SIDES*2;j+=2){
-                int u=(j+2)%(SIDES*2);
-                ConstructScaffoldRenderer.line(mesh,face,next[j],next[j+1],z,next[u],next[u+1],z,
-                        .12f+.85f*hue,.82f-.7f*hue,1,1);
-                if(k>0)ConstructScaffoldRenderer.line(mesh,face,next[j],next[j+1],z,last[j],last[j+1],z+.48f,
-                        .24f,.19f+.23f*hue,.68f,1);
-            }
-            var swap=last;last=next;next=swap;
+    private static void draw(BlockPos o,Vec3d eye,Matrix4f view,Matrix4f projection,RenderTickCounter ticks,
+                             int sceneDepth, boolean preview) {
+        if (shader==null) return;
+        var mc=MinecraftClient.getInstance();
+        var player=mc.player;
+        long age=mc.world.getTime();
+        float delta=ticks.getTickDelta(false);
+        boolean calm=DescentConfig.subspaceCalm;
+        float phase=state.update(age+(double)delta,SubspaceSync.phase(mc.world.getRegistryKey().getValue()));
+        float clock=calm ? 0 : (float)((Math.floorMod(age,14400L)+delta)*Math.PI/7200);
+        float fold=SubspaceSkyState.fold(player.getX()-o.getX(),player.getY()-o.getY(),player.getZ()-o.getZ());
+        boolean cull=GL11.glIsEnabled(GL11.GL_CULL_FACE),depth=GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+        boolean write=GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK),blend=GL11.glIsEnabled(GL11.GL_BLEND);
+        int func=GL11.glGetInteger(GL11.GL_DEPTH_FUNC),texture=RenderSystem.getShaderTexture(0);
+        var previous=RenderSystem.getShader();
+        try (var fill=ScenePresentation.fillDebugPostprocess()) {
+            RenderSystem.disableCull();
+            RenderSystem.disableBlend();
+            RenderSystem.enableDepthTest();
+            RenderSystem.depthFunc(GL11.GL_LEQUAL);
+            RenderSystem.depthMask(sceneDepth==0 && !preview);
+            RenderSystem.setShader(()->shader);
+            RenderSystem.setShaderTexture(0,sceneDepth);
+            shader.getUniform("SkyMatrix").set(new Matrix4f(projection).mul(view));
+            shader.getUniform("Dynamics").set(clock,phase,fold,calm?0f:1f);
+            var main=mc.getFramebuffer();
+            shader.getUniform("Scene").set((float)main.textureWidth,(float)main.textureHeight,sceneDepth==0?0f:1f);
+            // A small margin keeps the near plane inside the shell on entry and at the outermost nodes.
+            float x=(float)(o.getX()+.5-eye.x),y=(float)(o.getY()+1.5-eye.y),z=(float)(o.getZ()+23-eye.z);
+            var mesh=Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS,VertexFormats.POSITION);
+            for (int i:FACES) mesh.vertex(x+((i&1)==0?-20:20),y+((i&2)==0?-16:16),z+((i&4)==0?-28:28));
+            BufferRenderer.drawWithGlobalProgram(mesh.end());
+        } finally {
+            RenderSystem.depthMask(write);
+            RenderSystem.depthFunc(func);
+            if (cull) RenderSystem.enableCull();
+            if (!depth) RenderSystem.disableDepthTest();
+            if (blend) RenderSystem.enableBlend();
+            RenderSystem.setShaderTexture(0,texture);
+            RenderSystem.setShader(()->previous);
         }
     }
 }
