@@ -14,13 +14,25 @@ final class AiFixtureChunks implements AutoCloseable {
     private final Set<ChunkPos> columns=new LinkedHashSet<>();
     private boolean closed;
     AiFixtureChunks(ServerWorld world,BlockPos centre,int radius){
+        this(world,centre,radius,true);
+    }
+
+    /** Tick-driven fixtures check entityTicking before touching the world. A level-31
+     * ticket already propagates FULL to its two-column halo. Never block the tick
+     * thread waiting for 49 synchronous getChunk calls during a cold start. */
+    static AiFixtureChunks request(ServerWorld world,BlockPos centre,int radius) {
+        return new AiFixtureChunks(world, centre, radius, false);
+    }
+
+    private AiFixtureChunks(ServerWorld world,BlockPos centre,int radius,boolean synchronous){
         this.world=world;
-        // Custom tickets do not reset Vanilla's300-tick empty-world entity idle timer.
-        // This fixture lasts at most80 admission+40 measured ticks, as an active player world.
+        // Custom tickets do not reset Vanilla's 300-tick empty-world entity idle timer.
+        // This fixture lasts at most 80 admission+40 measured ticks, as an active player world.
         world.resetIdleTimeout();
         for(int x=(centre.getX()>>4)-radius;x<=(centre.getX()>>4)+radius;x++)for(int z=(centre.getZ()>>4)-radius;z<=(centre.getZ()>>4)+radius;z++){
             var pos=new ChunkPos(x,z);columns.add(pos);world.getChunkManager().addTicket(TICKET,pos,2,owner);
         }
+        if (!synchronous) return;
         // Vanilla's ENTITY_TICKING future requires a FULL region two chunks beyond each ticket centre.
         for(int x=(centre.getX()>>4)-radius-2;x<=(centre.getX()>>4)+radius+2;x++)for(int z=(centre.getZ()>>4)-radius-2;z<=(centre.getZ()>>4)+radius+2;z++)world.getChunk(x,z);
         world.resetIdleTimeout();

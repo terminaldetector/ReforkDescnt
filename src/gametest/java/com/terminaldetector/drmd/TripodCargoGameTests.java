@@ -23,7 +23,7 @@ public final class TripodCargoGameTests {
     public void externalClampDefersBlockedExitAndDropsOneLivingMachine(TestContext c) {
         var world=c.getWorld();
         var at=c.getAbsolutePos(new BlockPos(605000,148,65000));
-        var chunks=new AiFixtureChunks(world,at,1);
+        var chunks=AiFixtureChunks.request(world,at,1);
         c.runAtEveryTick(new Runnable() {
             SkyUfoEntity ship;
             TripodEntity mob;
