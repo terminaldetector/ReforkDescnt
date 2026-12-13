@@ -19,6 +19,8 @@ import net.minecraft.client.render.WorldRenderer;
 import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL30;
 import com.terminaldetector.drmd.client.flight.GuidedMissileClient;
 import org.joml.Vector3f;
 
@@ -76,26 +78,62 @@ public final class OffscreenWorldView {
 	}
 
     public record Frame(WorldRenderer renderer, RenderTickCounter tickCounter, Camera camera, GameRenderer gameRenderer,
-                 LightmapTextureManager lightmap, Matrix4f position, Matrix4f projection) {}
+                 LightmapTextureManager lightmap, Matrix4f position, Matrix4f projection, int sceneDepth) {}
+
+    // Borrow the world depth texture only until GameRenderer returns in the same frame.
+    // OptiFine composites into the main framebuffer and clears its depth in the meantime.
+    private static Frame deferred;
+
+    public static void frameStarted() { deferred = null; }
+
+    private static int worldDepth() {
+        int fbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        if (fbo == 0 || fbo == MinecraftClient.getInstance().getFramebuffer().fbo) return 0;
+        if (GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT,
+                GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE) != GL11.GL_TEXTURE) return 0;
+        return GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT,
+                GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+    }
+
+    public static void finishShaderFrame() {
+        var frame = deferred;
+        if (frame == null || busy()) return;
+        deferred = null;
+        if (OptiFineBridge.mode() != OptiFineBridge.Mode.SHADERS || OptiFineBridge.shadowPass()) return;
+        var mc = MinecraftClient.getInstance();
+        if (mc.world == null || frame.renderer() != mc.worldRenderer || !GL11.glIsTexture(frame.sceneDepth())
+                || frame.sceneDepth() == mc.getFramebuffer().getDepthAttachment()) return;
+        drawViews(frame, true, true);
+    }
 
     /** A secondary view must start after the primary WorldRenderer has returned.
      * Iris clears its pipeline at the end of each call, even with no shader pack. */
     public static void renderCompletedFrame(WorldRenderer renderer, RenderTickCounter tickCounter, Camera camera,
                                             GameRenderer gameRenderer, LightmapTextureManager lightmap,
                                             Matrix4f position, Matrix4f projection) {
-        // In the J1 shader pipeline this hook still targets the deferred framebuffer.
-        // The later composite clears depth. Neither point admits another world render.
-        if (busy() || gameRenderer.isRenderingPanorama() || OptiFineBridge.mode().ownsSky()) return;
+        if (busy() || gameRenderer.isRenderingPanorama() || OptiFineBridge.shadowPass()) return;
+        var mode = OptiFineBridge.mode();
+        if (mode == OptiFineBridge.Mode.UNKNOWN) return;
         boolean surfaces = !failedView && (DescentConfig.portalSeeThrough || DescentConfig.mirrorReflection)
                 && (PortalSeeThroughRenderer.scannedCount() != 0 || MirrorReflectionRenderer.scannedCount() != 0);
-        if (!surfaces && !GuidedMissileClient.wantsVideo()) return;
+        boolean shaders = mode == OptiFineBridge.Mode.SHADERS;
+        if (!surfaces && (shaders || !GuidedMissileClient.wantsVideo())) return;
+        int sceneDepth = shaders ? worldDepth() : 0;
+        if (shaders && sceneDepth == 0) return;
         var frame = new Frame(renderer, tickCounter, camera, gameRenderer, lightmap,
                 new Matrix4f(framePosition == null ? position : framePosition),
-                new Matrix4f(frameProjection == null ? projection : frameProjection));
-        // Fast Render may batch the primary view. Use the existing isolated terrain preview.
-        packView = SkyContinuum.shaderPackActive() || OptiFineBridge.mode()==OptiFineBridge.Mode.FAST_RENDER;
+                new Matrix4f(frameProjection == null ? projection : frameProjection), sceneDepth);
+        if (shaders) {
+            deferred = frame;
+            return;
+        }
+        drawViews(frame, surfaces, SkyContinuum.shaderPackActive() || mode == OptiFineBridge.Mode.FAST_RENDER);
+    }
+
+    private static void drawViews(Frame frame, boolean surfaces, boolean terrainOnly) {
+        packView = terrainOnly;
         PortalShaderBridge.beginFrame(packView);
-        if (GuidedMissileClient.wantsVideo()) GuidedMissileClient.capture(frame, packView);
+        if (frame.sceneDepth() == 0 && GuidedMissileClient.wantsVideo()) GuidedMissileClient.capture(frame, packView);
         if (!surfaces) return;
         try {
             // Reserve the one live pack-aware view for a linked portal when both surfaces are visible.
@@ -234,15 +272,9 @@ public final class OffscreenWorldView {
 
 	}
 
-	/**
-	 * How far past the surface the clip plane is pushed, in blocks.
-	 *
-	 * <p>A millimetre, and not cosmetic. Left exactly on the surface, the surface's own front face lies
-	 * on the plane and is kept or cut per pixel by float rounding — a shimmering line around the edge of
-	 * every mirror. Pushing it into the kept side puts the face unambiguously on the discarded side,
-	 * where it belongs: the point is to look through it, not at it.
-	 */
-	private static final double CLIP_NUDGE = 0.001;
+    // The mirror glass protrudes 0.02 model units (0.00125 blocks). Both the
+    // backing and its front face must lie behind the reflected near plane.
+    private static final double CLIP_NUDGE = 1.0 / 256;
 
 	/**
 	 * Vanilla's projection with its near plane moved onto {@code clipPoint}/{@code clipNormal}, or

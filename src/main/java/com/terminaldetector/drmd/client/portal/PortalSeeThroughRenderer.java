@@ -248,22 +248,24 @@ public final class PortalSeeThroughRenderer {
 				MirrorFramebuffer.width(), MirrorFramebuffer.height(), SCISSOR_PAD);
 	}
 
-	/**
-	 * Whether anything solid stands between the eye and the portal — the same short raycast the mirror
-	 * uses, and needed for the same reason: the blit ignores depth, so a portal in the next room would
-	 * otherwise show its destination straight through the wall.
-	 */
-	private static boolean hasLineOfSight(Camera camera, MirrorScanner.PortalFace portal) {
-		MinecraftClient mc = MinecraftClient.getInstance();
-		if (mc.world == null || mc.player == null) return false;
-		BlockHitResult hit = mc.world.raycast(new RaycastContext(
-				camera.getPos(), portal.planePoint(),
-				RaycastContext.ShapeType.VISUAL,
-				RaycastContext.FluidHandling.NONE,
-				mc.player));
-		if (hit.getType() == HitResult.Type.MISS) return true;
-		return hit.getBlockPos().equals(portal.pos());
-	}
+    // A pillar in front of the centre need not hide the whole aperture. Keep the
+    // common case at one ray. The depth buffer masks the actual foreground pixels.
+    private static boolean hasLineOfSight(Camera camera, MirrorScanner.PortalFace portal) {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc.world == null || mc.player == null) return false;
+        if (visible(mc, camera, portal, portal.planePoint())) return true;
+        if (portal.faceSize() <= 1) return false;
+        var corners = MirrorScreenBounds.faceCorners(toPure(portal.planePoint()),toPure(portal.normal()),
+                portal.faceSize() - .5);
+        for (var corner : corners) if (visible(mc, camera, portal, fromPure(corner))) return true;
+        return false;
+    }
+
+    private static boolean visible(MinecraftClient mc, Camera camera, MirrorScanner.PortalFace portal, Vec3d sample) {
+        var hit = mc.world.raycast(new RaycastContext(camera.getPos(), sample, RaycastContext.ShapeType.VISUAL,
+                RaycastContext.FluidHandling.NONE, mc.player));
+        return hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(portal.pos());
+    }
 
 	private static PortalTransform.Vec3 toPure(Vec3d v) {
 		return new PortalTransform.Vec3(v.x, v.y, v.z);

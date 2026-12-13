@@ -22,6 +22,31 @@ class PortalCrossingTest {
 				what + ": expected " + expected + " but was " + actual);
 	}
 
+    @Test
+    void suitCentreUsesTheSweptPointAndLeavesDepthAlone() {
+        var plane = new Vec3(-6.5,204.5,-8);
+        var pivot = new Vec3(-6.0,202,-7);
+        var centre = pivot.plus(new Vec3(0,.9,.3));
+        var hit = PortalCrossing.crossingPoint(new Vec3(-7,202.4,-9), pivot, plane, NORMAL.scaled(-1));
+        assertFalse(PortalCrossing.withinFace(hit,plane,NORMAL,2));
+        var sample = PortalCrossing.apertureCentre(hit,NORMAL,pivot,centre);
+        assertClose(new Vec3(-6.5,203.1,-8),sample,"sample at the crossing, not the end of the tick");
+        assertTrue(PortalCrossing.withinFace(sample,plane,NORMAL,2));
+        assertClose(new Vec3(-6.5,202.2,-8),hit,"motion residual still uses the original contact");
+    }
+
+    @Test
+    void centringDoesNotExtendEitherEdgeOrTheSides() {
+        for (var n : new Vec3[]{NORMAL,NORMAL.scaled(-1)}) {
+            for (double y : new double[]{-2.01,-2,2,2.01}) {
+                var hit = new Vec3(0,y-.75,0);
+                var sample = PortalCrossing.apertureCentre(hit,n,PLANE,new Vec3(0,.75,0));
+                assertEquals(Math.abs(y)<=2,PortalCrossing.withinFace(sample,PLANE,n,2));
+                assertFalse(PortalCrossing.withinFace(sample.plus(new Vec3(2.01,0,0)),PLANE,n,2));
+            }
+        }
+    }
+
 	@Test
 	@DisplayName("walking into the front face counts as a crossing")
 	void frontToBackCrosses() {

@@ -5,11 +5,14 @@ import com.terminaldetector.drmd.entity.ModBlocks;
 import com.terminaldetector.drmd.flight.FlightSystem;
 import com.terminaldetector.drmd.entity.mob.SubspaceFormEntity;
 import com.terminaldetector.drmd.weapon.items.ModItems;
+import com.terminaldetector.drmd.world.portal.PortalTravel;
+import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
 import com.terminaldetector.drmd.world.subspace.SubspaceSystem;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.ItemEntity;
+import net.minecraft.entity.MovementType;
 import net.minecraft.inventory.Inventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
@@ -108,7 +111,6 @@ public final class SubspaceMissionGameTests {
                         }
                         enterAndActivate(c,player);
                         entered = true;
-                        FlightSystem.enableWithoutMount(player,DescentPlayerData.get(player));
                         c.assertTrue(SubspaceSystem.freeFlightInside(player),"departing in free flight");
                         reconnect();
                         return;
@@ -160,7 +162,7 @@ public final class SubspaceMissionGameTests {
                     throw failure;
                 }
                 close();
-                System.out.println("SUBSPACE_MISSION_PASS survival=1 calibrator=true lattice=true rejoin=flight,walk cache=true boss=1 retries=2 guards=2 repair=true artifacts=1 returned=true ticks="+ticks);
+                System.out.println("SUBSPACE_MISSION_PASS survival=1 calibrator=true edgeFlight=true lattice=true rejoin=flight,walk cache=true boss=1 retries=2 guards=2 repair=true artifacts=1 returned=true ticks="+ticks);
                 c.complete();
             }
 
@@ -195,9 +197,18 @@ public final class SubspaceMissionGameTests {
         c.assertTrue(initial.equals(SubspaceSystem.view(player))
                         && c.getWorld().getEntitiesByClass(SubspaceFormEntity.class,ARENA,SubspaceFormEntity::boss).isEmpty(),
                 "reaching the energy panel without using the gate must not start the encounter");
-        // Native portal traversal is exercised separately. Start at its committed arrival position.
-        player.setPosition(Vec3d.ofBottomCenter(EXIT.south(2)));
-        SubspaceSystem.crossed(player,ENTRY,EXIT);
+        var data=DescentPlayerData.get(player);
+        FlightSystem.enableWithoutMount(player,data);
+        c.assertTrue(data.isEnabled(),"visitor enters in free flight");
+        // Feet are inside the upper edge, but the centre clears the gate above it.
+        crossEntry(player,1.8);
+        c.assertTrue(initial.equals(SubspaceSystem.view(player)) && Math.abs(player.getX()-ENTRY.getX()-.5)<1e-6,
+                "a suit above the opening must not enter");
+        // Feet drift below the lower edge while the torso passes through the aperture.
+        crossEntry(player,-2.2);
+        c.assertTrue(Math.abs(player.getX()-EXIT.getX()-.5)<1e-6 && Math.abs(player.getY()-(EXIT.getY()+.5-2.2))<1e-6
+                && player.getZ()>EXIT.getZ()+1 && SubspaceSystem.freeFlightInside(player),
+                "a lower-edge crossing preserves the pilot's actual vertical offset");
         var arrival = SubspaceSystem.view(player);
         c.assertTrue(arrival.objective()==2 && ENERGY.equals(arrival.target()) && arrival.entered()
                 && !arrival.energy() && !arrival.claimed(),"entry alone gives no reward");
@@ -208,6 +219,12 @@ public final class SubspaceMissionGameTests {
         interact(c,player,ENERGY,Direction.EAST,ModBlocks.SUBSPACE_ENERGY);
         interact(c,player,VAULT,Direction.NORTH,ModBlocks.SUBSPACE_VAULT);
         c.assertTrue(!SubspaceSystem.view(player).claimed() && artifacts(player)==0,"locked vault until the boss dies");
+    }
+
+    private static void crossEntry(ServerPlayerEntity player,double footOffset) {
+        player.setPosition(Vec3d.ofCenter(ENTRY).add(0,footOffset,-1.5));
+        player.move(MovementType.SELF,new Vec3d(0,0,1.25));
+        PortalTravel.carry(player.getServerWorld(),ENTRY,Direction.NORTH,EXIT,Direction.SOUTH,PortalPanelBlock.HALF_SPAN);
     }
 
     private static void finishMission(TestContext c,ServerPlayerEntity player,SubspaceFormEntity boss) {

@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.world.portal;
 
+import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.client.portal.PortalTransform;
 import com.terminaldetector.drmd.d6.D6PortalTransform;
 import com.terminaldetector.drmd.diag.DiagTrace;
@@ -8,6 +9,7 @@ import com.terminaldetector.drmd.world.contraption.boarding.BoardingPose;
 import com.terminaldetector.drmd.world.contraption.boarding.BoardingWorldMotion;
 import com.terminaldetector.drmd.world.gravity.FootGravitySystem;
 import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
+import com.terminaldetector.drmd.world.subspace.SubspaceSystem;
 import net.minecraft.entity.Entity;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
@@ -238,7 +240,8 @@ public final class PortalTravel {
         var n=toPure(Vec3d.of(pending.face.facing.getVector()));var reference=pending.crossing.leading?PortalTransfer.leading(entity,current,n):null;
         var point=pending.crossing.leading?(reference==null?null:reference.after()):current;if(point==null)return false;
         double depth=point.minus(plane(pending.face)).dot(n);
-        return depth<=RETREAT_EPS&&depth>=-GATE_DEPTH&&PortalCrossing.withinFace(point,plane(pending.face),n,pending.face.span+.125);
+        return depth<=RETREAT_EPS && depth>=-GATE_DEPTH && PortalCrossing.withinFace(
+                apertureSample(world,entity,pending.face,point,n),plane(pending.face),n,pending.face.span+.125);
     }
     private static void rememberCrossing(ServerWorld world,Entity entity,Face face,Crossing crossing){
         var pending=new Pending(face,new java.lang.ref.WeakReference<>(entity),crossing,toPure(entity.getPos()),face.tick+PENDING_TICKS);
@@ -250,6 +253,17 @@ public final class PortalTravel {
         return face.facing.getAxis().isHorizontal() && !player.hasPassengers()
             && !BoardingPose.active(player) && !FootGravitySystem.isActive(player);
     }
+    private static PortalTransform.Vec3 apertureSample(ServerWorld world, Entity entity, Face face,
+                                                       PortalTransform.Vec3 hit, PortalTransform.Vec3 normal) {
+        if (!(entity instanceof ServerPlayerEntity pilot) || face.span != PortalPanelBlock.HALF_SPAN
+                || pilot.hasVehicle() || !uprightWallEntry(pilot,face) || !DescentPlayerData.get(pilot).isEnabled()
+                || !SubspaceSystem.isOpenGate(world,face.source,face.partner)) return hit;
+        var state = WorldAccess.of(world).readIfLoaded(face.source).orElse(null);
+        if (state == null || !(state.getBlock() instanceof PortalPanelBlock)
+                || state.get(PortalPanelBlock.CHANNEL) != 0) return hit;
+        return PortalCrossing.apertureCentre(hit,normal,toPure(pilot.getPos()),toPure(pilot.getBoundingBox().getCenter()));
+    }
+
     private static Crossing crossing(ServerWorld world,Entity entity,PortalTransform.Vec3 previous,Face f,boolean gun){
         var normal=Vec3d.of(f.facing.getVector());var face=Vec3d.ofCenter(f.source).add(normal.multiply(.5));var plane=toPure(face);var n=toPure(normal);var current=toPure(entity.getPos());
         // A standalone upright player's first-person view enters a wall panel at the player pivot.
@@ -261,7 +275,12 @@ public final class PortalTravel {
         PortalTransform.Vec3 hit;boolean edge;
         if(leading!=null&&PortalCrossing.crossedInward(leading.before(),leading.after(),plane,n)){hit=PortalCrossing.crossingPoint(leading.before(),leading.after(),plane,n);edge=true;}
         else if(PortalCrossing.crossedInward(previous,current,plane,n)){hit=PortalCrossing.crossingPoint(previous,current,plane,n);edge=false;}else return null;
-        return hit!=null&&PortalCrossing.withinFace(hit,plane,n,f.span)&&faceIsOpenTo(world,entity,face,normal,hit)?new Crossing(previous,current,hit,edge):null;
+        if (hit == null) return null;
+        // A pilot can drift feet-first below a gate while the suit centre is still inside.
+        // Keep the physical hit for residual motion to avoid a vertical kick on exit.
+        var sample = gun ? hit : apertureSample(world,entity,f,hit,n);
+        return PortalCrossing.withinFace(sample,plane,n,f.span) && faceIsOpenTo(world,entity,face,normal,sample)
+                ? new Crossing(previous,current,hit,edge) : null;
     }
     private static PortalTransfer.Attempt attempt(ServerWorld world,Entity entity,PortalTransform.Vec3 previous,Face f,boolean gun,boolean solverComplete,boolean pendingAllowed){
         long now=world.getServer().getTicks();if(onCooldown(entity.getUuid(),now))return null;
@@ -295,7 +314,7 @@ public final class PortalTravel {
         for (var member : attempt.members()) {
             markArrived(member.getUuid(), face.tick);
             if (member instanceof ServerPlayerEntity player)
-                com.terminaldetector.drmd.world.subspace.SubspaceSystem.crossed(player, face.source, face.partner);
+                SubspaceSystem.crossed(player, face.source, face.partner);
             if (waiting != null) waiting.remove(member.getUuid());
         }
         DiagTrace.record("portal","carried group of "+attempt.members().size()+" through "+face.source+" to "+face.partner);

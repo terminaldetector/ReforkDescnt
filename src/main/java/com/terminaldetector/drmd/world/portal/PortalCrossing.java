@@ -97,6 +97,15 @@ public final class PortalCrossing {
 		return prev.plus(now.minus(prev).scaled(t));
 	}
 
+    /** Shift only the aperture sample from the entity pivot to the collider centre.
+     * Preserve the swept point's depth and its position along the movement segment. */
+    public static PortalTransform.Vec3 apertureCentre(PortalTransform.Vec3 hit, PortalTransform.Vec3 normal,
+                                                      PortalTransform.Vec3 pivot, PortalTransform.Vec3 centre) {
+        var offset = centre.minus(pivot);
+        var n = normal.normalized();
+        return hit.plus(offset.minus(n.scaled(offset.dot(n))));
+    }
+
 	/**
 	 * Whether a point on the portal's plane lies on the portal's own face.
 	 *

@@ -305,6 +305,14 @@ public final class SubspaceSystem extends PersistentState {
         player.sendMessage(Text.translatable("message.drmd.subspace."+message),false);
     }
 
+    /** Restrict expedition aperture rules to the active route, in either direction. */
+    public static boolean isOpenGate(ServerWorld world, BlockPos from, BlockPos to) {
+        if (!World.OVERWORLD.equals(world.getRegistryKey())) return false;
+        var s = get(world);
+        return s.stage == Stage.OPEN && (from.equals(s.entry) && to.equals(s.exit)
+                || from.equals(s.exit) && to.equals(s.entry));
+    }
+
     /** Only called after PortalTransfer has committed all members of the crossing. */
     public static void crossed(ServerPlayerEntity player,BlockPos source,BlockPos destination){
         if(player.isSpectator() || !player.isAlive())return;

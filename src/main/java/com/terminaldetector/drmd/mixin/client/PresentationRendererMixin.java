@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(GameRenderer.class)
 public class PresentationRendererMixin {
     @Inject(method="render",at=@At("HEAD"))
-    private void start(RenderTickCounter counter,boolean tick,CallbackInfo ci){ScenePresentation.frameStarted();}
+    private void start(RenderTickCounter counter,boolean tick,CallbackInfo ci){OffscreenWorldView.frameStarted();ScenePresentation.frameStarted();}
     @Redirect(method="renderWorld",at=@At(value="INVOKE",target="Lnet/minecraft/client/render/WorldRenderer;render(Lnet/minecraft/client/render/RenderTickCounter;ZLnet/minecraft/client/render/Camera;Lnet/minecraft/client/render/GameRenderer;Lnet/minecraft/client/render/LightmapTextureManager;Lorg/joml/Matrix4f;Lorg/joml/Matrix4f;)V"))
     private void world(WorldRenderer renderer,RenderTickCounter counter,boolean outlines,Camera camera,GameRenderer game,LightmapTextureManager lightmap,Matrix4f position,Matrix4f projection){
         try(var frame=ScenePresentation.begin(renderer)){
@@ -21,6 +21,9 @@ public class PresentationRendererMixin {
             if(frame!=null)frame.complete();
         }
     }
+    @Inject(method="renderWorld",at=@At("RETURN"))
+    private void afterWorld(CallbackInfo ci){OffscreenWorldView.finishShaderFrame();}
+
     @Redirect(method="render",at=@At(value="INVOKE",target="Lnet/minecraft/client/render/WorldRenderer;drawEntityOutlinesFramebuffer()V"))
     private void outlines(WorldRenderer renderer){if(!ScenePresentation.outlinesPresented())renderer.drawEntityOutlinesFramebuffer();}
 }

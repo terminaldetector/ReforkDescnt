@@ -56,6 +56,26 @@ def verify(command, home, temp):
     assert 'OptiFine' not in run(forge, '--tlauncher')
     assert disabled.read_bytes() == b'do not activate' and json.loads(meta.read_text()) == metadata
 
+    library = forge / 'Forge.json'
+    wrong = '1.21.10_HD_U_J1'
+    bundled = 'optifine:OptiFine:1.21.1_HD_U_J1'
+    library.write_text(json.dumps({'libraries': [{'name': 'optifine:OptiFine:' + wrong}]}))
+    run(forge, '--tlauncher', error='Minecraft 1.21.10')
+    library.write_text(json.dumps({'libraries': [{'name': bundled}, {'name': bundled}]}))
+    mod['stateGameElement'] = 'ACTIVE'
+    meta.write_text(json.dumps(metadata))
+    assert 'OptiFine' in run(forge, '--tlauncher')  # Catalog and repeated library entries represent one renderer.
+    active = forge / 'mods' / filename
+    active.write_bytes(b'physical copy')
+    run(forge, '--tlauncher', error='несколько копий OptiFine')
+    library.unlink()
+    assert 'OptiFine' in run(forge, '--tlauncher')  # The catalog also mirrors the physical copy.
+    incompatible = active.rename(forge / 'mods/preview_OptiFine_1.21_HD_U_J1_pre1.jar')
+    run(forge, 'forge', error='Minecraft 1.21.')
+    incompatible.unlink()
+    mod['stateGameElement'] = 'NO_ACTIVE'
+    meta.write_text(json.dumps(metadata))
+
     renamed = forge / 'mods/user-renderer.jar'
     with ZipFile(renamed, 'w') as archive:
         archive.writestr('optifine/OptiFineTransformationService.class', b'fixture')
@@ -63,6 +83,19 @@ def verify(command, home, temp):
     for mode in ('forge', '--tlauncher'):
         assert 'OptiFine' in run(forge, mode)
         assert renamed.read_bytes() == content
+    variant = forge / 'mods/variant.jar'
+    with ZipFile(variant, 'w') as archive:
+        archive.writestr('META-INF/mods.toml', '[[mods]]\nmodId="addon"\n[[dependencies.addon]]\nmodId="oculus"')
+        archive.writestr('fabric.mod.json', '{"id":"extra","depends":{"iris":"*"}}')
+    assert 'OptiFine' in run(forge, '--tlauncher')
+    for name, renderer in [('META-INF/mods.toml', 'oculus'), ('META-INF/neoforge.mods.toml', 'embeddium'),
+                           ('fabric.mod.json', 'iris'), ('fabric.mod.json', 'sodium')]:
+        with ZipFile(variant, 'w') as archive:
+            text = json.dumps({'id': renderer}) if name.endswith('json') else f"[[mods]] # id\nmodId = '{renderer}'"
+            archive.writestr(name, text)
+        run(forge, '--tlauncher', error=renderer)
+    variant.rename(variant.with_suffix('.jar.deactivation'))
+    assert 'OptiFine' in run(forge, '--tlauncher')
     other = forge / 'mods/embeddium-1.0.jar'
     other.write_bytes(b'other renderer')
     run(forge, '--tlauncher', error='embeddium')

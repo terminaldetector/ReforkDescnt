@@ -151,7 +151,7 @@ final class TLauncher {
                 if (!lib.isJsonObject()) continue;
                 var parts = value(lib.getAsJsonObject(), "name").split(":");
                 if (parts.length >= 3 && parts[0].equalsIgnoreCase("optifine") && parts[1].equalsIgnoreCase("OptiFine"))
-                    renderers.name("optifine");
+                    renderers.library(parts[2]);
             }
         }
         var mods = version(pack.data).get("mods");
@@ -185,6 +185,8 @@ final class TLauncher {
                 "96705c69609747cddc02dc2e33e786fb9b99856094872fe64e3e748898e97b5e");
         allowPrevious(21, "ff666f4e54bb2a30a4d01aeeffa82ee2d17c2e5c6d08ff679327c69eb4988733",
                 "e123211c5ca8ed3fd6c0fe735159a7502bf9d05b6eb394ee58e8331f36aa01c1");
+        allowPrevious(22, "4031f6a32fe3cbbdfa06c33b77fca5e43d2f9cae2533c4c582dd3d8a93a6ea91",
+                "32f857a1edb117d42cdcf25897ccd223db69b795f3cb46f6ae174b2ae7c3c63d");
         previous.remove(pack.root.resolve(current.name()));
         UngravitySetup.checkProfile(pack.root, entries, this, pack.loader);
         var upgrades = new HashSet<String>();

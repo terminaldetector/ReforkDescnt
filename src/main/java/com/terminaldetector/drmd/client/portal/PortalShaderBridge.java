@@ -86,7 +86,8 @@ public final class PortalShaderBridge {
             if (!scene.hasLoadedTiles()) return false;
             drawTerrain(state, frame, target, scene, eye, plane, view, clipped);
             state.restoreTargets();
-            boolean drawn = SurfaceComposite.draw(target,frame.projection(),frame.position(),frame.camera().getPos(),apertures);
+            if (frame.sceneDepth() != 0) state.plainSampler(1);
+            boolean drawn = SurfaceComposite.draw(target,frame.projection(),frame.position(),frame.camera().getPos(),apertures,frame.sceneDepth());
             if (drawn) {
                 DiagTrace.count("view.drawn");
                 DiagTrace.count("view.shader.loadedTerrain");
