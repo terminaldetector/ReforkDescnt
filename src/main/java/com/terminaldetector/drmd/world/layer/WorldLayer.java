@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.world.layer;
 
 import com.terminaldetector.drmd.world.level.ArchonMoon;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.level.WorldLevels;
 import com.terminaldetector.drmd.world.level.VerticalBounds;
 import com.terminaldetector.drmd.world.planet.PlanetaryZones;
@@ -107,14 +108,26 @@ public enum WorldLayer {
 
     public static Display display(World world, Vec3d pos) {
         if (ContinuumAltitudeProfile.applies(world)) {
-            return displayContinuum(world.getBottomY(), world.getTopY(), ContinuumAltitudeProfile.moonBounds(world), pos);
+            int bottom = world.getBottomY(), top = world.getTopY();
+            if (pos.y < ContinuumAltitudeProfile.MOON_BASE_Y) return displayContinuum(bottom, top, pos.y);
+            var scale = PlanetScale.of(world);
+            var moon = scale == null ? ContinuumAltitudeProfile.moonBounds(world) : scale.moonBounds();
+            return displayContinuum(bottom, top, moon, pos, scale);
         }
         return display(world, pos.y);
     }
 
     static Display displayContinuum(int bottom, int top, ContinuumAltitudeProfile.MoonBounds moon, Vec3d pos) {
+        return displayContinuum(bottom, top, moon, pos, null);
+    }
+
+    static Display displayContinuum(int bottom, int top, ContinuumAltitudeProfile.MoonBounds moon, Vec3d pos,
+                                    PlanetScale scale) {
         if (VerticalBounds.contains(pos.y, bottom, top)
                 && pos.y >= moon.minY() && pos.y < moon.maxY() && moon.containsColumn(pos.x, pos.z)) {
+            if (scale != null) {
+                return ARCHON_LAYERS.getOrDefault(scale.moonLayer(pos.x, pos.y, pos.z), TRANSIT);
+            }
             if (moon.equals(ContinuumAltitudeProfile.moonBounds(true))) {
                 return ARCHON_LAYERS.getOrDefault(ArchonMoon.layerAt(pos.x, pos.y, pos.z), TRANSIT);
             }

@@ -52,7 +52,7 @@ public final class ContinuumAltitudeProfile {
 	}
 
 	public static boolean hasCubicMoon(World world) {
-		return world.getRegistryKey().equals(World.OVERWORLD)
+		return PlanetScale.of(world) != null || world.getRegistryKey().equals(World.OVERWORLD)
 				&& world.getTopY() >= MOON_CUBE_MAX_Y
 				&& (world.getDimensionEntry().matchesKey(WorldGenerationProfile.Preset.UNGRAVITY_CUBIC_MOON.dimensionType())
                 || engineered(world));
@@ -72,7 +72,8 @@ public final class ContinuumAltitudeProfile {
 	}
 
 	public static MoonBounds moonBounds(World world) {
-		return moonBounds(hasCubicMoon(world));
+		var scale = PlanetScale.of(world);
+		return scale == null ? moonBounds(hasCubicMoon(world)) : scale.moonBounds();
 	}
 
 	public static MoonBounds moonBounds(boolean cubicMoon) {

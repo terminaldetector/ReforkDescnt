@@ -119,6 +119,12 @@ public final class WeaponFx {
 	 * Reuses existing block palette (no new assets).
 	 */
 	public static boolean melt(ServerWorld world, BlockPos pos, int intensity, Entity breaker) {
+        return melt(world, pos, intensity, breaker, null);
+    }
+
+    /** A stationary rig also collects shards from the heated rim through its own outlet. */
+    public static boolean melt(ServerWorld world, BlockPos pos, int intensity, Entity breaker,
+                               java.util.function.BiPredicate<BlockPos, BlockState> outlet) {
         if(!com.terminaldetector.drmd.world.edit.WorldEditSafety.mayChange(world,pos,breaker))return false;
         if(world.getBlockEntity(pos)!=null && !(world.getBlockEntity(pos) instanceof com.terminaldetector.drmd.world.micro.CarvedBlockEntity))return false;
 		BlockState st = world.getBlockState(pos);
@@ -135,14 +141,13 @@ public final class WeaponFx {
 		BlockState next = meltStage(st, intensity);
 		if (next == null) {
 			if (intensity >= 2 && hard < 20) {
-				world.breakBlock(pos, true, breaker);
-				return true;
+				return outlet != null ? outlet.test(pos, st) : world.breakBlock(pos, true, breaker);
 			}
 			return false;
 		}
         if(next.equals(st))return false;
 		if (next.isAir()) {
-			world.breakBlock(pos, true, breaker);
+			return outlet != null ? outlet.test(pos, st) : world.breakBlock(pos, true, breaker);
 		} else {
 			world.setBlockState(pos, next, Block.NOTIFY_ALL);
 			if (intensity >= 2 && world.getRandom().nextInt(4) == 0) {

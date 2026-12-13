@@ -61,6 +61,11 @@ final class ArchonShellFragments {
             int id = (offset + step) % SITES.length;
             if ((state.shellMask & 1 << id) != 0) continue;
             var site = SITES[id];
+            var scale = PlanetScale.of(world);
+            if (scale != null) {
+                int delta = scale.moonEdge()/2 - ArchonMoon.RADIUS;
+                site = new Site(site.out,site.surface.up(delta).offset(site.out,delta),site.depth);
+            }
             var surface = site.at(0, 0, 0);
             if (world.getPlayers().stream().noneMatch(p -> surface.getSquaredDistance(p.getPos()) <= PLAYER_RANGE * PLAYER_RANGE)) continue;
             if (detach(world, site, id)) {

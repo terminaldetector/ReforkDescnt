@@ -5,6 +5,7 @@ import com.terminaldetector.drmd.forge.client.model.ForgeModels;
 import net.minecraft.client.render.WorldRenderer;
 import com.terminaldetector.drmd.world.geometry.ForgeTerrainData;
 import com.terminaldetector.drmd.world.geometry.HybridMesh;
+import com.terminaldetector.drmd.world.geometry.HybridOwnership;
 import com.terminaldetector.drmd.world.geometry.HybridTerrain;
 import com.terminaldetector.drmd.world.geometry.NaturalGeometry;
 import com.terminaldetector.drmd.world.geometry.OrganicBlock;
@@ -15,14 +16,12 @@ import com.terminaldetector.drmd.world.micro.ThermalDrillCell;
 import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
-import net.minecraft.block.LeavesBlock;
-import net.minecraft.block.PillarBlock;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexFormats;
 import net.minecraft.client.render.model.BakedModel;
 import net.minecraft.client.render.model.BakedQuad;
-import net.minecraft.client.util.ModelIdentifier;
+import net.minecraft.client.render.block.BlockModels;
 import net.minecraft.registry.Registries;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
@@ -54,20 +53,25 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
     }
 
     public static void register() {
-        ForgeModels.onBake(event -> event.getModels().replaceAll((id, model) ->
-                model != null && !(model instanceof HybridTerrainModel) && manages(id)
-                        ? new HybridTerrainModel(model) : model));
-    }
-
-    private static boolean manages(ModelIdentifier model) {
-        if (model.getVariant().equals(ModelIdentifier.INVENTORY_VARIANT)) return false;
-        var id = model.id();
-        if (!Registries.BLOCK.containsId(id)) return false;
-        // Multiplayer tags can mark modded blocks as leaves/logs after model baking.
-        if (!id.getNamespace().equals("minecraft") && !id.getNamespace().equals("drmd")) return true;
-        var block = Registries.BLOCK.get(id);
-        return block instanceof PortalPanelBlock || block instanceof CarvedBlock || block instanceof OrganicBlock
-                || block instanceof LeavesBlock || block instanceof PillarBlock || NaturalGeometry.applies(block.getDefaultState());
+        ForgeModels.onBake(event -> {
+            var models = event.getModels();
+            // Only actual block-state variants. Never replace an inventory, partial or
+            // kinetic model sharing the registry name of a block.
+            for (var block : Registries.BLOCK) {
+                boolean authored = block instanceof PortalPanelBlock || block instanceof CarvedBlock
+                        || block instanceof OrganicBlock;
+                if (!authored && !NaturalGeometry.modelCandidate(block)) continue;
+                for (var state : block.getStateManager().getStates()) {
+                    if (!authored && !NaturalGeometry.modelCandidate(state)) continue;
+                    var id = BlockModels.getModelId(state);
+                    var model = models.get(id);
+                    if (model == null || model instanceof HybridTerrainModel) continue;
+                    if (authored || HybridModelPolicy.standard(model.getClass())) {
+                        models.put(id, new HybridTerrainModel(model));
+                    }
+                }
+            }
+        });
     }
 
     @Override
@@ -80,7 +84,8 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
             data = ForgeTerrainData.read(incoming);
             if (data == null) data = ForgeTerrainData.at(world, pos);
             if (data == null) return super.getModelData(world, pos, state, incoming);
-        } else if (NaturalGeometry.applies(state) && !WorldModeAuthority.isVanilla(client.world)) {
+        } else if (NaturalGeometry.applies(state) && !HybridOwnership.virtualAssembly(world)
+                && !WorldModeAuthority.isVanilla(client.world)) {
             // A sealed cell cannot contribute to the surface. Avoid the 27-block snapshot underground.
             if (buried(world, pos)) return BURIED;
             data = new HybridTerrain.Data(state, MicroGrid.FULL, true);
@@ -127,7 +132,8 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         for (Direction side : DIRECTIONS) {
             neighbour.set(pos, side);
             var state = world.getBlockState(neighbour);
-            if (state.getBlock() instanceof CarvedBlock || state.getBlock() instanceof OrganicBlock) return false;
+            if (state.getBlock() instanceof CarvedBlock || state.getBlock() instanceof OrganicBlock
+                    || HybridOwnership.dynamic(state)) return false;
             if (NaturalGeometry.applies(state) ? !state.isOpaque() : !state.isOpaqueFullCube(world, neighbour)) {
                 return false;
             }

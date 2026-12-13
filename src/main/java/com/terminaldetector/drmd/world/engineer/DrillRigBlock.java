@@ -111,7 +111,7 @@ public class DrillRigBlock extends Block {
 				int d2 = dx * dx + dz * dz;
 				if (d2 <= SHAFT_RADIUS * SHAFT_RADIUS || d2 > (SHAFT_RADIUS + 1) * (SHAFT_RADIUS + 1) + 1) continue;
 				if (random.nextInt(2) == 0) {
-					WeaponFx.melt(world, target.add(dx, 0, dz), 2, null);
+					WeaponFx.melt(world, target.add(dx, 0, dz), 2, null, output::cut);
 				}
 			}
 		}

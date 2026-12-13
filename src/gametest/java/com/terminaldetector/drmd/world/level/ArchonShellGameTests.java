@@ -16,6 +16,9 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 
 import java.util.ArrayList;
+import java.util.Optional;
+import net.minecraft.world.gen.densityfunction.DensityFunction;
+import net.minecraft.world.gen.densityfunction.DensityFunctionTypes;
 
 @GameTestPrefix("drmd.archonshellgametests")
 public final class ArchonShellGameTests {
@@ -74,6 +77,31 @@ public final class ArchonShellGameTests {
             profile.set(before);
             for (var pos : formation) world.setBlockState(pos, Blocks.AIR.getDefaultState());
             world.setBlockState(plate, Blocks.AIR.getDefaultState());
+        }
+        c.complete();
+    }
+    private static double density(ContinuumTerrain terrain,int x,int y,int z) {
+        return terrain.sample(new DensityFunction.UnblendedNoisePos(x,y,z));
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE)
+    public void nativeRouterBoundsBothVolumesAndKeepsLegacyGeneratorSeparate(TestContext c) {
+        var flat=DensityFunctionTypes.constant(.5);
+        var legacy=new ContinuumTerrain(flat,flat,flat,flat,Optional.of(flat),true);
+        for(var scale:PlanetScale.values()) {
+            var terrain=new ContinuumTerrain(flat,flat,flat,flat,Optional.of(flat),true,Optional.of(scale));
+            int r=scale.earthRadius(), cy=scale.earthCenterY();
+            c.assertTrue(density(terrain,8,64,8)>0,scale.id()+" density(terrain,8,64,8)>0");
+            c.assertTrue(density(terrain,r-100,cy,0)>0,scale.id()+" density(terrain,r-100,cy,0)>0");
+            c.assertTrue(density(terrain,r+100,cy,0)<0,scale.id()+" density(terrain,r+100,cy,0)<0");
+            c.assertTrue(density(terrain,0,cy-r-56,0)<0,scale.id()+" density(terrain,0,cy-r-56,0)<0");
+            c.assertTrue(density(terrain,256,PlanetGeology.hubY(scale,5),0)<0,scale.id()+" density(terrain,256,PlanetGeology.hubY(scale,5),0)<0");
+            int corner=scale.moonEdge()/2-100;
+            c.assertTrue(density(terrain,ArchonMoon.CENTER_X+corner,scale.moonCenterY()+corner,corner)>0,scale.id()+" density(terrain,ArchonMoon.CENTER_X+corner,scale.moonCenterY()+corner,corner)>0");
+            c.assertTrue(density(terrain,ArchonMoon.CENTER_X,scale.moonTopY(),0)<0,scale.id()+" density(terrain,ArchonMoon.CENTER_X,scale.moonTopY(),0)<0");
+            for(int h=10064;h<scale.moonCenterY();h+=8)
+                c.assertTrue(density(terrain,ArchonMoon.CENTER_X,h,0)<0,scale.id()+" density(terrain,ArchonMoon.CENTER_X,h,0)<0");
+            c.assertTrue(density(legacy,r+100,cy,0)>0,scale.id()+" density(legacy,r+100,cy,0)>0");
         }
         c.complete();
     }

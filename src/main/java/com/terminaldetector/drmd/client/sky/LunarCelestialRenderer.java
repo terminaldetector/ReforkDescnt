@@ -8,6 +8,7 @@ import com.terminaldetector.drmd.diag.DiagProblems;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.level.ArchonMoon;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.level.LunarTerrain;
 import com.terminaldetector.drmd.world.level.WorldLevels;
 import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientLifecycleEvents;
@@ -66,6 +67,20 @@ public final class LunarCelestialRenderer {
         return new Box(bounds.minX(), bounds.minY(), bounds.minZ(), bounds.maxX(), bounds.maxY(), bounds.maxZ());
     }
 
+    // The silhouette and orbital occlusion must use the same half-open bounds as generation.
+    private static PlanetScale lastScale;
+    private static Box scaledBox;
+
+    static Box scaledMoon(ClientWorld world) {
+        var scale = PlanetScale.of(world);
+        if (scale == null) return null;
+        if (lastScale != scale) {
+            scaledBox = box(ContinuumAltitudeProfile.moonBounds(world));
+            lastScale = scale;
+        }
+        return scaledBox;
+    }
+
     public static void register() {
         EarthSurfaceProxy.register();
         ArchonMoonRenderer.register();
@@ -96,8 +111,11 @@ public final class LunarCelestialRenderer {
     private static Box bounds(ClientWorld world) {
         if (world == null) return null;
         if (ContinuumAltitudeProfile.applies(world) && world.getBottomY() <= ContinuumAltitudeProfile.MOON_BASE_Y
-                && CubicAvailability.backend(world) == CubicAvailability.Backend.NATIVE_CUBIC)
+                && CubicAvailability.backend(world) == CubicAvailability.Backend.NATIVE_CUBIC) {
+            Box scaled = scaledMoon(world);
+            if (scaled != null) return scaled;
             return ContinuumAltitudeProfile.hasCubicMoon(world) ? CUBIC_MOON_BOUNDS : CONTINUUM_BOUNDS;
+        }
         if (WorldLevels.isLunarColumn(world) && world.getBottomY() <= LunarTerrain.BASE_Y
                 && world.getTopY() > LunarTerrain.SURFACE_Y) return LEGACY_BOUNDS;
         return null;
@@ -114,7 +132,8 @@ public final class LunarCelestialRenderer {
 
         Vec3d eye = camera.getPos();
         boolean continuum = bounds != LEGACY_BOUNDS;
-        double heightAboveEarth = continuum ? ContinuumAltitudeProfile.earthRelativeHeight(eye.y) : 0;
+        var air = SkyContinuum.sample(world, eye);
+        double heightAboveEarth = continuum ? air.relativeHeight() : 0;
         if (continuum) EarthSurfaceProxy.draw(world, view, projection, shader, tickDelta, eye, heightAboveEarth, exposure);
         if (failed) return;
         boolean rounded = bounds == CUBIC_MOON_BOUNDS;
@@ -133,11 +152,13 @@ public final class LunarCelestialRenderer {
             return;
         }
         LunarShaftPreview.release();
-        if (distance <= 0 || distance >= 262_144) return;
+        boolean scaled = bounds == scaledBox;
+        if (distance <= 0 || (!scaled && distance >= 262_144)) return;
 
         var lighting = LunarLighting.sample(world.getMoonPhase(), world.getLunarTime(), world.getSkyAngle(tickDelta),
-                SkyContinuum.sample(world, eye).density(), world.getRainGradient(tickDelta));
-        float alpha = exposure * lighting.transmission() * (float) (1 - smoothstep(196_608, 262_144, distance));
+                air.density(), world.getRainGradient(tickDelta),
+                scaled ? bounds : null);
+        float alpha = exposure * lighting.transmission() * (scaled ? 1f : (float) (1 - smoothstep(196_608, 262_144, distance)));
         if (alpha < 1 / 255f) return;
         double handoffDistance = Math.min(MAX_HANDOFF_DISTANCE, client.options.getClampedViewDistance() * 16.0);
         if (coverageWorld != world) {
@@ -222,8 +243,9 @@ public final class LunarCelestialRenderer {
         var coverage = COVERAGE.get(face);
         if (coverage == null || now - coverage.sampledAt() >= COVERAGE_REFRESH_NANOS) {
             BlockPos.Mutable probe = new BlockPos.Mutable();
+            boolean scaled = PlanetScale.of(world) != null;
             var patches = LunarFaceHandoff.fallback(rect, window,
-                    (u, v) -> patchReady(client, world, face, plane, u, v, probe));
+                    (u, v) -> patchReady(client, world, face, plane, u, v, probe, scaled));
             coverage = new Coverage(now, patches);
             COVERAGE.put(face, coverage);
         }
@@ -233,7 +255,22 @@ public final class LunarCelestialRenderer {
     }
 
     private static boolean patchReady(MinecraftClient client, ClientWorld world, Face face, int plane,
-                                      int u, int v, BlockPos.Mutable probe) {
+                                      int u, int v, BlockPos.Mutable probe, boolean scaled) {
+        if (scaled) {
+            // All six sides can have recessed relief. An empty outer cube alone is insufficient.
+            int first = D6ChunkPos.blockToChunk(plane - (face.outward > 0 ? 1 : 0));
+            int last = D6ChunkPos.blockToChunk(plane - (face.outward > 0 ? 1 : 0)
+                    - face.outward * ArchonMoon.MAX_RELIEF);
+            for (int section = first; ; section -= face.outward) {
+                boolean ready = switch (face) {
+                    case WEST, EAST -> sectionReady(client, world, section, u, v, probe);
+                    case NORTH, SOUTH -> sectionReady(client, world, u, v, section, probe);
+                    case BOTTOM, TOP -> sectionReady(client, world, u, section, v, probe);
+                };
+                if (!ready) return false;
+                if (section == last) return true;
+            }
+        }
         int inward = D6ChunkPos.blockToChunk(plane - (face.outward > 0 ? 1 : 0));
         return switch (face) {
             case WEST, EAST -> sectionReady(client, world, inward, u, v, probe);
@@ -321,6 +358,8 @@ public final class LunarCelestialRenderer {
     private static void release() {
         COVERAGE.clear();
         coverageWorld = null;
+        lastScale = null;
+        scaledBox = null;
         ArchonMoonRenderer.release();
         LunarShaftPreview.release();
         previewFailed = false;

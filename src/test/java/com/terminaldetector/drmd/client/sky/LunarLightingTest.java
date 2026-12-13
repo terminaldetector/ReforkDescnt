@@ -3,6 +3,8 @@ package com.terminaldetector.drmd.client.sky;
 import com.terminaldetector.drmd.client.planet.HorizonExtent;
 import com.terminaldetector.drmd.world.level.ArchonMoon;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
+import com.terminaldetector.drmd.world.level.PlanetScale;
+import net.minecraft.util.math.Box;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -33,6 +35,20 @@ class LunarLightingTest {
         }
         assertTrue(LunarLighting.sample(2,54000,0,1,0).z() < -.99);
         assertTrue(LunarLighting.sample(6,150000,0,1,0).z() > .99);
+    }
+
+    @Test void scaledCubesUseTheirOwnCenterForAllEightPhases() {
+        for (var scale : PlanetScale.values()) {
+            var b = scale.moonBounds();
+            var moon = new Box(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ());
+            var direction = moon.getCenter().subtract(0, 64, 0).normalize();
+            for (int phase = 0; phase < 8; phase++) {
+                var light = LunarLighting.sample(phase, phase * 24000L + 6000, 0, 1, 0, moon);
+                double cosine = -direction.x * light.x() - direction.y * light.y() - direction.z * light.z();
+                assertEquals(Math.cos(phase * Math.PI / 4), cosine, 1e-6, scale.name());
+                assertEquals(1, light.x()*light.x() + light.y()*light.y() + light.z()*light.z(), 1e-6);
+            }
+        }
     }
 
     @Test void boundaryBetweenDaysIsContinuousEvenAtWrap() {

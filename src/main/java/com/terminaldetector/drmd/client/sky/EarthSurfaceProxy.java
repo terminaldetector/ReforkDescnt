@@ -10,6 +10,7 @@ import com.terminaldetector.drmd.world.compat.DistantHorizonsCompat;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.level.ContinuumTerrain;
 import com.terminaldetector.drmd.world.level.LunarTerrain;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientLifecycleEvents;
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.client.gl.ShaderProgram;
@@ -139,11 +140,13 @@ final class EarthSurfaceProxy {
             return;
         }
         var vertices = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
+        // Scaled worlds already encode the curvature in their measured heights.
+        boolean curved = PlanetScale.of(sourceWorld) != null;
         sampled.mesh().forEachPatch((x, z, rgb, northwest, southwest, southeast, northeast) -> {
-            vertex(vertices, x, northwest, z, rgb);
-            vertex(vertices, x, southwest, z + CELL, rgb);
-            vertex(vertices, x + CELL, southeast, z + CELL, rgb);
-            vertex(vertices, x + CELL, northeast, z, rgb);
+            vertex(vertices, x, northwest, z, rgb, curved);
+            vertex(vertices, x, southwest, z + CELL, rgb, curved);
+            vertex(vertices, x + CELL, southeast, z + CELL, rgb, curved);
+            vertex(vertices, x + CELL, northeast, z, rgb, curved);
         });
         var data = vertices.endNullable();
         if (data == null) closeBuffer();
@@ -155,9 +158,9 @@ final class EarthSurfaceProxy {
         displayed = sampled;
     }
 
-    private static void vertex(BufferBuilder out, float x, float y, float z, int rgb) {
+    private static void vertex(BufferBuilder out, float x, float y, float z, int rgb, boolean curved) {
         // A presentation curve at sky depth leaves the saved terrain and physics untouched.
-        float drop = (x * x + z * z) / 32_768f;
+        float drop = curved ? 0f : (x * x + z * z) / 32_768f;
         float opacity = (float) (1 - LunarCelestialRenderer.smoothstep(RADIUS * 0.85, RADIUS, Math.hypot(x, z)));
         // Keep the same air colour on the surveyed projection outside the local LOD footprint.
         float rim = 2.6f * opacity * (1 - opacity);

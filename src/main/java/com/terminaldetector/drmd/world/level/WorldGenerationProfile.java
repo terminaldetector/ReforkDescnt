@@ -12,7 +12,7 @@ import net.minecraft.world.gen.WorldPreset;
 
 /** A versioned description of the world generator that was selected and saved in level.dat. */
 public record WorldGenerationProfile(Preset preset, long seed, CubicAvailability.Backend backend,
-                                     int bottomY, int topY) {
+                                     int bottomY, int topY, PlanetScale scale) {
     public static final int SCHEMA = 1;
 
     public enum Mode { VANILLA, UNGRAVITY }
@@ -47,6 +47,7 @@ public record WorldGenerationProfile(Preset preset, long seed, CubicAvailability
     public Mode mode() { return preset.mode(); }
 
     private static Preset presetOf(ServerWorld world) {
+        if (PlanetScale.of(world) != null) return Preset.UNGRAVITY_CONTINUUM;
         for (Preset preset : Preset.values()) {
             if (world.getDimensionEntry().matchesKey(preset.dimensionType())) return preset;
         }
@@ -62,7 +63,7 @@ public record WorldGenerationProfile(Preset preset, long seed, CubicAvailability
         Preset preset = overworld == null ? null : presetOf(overworld);
         if (preset == null) return null;
         return new WorldGenerationProfile(preset, overworld.getSeed(), CubicAvailability.backend(overworld),
-                overworld.getBottomY(), overworld.getTopY());
+                overworld.getBottomY(), overworld.getTopY(), PlanetScale.of(overworld));
     }
 
     NbtCompound encode() {
@@ -76,12 +77,21 @@ public record WorldGenerationProfile(Preset preset, long seed, CubicAvailability
         nbt.putInt("TopY", topY);
         nbt.putString("GeometryProfile", mode() == Mode.VANILLA ? "vanilla" : "hybrid");
         nbt.putString("PlanetaryLayout", preset.key().getValue().toString());
-        boolean cube = preset == Preset.UNGRAVITY_CUBIC_MOON || (preset.usesEngineeredTerrain()
+        boolean cube = scale != null || preset == Preset.UNGRAVITY_CUBIC_MOON || (preset.usesEngineeredTerrain()
                 && topY >= ContinuumAltitudeProfile.MOON_CUBE_MAX_Y);
         boolean continuum = preset == Preset.UNGRAVITY_CONTINUUM || preset.usesEngineeredTerrain() || cube;
         nbt.putInt("WorldgenVersion", cube ? 4 : continuum ? 2 : 1);
         if (continuum) {
-            var moon = ContinuumAltitudeProfile.moonBounds(cube);
+            var moon = scale == null ? ContinuumAltitudeProfile.moonBounds(cube) : scale.moonBounds();
+            if (scale != null) {
+                nbt.putString("ScalePreset", scale.name());
+                nbt.putString("PlanetaryLayout", scale.key().getValue().toString());
+                nbt.putInt("WorldgenVersion", PlanetScale.GENERATOR_VERSION);
+                nbt.putInt("ContentVersion", PlanetScale.CONTENT_VERSION);
+                nbt.putInt("EarthDiameter", scale.earthDiameter());
+                nbt.putInt("EarthCenterY", scale.earthCenterY());
+                nbt.putInt("MoonEdge", scale.moonEdge());
+            }
             nbt.putInt("EarthReferenceY", ContinuumAltitudeProfile.EARTH_REFERENCE_Y);
             nbt.putInt("MoonAnchorX", ContinuumAltitudeProfile.MOON_LANDING_X);
             nbt.putInt("MoonAnchorZ", ContinuumAltitudeProfile.MOON_LANDING_Z);

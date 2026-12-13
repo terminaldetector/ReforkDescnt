@@ -48,9 +48,11 @@ public final class BlastStructuralCollapse {
     }
     static boolean partialMaterial(BlockState state){
         return state.getBlock() instanceof PaneBlock || state.isIn(BlockTags.SLABS)||state.isIn(BlockTags.STAIRS)
-            ||state.isIn(BlockTags.WALLS)||state.isIn(BlockTags.FENCES)||state.isIn(BlockTags.FENCE_GATES);
+            ||state.isIn(BlockTags.WALLS)||state.isIn(BlockTags.FENCES)||state.isIn(BlockTags.FENCE_GATES)||CreateAssembly.girder(state);
     }
     private static boolean inert(BlockState state){
+        var create = CreateAssembly.classify(state);
+        if(create != CreateAssembly.Kind.OTHER)return create == CreateAssembly.Kind.MATERIAL;
         return buildingMaterial(state) || state.isIn(BlockTags.LOGS) && state.getFluidState().isEmpty();
     }
     /** Material resistance is shared by direct cuts and the pressure that reaches blast cells. */

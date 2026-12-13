@@ -21,7 +21,7 @@ import java.util.Optional;
  */
 public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
                                DensityFunction crosscut, DensityFunction fault,
-                               Optional<DensityFunction> lunarRoughness, boolean cubicMoon)
+                               Optional<DensityFunction> lunarRoughness, boolean cubicMoon, Optional<PlanetScale> scale)
 		implements DensityFunction.Base {
 	public static final int BOTTOM_Y = -16_384;
 	public static final int TOP_Y = 16_384;
@@ -47,24 +47,37 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 			new Asteroid(-401, 3_228, -270, 56, 32, 54)
 	};
 
+	public ContinuumTerrain(DensityFunction ground, DensityFunction gallery, DensityFunction crosscut,
+			DensityFunction fault, Optional<DensityFunction> lunarRoughness, boolean cubicMoon) {
+		this(ground, gallery, crosscut, fault, lunarRoughness, cubicMoon, Optional.empty());
+	}
+
 	private static final MapCodec<ContinuumTerrain> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
 			DensityFunction.FUNCTION_CODEC.fieldOf("ground").forGetter(ContinuumTerrain::ground),
 			DensityFunction.FUNCTION_CODEC.fieldOf("gallery").forGetter(ContinuumTerrain::gallery),
 			DensityFunction.FUNCTION_CODEC.fieldOf("crosscut").forGetter(ContinuumTerrain::crosscut),
 			DensityFunction.FUNCTION_CODEC.fieldOf("fault").forGetter(ContinuumTerrain::fault),
 			DensityFunction.FUNCTION_CODEC.optionalFieldOf("lunar_roughness").forGetter(ContinuumTerrain::lunarRoughness),
-			Codec.BOOL.optionalFieldOf("cubic_moon", false).forGetter(ContinuumTerrain::cubicMoon)
+			Codec.BOOL.optionalFieldOf("cubic_moon", false).forGetter(ContinuumTerrain::cubicMoon),
+			PlanetMaterial.SCALE.optionalFieldOf("scale").forGetter(ContinuumTerrain::scale)
 	).apply(instance, ContinuumTerrain::new));
 	private static final CodecHolder<ContinuumTerrain> CODEC_HOLDER = CodecHolder.of(CODEC);
 
 	public static void register() {
 		ArchonRouteMaterial.register();
+		PlanetMaterial.register();
 		ForgeRegistries.register(Registries.DENSITY_FUNCTION_TYPE, Identifier.of(DescentMod.MOD_ID, "continuum_terrain"), CODEC);
 	}
 
 	@Override
 	public double sample(NoisePos pos) {
 		int y = pos.blockY();
+		if (scale.isPresent()) {
+			var profile = scale.get();
+			if (y >= ContinuumAltitudeProfile.MOON_BASE_Y)
+				return archonDensity(pos, profile);
+			if (y < SURFACE_LIMIT_Y) return planetDensity(pos, profile);
+		}
 		if (y >= SURFACE_LIMIT_Y) return upperDensity(pos, y);
 		if (y <= BOTTOM_Y + 16) return 1.0;
 
@@ -97,6 +110,33 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 		return MathHelper.clamp(density, -1.0, 1.0);
 	}
 
+	private double planetDensity(NoisePos pos, PlanetScale profile) {
+		int x = pos.blockX(), y = pos.blockY(), z = pos.blockZ();
+		double depth = profile.depth(x, y, z);
+		if (depth < -48) return -1;
+		double wall = PlanetGeology.passage(profile, x, y, z);
+		if (wall <= -6) return -1;
+		double density = 1;
+		if (depth < 64) {
+			// XYZ noise avoids both polar seams and vanilla's absolute-Y gradient on the far side.
+			double relief = 28 * fault.sample(pos) + 12 * gallery.sample(pos);
+			density = (depth + Math.clamp(relief,-32,36)) / 8;
+			if (y > -64 && Math.abs(x) <= 512 && Math.abs(z) <= 512) {
+				double blend = Math.clamp((512.0 - Math.max(Math.abs(x),Math.abs(z))) / 320,0,1);
+				double north = Math.max(ground.sample(pos),spawnLanding(x,y,z));
+				density = MathHelper.lerp(blend, density, Math.max(north,(depth-48)/16));
+			}
+		} else if (depth > 80 && wall > 6) {
+			double ratio = depth / profile.earthRadius();
+			double width = .105 + .06 * ratio;
+			double tube = (Math.abs(gallery.sample(pos)) - width) * 11;
+			if (tube < 1) tube = Math.max(tube,(Math.abs(crosscut.sample(pos)) - width)*11);
+			double fissure = (Math.abs(fault.sample(pos)) - .03) * 16;
+			density = Math.max(Math.min(tube, fissure), Math.max((96-depth)/12, (12-wall)/6));
+		}
+		return Math.clamp(Math.min(density,wall/6), -1, 1);
+	}
+
 	private double upperDensity(NoisePos pos, int y) {
 		if (y < ContinuumAltitudeProfile.END_START_Y) return -1.0;
 
@@ -115,26 +155,33 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 	}
 
 	private double archonDensity(NoisePos pos) {
+		return archonDensity(pos, null);
+	}
+
+	private double archonDensity(NoisePos pos, PlanetScale profile) {
 		int x = pos.blockX(), y = pos.blockY(), z = pos.blockZ();
-		double depth = ArchonMoon.surfaceDepth(x, y, z);
+		int center = profile == null ? ArchonMoon.CENTER_Y : profile.moonCenterY();
+		int localY = y - center + ArchonMoon.CENTER_Y;
+		double depth = profile == null ? ArchonMoon.surfaceDepth(x, y, z) : profile.moonDepth(x+.5,y+.5,z+.5);
 		if (depth <= 0) return -1.0;
 		double surface = 1.0;
 		if (depth < ArchonMoon.MAX_RELIEF + 8) {
 			double dx = x - ArchonMoon.CENTER_X, dz = z - ArchonMoon.CENTER_Z;
 			double relief = ArchonMoon.reliefLimit(dx * dx + dz * dz);
 			double cut = relief == 0 ? 0 : relief
-					* MathHelper.clamp(.5 + .5 * lunarRoughness.orElseThrow().sample(pos), 0, 1);
+					* MathHelper.clamp(.5 + .5 * lunarRoughness.orElse(gallery).sample(pos), 0, 1);
 			surface = (depth - cut) / 8;
 		}
 
-		double wall = ArchonMoon.routeWall(x, y, z);
+		double wall = ArchonMoon.routeWall(x, y, z, center);
 		if (wall <= -8) return -1.0;
 		double interior = 1.0;
-		boolean hatch = ArchonMoon.opensIntoCoreGallery(x, y, z);
+		boolean hatch = ArchonMoon.opensIntoCoreGallery(x, localY, z);
 		if ((wall >= 10 || hatch) && depth > 36) {
-			var layer = ArchonMoon.layerAt(x, y, z, depth);
+			var layer = profile == null ? ArchonMoon.layerAt(x, y, z, depth)
+					: profile.moonLayer(x,y,z);
 			if (layer == ArchonMoon.Layer.REACTOR) {
-				interior = ArchonMoon.coreDensity(x, y, z);
+				interior = ArchonMoon.coreDensity(x, localY, z);
 			} else if (layer != ArchonMoon.Layer.SHIELD) {
 				double throat = switch (layer) {
 					case CRUST -> .18;
@@ -225,7 +272,7 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 	@Override
 	public DensityFunction apply(DensityFunctionVisitor visitor) {
 		return visitor.apply(new ContinuumTerrain(ground.apply(visitor), gallery.apply(visitor),
-				crosscut.apply(visitor), fault.apply(visitor), lunarRoughness.map(density -> density.apply(visitor)), cubicMoon));
+				crosscut.apply(visitor), fault.apply(visitor), lunarRoughness.map(density -> density.apply(visitor)), cubicMoon, scale));
 	}
 
 	@Override

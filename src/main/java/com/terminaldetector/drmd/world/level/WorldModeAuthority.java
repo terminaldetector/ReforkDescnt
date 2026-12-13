@@ -59,7 +59,8 @@ public final class WorldModeAuthority {
             var profile = WorldGenerationProfile.readActual(server.getOverworld());
             if (profile != null) {
                 ServerPlayNetworking.send(handler.player, new ProfilePayload(WorldGenerationProfile.SCHEMA,
-                        profile.preset().key().getValue(), profile.mode() == WorldGenerationProfile.Mode.VANILLA,
+                        (profile.scale() == null ? profile.preset().key() : profile.scale().key()).getValue(),
+                        profile.mode() == WorldGenerationProfile.Mode.VANILLA,
                         profile.backend() == CubicAvailability.Backend.NATIVE_CUBIC,
                         profile.bottomY(), profile.topY()));
             }
@@ -76,7 +77,7 @@ public final class WorldModeAuthority {
         if (!snapshot.equals(saved.data)) {
             DescentMod.LOGGER.warn("Saved Ungravity profile differs from the active dimension settings; retaining the saved profile and using the selected generator");
         }
-        DescentMod.LOGGER.info("Ungravity profile {} ({}) uses {} at Y [{}..{})", actual.preset().key().getValue(),
+        DescentMod.LOGGER.info("Ungravity profile {} ({}) uses {} at Y [{}..{})", snapshot.getString("PlanetaryLayout"),
                 actual.mode(), actual.backend(), actual.bottomY(), actual.topY());
     }
 

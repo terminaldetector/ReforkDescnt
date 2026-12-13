@@ -100,13 +100,13 @@ public final class MechanicalBearingSystem {
         if(max.getX()-min.getX()>=16||max.getY()-min.getY()>=16||max.getZ()-min.getZ()>=16){message(player,"selection_blocked");return false;}
         var world=player.getServerWorld();var access=WorldAccess.of(world);var cells=new LinkedHashMap<BlockPos,BlockState>();
         for(var cursor:BlockPos.iterate(min,max)){
-            var snapshot=access.snapshotIfLoaded(cursor);
+            var snapshot=access.readIfLoaded(cursor);
             if(snapshot.isEmpty()){message(player,"selection_blocked");return false;}
-            var state=snapshot.get().state();if(state.isAir())continue;
-            if(!world.canPlayerModifyAt(player,cursor)||!BlockBodyEntity.supports(state)||snapshot.get().entityData()!=null||state.getHardness(world,cursor)<0){message(player,"selection_blocked");return false;}
+            var state=snapshot.get();if(state.isAir())continue;
+            if(!world.canPlayerModifyAt(player,cursor)||state.hasBlockEntity()||!BlockBodyEntity.supports(state)||state.getHardness(world,cursor)<0){message(player,"selection_blocked");return false;}
             cells.put(cursor.toImmutable(),state);
         }
-        if(cells.isEmpty()){message(player,"selection_blocked");return false;}
+        if(!CreateAssembly.connected(cells.keySet(),previous.corner(),corner)){message(player,"selection_blocked");return false;}
         try{BlockBodyEntity.assembleSelection(world,cells);message(player,"assembled");return true;}
         catch(IllegalArgumentException|IllegalStateException invalid){message(player,"selection_blocked");return false;}
     }

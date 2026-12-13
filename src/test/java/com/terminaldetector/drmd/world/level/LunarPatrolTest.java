@@ -36,4 +36,16 @@ class LunarPatrolTest {
         assertTrue(lateral.horizontalLength()>=28);
         assertEquals(0,LunarPatrol.candidate(player,0,1234,false).y-player.y);
     }
+
+    @Test void scaledGarrisonsFollowEachCubicBody() {
+        for (var scale : PlanetScale.values()) {
+            var moon = scale.moonBounds();
+            var corner = new Vec3d(moon.maxX() - 1, moon.maxY(), moon.minZ() + 1);
+            assertTrue(LunarPatrol.inRange(scale, corner.add(0, 96, 0)));
+            assertFalse(LunarPatrol.inRange(scale, corner.add(0, 97, 0)));
+            assertEquals(ArchonMoon.Layer.CRUST, LunarPatrol.district(scale, corner.add(0, -1, 0)));
+            var centre = new Vec3d(ArchonMoon.CENTER_X, scale.moonCenterY(), ArchonMoon.CENTER_Z);
+            assertEquals(ArchonMoon.Layer.REACTOR, LunarPatrol.district(scale, centre));
+        }
+    }
 }

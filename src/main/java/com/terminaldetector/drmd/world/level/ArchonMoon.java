@@ -65,15 +65,21 @@ public final class ArchonMoon {
 
     /** Signed distance to the service void and the connected transfer bays. Negative is open. */
     static double routeWall(int x, int y, int z) {
+        return routeWall(x,y,z,CENTER_Y);
+    }
+
+    static double routeWall(int x, int y, int z, int centerY) {
         int dx = x - CENTER_X, dz = z - CENTER_Z, h = y - ContinuumAltitudeProfile.MOON_BASE_Y;
-        if (Math.abs(dx) > 112 || Math.abs(dz) > 112 || y > CENTER_Y + 48) return 128;
+        if (Math.abs(dx) > 112 || Math.abs(dz) > 112 || y > centerY + 48) return 128;
         double radius = Math.hypot(dx, dz);
         // Recesses with narrow transverse ribs, wide enough for the native noise lattice and ships.
         int station = Math.floorMod(h, 128);
         double boreRadius = h < 32 ? 16 : 16 + Math.min(4, Math.min(station, 128 - station) * .25);
-        double wall = Math.max(radius - boreRadius, y - CENTER_Y - 20);
+        double wall = Math.max(radius - boreRadius, y - centerY - 20);
         for (var bay : JUNCTIONS) {
-            int vertical = Math.abs(h - bay.height);
+            int lunarRadius = centerY - ContinuumAltitudeProfile.MOON_BASE_Y;
+            int level = bay.height == 96 ? 96 : (int)((long)bay.height * lunarRadius / RADIUS);
+            int vertical = Math.abs(h - level);
             if (vertical > bay.halfHeight + 20) continue;
             int along = bay.east ? dx : dz;
             int across = bay.east ? dz : dx;
@@ -82,8 +88,8 @@ public final class ArchonMoon {
             wall = Math.min(wall, room);
         }
         // The last bay opens sideways into the reactor deck, beyond the service-shaft lining.
-        if (y >= CENTER_Y + 4 && y <= CENTER_Y + 48) {
-            double hatch = Math.max(Math.abs(y - CENTER_Y - 26) - 12,
+        if (y >= centerY + 4 && y <= centerY + 48) {
+            double hatch = Math.max(Math.abs(y - centerY - 26) - 12,
                     Math.max(Math.abs(dz - 64) - 16, Math.max(28 - dx, dx - 80)));
             wall = Math.min(wall, hatch);
         }

@@ -5,6 +5,9 @@
   "mixins": [
     "PlayerEntityMixin",
     "CubicChunkMixin",
+    "LazyChunkUpdatesMixin",
+    "LazyPostProcessingMixin",
+    "ProtoPostProcessingMixin",
     "NativeCubicCubeLoadMixin",
     "NativeCubeFeatureOwner",
     "OrbitalRuinDecorationMixin",

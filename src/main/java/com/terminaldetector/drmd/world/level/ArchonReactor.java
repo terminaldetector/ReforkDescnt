@@ -28,6 +28,25 @@ public final class ArchonReactor {
     private static final BlockPos[] NODES = {
             local(0, -6952, 22), local(22, -6104, 0), local(-22, -5208, 0), local(0, 0, 98)
     };
+    private static final BlockPos[][] SCALED = java.util.Arrays.stream(PlanetScale.values())
+            .map(ArchonReactor::nodesFor).toArray(BlockPos[][]::new);
+
+    private static BlockPos[] nodesFor(PlanetScale scale) {
+        var result = new BlockPos[NODES.length];
+        for (int i=0; i<NODES.length; i++) {
+            var old = NODES[i];
+            int dy = (old.getY() - ArchonMoon.CENTER_Y) * scale.moonEdge() / 70_000;
+            // Keep the relay above the open junction, even on a 500-block Light shield.
+            if (i==0) dy = Math.max(dy, -scale.moonEdge()/10 + 48);
+            result[i] = new BlockPos(old.getX(),scale.moonCenterY()+dy,old.getZ());
+        }
+        return result;
+    }
+
+    static BlockPos node(PlanetScale scale, int id) {
+        return scale == null ? NODES[id] : SCALED[scale.ordinal()][id];
+    }
+
     private static final PersistentState.Type<State> TYPE = new PersistentState.Type<>(State::new, State::read, null);
 
     private ArchonReactor() {}
@@ -37,8 +56,12 @@ public final class ArchonReactor {
     }
 
     static int nodeAt(int x, int y, int z) {
+        return nodeAt(null,x,y,z);
+    }
+
+    static int nodeAt(PlanetScale scale, int x, int y, int z) {
         for (int i = 0; i < NODES.length; i++) {
-            var p = NODES[i];
+            var p = node(scale,i);
             if (p.getY() == y && p.getX() == x && p.getZ() == z) return i;
         }
         return -1;
@@ -64,11 +87,11 @@ public final class ArchonReactor {
 
     /** Called by the actual unstable reactor block for mining, projectiles, explosions and other replacements. */
     public static boolean isNode(ServerWorld world, BlockPos pos) {
-        return nodeAt(pos.getX(), pos.getY(), pos.getZ()) >= 0 && ContinuumAltitudeProfile.hasCubicMoon(world);
+        return nodeAt(PlanetScale.of(world),pos.getX(), pos.getY(), pos.getZ()) >= 0 && ContinuumAltitudeProfile.hasCubicMoon(world);
     }
 
     public static boolean onRemoved(ServerWorld world, BlockPos pos) {
-        int node = nodeAt(pos.getX(), pos.getY(), pos.getZ());
+        int node = nodeAt(PlanetScale.of(world),pos.getX(), pos.getY(), pos.getZ());
         if (node < 0 || !ContinuumAltitudeProfile.hasCubicMoon(world)) return false;
         state(world).sever(node, world.getTime());
         return true;
@@ -85,15 +108,17 @@ public final class ArchonReactor {
         if (!state.writable()) return;
         if (now % 20 == 0) {
             var access = WorldAccess.of(world);
+            var scale = PlanetScale.of(world);
             for (int i = 0; i < NODES.length; i++) {
                 if (state.severed(i)) continue;
-                var cell = access.readIfLoaded(NODES[i]);
+                var cell = access.readIfLoaded(node(scale,i));
                 if (cell.isPresent()) state.observe(i, cell.get().isOf(ModWorldBlocks.UNSTABLE_REACTOR), now);
             }
             state.advance(now);
             for (var player : world.getPlayers()) {
                 var point = player.getPos();
-                if (state.phase() == Phase.CRITICAL && ArchonMoon.contains(point.x, point.y, point.z)) {
+                if (state.phase() == Phase.CRITICAL && (scale == null
+                        ? ArchonMoon.contains(point.x, point.y, point.z) : scale.moonDepth(point.x,point.y,point.z)>=0)) {
                     player.sendMessage(Text.translatable("message.drmd.archon.escape", (state.remaining(now) + 19) / 20), true);
                 } else if (now % 40 == 0 && state.phase() != Phase.DEFEATED) {
                     double field = shieldedField(world, state, point);
@@ -110,8 +135,10 @@ public final class ArchonReactor {
         if (state.hatch >= HATCH_CELLS) return;
         var access = WorldAccess.of(world);
         int start = state.hatch;
+        var scale = PlanetScale.of(world);
+        int shift = scale == null ? 0 : scale.moonCenterY() - ArchonMoon.CENTER_Y;
         for (int n = 0; n < 16 && state.hatch < HATCH_CELLS; n++) {
-            var pos = hatchPos(state.hatch);
+            var pos = hatchPos(state.hatch).up(shift);
             var cell = access.readIfLoaded(pos);
             if (cell.isEmpty()) break;
             if (cell.get().isOf(Blocks.CRACKED_DEEPSLATE_TILES)) {
@@ -124,7 +151,9 @@ public final class ArchonReactor {
 
     public static float guidanceScale(ServerWorld world, Vec3d position) {
         // The cheap spatial test keeps all normal-world shots and nearly all lunar shots off the persistence path.
-        if (position.y < NODES[0].getY() - FIELD_RANGE || position.y > NODES[2].getY() + FIELD_RANGE
+        if (position.y < ContinuumAltitudeProfile.MOON_BASE_Y) return 1f;
+        var scale = PlanetScale.of(world);
+        if (position.y < node(scale,0).getY() - FIELD_RANGE || position.y > node(scale,2).getY() + FIELD_RANGE
                 || Math.abs(position.x - ArchonMoon.CENTER_X) > FIELD_RANGE + 24
                 || Math.abs(position.z - ArchonMoon.CENTER_Z) > FIELD_RANGE + 24
                 || !ContinuumAltitudeProfile.hasCubicMoon(world)) return 1f;
@@ -134,10 +163,11 @@ public final class ArchonReactor {
     /** A nearby plate or intact engineered wall between the receiver and its relay shields its electronics.
      * The short ray visits only confirmed blocks; normal flight outside an active field never casts it. */
     private static double shieldedField(ServerWorld world, State state, Vec3d point) {
-        double base = state.field(point);
+        var scale = PlanetScale.of(world);
+        double base = state.field(scale,point);
         if (base == 0) return 0;
         for (int i = 0; i < CORE; i++) {
-            Vec3d towardRelay = Vec3d.ofCenter(NODES[i]).subtract(point);
+            Vec3d towardRelay = Vec3d.ofCenter(node(scale,i)).subtract(point);
             double distance = towardRelay.length();
             if (distance >= FIELD_RANGE || distance <= 4) continue;
             var end = point.add(towardRelay.multiply(Math.min(8, distance - 4) / distance));
@@ -198,12 +228,14 @@ public final class ArchonReactor {
             }
         }
 
-        double field(Vec3d pos) {
+        double field(Vec3d pos) { return field(null,pos); }
+
+        double field(PlanetScale scale, Vec3d pos) {
             if (!writable() || failed || !Double.isFinite(pos.lengthSquared())) return 0;
             double field = 0;
             for (int i = 0; i < CORE; i++) {
                 if (((seen & ~broken) & 1 << i) == 0) continue;
-                double d2 = NODES[i].getSquaredDistance(pos);
+                double d2 = node(scale,i).getSquaredDistance(pos);
                 if (d2 < FIELD_RANGE * FIELD_RANGE) field = Math.max(field, 1 - Math.sqrt(d2) / FIELD_RANGE);
             }
             return field;

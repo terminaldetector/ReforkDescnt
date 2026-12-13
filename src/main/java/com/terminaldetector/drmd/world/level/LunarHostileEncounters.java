@@ -95,7 +95,7 @@ public final class LunarHostileEncounters {
     private static Variant variant(String key){for(var v:ROSTER)if(v.key.equals(key))return v;return null;}
     private static boolean eligible(ServerWorld world,ServerPlayerEntity player){
         return !player.isRemoved()&&player.getWorld()==world&&player.isAlive()&&!player.isCreative()&&!player.isSpectator()
-            &&LunarPatrol.inRange(player.getPos());
+            &&LunarPatrol.inRange(PlanetScale.of(world),player.getPos());
     }
     private static boolean hasTag(Entity entity){return entity.getCommandTags().stream().anyMatch(t->t.startsWith(TAG_PREFIX));}
     private static String tag(Saved s,Lease lease){return TAG_PREFIX+s.nonce+"/"+lease.owner+"/"+lease.born+"/"+lease.until+"/"+lease.kind;}
@@ -116,7 +116,7 @@ public final class LunarHostileEncounters {
         var known=state.actors.get(entity.getUuid());
         if(known!=null&&!known.equals(lease))return;
         if(known==null&&!state.reserve(entity.getUuid(),lease)){entity.discard();return;}
-        if(mob instanceof DroneEntity drone)drone.assignLunarPatrol(ArchonMoon.layerAt(drone.getX(),drone.getY(),drone.getZ()));
+        if(mob instanceof DroneEntity drone)drone.assignLunarPatrol(LunarPatrol.district(PlanetScale.of(world),drone.getPos()));
         FRAMES.computeIfAbsent(world,w->new Frame()).loaded.put(entity.getUuid(),new WeakReference<>(mob));
     }
     private static void tick(ServerWorld world){
@@ -157,7 +157,8 @@ public final class LunarHostileEncounters {
     private static void attempt(ServerWorld world,Saved state,Frame frame,ServerPlayerEntity player,long now){
         var cursor=state.cursor(player.getUuid());if(cursor==null)return;
         var playerPos=player.getPos();
-        var layer=ArchonMoon.layerAt(playerPos.x,playerPos.y,playerPos.z);
+        var scale=PlanetScale.of(world);
+        var layer=LunarPatrol.district(scale,playerPos);
         if(layer==ArchonMoon.Layer.SHIELD||layer==ArchonMoon.Layer.REACTOR){
             var phase=ArchonReactor.phase(world);
             if(phase==com.terminaldetector.drmd.world.end.EndReactorState.Phase.CRITICAL
@@ -171,7 +172,7 @@ public final class LunarHostileEncounters {
         for(int n=0;n<2&&frame.sites<MAX_SITES&&frame.reads<MAX_BLOCK_READS;n++){
             frame.sites++;cursor=state.cursor(player.getUuid());int index=cursor.site;state.advance(player.getUuid(),false);
             var candidate=LunarPatrol.candidate(playerPos,index,player.getUuid().hashCode(),choice.flying);
-            if(!LunarPatrol.inRange(candidate))continue;
+            if(!LunarPatrol.inRange(scale,candidate))continue;
             int x=MathHelper.floor(candidate.x),z=MathHelper.floor(candidate.z);
             double y=candidate.y;
             if(!choice.flying){
@@ -180,7 +181,7 @@ public final class LunarHostileEncounters {
                 y=floor+.02;
             }
             var at=new Vec3d(x+.5,y,z+.5);
-            if(!LunarPatrol.inRange(at))continue;
+            if(!LunarPatrol.inRange(scale,at))continue;
             var mob=choice.type.create(world);if(mob==null)continue;
             boolean close=false;for(var other:world.getServer().getPlayerManager().getPlayerList())if(other.getWorld()==world&&!other.isRemoved()&&other.isAlive()&&other.squaredDistanceTo(at)<20*20){close=true;break;}if(close){mob.discard();continue;}
             if(mob instanceof DroneEntity drone&&choice.role!=null)drone.applyRole(choice.role);

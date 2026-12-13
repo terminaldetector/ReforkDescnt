@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.world.layer;
 
 import com.terminaldetector.drmd.world.atmosphere.AtmosphereColumn;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.level.ArchonMoon;
 import net.minecraft.util.math.Vec3d;
 import org.junit.jupiter.api.Test;
@@ -51,5 +52,18 @@ class ContinuumDisplayTest {
 
     private static WorldLayer.Display at(double x, double y) {
         return WorldLayer.displayContinuum(BOTTOM, TOP, MOON, new Vec3d(x, y, 0));
+    }
+
+    @Test
+    void scaledBodiesShowCrustAtCornersAndReactorAtTheActualCentre() {
+        for (var scale : PlanetScale.values()) {
+            var moon = scale.moonBounds();
+            var corner = new Vec3d(moon.maxX() - 1, moon.maxY() - 1, moon.minZ() + 1);
+            var centre = new Vec3d(ArchonMoon.CENTER_X, scale.moonCenterY(), ArchonMoon.CENTER_Z);
+            assertEquals("L1 · Crust", WorldLayer.displayContinuum(BOTTOM, TOP, moon, corner, scale).label());
+            assertEquals("L7 · Reactor", WorldLayer.displayContinuum(BOTTOM, TOP, moon, centre, scale).label());
+            assertEquals("Earth-Moon transit",
+                    WorldLayer.displayContinuum(BOTTOM, TOP, moon, corner.add(1, 0, 0), scale).label());
+        }
     }
 }

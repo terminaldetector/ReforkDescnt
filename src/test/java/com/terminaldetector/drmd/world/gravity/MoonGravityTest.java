@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.gravity;
 
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import net.minecraft.util.math.Vec3d;
 import org.junit.jupiter.api.Test;
 
@@ -72,5 +73,28 @@ class MoonGravityTest {
 
     private static Vec3d pull(double x, double y, double z) {
         return MoonGravity.relativePull(new Vec3d(x, y, z), MOON);
+    }
+
+    @Test
+    void scaledCubesPullNormalToFacesAndBlendAcrossEdgesEvenAtRealismSize() {
+        for (var scale : PlanetScale.values()) {
+            var moon = scale.moonBounds();
+            var west = new Vec3d(moon.minX(), scale.moonCenterY(), moon.minZ() + 256);
+            var normal = MoonGravity.facePull(west, moon);
+            assertEquals(1.0 / 6, normal.x, 1e-12);
+            assertEquals(0, normal.y, 1e-12);
+            assertEquals(0, normal.z, 1e-12);
+
+            var edge = new Vec3d(moon.minX(), moon.minY(), 0);
+            var blended = MoonGravity.facePull(edge, moon);
+            assertEquals(1.0 / 6, blended.length(), 1e-12);
+            assertEquals(blended.x, blended.y, 1e-12);
+            assertTrue(blended.x > 0);
+            assertTrue(MoonGravity.facePull(edge.add(0.001, -0.001, 0), moon)
+                    .distanceTo(MoonGravity.facePull(edge.add(-0.001, 0.001, 0), moon)) < 1e-5);
+            assertEquals(1.0 / 12, MoonGravity.facePull(west.add(-256, 0, 0), moon).length(), 1e-12);
+            assertEquals(Vec3d.ZERO, MoonGravity.facePull(west.add(-512, 0, 0), moon));
+            assertEquals(0, MoonGravity.facePull(new Vec3d(MID_X, scale.moonCenterY(), 0), moon).length(), 1e-12);
+        }
     }
 }

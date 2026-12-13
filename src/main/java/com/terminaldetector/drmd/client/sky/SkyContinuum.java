@@ -7,6 +7,7 @@ import com.terminaldetector.drmd.client.planet.PlanetClientState;
 import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
 import com.terminaldetector.drmd.world.atmosphere.AtmosphereColumn;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.store.SurfaceSection;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.forge.loader.PlatformLoader;
@@ -32,6 +33,9 @@ public final class SkyContinuum {
 
     public static AtmosphereColumn.Sample sample(ClientWorld world, Vec3d position) {
         if (ContinuumAltitudeProfile.applies(world)) {
+            var scale = PlanetScale.of(world);
+            if (scale != null) return AtmosphereColumn.sample(-scale.depth(position.x, position.y, position.z),
+                    0, world.getTopY());
             return AtmosphereColumn.sampleContinuum(position.y, world.getTopY());
         }
         return AtmosphereColumn.sample(position.y, observedGroundHeight(world, position.x, position.z), world.getTopY());
@@ -65,7 +69,7 @@ public final class SkyContinuum {
     public static float nativeAirColorScale(ClientWorld world, Camera camera) {
         if (!active(world) || !ContinuumAltitudeProfile.applies(world) || OffscreenWorldView.busy()
                 || shaderPackActive() || Ps1SkyBackground.protectedView(camera, false)) return 1f;
-        return AtmosphereColumn.sampleContinuum(camera.getPos().y, world.getTopY()).density();
+        return sample(world, camera.getPos()).density();
     }
 
     /** Only the main, clear-air vanilla fog is extended. Shader packs retain their render state. */

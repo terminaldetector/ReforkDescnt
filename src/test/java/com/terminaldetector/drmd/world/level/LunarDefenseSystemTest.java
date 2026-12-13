@@ -68,4 +68,13 @@ class LunarDefenseSystemTest {
         assertTrue(LunarDefenseSystem.readStation("drmd.lunar.station.v1=0,0,0,0,0,0,1,extra").isEmpty());
     }
 
+
+    @Test void eachScaledPoleUsesItsOwnActivationPlane() {
+        for (var scale : PlanetScale.values()) {
+            var sites = LunarDefenseSystem.sites(42);
+            var moon = scale.moonBounds();
+            assertEquals(10060, sites.get(0).reference(moon).y);
+            assertEquals(scale.moonTopY() + 4, sites.get(1).reference(moon).y);
+        }
+    }
 }

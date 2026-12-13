@@ -15,6 +15,8 @@ import com.terminaldetector.drmd.world.bombardment.OrdnanceType;
 import com.terminaldetector.drmd.world.layer.WorldLayer;
 import com.terminaldetector.drmd.world.level.ArchonMoon;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
+import com.terminaldetector.drmd.world.level.PlanetScale;
+import com.terminaldetector.drmd.client.sky.SkyContinuum;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.entity.Entity;
@@ -125,7 +127,7 @@ public final class DescentHud {
 		TargetInfo target = resolveTarget(mc);
 		var layer = WorldLayer.display(mc.world, mc.player.getPos());
 		var air = ContinuumAltitudeProfile.applies(mc.world)
-				? AtmosphereColumn.sampleContinuum(mc.player.getY(), mc.world.getTopY()) : null;
+				? SkyContinuum.sample(mc.world, mc.player.getPos()) : null;
 
 		// ---- left column, stacked from the top -------------------------------------------------
 		int lx = SIDE_MARGIN;
@@ -341,7 +343,11 @@ public final class DescentHud {
 		boolean day = hours >= 6 && hours < 18;
 		boolean dusk = hours == 18 || hours == 5;
 		String environment;
-		if (layer.hasTerrainBiome() && mc.player.getY() >= ContinuumAltitudeProfile.MOON_BASE_Y
+		var scale = PlanetScale.of(mc.world);
+		double moonDepth = scale == null ? -1 : scale.moonDepth(mc.player.getX(), mc.player.getY(), mc.player.getZ());
+		if (moonDepth >= 0) {
+			environment = Text.translatable("hud.drmd.archon.depth", Math.round(moonDepth)).getString();
+		} else if (scale == null && layer.hasTerrainBiome() && mc.player.getY() >= ContinuumAltitudeProfile.MOON_BASE_Y
 				&& ContinuumAltitudeProfile.hasCubicMoon(mc.world)) {
 			long depth = Math.round(ArchonMoon.surfaceDepth(mc.player.getX(), mc.player.getY(), mc.player.getZ()));
 			environment = Text.translatable("hud.drmd.archon.depth", depth).getString();

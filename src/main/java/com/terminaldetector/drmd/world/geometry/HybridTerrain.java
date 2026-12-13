@@ -12,6 +12,7 @@ import java.util.ArrayList;
 /** Material/shape adapter shared by server collision and chunk-worker meshing. */
 public final class HybridTerrain {
     private HybridTerrain() {}
+    static final HybridMesh.Block DYNAMIC_ANCHOR = new HybridMesh.Block(0,false,true,false);
     // Geometry of intact natural material depends on three small classifications. These values
     // are immutable and can be shared by chunk workers and both flight predictors.
     private static final HybridMesh.Block[][][] NATURAL = naturalDescriptors();
@@ -81,7 +82,11 @@ public final class HybridTerrain {
                 // anchors pinned all four corners of naturally vegetated slopes.
                 blocks.add(HybridMesh.Block.AIR);
             }
-            else {
+            else if (HybridOwnership.dynamic(state)) {
+                // Pin the interface but never hide it behind a moving or partial machine.
+                // Its own block retains both the collider and its render data.
+                blocks.add(DYNAMIC_ANCHOR);
+            } else {
                 boolean full=state.isFullCube(world,p);
                 boolean hides=state.isOpaqueFullCube(world,p) || (full && state.equals(self.source));
                 blocks.add(new HybridMesh.Block(full?MicroGrid.FULL:0,false,true,hides));

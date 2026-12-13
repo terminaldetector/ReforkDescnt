@@ -22,6 +22,7 @@ import net.minecraft.entity.player.PlayerEntity;
  * End faction: CyberMobs + keepers/boss + Endermen (Oblivion Seeker coop).
  */
 public final class HostileEnvironment {
+	static final int FLYER_MEMORY_TICKS = 200;
 	private HostileEnvironment() {}
 
 	/** True for DRMD combat machines / End-faction allies that should not murder each other. */
@@ -85,7 +86,7 @@ public final class HostileEnvironment {
     /** Free-flight actors search in XYZ; vanilla's four-block Y band belongs to ground mobs. */
     private static final class VolumeTargetGoal<T extends LivingEntity> extends ActiveTargetGoal<T> {
         private final PathAwareEntity flyer;
-        private VolumeTargetGoal(PathAwareEntity mob,Class<T> type){super(mob,type,true);flyer=mob;setMaxTimeWithoutVisibility(200);}
+        private VolumeTargetGoal(PathAwareEntity mob,Class<T> type){super(mob,type,true);flyer=mob;setMaxTimeWithoutVisibility(FLYER_MEMORY_TICKS);}
         @Override protected net.minecraft.util.math.Box getSearchBox(double distance) {
             return flyer.getBoundingBox().expand(distance);
         }

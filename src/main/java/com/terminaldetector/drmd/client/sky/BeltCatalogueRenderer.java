@@ -131,16 +131,22 @@ public final class BeltCatalogueRenderer {
         var world = client.world;
         if (world == null || world != source || (tracks.isEmpty() && strike == null) || shader == null || failed || !(exposure > 0)) return;
         Vec3d eye = camera.getPos();
-        boolean archon = ContinuumAltitudeProfile.hasCubicMoon(world);
+        Box lunarBox = LunarCelestialRenderer.scaledMoon(world);
+        boolean scaled = lunarBox != null;
+        boolean archon = !scaled && ContinuumAltitudeProfile.hasCubicMoon(world);
         double height = archon ? -ArchonMoon.surfaceDepth(eye.x, eye.y, eye.z) : 0;
         // Actual regolith can lie inside the macro sphere. A pilot on the floor of a surface depression
         // still sees outward tracks. Local blocks occlude the near horizon at that site.
         if (archon && height < -ArchonMoon.MAX_RELIEF) return;
-        Box oldMoon = null;
-        if (!archon) {
+        if (!archon && lunarBox == null) {
             var b = ContinuumAltitudeProfile.moonBounds(false);
-            oldMoon = new Box(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ());
-            if (oldMoon.contains(eye)) return;
+            lunarBox = new Box(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ());
+        }
+        if (lunarBox != null && lunarBox.contains(eye)) {
+            if (!scaled) return;
+            // A pilot in a crater still sees the belt above the local rock.
+            lunarBox = lunarBox.contract(ArchonMoon.MAX_RELIEF);
+            if (lunarBox.contains(eye)) return;
         }
 
         double tick = world.getTime() + (double) delta;
@@ -167,14 +173,16 @@ public final class BeltCatalogueRenderer {
             RenderSystem.disableBlend();
             RenderSystem.enableDepthTest();
             RenderSystem.depthFunc(GL11.GL_LEQUAL);
-            shader.getUniform("MoonDelta").set((float) (ArchonMoon.CENTER_X - eye.x),
-                    (float) (ArchonMoon.CENTER_Y - eye.y), (float) (ArchonMoon.CENTER_Z - eye.z));
-            // At/below the macro radius, place the tangent to the occulting sphere just below the eye.
-            double horizonGap = Math.max(.001, height + (ArchonMoon.RADIUS - LunarLighting.projectedRadius(eye.y)));
-            shader.getUniform("MoonGap").set(archon ? (float)(horizonGap * (2 * (ArchonMoon.RADIUS + height) - horizonGap)) : -1f);
-            if (oldMoon != null) {
-                shader.getUniform("LegacyMin").set((float)(oldMoon.minX-eye.x), (float)(oldMoon.minY-eye.y), (float)(oldMoon.minZ-eye.z));
-                shader.getUniform("LegacyMax").set((float)(oldMoon.maxX-eye.x), (float)(oldMoon.maxY-eye.y), (float)(oldMoon.maxZ-eye.z));
+            if (lunarBox != null) {
+                shader.getUniform("MoonGap").set(-1f);
+                shader.getUniform("LegacyMin").set((float)(lunarBox.minX-eye.x), (float)(lunarBox.minY-eye.y), (float)(lunarBox.minZ-eye.z));
+                shader.getUniform("LegacyMax").set((float)(lunarBox.maxX-eye.x), (float)(lunarBox.maxY-eye.y), (float)(lunarBox.maxZ-eye.z));
+            } else {
+                shader.getUniform("MoonDelta").set((float) (ArchonMoon.CENTER_X - eye.x),
+                        (float) (ArchonMoon.CENTER_Y - eye.y), (float) (ArchonMoon.CENTER_Z - eye.z));
+                // At/below the macro radius, place the tangent to the occulting sphere just below the eye.
+                double horizonGap = Math.max(.001, height + (ArchonMoon.RADIUS - LunarLighting.projectedRadius(eye.y)));
+                shader.getUniform("MoonGap").set((float)(horizonGap * (2 * (ArchonMoon.RADIUS + height) - horizonGap)));
             }
             shader.getUniform("Exposure").set(exposure);
             double nearRange = client.options.getClampedViewDistance() * 16;

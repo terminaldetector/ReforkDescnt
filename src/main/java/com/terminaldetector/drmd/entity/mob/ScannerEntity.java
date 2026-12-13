@@ -1,6 +1,8 @@
 package com.terminaldetector.drmd.entity.mob;
 
 import com.terminaldetector.drmd.ai.FlightAttitude;
+import com.terminaldetector.drmd.ai.DroneSquadCoordinator;
+import com.terminaldetector.drmd.ai.ScannerContact;
 import com.terminaldetector.drmd.ai.DroneNavigation;
 import com.terminaldetector.drmd.ai.FlightRouteSpace;
 import com.terminaldetector.drmd.entity.ProjectileEntity;
@@ -36,6 +38,7 @@ import java.util.EnumSet;
  * cleanly when it climbs or dives vertically.
  */
 public class ScannerEntity extends CyberMobEntity {
+    private final ScannerContact contact = new ScannerContact();
     private final DroneNavigation flightRoute = new DroneNavigation(this);
 	/** Firing phases, in cycle order. */
 	public enum Fire { LASER, ROCKET_A, ROCKET_B, ROCKET_C, RECHARGE }
@@ -80,6 +83,7 @@ public class ScannerEntity extends CyberMobEntity {
 			scanSpin += isAlert() ? 14f : 5f;
 			return;
 		}
+		DroneSquadCoordinator.tick(this, contact);
 		if (age % 6 == 0 && getWorld() instanceof ServerWorld sw) {
 			Vec3d p = getPos();
 			sw.spawnParticles(ParticleTypes.ELECTRIC_SPARK, p.x, p.y, p.z, 1, 0.25, 0.25, 0.25, 0.0);
@@ -191,6 +195,22 @@ public class ScannerEntity extends CyberMobEntity {
 		}
 	}
 
+	/** Seek a frozen coordinate with the same loaded-volume route solver as normal flight. */
+	private void investigate(Vec3d point) {
+		var delta = point.subtract(getBoundingBox().getCenter());
+		if (delta.lengthSquared() <= 2.25) {
+			contact.searched();
+			flightRoute.stop();
+			setVelocity(Vec3d.ZERO);
+		} else {
+			var heading = delta.normalize();
+			var request = getVelocity().multiply(.72).add(heading.multiply(.42 * .28));
+			setVelocity(flightRoute.steerFlyer(request, point, true));
+			FlightAttitude.steer(this, heading, 8f, 1f / 20f);
+		}
+		velocityModified = true;
+	}
+
 	/** Hold a standoff, sidle around the target, keep the nose on it, run the fire cycle. */
 	private static class ScannerCombatGoal extends Goal {
 		private final ScannerEntity scanner;
@@ -204,8 +224,7 @@ public class ScannerEntity extends CyberMobEntity {
 
 		@Override
 		public boolean canStart() {
-			LivingEntity t = scanner.getTarget();
-			return t != null && t.isAlive();
+			return DroneSquadCoordinator.hostileContact(scanner, scanner.getTarget());
 		}
 
 		@Override
@@ -216,7 +235,14 @@ public class ScannerEntity extends CyberMobEntity {
 		@Override
 		public void tick() {
 			LivingEntity target = scanner.getTarget();
-			if (target == null) return;
+			if (target == null || !(scanner.getWorld() instanceof ServerWorld world)) return;
+			long now = world.getTime();
+			if (!DroneSquadCoordinator.track(scanner, target, scanner.contact)) {
+				var point = scanner.contact.searchPoint(now);
+				if (point != null) scanner.investigate(point);
+				else scanner.setTarget(null);
+				return;
+			}
 			float dt = 1f / 20f;
 			Vec3d pos = scanner.getPos();
 			Vec3d tpos = target.getPos().add(0, target.getHeight() * 0.6, 0);
@@ -272,6 +298,12 @@ public class ScannerEntity extends CyberMobEntity {
 		@Override
 		public void tick() {
 			float dt = 1f / 20f;
+			var remembered = scanner.contact.patrolPoint(scanner.getWorld().getTime());
+			if (remembered != null) {
+				waypoint = null;
+				scanner.investigate(remembered);
+				return;
+			}
 			if (waypoint == null || --repathTimer <= 0 || scanner.getPos().squaredDistanceTo(waypoint) < 4) {
 				waypoint = scanner.getPos().add(
 						(scanner.getRandom().nextDouble() - 0.5) * 24,

@@ -19,6 +19,14 @@ final class LunarPatrol {
         return ArchonMoon.surfaceDepth(pos.x, pos.y, pos.z) >= -96;
     }
 
+    static boolean inRange(PlanetScale scale, Vec3d pos) {
+        return scale == null ? inRange(pos) : scale.moonDepth(pos.x, pos.y, pos.z) >= -96;
+    }
+
+    static ArchonMoon.Layer district(PlanetScale scale, Vec3d pos) {
+        return scale == null ? ArchonMoon.layerAt(pos.x, pos.y, pos.z) : scale.moonLayer(pos.x, pos.y, pos.z);
+    }
+
     static List<String> districtRoster(Vec3d pos) {
         return districtRoster(ArchonMoon.layerAt(pos.x,pos.y,pos.z));
     }

@@ -33,13 +33,25 @@ public final class NaturalGeometry {
         Blocks.RAW_COPPER_BLOCK, Blocks.RAW_IRON_BLOCK,
         Blocks.WHITE_TERRACOTTA, Blocks.ORANGE_TERRACOTTA, Blocks.YELLOW_TERRACOTTA,
         Blocks.RED_TERRACOTTA, Blocks.BROWN_TERRACOTTA, Blocks.LIGHT_GRAY_TERRACOTTA);
+    /** Tag-independent superset for the Forge model bake. Runtime tags can arrive later. */
+    public static boolean modelCandidate(Block block) {
+        return GROUND.contains(block) || HybridOwnership.treeType(block.getClass());
+    }
+
+    public static boolean modelCandidate(BlockState state) {
+        return GROUND.contains(state.getBlock()) || HybridOwnership.treeCandidate(state);
+    }
+
     /** Intact material mask. Fracture/heat overlays are classified from the immutable Data snapshot. */
     public static HybridMaterialPolicy.Mask material(BlockState state) {
-        return GROUND.contains(state.getBlock()) || state.isIn(BlockTags.LOGS) || state.isIn(BlockTags.LEAVES)
-            ? HybridMaterialPolicy.Mask.SMOOTH_NATURAL : HybridMaterialPolicy.Mask.HARD_ENGINEERED;
+        return applies(state) ? HybridMaterialPolicy.Mask.SMOOTH_NATURAL : HybridMaterialPolicy.Mask.HARD_ENGINEERED;
     }
     public static boolean applies(BlockState state) {
-        return material(state)==HybridMaterialPolicy.Mask.SMOOTH_NATURAL;
+        if (GROUND.contains(state.getBlock())) return true;
+        if (state.getBlock() instanceof PillarBlock && state.isIn(BlockTags.LOGS)
+                || state.getBlock() instanceof LeavesBlock && state.isIn(BlockTags.LEAVES))
+            return HybridOwnership.treeCandidate(state);
+        return false;
     }
     /**
      * Placement checks during decoration (including SnowAndFreezeFeature) see temporary,
@@ -49,11 +61,14 @@ public final class NaturalGeometry {
      */
     public static boolean usesLiveShape(BlockState state, BlockView world) {
         return world != EmptyBlockView.INSTANCE && !(world instanceof ChunkRegion)
-                && !(world instanceof ProtoChunk) && applies(state) && !WorldModeAuthority.isVanilla(world);
+                && !(world instanceof ProtoChunk) && applies(state) && !HybridOwnership.virtualAssembly(world)
+                && !WorldModeAuthority.isVanilla(world);
     }
     /** Read original log properties; never substitute the material or mutate its palette state. */
     public static HybridMesh.LogAxis logAxis(BlockState state) {
-        if(!state.isIn(BlockTags.LOGS)||!state.contains(PillarBlock.AXIS))return HybridMesh.LogAxis.NONE;
+        if (!(state.getBlock() instanceof PillarBlock) || !state.isIn(BlockTags.LOGS)
+                || !state.contains(PillarBlock.AXIS) || !HybridOwnership.treeCandidate(state))
+            return HybridMesh.LogAxis.NONE;
         return switch(state.get(PillarBlock.AXIS)) {
             case X -> HybridMesh.LogAxis.X;case Y -> HybridMesh.LogAxis.Y;case Z -> HybridMesh.LogAxis.Z;
         };

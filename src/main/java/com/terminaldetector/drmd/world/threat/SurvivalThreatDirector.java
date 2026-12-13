@@ -12,6 +12,8 @@ import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
+import com.terminaldetector.drmd.world.level.PlanetDepth;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.forge.entity.event.v1.*;
 import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
 import com.terminaldetector.drmd.forge.networking.v1.ServerPlayConnectionEvents;
@@ -52,7 +54,15 @@ public final class SurvivalThreatDirector {
             if(!(entity instanceof DroneEntity drone))return;
             var state=SurvivalThreatState.get(world);
             if(!state.reconAvailable())return;
-            if(state.hasActor(drone.getUuid())||tag(drone)!=null){retireActor(world,state,drone.getUuid(),world.getTime());return;}
+            var patrol=tag(drone);
+            if(state.hasActor(drone.getUuid())||patrol!=null){
+                boolean salvage=patrol!=null && state.matches(drone.getUuid(),patrol.owner(),patrol.expires())
+                        && world.getTime()<patrol.expires() && source.getAttacker() instanceof ServerPlayerEntity player
+                        && eligible(world,player) && PlanetScale.of(world)!=null;
+                retireActor(world,state,drone.getUuid(),world.getTime());
+                if(salvage)DepthPatrol.salvage(world,drone);
+                return;
+            }
             if(source.getAttacker() instanceof ServerPlayerEntity p)confirmedKill(world,p,drone);
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler,server)->cancel(handler.player.getServerWorld(),handler.player.getUuid()));
@@ -245,26 +255,56 @@ public final class SurvivalThreatDirector {
             p->p.isAlive()&&!p.isSpectator()&&p.getPos().squaredDistanceTo(at)<24*24,nearby,1);
         return !nearby.isEmpty();
     }
+    /** Require room to bank, not just a free spawn cell. A narrow passage keeps the small chassis. */
+    private static boolean hangar(ServerWorld world, Vec3d at) {
+        var clearance=Box.of(at.add(0,1,0),10,8,10);
+        return clearance.minY>=world.getBottomY() && clearance.maxY<=world.getTopY()
+                && world.getWorldBorder().contains(clearance) && loaded(world,clearance.expand(1))
+                && world.isSpaceEmpty(null,clearance) && BodySpatialIndex.query(world,clearance).isEmpty();
+    }
     private static void spawn(ServerWorld world,ServerPlayerEntity owner,ThreatProgress progress,SurvivalThreatState state,Frame frame,long now,
                               boolean scout,ReconAdmission.Context actualContext){
         if(state.actorCount()+RocketSiegeRuntime.actorCount(world)>=SurvivalThreatState.MAX_ACTORS)return;
         int cursor=frame.sites.getOrDefault(owner.getUuid(),0);var origin=scout?owner.getPos():vector(progress.origin());
+        var zone=PlanetDepth.at(PlanetScale.of(world),origin.x,origin.y,origin.z);
+        boolean timed=!scout&&state.timed(owner.getUuid());
+        Vec3d leader=null;
+        if(zone!=null&&!scout&&(timed||progress.spawned()>0)){
+            for(var entry:state.actors()){
+                if(!entry.getValue().owner().equals(owner.getUuid()))continue;
+                var actor=world.getEntity(entry.getKey());
+                if(actor instanceof DroneEntity drone&&drone.isAlive()&&drone.getPos().squaredDistanceTo(origin)<=48*48)
+                    leader=drone.getPos();
+                break;
+            }
+        }
         while(frame.candidates<CANDIDATE_CHECKS){
-            int index=cursor++&63;frame.candidates++;double angle=Math.PI*2*((index+(owner.getUuid().hashCode()&15))&15)/16;
-            var at=origin.add(Math.cos(angle)*(40+(index%3)*8),4+(index%3)*2,Math.sin(angle)*(40+(index%3)*8));
+            int index=cursor++&63;frame.candidates++;
+            Vec3d at;
+            if(zone==null){
+                double angle=Math.PI*2*((index+(owner.getUuid().hashCode()&15))&15)/16;
+                at=origin.add(Math.cos(angle)*(40+(index%3)*8),4+(index%3)*2,Math.sin(angle)*(40+(index%3)*8));
+            }else at=DepthPatrol.pairedCandidate(origin,leader,index,owner.getUuid().hashCode());
             var pos=BlockPos.ofFloored(at);
             if(world.isOutOfHeightLimit(pos)||!world.shouldTickEntity(pos))continue;
             if(playerTooClose(world,at))continue;
-            var drone=ModEntities.ORB.create(world);if(drone==null)continue;
-            if(scout)drone.applyRole(AiRole.SUPPORT);
+            DroneEntity drone;
+            if(zone==null){
+                drone=ModEntities.ORB.create(world);
+                if(drone!=null&&scout)drone.applyRole(AiRole.SUPPORT);
+            }else{
+                var unit=DepthPatrol.choose(zone,scout,timed,progress.spawned(),true);
+                if(unit==DepthPatrol.Unit.JET&&!hangar(world,at))
+                    unit=DepthPatrol.choose(zone,scout,timed,progress.spawned(),false);
+                drone=DepthPatrol.create(world,zone,unit);
+            }
+            if(drone==null)continue;
             drone.refreshPositionAndAngles(at.x,at.y,at.z,0,0);
             var box=drone.getBoundingBox();if(world.isOutOfHeightLimit(BlockPos.ofFloored(box.minX,box.minY,box.minZ))
                     ||world.isOutOfHeightLimit(BlockPos.ofFloored(box.maxX,Math.nextDown(box.maxY),box.maxZ))
                     ||!world.getWorldBorder().contains(box)||!loaded(world,box.expand(1))||!world.isSpaceEmpty(drone,box))continue;
             var bounds=new BodyBounds(new Vec3(box.minX,box.minY,box.minZ),new Vec3(box.maxX,box.maxY,box.maxZ));var shape=OrientedBox.axisAligned(bounds);
             var bodies=BodySpatialIndex.query(world,box);if(bodies.size()>16||bodies.stream().anyMatch(b->b.collisionQuery().contacts(shape,0).stream().anyMatch(hit->hit.penetration()>1e-6)))continue;
-            boolean timed=!scout&&state.timed(owner.getUuid());
-
             long expires=scout?ThreatProgress.deadline(now,ReconAdmission.UNSEEN_TICKS):timed?state.timedExpiry(owner.getUuid()):ThreatProgress.deadline(now,PATROL_TTL);
             if(!drone.addCommandTag(MARKER)||!drone.addCommandTag(FACTION)||!drone.addCommandTag(OWNER+owner.getUuid())||!drone.addCommandTag(UNTIL+expires))continue;
             if(scout&&!state.reserveScout(owner.getUuid(),drone.getUuid(),actualContext,point(origin),now)

@@ -106,6 +106,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     private Vec3 previousPhysicsPosition = new Vec3(0,0,0);
     private long physicsTick = Long.MIN_VALUE;
     private boolean simulatedPhysics;
+    private boolean materialTransfer;
     public boolean hasSimulatedPhysics(){return simulatedPhysics;}
     private boolean remoteMotionPaused=true;
     private boolean publishingPhysicsPosition;
@@ -154,6 +155,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         if (orbitalConstruction && actor.getWorld() == getWorld()) orbitalImpactActor = actor.getUuid();
     }
     public static boolean supports(BlockState state) {
+        var create = CreateAssembly.classify(state);
+        if (create != CreateAssembly.Kind.OTHER) return create == CreateAssembly.Kind.MATERIAL;
         if (state.getBlock() instanceof OrganicBlock || state.getBlock() instanceof RigidTerrainBlock) return true;
         return state.isOf(Blocks.LEVER) || BodyLocalHatches.supports(state) || BodyLocalDoors.supports(state) || state.getBlock() instanceof com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingBlock || SUPPORTED.contains(state.getBlock()) || BlastStructuralCollapse.buildingMaterial(state) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.UNSTABLE_REACTOR) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_CONTROL_CORE) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_THRUSTER) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_LASER) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_ROCKET) || state.isIn(BlockTags.LOGS) || state.isIn(BlockTags.LEAVES) || state.isIn(BlockTags.PLANKS);
     }
@@ -444,7 +447,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
      * Validation completes before any grid mutation; no rigid body per block is introduced. */
     public boolean setLocalBlocks(Map<BlockPos,BlockState> edits) {
         if(!(getWorld() instanceof ServerWorld world)||!world.getServer().isOnThread())throw new IllegalStateException("Local edits are server-thread owned");
-        if(isRemoved()||edits.size()>MAX_BLOCKS)return false;
+        if(isRemoved()||materialTransfer||edits.size()>MAX_BLOCKS)return false;
         var changes=new ArrayList<LocalEdit>();int occupied=cells.size();
         for(var entry:edits.entrySet()) {
             var pos=entry.getKey();var state=entry.getValue();
@@ -710,18 +713,24 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         if (max.getX() - min.getX() >= MAX_ASSEMBLY_EDGE || max.getY() - min.getY() >= MAX_ASSEMBLY_EDGE || max.getZ() - min.getZ() >= MAX_ASSEMBLY_EDGE)
             throw new IllegalArgumentException("Selection must fit 128 x 128 x 128");
         Map<BlockPos, BlockState> original = new LinkedHashMap<>();
+        var access = com.terminaldetector.drmd.world.access.WorldAccess.of(world);
+        boolean hasCreate = false;
         for (BlockPos cursor : BlockPos.iterate(min, max)) {
             BlockPos p = cursor.toImmutable();
-            var snapshot=com.terminaldetector.drmd.world.access.WorldAccess.of(world).snapshotIfLoaded(p);
+            var snapshot=access.readIfLoaded(p);
             if(snapshot.isEmpty() || !world.getWorldBorder().contains(p) || world.isOutOfHeightLimit(p))
                 throw new IllegalArgumentException("Selection must be inside loaded world bounds");
-            BlockState state=snapshot.get().state();
+            BlockState state=snapshot.get();
             if (state.isAir()) continue;
-            if (!supports(state) || world.getBlockEntity(p) != null || original.size() >= MAX_BLOCKS)
+            hasCreate |= CreateAssembly.classify(state) == CreateAssembly.Kind.MATERIAL;
+            if (state.hasBlockEntity() || !supports(state) || world.getBlockEntity(p) != null || original.size() >= MAX_BLOCKS)
                 throw new IllegalArgumentException("Up to 32768 supported inert blocks, including logs, leaves and planks");
             original.put(p, state);
         }
         if (original.isEmpty()) throw new IllegalArgumentException("Empty selection");
+        var seed = original.keySet().iterator().next();
+        if (hasCreate && !CreateAssembly.connected(original.keySet(), seed, seed))
+            throw new IllegalArgumentException("Select a single connected structure");
         return assembleSelection(world,original);
     }
     /** Local blueprint construction for the existing BlockBody runtime. No temporary world
@@ -786,24 +795,33 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         return assembleSelection(world, original, identity, source, linearVelocity, angularVelocity);
     }
 
-    private static BlockBodyEntity assembleSelection(ServerWorld world, Map<BlockPos,BlockState> original,
+    private static BlockBodyEntity assembleSelection(ServerWorld world, Map<BlockPos,BlockState> requested,
             UUID identity, UUID source, Vec3d linearVelocity, Vec3d angularVelocity) {
-        if(original.isEmpty() || original.size()>MAX_BLOCKS)throw new IllegalArgumentException("Select 1..32768 inert blocks");
+        if(!world.getServer().isOnThread())throw new IllegalStateException("Assembly requires the server thread");
+        if(requested.isEmpty() || requested.size()>MAX_BLOCKS)throw new IllegalArgumentException("Select 1..32768 inert blocks");
+        // Spawn hooks can re-enter assembly or edit the caller's selection.
+        var original = new LinkedHashMap<BlockPos,BlockState>();
+        requested.forEach((p,state)->original.put(p.toImmutable(),state));
+        var access = com.terminaldetector.drmd.world.access.WorldAccess.of(world);
         if(!BodyLocalDoors.completeSelection(original))throw new IllegalArgumentException("Select both matching halves of each wooden door");
         int mx=original.keySet().stream().mapToInt(BlockPos::getX).min().orElseThrow();
         int my=original.keySet().stream().mapToInt(BlockPos::getY).min().orElseThrow();
         int mz=original.keySet().stream().mapToInt(BlockPos::getZ).min().orElseThrow();
         BlockPos min=new BlockPos(mx,my,mz);
         D6Volume<BlockState> shape=new D6Volume<>(Blocks.AIR.getDefaultState());
+        int maxX=mx,maxY=my,maxZ=mz;
         for(var e:original.entrySet()) {
             var p=e.getKey();var state=e.getValue();var local=p.subtract(min);
-            var snapshot=com.terminaldetector.drmd.world.access.WorldAccess.of(world).snapshotIfLoaded(p);
+            maxX=Math.max(maxX,p.getX());maxY=Math.max(maxY,p.getY());maxZ=Math.max(maxZ,p.getZ());
+            if(state.hasBlockEntity() || !supports(state)) throw new IllegalArgumentException("Unsupported assembly material at "+p);
+            var snapshot=access.readIfLoaded(p);
             if(snapshot.isEmpty() || world.isOutOfHeightLimit(p) || !world.getWorldBorder().contains(p)
-                || !snapshot.get().state().equals(state) || !supports(state) || snapshot.get().entityData()!=null
+                || !snapshot.get().equals(state) || world.getBlockEntity(p)!=null
                 || local.getX()>=MAX_ASSEMBLY_EDGE || local.getY()>=MAX_ASSEMBLY_EDGE || local.getZ()>=MAX_ASSEMBLY_EDGE)
                 throw new IllegalArgumentException("Unsupported, changed, unloaded or oversized selection");
             shape.set(local.getX(),local.getY(),local.getZ(),state);
         }
+        CreateAssembly.rejectGlue(world,original.keySet(),min,new BlockPos(maxX,maxY,maxZ));
         BlockBodyEntity entity = new BlockBodyEntity(ModEntities.BLOCK_BODY, world);
         if (identity != null) entity.setUuid(identity);
         entity.loadShape(CubicBlockCodec.writeVolume(shape));
@@ -817,33 +835,41 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         entity.body.withPosition(pure(entity.getPos()));
         entity.resetShapeBaseline();
         entity.dataTracker.set(POSE, entity.pose());
-        if (!world.spawnEntity(entity)) throw new IllegalArgumentException("Could not spawn body");
+        var attempted = new ArrayList<BlockPos>(original.size());
+        entity.materialTransfer = true;
         try {
-            for (BlockPos p : original.keySet())
+            if (!world.spawnEntity(entity)) throw new IllegalArgumentException("Could not spawn body");
+            for (BlockPos p : original.keySet()) {
+                if (entity.isRemoved() || access.readIfLoaded(p).filter(original.get(p)::equals).isEmpty()
+                        || world.getBlockEntity(p)!=null)
+                    throw new IllegalStateException("Assembly source changed at " + p);
+                attempted.add(p);
                 // A gun/support can precede its selected lever in the caller's order.
                 // Quiet ownership transfer must not let a vanilla shape update drop
                 // that dependent cell before its own removal. Publish only after all
                 // selected material has moved, as in ServerBlockEdits.quietWrite.
                 if (!world.setBlockState(p, Blocks.AIR.getDefaultState(), Block.FORCE_STATE)
-                        || com.terminaldetector.drmd.world.access.WorldAccess.of(world).readIfLoaded(p)
+                        || access.readIfLoaded(p)
                             .filter(BlockState::isAir).isEmpty())
                     throw new IllegalStateException("Assembly blocked at " + p);
+            }
+            if (entity.isRemoved()) throw new IllegalStateException("Assembly body removed during transfer");
             for(BlockPos p:original.keySet())
-                if(com.terminaldetector.drmd.world.access.WorldAccess.of(world).readIfLoaded(p)
+                if(access.readIfLoaded(p)
                         .filter(BlockState::isAir).isEmpty())
                     throw new IllegalStateException("Assembly changed before publication at "+p);
         } catch (RuntimeException failure) {
             boolean restored=true;
             try {
-                // Restore the complete source quietly before notifying any dependent
-                // neighbor. Continue independent restorations after a failed write.
-                for(var entry:original.entrySet()) {
-                    var p=entry.getKey();var state=entry.getValue();
+                // Only undo our own clears. A hook may have replaced a later source
+                // with a live machine, or moved it into a different contraption.
+                for(var p:attempted) {
+                    var state=original.get(p);
                     try {
-                        var current=com.terminaldetector.drmd.world.access.WorldAccess.of(world).readIfLoaded(p);
+                        var current=access.readIfLoaded(p);
                         if(current.filter(state::equals).isPresent())continue;
-                        if(current.isEmpty()||!world.setBlockState(p,state,Block.FORCE_STATE)
-                                ||com.terminaldetector.drmd.world.access.WorldAccess.of(world).readIfLoaded(p)
+                        if(current.filter(BlockState::isAir).isEmpty()||!world.setBlockState(p,state,Block.FORCE_STATE)
+                                ||access.readIfLoaded(p)
                                     .filter(state::equals).isEmpty()) {
                             restored=false;failure.addSuppressed(new IllegalStateException("Assembly rollback blocked at "+p));
                         }
@@ -851,9 +877,11 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                 }
             }finally{entity.discard();}
             if(restored)try {
-                original.forEach((p,state)->publishAssemblyCell(world,p,Blocks.AIR.getDefaultState(),state));
+                attempted.forEach(p->publishAssemblyCell(world,p,Blocks.AIR.getDefaultState(),original.get(p)));
             }catch(RuntimeException publication){failure.addSuppressed(publication);}
             throw failure;
+        } finally {
+            entity.materialTransfer = false;
         }
         original.forEach((p,state)->publishAssemblyCell(world,p,state,Blocks.AIR.getDefaultState()));
         return entity;
@@ -867,6 +895,9 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     /** Snap to the nearest of the donor's 24 proper cube rotations. No reflections. */
     public void disassemble() {
         if (!(getWorld() instanceof ServerWorld world)) return;
+        if (!world.getServer().isOnThread() || isRemoved() || materialTransfer)
+            throw new IllegalStateException("Body is unavailable for landing");
+        var access = com.terminaldetector.drmd.world.access.WorldAccess.of(world);
         ImmPtlAARotation turn = Arrays.stream(ImmPtlAARotation.values()).max(Comparator.comparingDouble(r -> {
             Quat q = r.quaternion, b = body.rotation();
             return Math.abs(q.x()*b.x()+q.y()*b.y()+q.z()*b.z()+q.w()*b.w());
@@ -876,25 +907,48 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         Map<BlockPos, BlockState> target = new LinkedHashMap<>();
         for (Cell cell : cells) {
             BlockPos p = origin.add(turn.transform(cell.pos));
-            var state=com.terminaldetector.drmd.world.access.WorldAccess.of(world).readIfLoaded(p);
+            var state=access.readIfLoaded(p);
             if(state.isEmpty() || world.isOutOfHeightLimit(p) || !world.getWorldBorder().contains(p)
                 || !state.get().isAir())throw new IllegalArgumentException("Landing obstructed at "+p);
             target.put(p, cell.state);
         }
-        List<BlockPos> placed = new ArrayList<>();
+        List<BlockPos> attempted = new ArrayList<>(target.size());
+        materialTransfer = true;
         try {
             for (var e : target.entrySet()) {
-                if (!world.setBlockState(e.getKey(), e.getValue(), Block.NOTIFY_LISTENERS))
-                    throw new IllegalStateException("Landing failed at " + e.getKey());
-                placed.add(e.getKey());
+                var p = e.getKey();
+                if (isRemoved() || access.readIfLoaded(p).filter(BlockState::isAir).isEmpty())
+                    throw new IllegalStateException("Landing site changed at " + p);
+                attempted.add(p);
+                if (!world.setBlockState(p, e.getValue(), Block.FORCE_STATE))
+                    throw new IllegalStateException("Landing failed at " + p);
             }
+            for (var e : target.entrySet())
+                if (access.readIfLoaded(e.getKey()).filter(e.getValue()::equals).isEmpty())
+                    throw new IllegalStateException("Landing changed before publication at " + e.getKey());
         } catch (RuntimeException failure) {
-            for (BlockPos p : placed) world.setBlockState(p, Blocks.AIR.getDefaultState(), Block.NOTIFY_LISTENERS);
+            // Never clear a replacement placed by a machine during a landing callback.
+            for (var p : attempted) {
+                try {
+                    var current = access.readIfLoaded(p);
+                    if (current.filter(BlockState::isAir).isPresent()) continue;
+                    if (current.filter(target.get(p)::equals).isEmpty()
+                            || !world.setBlockState(p, Blocks.AIR.getDefaultState(), Block.FORCE_STATE)
+                            || access.readIfLoaded(p).filter(BlockState::isAir).isEmpty())
+                        failure.addSuppressed(new IllegalStateException("Landing rollback blocked at " + p));
+                } catch (RuntimeException rollback) {
+                    failure.addSuppressed(rollback);
+                }
+            }
             throw failure;
+        } finally {
+            materialTransfer = false;
         }
         discard();
         target.forEach((p, state) -> {
+            world.updateListeners(p, Blocks.AIR.getDefaultState(), state, Block.NOTIFY_ALL);
             world.updateNeighbors(p, state.getBlock());
+            world.getChunkManager().markForUpdate(p);
             com.terminaldetector.drmd.world.store.SurfaceIngest.onGroundChanged(world,p);
         });
     }

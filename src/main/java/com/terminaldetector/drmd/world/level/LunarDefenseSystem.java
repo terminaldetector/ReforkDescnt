@@ -36,8 +36,8 @@ public final class LunarDefenseSystem {
     private static final Map<ServerWorld,Visits> VISITS=new WeakHashMap<>();
     private static final class Visits {int playerCursor,siteCursor;boolean warned;}
     record Site(int id,int x,int z,boolean upper) {
-        Vec3d reference(){
-            int pole=ArchonMoon.CENTER_Y+(upper?ArchonMoon.RADIUS:-ArchonMoon.RADIUS);
+        Vec3d reference(ContinuumAltitudeProfile.MoonBounds moon){
+            int pole=upper?moon.maxY():moon.minY();
             return new Vec3d(x+.5,pole+(upper?4:-4),z+.5);
         }
         Quat rotation(){return upper?new Quat(0,0,0,1):UNDERSIDE;}
@@ -97,17 +97,19 @@ public final class LunarDefenseSystem {
         visit.playerCursor=(first+count)%players.size();
         var sites=sites(world.getSeed());var ledger=saved(world);
         if(ledger.readOnly())return;
+        var moon=ContinuumAltitudeProfile.moonBounds(world);
         for(int n=0;n<sites.size();n++){
             var site=sites.get(Math.floorMod(visit.siteCursor++,sites.size()));
             if(ledger.claimed(site.id()))continue;
+            var reference=site.reference(moon);
             boolean entrant=false;
             for(int i=0;i<count;i++){
                 var p=players.get((first+i)%players.size());
                 if(p.isAlive()&&!p.isSpectator()&&!p.isCreative()
-                    &&p.getPos().squaredDistanceTo(site.reference())<=ACTIVATION_RANGE*ACTIVATION_RANGE){entrant=true;break;}
+                    &&p.getPos().squaredDistanceTo(reference)<=ACTIVATION_RANGE*ACTIVATION_RANGE){entrant=true;break;}
             }
             if(!entrant)continue;
-            Vec3d origin=origin(world,site);if(origin==null)continue;
+            Vec3d origin=origin(world,site,moon);if(origin==null)continue;
             // Reserve before entity publication. The existing factory rolls back all three
             // bodies/joints on failure; a normal unload or destruction never clears this bit.
             if(!ledger.reserve(site.id()))continue;
@@ -123,11 +125,11 @@ public final class LunarDefenseSystem {
             return; // At most one bounded authoring attempt per world and second.
         }
     }
-    private static Vec3d origin(ServerWorld world,Site site){
+    private static Vec3d origin(ServerWorld world,Site site,ContinuumAltitudeProfile.MoonBounds moon){
         if(!site.upper()){
             // Density is exactly zero at the analytic base: read the real first
             // solid skin instead of assuming that boundary block became stone.
-            int base=ContinuumAltitudeProfile.MOON_BASE_Y;
+            int base=moon.minY();
             if(!available(world,new Box(site.x()-4,base-8,site.z()-5,site.x()+7,base+19,site.z()+5)))return null;
             var access=WorldAccess.of(world);int lowest=Integer.MAX_VALUE;
             for(int x=site.x()-2;x<=site.x()+4;x++)for(int z=site.z()-3;z<=site.z()+1;z++){
@@ -144,7 +146,7 @@ public final class LunarDefenseSystem {
         }
         // No heightmap query: it could request a remote native column. Read a fixed
         // 35-column/128-block envelope, only after every queried cube is FULL.
-        int top=ContinuumAltitudeProfile.MOON_CUBE_MAX_Y,bottom=top-128;
+        int top=moon.maxY(),bottom=top-128;
         if(!available(world,new Box(site.x()-3,bottom-1,site.z()-3,site.x()+7,top+9,site.z()+5)))return null;
         var access=WorldAccess.of(world);int highest=Integer.MIN_VALUE;
         for(int x=site.x()-2;x<=site.x()+4;x++)for(int z=site.z()-2;z<=site.z()+2;z++){

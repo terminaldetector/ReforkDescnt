@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.world.gravity;
 
 import com.terminaldetector.drmd.world.level.ArchonMoon;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
@@ -16,6 +17,12 @@ public final class MoonGravity {
     private MoonGravity() {}
 
     public static Vec3d relativePull(World world, Vec3d position) {
+        // The lowest face is fixed across all presets. Skip dimension lookups in terrestrial flight.
+        if (position.y <= ContinuumAltitudeProfile.MOON_BASE_Y - RANGE) return Vec3d.ZERO;
+        var scale = PlanetScale.of(world);
+        // Realism has the same bounds as the historical spherical Archon world.
+        // Only the persisted scale selects cubic contact normals for that volume.
+        if (scale != null) return facePull(position, scale.moonBounds());
         return ContinuumAltitudeProfile.applies(world)
                 ? relativePull(position, ContinuumAltitudeProfile.moonBounds(world)) : Vec3d.ZERO;
     }
@@ -34,6 +41,10 @@ public final class MoonGravity {
                     : SURFACE_PULL * (1 - smoothstep((distance - ArchonMoon.RADIUS) / RANGE)) / distance;
             return new Vec3d(dx * scale, dy * scale, dz * scale);
         }
+        return facePull(position, moon);
+    }
+
+    static Vec3d facePull(Vec3d position, ContinuumAltitudeProfile.MoonBounds moon) {
         double x = position.x, y = position.y, z = position.z;
         int minX = moon.minX(), maxX = moon.maxX();
         int minY = moon.minY(), topY = moon.maxY();
