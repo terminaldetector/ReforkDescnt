@@ -1517,12 +1517,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         Box broad=minecraft(OrientedBox.local(gravityHull,body.position(),centre,body.rotation()).bounds()).expand(1e-6);
         double volume=broad.getLengthX()*broad.getLengthY()*broad.getLengthZ();
         if(volume>Math.min(65536,8*cells.size())||!collisionRegionAvailable(broad))return Double.POSITIVE_INFINITY;
-        double highest=Double.NEGATIVE_INFINITY;
-        for(var shape:getWorld().getBlockCollisions(this,broad)) {
-            Box obstacle=shape.getBoundingBox();
-            highest=Math.max(highest,sign>0?boxMax(obstacle,axis):-boxMin(obstacle,axis));
-        }
-        return highest;
+        return SupportEnvelope.upperBound(getWorld(),this,broad,axis,sign);
     }
 
     /**
