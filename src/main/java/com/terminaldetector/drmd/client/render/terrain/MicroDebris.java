@@ -6,9 +6,9 @@ import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvent
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayConnectionEvents;
 import com.terminaldetector.drmd.world.gravity.GravityFields;
 import com.terminaldetector.drmd.world.gravity.MoonGravity;
+import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.micro.CarvedDebris;
-import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.particle.BlockDustParticle;
 import net.minecraft.client.world.ClientWorld;
@@ -63,7 +63,7 @@ public final class MicroDebris {
         if (!client.isOnThread() || client.world == null || cell.getWorld() != client.world
                 || client.player == null || client.isPaused() || size >= limit(client)) return;
         var source = cell.source();
-        if (!source.isOf(Blocks.STONE) && !source.isIn(BlockTags.BASE_STONE_OVERWORLD)
+        if (!CarvedBlock.rigidMaterial(source) && !source.isIn(BlockTags.BASE_STONE_OVERWORLD)
                 && !source.isIn(BlockTags.BASE_STONE_NETHER)) return;
         var camera = client.gameRenderer.getCamera();
         if (!camera.isReady()) return;

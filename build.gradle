@@ -14,8 +14,9 @@ def prepareForge = tasks.register('prepareForge', Exec) {
 
 evaluationDependsOn(':hyrender-core')
 def core = project(':hyrender-core').sourceSets.main
-sourceSets.main.java.exclude '**/drmd/hyrender/core/**', '**/drmd/world/micro/MicroGrid.java'
-sourceSets.test.java.exclude '**/drmd/hyrender/core/**'
+sourceSets.main.java.exclude '**/drmd/hyrender/core/**', '**/drmd/world/micro/MicroGrid.java',
+        '**/drmd/hyrender/physics/MaskIslands.java'
+sourceSets.test.java.exclude '**/drmd/hyrender/core/**', '**/drmd/hyrender/physics/MaskIslandsTest.java'
 dependencies {
     implementation project(':hyrender-core')
     implementation files(providers.provider {

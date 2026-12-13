@@ -125,15 +125,47 @@ public class CarvedBlockEntity extends BlockEntity {
 
     public long mask() { return geometry.mask(); }
 
+    /** A body can own only a dry, cold piece with a known source and a single lattice collider. */
+    public boolean transferableRigid() {
+        return !isRemoved() && authoredRigid && !organic() && !thermalReadOnly() && thermal == null
+                && CarvedBlock.rigidMaterial(source) && mask() != MicroGrid.EMPTY && mask() != MicroGrid.FULL
+                && getCachedState().getFluidState().isEmpty();
+    }
+
+    private boolean currentOwner(ServerWorld server) {
+        if (server == null || server != world || !CubicAvailability.onWorldThread(server) || isRemoved()) return false;
+        var column = CubicAvailability.fullColumnAt(server,
+                com.terminaldetector.drmd.d6.D6ChunkPos.ofBlock(pos.getX(),pos.getY(),pos.getZ()));
+        return column != null && column.getBlockEntity(pos) == this;
+    }
+
+    /** Quiet exchange during a fragment transfer. The transaction publishes the result or
+     * exchanges the same snapshots in reverse. Never roll back over an intervening edit. */
+    public boolean exchangeRigid(ServerWorld server, CellSnapshot before, CellSnapshot after) {
+        if (after == null || after.mask() == MicroGrid.EMPTY || after.mask() == MicroGrid.FULL
+                || !currentOwner(server) || geometry != before || !transferableRigid()) return false;
+        // A split can only subtract cells. Its rollback is the inverse, with the same edit receipt.
+        var larger = before.revision() < after.revision() ? before : after;
+        var smaller = larger == before ? after : before;
+        if (larger.lastOperation() != smaller.lastOperation() || smaller.revision() - larger.revision() != 1
+                || larger.mask() == smaller.mask() || (smaller.mask() & ~larger.mask()) != 0) return false;
+        installGeometry(server, after);
+        return true;
+    }
+
+    private void installGeometry(ServerWorld server, CellSnapshot captured) {
+        geometry = captured;
+        MicroStore.get(server).set(pos, captured.mask());
+        refreshGeometry();
+        markDirty();
+    }
+
     /** Quiet half of a material transfer. The caller publishes only after all cells have moved. */
-    void restoreRigid(ServerWorld server, CellSnapshot captured) {
-        source = Blocks.STONE.getDefaultState();
+    void restoreRigid(ServerWorld server, BlockState material, CellSnapshot captured) {
+        source = material;
         organic = false;
         authoredRigid = true;
-        geometry = captured;
-        markDirty();
-        refreshGeometry();
-        MicroStore.get(server).set(pos, captured.mask());
+        installGeometry(server, captured);
         com.terminaldetector.drmd.world.contraption.SupportLossQueue.carved(server, pos);
     }
 
@@ -157,11 +189,7 @@ public class CarvedBlockEntity extends BlockEntity {
 
     /** Owner-thread bridge for local edits. Full removal belongs to the world's break/drop path. */
     public boolean submit(EditRequest edit) {
-        if (!(world instanceof ServerWorld server) || !CubicAvailability.onWorldThread(server)
-                || isRemoved() || thermalReadOnly()) return false;
-        var column = CubicAvailability.fullColumnAt(server,
-                com.terminaldetector.drmd.d6.D6ChunkPos.ofBlock(pos.getX(),pos.getY(),pos.getZ()));
-        if (column == null || column.getBlockEntity(pos) != this) return false;
+        if (!(world instanceof ServerWorld server) || !currentOwner(server) || thermalReadOnly()) return false;
         var next = geometry.submit(edit);
         if (next == geometry || next.mask() == MicroGrid.EMPTY) return false;
         commit(next);

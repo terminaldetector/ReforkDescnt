@@ -14,10 +14,10 @@ import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import com.terminaldetector.drmd.world.geometry.ForgeTerrainData;
 import com.terminaldetector.drmd.world.geometry.HybridOwnership;
 import com.terminaldetector.drmd.world.geometry.HybridTerrain;
+import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
 import net.minecraft.block.BlockState;
-import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.render.block.entity.BlockEntityRenderer;
@@ -61,7 +61,7 @@ final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity>
     // Called from both chunk workers and the render thread. Never consult the camera or page table here.
     static boolean owns(HybridTerrain.Data data, BlockState state) {
         return enabled && data != null && data.rigid() && data.mask() != 0 && data.mask() != MicroGrid.FULL
-                && data.source().isOf(Blocks.STONE) && data.heat() == 0 && data.bores().isEmpty()
+                && CarvedBlock.rigidMaterial(data.source()) && data.heat() == 0 && data.bores().isEmpty()
                 && state.getFluidState().isEmpty();
     }
 
@@ -86,6 +86,8 @@ final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity>
                                  VertexConsumerProvider consumers, int light, int overlay) {
         var data = ForgeTerrainData.read(entity.getModelData());
         if (!owns(data, entity.getCachedState()) || HybridOwnership.virtualAssembly(entity.getWorld())) return;
+        // Only geometry occupies a page. Identical holes in different masonry materials
+        // share an upload while each instance keeps its own cube_all sprite in UV0/UV1.
         var sprite = MinecraftClient.getInstance().getBlockRenderManager().getModel(data.source()).getParticleSprite();
         var pose = matrices.peek().getPositionMatrix();
         int slot = page(data.mask(), pose);

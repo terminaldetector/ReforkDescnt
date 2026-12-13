@@ -7,6 +7,7 @@ import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
+import com.terminaldetector.drmd.hyrender.physics.MaskIslands;
 import com.terminaldetector.drmd.world.geometry.OrganicMaterials;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
@@ -157,7 +158,12 @@ public final class BlastStructuralCollapse {
             cache.put(p.toImmutable(),value);return value;
         }
         UnsupportedStructure.Contact contact(BodyTopology.Cell cell){
-            var state=state(pos(cell));return state.isEmpty()?UnsupportedStructure.Contact.UNKNOWN
+            var state=state(pos(cell));
+            if (contacts.parts(pos(cell)).length > 1) {
+                SupportLossQueue.carved(world, pos(cell));
+                return UnsupportedStructure.Contact.UNKNOWN;
+            }
+            return state.isEmpty()?UnsupportedStructure.Contact.UNKNOWN
                 :empty(state.get())?UnsupportedStructure.Contact.EMPTY:contacts.movable(pos(cell),state.get())&&permission.test(pos(cell))?UnsupportedStructure.Contact.MATERIAL:UnsupportedStructure.Contact.ANCHOR;
         }
         boolean touching(BodyTopology.Cell from,BodyTopology.Cell to) {
@@ -169,7 +175,18 @@ public final class BlastStructuralCollapse {
         private static final List<Box> FULL=List.of(new Box(BlockPos.ORIGIN));
         private static final double CONTACT_EPSILON=1e-6;
         private final Map<BlockState,List<Box>> shapes=new HashMap<>();
-        private record Cut(CellSnapshot shape, BlockState material) {}
+        // The full-cell path shares one sentinel. Split a cut once per observation, not per seam.
+        private static final CellSnapshot[] WHOLE = { null };
+        private record Cut(CellSnapshot shape, BlockState material, CellSnapshot[] parts) {
+            static Cut of(CellSnapshot shape, BlockState material) {
+                var masks = MaskIslands.components(shape.mask());
+                var parts = new CellSnapshot[masks.length];
+                for (int i = 0; i < masks.length; i++)
+                    parts[i] = masks[i] == shape.mask() ? shape
+                            : new CellSnapshot(masks[i], shape.revision(), shape.lastOperation());
+                return new Cut(shape, material, parts);
+            }
+        }
         private final Map<BlockPos,Cut> cuts = new HashMap<>();
 
         private static CarvedBlockEntity loaded(ServerWorld world, BlockPos pos) {
@@ -192,8 +209,23 @@ public final class BlastStructuralCollapse {
             var cell = loaded(world, pos);
             if (cell == null || cell.getCachedState() != state) return false;
             if (BlockBodyEntity.supportsCarved(cell))
-                cuts.put(pos.toImmutable(), new Cut(cell.geometry(), cell.source()));
+                cuts.put(pos.toImmutable(), Cut.of(cell.geometry(), cell.source()));
             return true;
+        }
+
+        CellSnapshot[] parts(BlockPos pos) {
+            var cut = cuts.get(pos);
+            return cut == null ? WHOLE : cut.parts;
+        }
+
+        long occupied(BlockPos pos) {
+            var cut = cuts.get(pos);
+            return cut == null ? -1L : cut.shape.mask();
+        }
+
+        BlockState material(BlockPos pos, BlockState state) {
+            var cut = cuts.get(pos);
+            return cut == null ? state : cut.material;
         }
 
         boolean movable(BlockPos pos, BlockState state) {

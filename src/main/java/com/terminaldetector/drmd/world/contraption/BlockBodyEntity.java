@@ -47,14 +47,12 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         public Cell(BlockPos pos, BlockState state) { this(pos,state,null); }
         public Cell {
             pos = pos.toImmutable();
-            if (cut != null && (!state.isOf(Blocks.STONE) || cut.mask()==0 || cut.mask()==MicroGrid.FULL))
-                throw new IllegalArgumentException("Invalid displaced stone cell");
+            if (cut != null && (!CarvedBlock.rigidMaterial(state) || cut.mask()==0 || cut.mask()==MicroGrid.FULL))
+                throw new IllegalArgumentException("Invalid displaced masonry cell");
         }
     }
     public static boolean supportsCarved(CarvedBlockEntity carved) {
-        return carved!=null && !carved.isRemoved() && carved.authoredRigid() && !carved.organic()
-                && !carved.thermalReadOnly() && carved.thermal()==null && carved.source().isOf(Blocks.STONE)
-                && carved.mask()!=0 && carved.mask()!=MicroGrid.FULL && carved.getCachedState().getFluidState().isEmpty();
+        return carved != null && carved.transferableRigid();
     }
 
     private final Map<BlockPos,CellSnapshot> cuts = new HashMap<>();
@@ -62,7 +60,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     public CellSnapshot localCut(BlockPos pos) { return cuts.get(pos); }
     private HybridTerrain.Data cutGeometry(BlockPos pos) {
         var cut=localCut(pos);
-        return cut==null ? null : new HybridTerrain.Data(Blocks.STONE.getDefaultState(),cut.mask(),false,
+        return cut==null ? null : new HybridTerrain.Data(getLocalBlock(pos),cut.mask(),false,
                 List.of(),0,cut.revision(),true);
     }
     private static java.util.function.BiConsumer<BlockBodyEntity,Vec3> clientShapeListener=(b,p)->{};
@@ -82,7 +80,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     private NbtList shapePatches=new NbtList();
     private static final TrackedData<NbtCompound> POSE = DataTracker.registerData(BlockBodyEntity.class, TrackedDataHandlerRegistry.NBT_COMPOUND);
     private static final Set<Block> SUPPORTED = Set.of(Blocks.STONE, Blocks.TUFF, Blocks.BASALT, Blocks.COBBLESTONE, Blocks.IRON_BLOCK,
-        Blocks.GOLD_BLOCK, Blocks.DIAMOND_BLOCK, Blocks.OBSIDIAN, Blocks.GLASS, Blocks.BRICKS,
+        Blocks.GOLD_BLOCK, Blocks.DIAMOND_BLOCK, Blocks.OBSIDIAN, Blocks.GLASS, Blocks.BRICKS, Blocks.STONE_BRICKS,
         Blocks.OXIDIZED_COPPER,Blocks.PRISMARINE_BRICKS,Blocks.DARK_PRISMARINE,Blocks.CYAN_STAINED_GLASS,Blocks.SEA_LANTERN);
     private static final double MAX_LINEAR_SPEED = BodyStepBudget.MAX_LINEAR_SPEED;
     private static final double MAX_ANGULAR_SPEED = 2;
@@ -870,7 +868,13 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     }
     /** Exact sparse selection: neighbouring machines and terrain outside the selection stay untouched. */
     public static BlockBodyEntity assembleSelection(ServerWorld world,Map<BlockPos,BlockState> original) {
-        return assembleSelection(world, original, null, null, Vec3d.ZERO, Vec3d.ZERO);
+        return assembleIslands(world, original, Map.of());
+    }
+
+    /** Only SupportLossQueue may transfer a strict subset of an existing cell.
+     * Each entry is the union of the islands reached in one connected component. */
+    static BlockBodyEntity assembleIslands(ServerWorld world,Map<BlockPos,BlockState> original,Map<BlockPos,Long> islands) {
+        return assembleSelection(world, original, null, null, Vec3d.ZERO, Vec3d.ZERO, islands);
     }
 
     /** Transfer an actual piece of an authored orbital body and reserve its identity before tracking. */
@@ -882,18 +886,18 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             throw new IllegalStateException("Debris identity already materialized");
         BodyBounds.finite(pure(linearVelocity));
         BodyBounds.finite(pure(angularVelocity));
-        return assembleSelection(world, original, identity, source, linearVelocity, angularVelocity);
+        return assembleSelection(world, original, identity, source, linearVelocity, angularVelocity, Map.of());
     }
 
     /** Recheck object identity as well as the snapshot after reentrant spawn/removal hooks. */
-    private record Displaced(CarvedBlockEntity owner, CellSnapshot cut) {
+    private record Displaced(CarvedBlockEntity owner, BlockState material, CellSnapshot cut, CellSnapshot retained) {
         boolean current(BlockEntity candidate) {
-            return owner==candidate && supportsCarved(owner) && owner.geometry()==cut;
+            return owner==candidate && supportsCarved(owner) && material==owner.source() && owner.geometry()==cut;
         }
     }
 
     private static BlockBodyEntity assembleSelection(ServerWorld world, Map<BlockPos,BlockState> requested,
-            UUID identity, UUID source, Vec3d linearVelocity, Vec3d angularVelocity) {
+            UUID identity, UUID source, Vec3d linearVelocity, Vec3d angularVelocity, Map<BlockPos,Long> islands) {
         if(!world.getServer().isOnThread())throw new IllegalStateException("Assembly requires the server thread");
         if(requested.isEmpty() || requested.size()>MAX_BLOCKS)throw new IllegalArgumentException("Select 1..32768 inert blocks");
         // Spawn hooks can re-enter assembly or edit the caller's selection.
@@ -920,8 +924,12 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             var owner=world.getBlockEntity(p);
             if(state.getBlock() instanceof CarvedBlock && owner instanceof CarvedBlockEntity carved && supportsCarved(carved)) {
                 var cut=carved.geometry();
-                displaced.put(p,new Displaced(carved,cut));
-                shape.add(new Cell(local,carved.source(),cut));
+                long moved = islands.getOrDefault(p, cut.mask());
+                if (moved == 0 || (moved & ~cut.mask()) != 0)
+                    throw new IllegalArgumentException("Invalid island at " + p);
+                CellSnapshot retained = moved == cut.mask() ? null : cut.replace(cut.mask() ^ moved);
+                displaced.put(p,new Displaced(carved,carved.source(),cut,retained));
+                shape.add(new Cell(local,carved.source(),cut.replace(moved)));
             } else {
                 if(owner!=null || state.hasBlockEntity() || !supports(state))
                     throw new IllegalArgumentException("Unsupported assembly material at "+p);
@@ -952,6 +960,12 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                                                      : world.getBlockEntity(p)!=null))
                     throw new IllegalStateException("Assembly source changed at " + p);
                 attempted.add(p);
+                var split = displaced.get(p);
+                if (split != null && split.retained() != null) {
+                    if (!split.owner().exchangeRigid(world, split.cut(), split.retained()))
+                        throw new IllegalStateException("Island source changed at " + p);
+                    continue;
+                }
                 // A gun/support can precede its selected lever in the caller's order.
                 // Quiet ownership transfer must not let a vanilla shape update drop
                 // that dependent cell before its own removal. Publish only after all
@@ -962,10 +976,16 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                     throw new IllegalStateException("Assembly blocked at " + p);
             }
             if (entity.isRemoved()) throw new IllegalStateException("Assembly body removed during transfer");
-            for(BlockPos p:original.keySet())
-                if(access.readIfLoaded(p)
-                        .filter(BlockState::isAir).isEmpty())
+            for(BlockPos p:original.keySet()) {
+                var split = displaced.get(p);
+                var current = access.readIfLoaded(p);
+                if (split != null && split.retained() != null) {
+                    if (current.filter(original.get(p)::equals).isEmpty()
+                            || world.getBlockEntity(p) != split.owner() || split.owner().geometry() != split.retained())
+                        throw new IllegalStateException("Retained material changed at " + p);
+                } else if (current.filter(BlockState::isAir).isEmpty())
                     throw new IllegalStateException("Assembly changed before publication at "+p);
+            }
         } catch (RuntimeException failure) {
             boolean restored=true;
             try {
@@ -975,9 +995,16 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                     var state=original.get(p);
                     try {
                         var current=access.readIfLoaded(p);
+                        var split = displaced.get(p);
+                        if (split != null && split.retained() != null) {
+                            if (!split.current(world.getBlockEntity(p))
+                                    && !split.owner().exchangeRigid(world, split.retained(), split.cut()))
+                                throw new IllegalStateException("Island rollback blocked at " + p);
+                            continue;
+                        }
                         if(current.filter(state::equals).isPresent())continue;
                         if(current.filter(BlockState::isAir).isEmpty()
-                                || !(displaced.containsKey(p) ? CarvedBlock.restoreRigid(world,p,displaced.get(p).cut())
+                                || !(displaced.containsKey(p) ? CarvedBlock.restoreRigid(world,p,displaced.get(p).material(),displaced.get(p).cut())
                                                              : world.setBlockState(p,state,Block.FORCE_STATE))
                                 ||access.readIfLoaded(p)
                                     .filter(state::equals).isEmpty()) {
@@ -993,7 +1020,11 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         } finally {
             entity.materialTransfer = false;
         }
-        original.forEach((p,state)->publishAssemblyCell(world,p,state,Blocks.AIR.getDefaultState()));
+        original.forEach((p,state)->{
+            var split = displaced.get(p);
+            boolean retained = split != null && split.retained() != null;
+            publishAssemblyCell(world,p,state,retained ? state : Blocks.AIR.getDefaultState());
+        });
         return entity;
     }
     private static void publishAssemblyCell(ServerWorld world,BlockPos pos,BlockState before,BlockState after) {

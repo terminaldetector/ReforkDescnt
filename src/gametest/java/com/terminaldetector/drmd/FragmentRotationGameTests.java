@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
+import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
 import com.terminaldetector.drmd.physics.PhysicsProfile;
@@ -80,13 +81,17 @@ public final class FragmentRotationGameTests {
         var world = c.getWorld();
         var at = c.getAbsolutePos(new BlockPos(608008,140,65000));
         var chunks = new AiFixtureChunks(world, at, 1);
+        // Each fixture uses all four server-authorized interactions for this tick.
+        boolean[] stoneDone = {false};
         c.runAtEveryTick(() -> {
             if (!chunks.entityTicking(at)) return;
+            boolean bricks = stoneDone[0];
             var profile = PhysicsProfileState.get(world);
             var prior = profile.profile();
             var actor = c.createMockCreativeServerPlayerInWorld();
             var cut = new CellSnapshot(MicroGrid.build((x,y,z) -> y < 2), 17, 52);
-            var cell = new BlockBodyEntity.Cell(BlockPos.ORIGIN, Blocks.STONE.getDefaultState(), cut);
+            var material = (bricks ? Blocks.BRICKS : Blocks.STONE).getDefaultState();
+            var cell = new BlockBodyEntity.Cell(BlockPos.ORIGIN, material, cut);
             var body = BlockBodyEntity.createLocal(world, List.of(cell), Vec3d.of(at));
             var grab = new BodyBlockInteraction.Edit(body.getUuid(), body.shapeRevision(), BlockPos.ORIGIN, BodyBlockInteraction.CARRY);
             var land = new BodyBlockInteraction.Edit(body.getUuid(), body.shapeRevision(), BlockPos.ORIGIN, BodyBlockInteraction.SET_DOWN);
@@ -101,15 +106,25 @@ public final class FragmentRotationGameTests {
                 actor.setPosition(body.physicsCentre().add(0, actor.getY()-actor.getEyeY(), -2.5));
                 actor.setYaw(0);
                 actor.setPitch(0);
-                c.assertTrue(BodyBlockInteraction.receive(actor, grab), "grip real partial stone");
+                var post = new CellSnapshot(MicroGrid.build((x,y,z) -> x < 2 && z == 0), 8, 11);
+                if (bricks) c.assertTrue(CarvedBlock.restoreRigid(world, at.down(),
+                        Blocks.STONE_BRICKS.getDefaultState(), post), "two-patch stone brick substrate");
+                c.assertTrue(BodyBlockInteraction.receive(actor, grab), "grip real partial masonry");
                 c.assertTrue(!BodyBlockInteraction.receive(actor, land) && body.isAlive() && world.getBlockState(at).isAir(),
-                        "unsupported landing releases the hand and preserves the body");
-                world.setBlockState(at.down(), Blocks.BEDROCK.getDefaultState());
+                        bricks ? "two patches cannot support a mixed bond" : "unsupported landing preserves the body");
+                if (bricks) {
+                    world.setBlockState(at.down(), Blocks.AIR.getDefaultState());
+                    c.assertTrue(CarvedBlock.restoreRigid(world, at.down(), material, post),
+                            "same post shape with matching brick material");
+                } else world.setBlockState(at.down(), Blocks.BEDROCK.getDefaultState());
                 c.assertTrue(BodyBlockInteraction.receive(actor, grab), "grip again after release");
-                c.assertTrue(BodyBlockInteraction.receive(actor, land), "land on the underlying bedrock");
-                c.assertTrue(body.isRemoved() && world.getBlockEntity(at) instanceof CarvedBlockEntity stone
-                        && stone.authoredRigid() && stone.geometry().equals(cut) && actor.getMainHandStack().isEmpty(),
-                        "exactly one world owner retains the partial mask, revision and receipt");
+                c.assertTrue(BodyBlockInteraction.receive(actor, land),
+                        bricks ? "matching brick bond holds at two patches" : "land on the underlying bedrock");
+                c.assertTrue(body.isRemoved() && world.getBlockEntity(at) instanceof CarvedBlockEntity piece
+                        && piece.authoredRigid() && piece.source().equals(material)
+                        && piece.geometry().equals(cut) && actor.getMainHandStack().isEmpty(),
+                        "exactly one world owner retains the material, partial mask, revision and receipt");
+                stoneDone[0] = true;
             } finally {
                 BodyBlockInteraction.receive(actor, new BodyBlockInteraction.Edit(body.getUuid(), body.shapeRevision(),
                         BlockPos.ORIGIN, BodyBlockInteraction.RELEASE));
@@ -117,9 +132,11 @@ public final class FragmentRotationGameTests {
                 body.discard();
                 world.setBlockState(at, Blocks.AIR.getDefaultState());
                 world.setBlockState(at.down(), Blocks.AIR.getDefaultState());
-                chunks.close();
+                if (bricks || !stoneDone[0]) chunks.close();
                 profile.set(prior);
             }
+            if (!bricks) return;
+            System.out.println("HYRENDER_HAND_PASS bedrock=true mixedRejected=true matching=true contact=2/16");
             c.complete();
         });
     }

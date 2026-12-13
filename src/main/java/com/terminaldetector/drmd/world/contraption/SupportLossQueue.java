@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.contraption;
 
 import com.terminaldetector.drmd.physics.PhysicsProfileState;
+import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import net.minecraft.block.BlockState;
@@ -28,7 +29,8 @@ public final class SupportLossQueue {
 
     public static void changed(ServerWorld world, BlockPos pos) {
         var queue = STATES.get(world);
-        if (queue != null && queue.active != null && queue.active.observed.containsKey(pos)) {
+        if (queue != null && queue.active != null
+                && (queue.active.seed.equals(pos) || queue.active.observed.containsKey(pos))) {
             queue.enqueue(queue.active.seed);
             queue.active = null;
         }
@@ -80,19 +82,27 @@ public final class SupportLossQueue {
 
     private static final class Search {
         final BlockPos seed;
-        final ArrayDeque<BlockPos> frontier = new ArrayDeque<>();
+        // A full cell is a single node. Disconnected portions at the same XYZ may lead
+        // to different anchors, or rejoin via a neighbour and then move as one body.
+        private record Node(BlockPos pos, CellSnapshot part) {}
+        final ArrayDeque<Node> frontier = new ArrayDeque<>();
+        final Map<BlockPos,Long> selected = new HashMap<>();
+        final long skipSeed;
         final Map<BlockPos,BlockState> observed = new HashMap<>();
         final LinkedHashMap<BlockPos,BlockState> material = new LinkedHashMap<>();
         final Contacts contacts = new Contacts();
         int x0, y0, z0, x1, y1, z1;
         boolean timberOnly = true;
-        Search(BlockPos seed) {
+        Search(BlockPos seed, long skipSeed) {
             this.seed = seed;
+            this.skipSeed = skipSeed;
             x0 = x1 = seed.getX(); y0 = y1 = seed.getY(); z0 = z1 = seed.getZ();
-            frontier.add(seed);
+            frontier.add(new Node(seed, null));
         }
 
-        boolean add(BlockPos pos, BlockState state) {
+        boolean add(BlockPos pos, BlockState state, CellSnapshot part) {
+            if (part != null) selected.merge(pos, part.mask(), (a,b) -> a | b);
+            if (material.containsKey(pos)) return true;
             x0 = Math.min(x0,pos.getX()); x1 = Math.max(x1,pos.getX());
             y0 = Math.min(y0,pos.getY()); y1 = Math.max(y1,pos.getY());
             z0 = Math.min(z0,pos.getZ()); z1 = Math.max(z1,pos.getZ());
@@ -117,20 +127,41 @@ public final class SupportLossQueue {
         }
 
         Result step(ServerWorld world, WorldAccess access, Set<BlockPos> supported) {
-            var from = frontier.removeFirst();
+            var node = frontier.removeFirst();
+            var from = node.pos;
             var state = sample(world, access, from);
             if (state == null) return Result.UNKNOWN;
-            if (material.isEmpty() && (!contacts.movable(from, state) || !add(from, state))) return Result.ATTACHED;
+            var part = node.part;
+            if (material.isEmpty()) {
+                if (!contacts.movable(from, state)) return Result.ATTACHED;
+                for (var first : contacts.parts(from)) {
+                    if (first == null || (first.mask() & skipSeed) == 0) {
+                        part = first;
+                        break;
+                    }
+                }
+                if (part == null && contacts.occupied(from) != -1L) return Result.ATTACHED;
+                if (!add(from, state, part)) return Result.ATTACHED;
+            }
+            var source = contacts.material(from, state);
             for (var dir : FACES) {
                 var to = from.offset(dir);
-                if (material.containsKey(to)) continue;
+                if (material.containsKey(to) && !selected.containsKey(to)) continue;
                 var other = sample(world, access, to);
                 if (other == null) return Result.UNKNOWN;
-                if (empty(other) || !contacts.touching(from, state, to, other)) continue;
-                if (supported.contains(to) || !contacts.movable(to, other) || !add(to, other)) return Result.ATTACHED;
-                // Follow the substrate down first. A stone cell alone never proves support.
-                if ((dir == Direction.DOWN || dir == Direction.WEST) && naturalFoundation(other)) frontier.addFirst(to);
-                else frontier.addLast(to);
+                if (empty(other)) continue;
+                var neighbour = contacts.material(to, other);
+                for (var island : contacts.parts(to)) {
+                    if (island != null && (selected.getOrDefault(to, 0L) & island.mask()) != 0) continue;
+                    if (!contacts.touching(source, part, neighbour, island,
+                            dir.getOffsetX(), dir.getOffsetY(), dir.getOffsetZ())) continue;
+                    if (supported.contains(to) || !contacts.movable(to, other) || !add(to, other, island))
+                        return Result.ATTACHED;
+                    var next = new Node(to, island);
+                    if ((dir == Direction.DOWN || dir == Direction.WEST) && naturalFoundation(other))
+                        frontier.addFirst(next);
+                    else frontier.addLast(next);
+                }
             }
             return frontier.isEmpty() ? Result.FREE : Result.PENDING;
         }
@@ -154,13 +185,15 @@ public final class SupportLossQueue {
         for (int i = 0; i < VISITS && bodies < TRANSFERS; i++) {
             if (active == null) {
                 if (seeds.isEmpty()) break;
-                active = new Search(seeds.removeFirst());
+                active = new Search(seeds.removeFirst(), 0);
             }
             var job = active;
             var result = job.step(world, access, supported);
             if (result == Result.PENDING) continue;
             active = null;
             for (var p : job.material.keySet()) {
+                // A queued neighbour may still own a second, unvisited island.
+                if (job.contacts.parts(p).length > 1 && !p.equals(job.seed)) continue;
                 seeds.remove(p);
                 later.remove(p);
                 overflow.remove(p);
@@ -171,7 +204,12 @@ public final class SupportLossQueue {
                 continue;
             }
             if (result == Result.ATTACHED) {
-                supported.addAll(job.material.keySet());
+                for (var p : job.material.keySet())
+                    if (job.contacts.parts(p).length == 1) supported.add(p);
+                long checked = job.skipSeed | job.selected.getOrDefault(job.seed, 0L);
+                if (job.material.containsKey(job.seed) && checked != 0
+                        && (job.contacts.occupied(job.seed) & ~checked) != 0)
+                    active = new Search(job.seed, checked);
                 continue;
             }
             var first = job.material.firstEntry().getKey();
@@ -190,14 +228,17 @@ public final class SupportLossQueue {
             }
             transferring = section.keySet();
             try {
-                var body = BlockBodyEntity.assembleSelection(world, section);
+                var body = BlockBodyEntity.assembleIslands(world, section, job.selected);
                 body.setPhysicsGravity(true);
+                for (var e : job.selected.entrySet()) {
+                    if (job.contacts.occupied(e.getKey()) != e.getValue()) enqueue(e.getKey());
+                }
                 bodies++;
                 // A connected building is one rigid body until a real cut divides it.
                 // Never put simultaneous artificial seams through a resting contact manifold.
                 if (section.size() > VISITS) break;
             } catch (IllegalArgumentException | IllegalStateException failure) {
-                if (!section.entrySet().stream().allMatch(e ->
+                if (failure.getSuppressed().length > 0 || !section.entrySet().stream().allMatch(e ->
                         access.readIfLoaded(e.getKey()).filter(e.getValue()::equals).isPresent())) throw failure;
             } finally {
                 transferring = Set.of();

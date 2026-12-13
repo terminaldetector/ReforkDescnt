@@ -152,14 +152,25 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 			&&(carved.thermalReadOnly()||carved.thermal()!=null&&carved.thermal().bores().isEmpty())?carved:null;
 	}
 
+	/** Unwrapped materials whose flat lattice can pass between the world and a moving body.
+	 * For stone the caller must also check the authored flag: terrain stone is normally smooth. */
+	public static boolean rigidMaterial(BlockState source) {
+		return source != null && (source.isOf(Blocks.STONE) || brickwork(source));
+	}
+
+	/** Vanilla brick blocks are already construction, with no need for a second palette state. */
+	private static boolean brickwork(BlockState source) {
+		return source.isOf(Blocks.BRICKS) || source.isOf(Blocks.STONE_BRICKS);
+	}
+
 	/** What it drops is what the block it used to be drops. */
 	@Override
 	public List<ItemStack> getDroppedStacks(BlockState state, LootContextParameterSet.Builder builder) {
 		BlockEntity be = builder.getOptional(net.minecraft.loot.context.LootContextParameters.BLOCK_ENTITY);
 		if (be instanceof CarvedBlockEntity carved) {
 			BlockState src = carved.source();
-            // A fraction of engineered stone cannot produce a whole block when mined.
-            if (carved.authoredRigid() && src.isOf(Blocks.STONE) && carved.mask() != MicroGrid.FULL) return List.of();
+			// A fraction of transferable masonry cannot produce a whole block when mined.
+			if (carved.authoredRigid() && rigidMaterial(src) && carved.mask() != MicroGrid.FULL) return List.of();
 			// A source carrying itself recurses here forever the moment anything asks for a drop —
 			// see the guard in replace() that stops it from being written in the first place. This
 			// is only reachable from a save that already has that corruption from before the guard
@@ -266,7 +277,7 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 				|| com.terminaldetector.drmd.world.access.WorldAccess.of(world).readIfLoaded(pos).isEmpty()) return null;
 		var previous = world.getBlockEntity(pos);
 		if (!(previous instanceof CarvedBlockEntity) && !BlockDamage.isDamageable(world,pos,source)) return null;
-		boolean authoredRigid = source.getBlock() instanceof RigidTerrainBlock;
+		boolean authoredRigid = source.getBlock() instanceof RigidTerrainBlock || brickwork(source);
 		boolean organic = !authoredRigid && (source.getBlock() instanceof OrganicBlock || NaturalGeometry.applies(source));
 		BlockState trueSource = OrganicMaterials.materialSource(source);
 		long combinedMask = mask;
@@ -301,10 +312,16 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 		super.onStateReplaced(state, world, pos, next, moved);
 	}
 
-	/** Restore a displaced cold stone cell without issuing a new edit or changing its receipt. */
+	/** Compatibility entry point for callers that only carry engineered stone. */
     public static boolean restoreRigid(ServerWorld world, BlockPos pos,
                                        com.terminaldetector.drmd.hyrender.core.CellSnapshot cut) {
-        if (cut == null || cut.mask() == MicroGrid.EMPTY || cut.mask() == MicroGrid.FULL
+        return restoreRigid(world, pos, Blocks.STONE.getDefaultState(), cut);
+    }
+
+    /** Keep the original material and edit receipt when changing owners. */
+    public static boolean restoreRigid(ServerWorld world, BlockPos pos, BlockState source,
+                                       com.terminaldetector.drmd.hyrender.core.CellSnapshot cut) {
+        if (!rigidMaterial(source) || cut == null || cut.mask() == MicroGrid.EMPTY || cut.mask() == MicroGrid.FULL
                 || !com.terminaldetector.drmd.world.access.CubicAvailability.onWorldThread(world)
                 || !world.getWorldBorder().contains(pos) || world.isOutOfHeightLimit(pos)
                 || com.terminaldetector.drmd.world.access.WorldAccess.of(world)
@@ -312,7 +329,7 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
         var target = com.terminaldetector.drmd.entity.ModWorldBlocks.CARVED.getDefaultState();
         if (!world.setBlockState(pos, target, Block.FORCE_STATE)) return false;
         if (world.getBlockEntity(pos) instanceof CarvedBlockEntity carved && carved.getCachedState() == target) {
-            carved.restoreRigid(world, cut);
+            carved.restoreRigid(world, source, cut);
             return true;
         }
         if (world.getBlockState(pos) == target) world.setBlockState(pos, Blocks.AIR.getDefaultState(), Block.FORCE_STATE);

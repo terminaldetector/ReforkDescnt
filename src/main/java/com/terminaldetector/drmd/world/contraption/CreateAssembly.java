@@ -85,12 +85,50 @@ public final class CreateAssembly {
     public static boolean connected(ServerWorld world, java.util.Map<BlockPos,BlockState> cells,
                                     BlockPos first, BlockPos last) {
         var contacts = new BlastStructuralCollapse.Contacts();
+        boolean split = false;
         for (var entry : cells.entrySet()) {
             if (entry.getValue().getBlock() instanceof com.terminaldetector.drmd.world.micro.CarvedBlock
                     && (!contacts.observe(world,entry.getKey(),entry.getValue())
                         || !contacts.movable(entry.getKey(),entry.getValue()))) return false;
+            split |= contacts.parts(entry.getKey()).length > 1;
         }
+        if (split) return connectedParts(cells, first, last, contacts);
         return connected(cells.keySet(), first, last, (p,q) -> contacts.touching(p,cells.get(p),q,cells.get(q)));
+    }
+
+    /** A neighbouring beam can connect two halves of one selected brick. Both halves
+     * must be reachable through the selection itself, even if the wall is anchored outside. */
+    private static boolean connectedParts(java.util.Map<BlockPos,BlockState> cells, BlockPos first,
+                                          BlockPos last, BlastStructuralCollapse.Contacts contacts) {
+        if (!cells.containsKey(first) || !cells.containsKey(last)) return false;
+        record Part(BlockPos pos, com.terminaldetector.drmd.hyrender.core.CellSnapshot cut) {}
+        var seen = new java.util.HashMap<BlockPos,Long>();
+        var open = new ArrayDeque<Part>();
+        var root = contacts.parts(first)[0];
+        open.add(new Part(first, root));
+        seen.put(first, root == null ? -1L : root.mask());
+        while (!open.isEmpty()) {
+            var node = open.removeFirst();
+            var p = node.pos();
+            var material = contacts.material(p, cells.get(p));
+            for (var side : FACES) {
+                var q = p.offset(side);
+                var state = cells.get(q);
+                if (state == null) continue;
+                long visited = seen.getOrDefault(q, 0L);
+                for (var part : contacts.parts(q)) {
+                    long mask = part == null ? -1L : part.mask();
+                    if ((visited & mask) != 0 || !contacts.touching(material, node.cut(),
+                            contacts.material(q,state), part, side.getOffsetX(), side.getOffsetY(), side.getOffsetZ()))
+                        continue;
+                    visited |= mask;
+                    seen.put(q, visited);
+                    open.addLast(new Part(q, part));
+                }
+            }
+        }
+        return seen.size() == cells.size()
+                && seen.entrySet().stream().allMatch(e -> e.getValue() == contacts.occupied(e.getKey()));
     }
 
     private static boolean connected(Set<BlockPos> cells, BlockPos first, BlockPos last,

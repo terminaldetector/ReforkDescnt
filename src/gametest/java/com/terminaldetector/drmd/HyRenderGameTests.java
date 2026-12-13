@@ -7,6 +7,7 @@ import com.terminaldetector.drmd.hyrender.core.EditRequest;
 import com.terminaldetector.drmd.physics.PhysicsProfileState;
 import com.terminaldetector.drmd.physics.collision.OrientedBox;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
+import com.terminaldetector.drmd.world.contraption.CreateAssembly;
 import com.terminaldetector.drmd.world.contraption.BlockBodyWorldAccess;
 import com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingSystem;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
@@ -161,6 +162,200 @@ public final class HyRenderGameTests {
                 System.out.println("HYRENDER_TRANSFER_PASS mass=0.75 channel=48/64 motion=true ccd=true"
                         + " interiorRay=true backing=true entityReload=true landingAxis=Z");
                 chunks.close();
+                c.complete();
+            } catch (Throwable failure) {
+                chunks.close();
+                throw failure;
+            }
+        });
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE, batchId="hyrender-masonry", tickLimit=200)
+    public void twoVanillaMasonryMaterialsKeepTheirOwnCuts(TestContext c) {
+        var world = c.getWorld();
+        var wall = new BlockPos(-10, 196, 1536086);
+        var chunks = new AiFixtureChunks(world, wall, 1);
+        c.runAtEveryTick(() -> {
+            try {
+                c.assertTrue(c.getTick() < 190, "waiting for masonry fixture");
+                if (!chunks.entityTicking(wall, wall.east())) return;
+                var sources = java.util.List.of(Blocks.BRICKS, Blocks.STONE_BRICKS);
+                var cuts = new java.util.ArrayList<CellSnapshot>();
+                var server = world.getServer();
+                for (int i = 0; i < sources.size(); i++) {
+                    var p = wall.east(i);
+                    var state = sources.get(i).getDefaultState();
+                    world.setBlockState(p.down(), Blocks.BEDROCK.getDefaultState(), 2);
+                    world.setBlockState(p, state, 2);
+                    server.getCommandManager().executeWithPrefix(server.getCommandSource().withWorld(world),
+                            "d6terrain cut " + p.getX() + " " + p.getY() + " " + p.getZ()
+                                    + (i == 0 ? " 0 1 1 3 2 2" : " 0 3 0 3 3 3"));
+                    c.assertTrue(world.getBlockEntity(p) instanceof CarvedBlockEntity, "cut vanilla " + state);
+                    var piece = (CarvedBlockEntity) world.getBlockEntity(p);
+                    long expected = i == 0 ? ~TUNNEL : MicroGrid.build((x,y,z) -> y < 3);
+                    c.assertTrue(piece.source().equals(state) && piece.authoredRigid() && !piece.organic()
+                            && piece.mask() == expected && piece.geometry().revision() > 0, "rigid shape of " + state);
+                    assertSnapshot(c, p, piece);
+                    cuts.add(piece.geometry());
+                }
+                var body = BlockBodyEntity.assembleSelection(world, Map.of(wall, world.getBlockState(wall),
+                        wall.east(), world.getBlockState(wall.east())));
+                try {
+                    c.assertTrue(body.cells().size() == 2 && Math.abs(body.physicsMass() - 1.5) < 1e-8,
+                            "two distinct 48/64 shapes contribute 1.5 blocks of material");
+                    for (int i = 0; i < sources.size(); i++) {
+                        var local = BlockPos.ORIGIN.east(i);
+                        c.assertTrue(world.getBlockState(wall.east(i)).isAir()
+                                && body.getLocalBlock(local).isOf(sources.get(i))
+                                && cuts.get(i).equals(body.localCut(local)), "material follows its own palette entry");
+                    }
+                    var glass = Blocks.GLASS.getDefaultState();
+                    boolean rejected = false;
+                    try { new BlockBodyEntity.Cell(BlockPos.ORIGIN, glass, cuts.getFirst()); }
+                    catch (IllegalArgumentException expected) { rejected = true; }
+                    c.assertTrue(rejected && !CarvedBlock.rigidMaterial(glass)
+                            && !CarvedBlock.restoreRigid(world, wall, glass, cuts.getFirst())
+                            && world.getBlockState(wall).isAir() && world.getBlockEntity(wall) == null,
+                            "unsupported partial material rejected in both owners without occupying the landing");
+                    body.disassemble();
+                    c.assertTrue(body.isRemoved(), "material no longer owned by the moving body");
+                    for (int i = 0; i < sources.size(); i++) {
+                        var p = wall.east(i);
+                        c.assertTrue(world.getBlockEntity(p) instanceof CarvedBlockEntity landed
+                                && landed.source().isOf(sources.get(i)) && landed.authoredRigid()
+                                && cuts.get(i).equals(landed.geometry()) && MicroStore.get(world).mask(p) == landed.mask(),
+                                "landing restores distinct vanilla materials, openings and revisions");
+                    }
+                } finally {
+                    if (!body.isRemoved()) body.discard();
+                }
+                System.out.println("HYRENDER_MASONRY_PASS bricks=true stoneBricks=true mass=1.5 landing=true glassRejected=true");
+                chunks.close();
+                c.complete();
+            } catch (Throwable failure) {
+                chunks.close();
+                throw failure;
+            }
+        });
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE, batchId="hyrender-islands", tickLimit=200)
+    public void horizontalCutSeparatesOnlyTheUnanchoredPart(TestContext c) {
+        var world = c.getWorld();
+        var pillar = new BlockPos(-10, 204, 1536086);
+        var clamped = pillar.east(5);
+        var chunks = new AiFixtureChunks(world, pillar, 1);
+        var area = Box.enclosing(pillar, clamped).expand(2);
+        long gap = MicroGrid.build((x,y,z) -> y == 1);
+        long bottom = MicroGrid.build((x,y,z) -> y == 0);
+        long top = MicroGrid.build((x,y,z) -> y > 1);
+        long[] start = {-1};
+        BlockBodyEntity[] owner = {null};
+        c.runAtEveryTick(() -> {
+            try {
+                world.resetIdleTimeout();
+                c.assertTrue(c.getTick() < 190, "waiting for island fixture");
+                if (start[0] < 0) {
+                    if (!chunks.entityTicking(pillar, clamped)) return;
+                    c.assertTrue(PhysicsProfileState.expanded(world), "Expanded physics required");
+                    world.setBlockState(pillar.down(), Blocks.BEDROCK.getDefaultState(), 2);
+                    world.setBlockState(clamped.down(), Blocks.BEDROCK.getDefaultState(), 2);
+                    world.setBlockState(clamped.up(), Blocks.BEDROCK.getDefaultState(), 2);
+                    cut(c, pillar, gap, 501);
+                    cut(c, clamped, gap, 502);
+                    start[0] = world.getTime();
+                    return;
+                }
+                long elapsed = world.getTime() - start[0];
+                var bodies = world.getEntitiesByClass(BlockBodyEntity.class, area, Entity::isAlive);
+                c.assertTrue(world.getBlockEntity(clamped) instanceof CarvedBlockEntity fixed
+                        && fixed.mask() == ~gap, "two independently supported parts stay in the world");
+                if (bodies.isEmpty() && owner[0] == null && elapsed < 10) return;
+                c.assertTrue(bodies.size() == 1, "exactly one loose island, no duplicate or lost body");
+                var part = bodies.getFirst();
+                if (owner[0] == null) {
+                    owner[0] = part;
+                    // The first physics step may already have integrated gravity by the test callback.
+                    var expected = new Vec3(pillar.getX()+.5, pillar.getY()+.75, pillar.getZ()+.5);
+                    c.assertTrue(part.massPosition().minus(expected).length() < .05,
+                            "upper island originates at its own world-space centre");
+                }
+                c.assertTrue(world.getBlockEntity(pillar) instanceof CarvedBlockEntity anchored
+                        && anchored.mask() == bottom && MicroStore.get(world).mask(pillar) == bottom,
+                        "the small grounded quarter remains static");
+                c.assertTrue(owner[0] == part && part.physicsGravity() && part.cells().size() == 1
+                        && part.getLocalBlock(BlockPos.ORIGIN).isOf(Blocks.STONE)
+                        && part.localCut(BlockPos.ORIGIN) != null && part.localCut(BlockPos.ORIGIN).mask() == top
+                        && Math.abs(part.physicsMass() - .5) < 1e-8, "only the upper half is dynamic");
+                if (elapsed < 10) return;
+                c.assertTrue(world.getEntitiesByClass(ItemEntity.class, area, Entity::isAlive).isEmpty(),
+                        "no duplicate drops when a single block splits");
+                part.discard();
+                System.out.println("HYRENDER_ISLAND_PASS anchored=16/64 detached=32/64 mass=0.5 clamped=48/64 drops=0");
+                chunks.close();
+                c.complete();
+            } catch (Throwable failure) {
+                if (owner[0] != null) owner[0].discard();
+                chunks.close();
+                throw failure;
+            }
+        });
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE, batchId="hyrender-linked", tickLimit=200)
+    public void brickCapAndLoadFollowTheSameIslandUnlessTheSideWallBridgesIt(TestContext c) {
+        var world = c.getWorld();
+        var pillar = new BlockPos(-12, 214, 1536086);
+        var braced = pillar.east(6);
+        var chunks = new AiFixtureChunks(world, pillar, 1);
+        var area = Box.enclosing(pillar, braced).expand(3);
+        long[] start = {-1};
+        c.runAtEveryTick(() -> {
+            try {
+                c.assertTrue(c.getTick() < 190, "waiting for linked brick columns");
+                if (start[0] < 0) {
+                    if (!chunks.entityTicking(pillar, braced)) return;
+                    var brick = Blocks.BRICKS.getDefaultState();
+                    world.setBlockState(braced.east(), brick, 2);
+                    for (var pos : java.util.List.of(pillar, braced)) {
+                        world.setBlockState(pos.down(), Blocks.BEDROCK.getDefaultState(), 2);
+                        world.setBlockState(pos, brick, 2);
+                        world.setBlockState(pos.up(), Blocks.STONE_BRICKS.getDefaultState(), 2);
+                        var piece = CarvedBlock.replace(world, pos, brick, MicroGrid.FULL);
+                        // The lower, larger part is visited first. Only a second traversal finds the loose cap.
+                        long gap = MicroGrid.build((x,y,z) -> y == 2);
+                        c.assertTrue(piece != null && piece.submit(new EditRequest(505,
+                                piece.geometry().revision(), gap, 0)), "cut the penultimate layer");
+                    }
+                    var capAndFoot = Map.of(braced, world.getBlockState(braced),
+                            braced.up(), world.getBlockState(braced.up()));
+                    c.assertTrue(!CreateAssembly.connected(world, capAndFoot, braced, braced.up()),
+                            "assembly cannot silently weld islands at the same position");
+                    var withBrace = new java.util.HashMap<>(capAndFoot);
+                    withBrace.put(braced.east(), brick);
+                    c.assertTrue(CreateAssembly.connected(world, withBrace, braced, braced.up()),
+                            "including the side brick restores the connection");
+                    start[0] = world.getTime();
+                    return;
+                }
+                if (world.getTime() - start[0] < 6) return;
+                var bodies = world.getEntitiesByClass(BlockBodyEntity.class, area, Entity::isAlive);
+                c.assertTrue(bodies.size() == 1, "one linked body, with a bypass supporting the second column");
+                var body = bodies.getFirst();
+                var cap = body.localCut(BlockPos.ORIGIN);
+                c.assertTrue(body.cells().size() == 2 && body.getLocalBlock(BlockPos.ORIGIN).isOf(Blocks.BRICKS)
+                        && cap != null && cap.mask() == 0xffff000000000000L
+                        && body.getLocalBlock(BlockPos.ORIGIN.up()).isOf(Blocks.STONE_BRICKS)
+                        && Math.abs(body.physicsMass() - 1.25) < 1e-8, "cap and load move with their combined mass");
+                c.assertTrue(world.getBlockEntity(pillar) instanceof CarvedBlockEntity foot
+                        && foot.mask() == 0xffffffffL && foot.source().isOf(Blocks.BRICKS)
+                        && world.getBlockState(pillar.up()).isAir(), "base remains and load has only one owner");
+                c.assertTrue(world.getBlockEntity(braced) instanceof CarvedBlockEntity fixed
+                        && fixed.mask() == 0xffff0000ffffffffL && world.getBlockState(braced.east()).isOf(Blocks.BRICKS)
+                        && world.getBlockState(braced.up()).isOf(Blocks.STONE_BRICKS), "side wall reconnects the parts");
+                body.discard();
+                chunks.close();
+                System.out.println("HYRENDER_LINKED_PASS base=32/64 cap=16/64 load=1 mass=1.25 sideBridge=true");
                 c.complete();
             } catch (Throwable failure) {
                 chunks.close();

@@ -7,11 +7,12 @@ repositories { mavenCentral() }
 sourceSets {
     main.java {
         srcDirs = [rootProject.file('src/main/java')]
-        include '**/drmd/hyrender/core/**', '**/drmd/world/micro/MicroGrid.java'
+        include '**/drmd/hyrender/core/**', '**/drmd/world/micro/MicroGrid.java',
+                '**/drmd/hyrender/physics/MaskIslands.java'
     }
     test.java {
         srcDirs = [rootProject.file('src/test/java')]
-        include '**/drmd/hyrender/core/**'
+        include '**/drmd/hyrender/core/**', '**/drmd/hyrender/physics/MaskIslandsTest.java'
     }
 }
 dependencies {

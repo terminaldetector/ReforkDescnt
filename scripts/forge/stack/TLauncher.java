@@ -203,6 +203,8 @@ final class TLauncher {
                 "04c32996cc320aa3654f04cd751d00508cdc497d021c10ad7e2d5151949e7b35");
         allowPrevious(30, "c1481022552de77a3b236aa931f7fab40f36dc4ed4fe3bfba75b78272c998fca",
                 "cae341e07f2c122313c9b0a85e059e2ca9152c51c2538be895465c7166607765");
+        allowPrevious(31, "78fcdb2f9b0cb7ea7751b43c2581105555f84dd991a093589b07a64869496cba",
+                "e340100fb1a0aecf8ef6766793792fa0c00aa760f15c0a54039a24d209e76e74");
         previous.remove(pack.root.resolve(current.name()));
         UngravitySetup.checkProfile(pack.root, entries, this, pack.loader);
         var upgrades = new HashSet<String>();

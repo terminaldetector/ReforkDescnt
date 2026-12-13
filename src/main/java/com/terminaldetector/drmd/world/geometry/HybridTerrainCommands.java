@@ -10,6 +10,7 @@ import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import net.minecraft.block.Block;
 import net.minecraft.command.argument.BlockPosArgumentType;
+import net.minecraft.registry.Registries;
 import net.minecraft.registry.RegistryKeys;
 import net.minecraft.registry.tag.TagKey;
 import net.minecraft.server.world.ServerWorld;
@@ -79,7 +80,8 @@ public final class HybridTerrainCommands {
         int count = Long.bitCount(snapshot.mask());
         String profile = piece.organic() ? "smooth" : piece.authoredRigid() ? "rigid" : "fracture";
         source.sendFeedback(() -> Text.literal("HyRender · " + profile + " · " + count + "/64 · revision "
-                + snapshot.revision() + " · " + piece.getPos().toShortString()), false);
+                + snapshot.revision() + " · " + piece.getPos().toShortString() + " · "
+                + Registries.BLOCK.getId(piece.source().getBlock())), false);
         return count;
     }
 
@@ -121,7 +123,8 @@ public final class HybridTerrainCommands {
                 var rigid=OrganicMaterials.rigid(source);
                 if (rigid!=null && intactCell) {
                     if (world.setBlockState(p,rigid,Block.NOTIFY_ALL)) changed++;
-                } else if (existing!=null && (rigid!=null || existing.naturalSurface()) && existing.authorSurface(false)) {
+                } else if (existing!=null && (rigid!=null || existing.naturalSurface() || CarvedBlock.rigidMaterial(source))
+                        && existing.authorSurface(false)) {
                     changed++;
                 }
                 continue;

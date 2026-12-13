@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.client.render;
 
 import com.terminaldetector.drmd.client.presentation.Ps1BodyGeometryLayer;
+import com.terminaldetector.drmd.client.render.terrain.RigidFallback;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.geometry.HybridMesh;
 import com.terminaldetector.drmd.world.geometry.OrganicMaterials;
@@ -18,9 +19,13 @@ final class SmoothBodySurface {
     static void render(BlockBodyEntity body,BlockBodyEntity.Cell cell,List<HybridMesh.Face> surface,MatrixStack matrices,
             VertexConsumerProvider consumers,int light) {
         var client=MinecraftClient.getInstance();
-        var source=OrganicMaterials.materialSource(cell.state());
+        var source=cell.cut()==null ? OrganicMaterials.materialSource(cell.state()) : cell.state();
         var model=client.getBlockRenderManager().getModel(source);
         var out=consumers.getBuffer(Ps1BodyGeometryLayer.select(RenderLayers.getEntityBlockLayer(source,false)));
+        if (cell.cut()!=null) {
+            RigidFallback.emit(surface, matrices, out, light, OverlayTexture.DEFAULT_UV, model.getParticleSprite());
+            return;
+        }
         var entry=matrices.peek();
         for(var face:surface) {
             var direction=Direction.values()[face.direction()];

@@ -11,6 +11,7 @@ import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
 import com.terminaldetector.drmd.world.geometry.NaturalGeometry;
 import com.terminaldetector.drmd.world.geometry.OrganicBlock;
+import com.terminaldetector.drmd.world.geometry.OrganicMaterials;
 import com.terminaldetector.drmd.world.store.SurfaceIngest;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
@@ -24,6 +25,7 @@ import net.minecraft.util.math.Vec3d;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.List;
 
 /** A grid landing changes ownership of every cell, including the holes in it. */
 final class BodyLanding {
@@ -42,8 +44,7 @@ final class BodyLanding {
 
         Destination destination(BlockBodyEntity.Cell cell) {
             var pos = origin.add(turn.transform(cell.pos()));
-            if (cell.cut() == null) return new Destination(pos, cell.state(), null);
-            return new Destination(pos, ModWorldBlocks.CARVED.getDefaultState(), rotate(cell.cut(), turn));
+            return new Destination(pos, cell.state(), cell.cut() == null ? null : rotate(cell.cut(), turn));
         }
     }
 
@@ -70,16 +71,23 @@ final class BodyLanding {
         return new CellSnapshot(mask, cut.revision(), cut.lastOperation());
     }
 
-    private record Destination(BlockPos pos, BlockState state, CellSnapshot cut) {
+    // The carrier is the same for every carved material. Preserve the palette state
+    // through the entire transfer, including the compare-before-clear rollback.
+    private record Destination(BlockPos pos, BlockState material, CellSnapshot cut) {
+        BlockState state() {
+            return cut == null ? material : ModWorldBlocks.CARVED.getDefaultState();
+        }
+
         boolean write(ServerWorld world) {
-            return cut == null ? world.setBlockState(pos, state, Block.FORCE_STATE)
-                    : CarvedBlock.restoreRigid(world, pos, cut);
+            return cut == null ? world.setBlockState(pos, material, Block.FORCE_STATE)
+                    : CarvedBlock.restoreRigid(world, pos, material, cut);
         }
 
         boolean matches(ServerWorld world, WorldAccess access) {
-            if (access.readIfLoaded(pos).filter(state::equals).isEmpty()) return false;
+            if (access.readIfLoaded(pos).filter(state()::equals).isEmpty()) return false;
             return cut == null || world.getBlockEntity(pos) instanceof CarvedBlockEntity piece
-                    && BlockBodyEntity.supportsCarved(piece) && cut.equals(piece.geometry());
+                    && BlockBodyEntity.supportsCarved(piece) && material.equals(piece.source())
+                    && cut.equals(piece.geometry());
         }
     }
 
@@ -102,22 +110,39 @@ final class BodyLanding {
         if (world.isOutOfHeightLimit(below) || !WorldEditSafety.neighbourhoodLoaded(world, below)) return false;
         var substrate = world.getBlockState(below);
         if (substrate.isAir()) return false;
+        if (substrate.getBlock() instanceof CarvedBlock) {
+            if (!(world.getBlockEntity(below) instanceof CarvedBlockEntity piece)
+                    || piece.getCachedState() != substrate || piece.isRemoved() || piece.thermalReadOnly()) return false;
+            if (BlockBodyEntity.supportsCarved(piece)) {
+                return MasonryContact.bonded(target.cut().mask(), piece.mask(), 0, -1, 0,
+                        target.material().isOf(piece.source().getBlock()));
+            }
+        }
         // An exposed terrain edge is rounded down. Snapping a rigid neighbour pins its
         // shared vertices. Evaluate that joint just as the support graph will after placement.
         if (substrate.getBlock() instanceof OrganicBlock || NaturalGeometry.usesLiveShape(substrate, world)
                 && !substrate.isIn(net.minecraft.registry.tag.BlockTags.LOGS)
                 && !substrate.isIn(net.minecraft.registry.tag.BlockTags.LEAVES)) {
-            return new BlastStructuralCollapse.Contacts().touching(Blocks.STONE.getDefaultState(),
+            return new BlastStructuralCollapse.Contacts().touching(target.material(),
                     target.cut(), substrate, null, 0, -1, 0);
         }
         var support = substrate.getCollisionShape(world, below);
-        for (var box : support.getBoundingBoxes()) {
+        return supported(target.cut().mask(), support.getBoundingBoxes(),
+                target.material().isOf(OrganicMaterials.materialSource(substrate).getBlock()));
+    }
+
+    /** Compare the bottom of the rotated fragment with the actual support footprint. */
+    static boolean supported(long mask, List<Box> boxes, boolean sameMaterial) {
+        int face = MasonryContact.face(mask, 0, -1, 0);
+        if (face == 0) return false;
+        double area = 0, footprint = 0;
+        for (var box : boxes) {
             if (Math.abs(box.maxY - 1) > 1e-6) continue;
-            for (int x=0; x<4; x++) for (int z=0; z<4; z++)
-                if (MicroGrid.get(target.cut.mask(), x, 0, z) && box.minX < (x+1)*.25 && box.maxX > x*.25
-                        && box.minZ < (z+1)*.25 && box.maxZ > z*.25) return true;
+            footprint += Math.max(0, Math.min(1, box.maxX) - Math.max(0, box.minX))
+                    * Math.max(0, Math.min(1, box.maxZ) - Math.max(0, box.minZ));
+            area += MasonryContact.clipped(face, box.minX, box.minZ, box.maxX, box.maxZ);
         }
-        return false;
+        return MasonryContact.holds(area, footprint, sameMaterial);
     }
 
 
