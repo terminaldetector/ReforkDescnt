@@ -169,3 +169,15 @@ tasks.register('packageCreateCubic', Exec) {
     outputs.file(bundle)
     commandLine python, 'scripts/forge/create_bundle.py', neoJar, bundle
 }
+
+// A single installer selects the loader before copying either mod to the instance.
+tasks.register('packageStackSetup', Exec) {
+    dependsOn 'packageForgeCubic', 'packageCreateCubic'
+    def forge = new File(artifact.parent, "${releaseName}-cubic.zip")
+    def neo = new File(artifact.parent, releaseName.replace('-forge.', '-neoforge.') + '-create.zip')
+    def setup = new File(artifact.parent, releaseName.replace('-forge.', '-setup.') + '.jar')
+    inputs.files(forge, neo, fileTree('scripts/forge/stack') { include '*.java', 'package_setup.py', '*.txt', '*.cmd' },
+            file('scripts/forge/cubic.py'), file('scripts/forge/neoforge.py'), file('scripts/package_cubic_stack.py'))
+    outputs.files(setup, new File(setup.parent, setup.name.replace('.jar', '.zip')))
+    commandLine python, 'scripts/forge/stack/package_setup.py', forge, neo, setup
+}
