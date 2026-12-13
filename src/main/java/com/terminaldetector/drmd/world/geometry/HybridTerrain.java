@@ -60,6 +60,11 @@ public final class HybridTerrain {
                 .with(LeavesBlock.PERSISTENT, source.get(LeavesBlock.PERSISTENT)) == source;
     }
 
+    /** A moving grid provides its own immutable cut data independently of Forge chunk attachments. */
+    public interface LocalCuts extends BlockView {
+        Data cutAt(BlockPos pos);
+    }
+
     public static HybridMesh.Neighbourhood snapshot(BlockView world, BlockPos origin, Data self) {
         var blocks=new ArrayList<HybridMesh.Block>(27);
         var p = new BlockPos.Mutable();
@@ -70,7 +75,10 @@ public final class HybridTerrain {
             }
             p.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z);
             BlockState state = world.getBlockState(p);
-            if (state.getBlock() instanceof OrganicBlock organic) {
+            Data local = world instanceof LocalCuts body ? body.cutAt(p) : null;
+            if (local != null) {
+                blocks.add(local.meshBlock(occludes(local.source, self.source), false));
+            } else if (state.getBlock() instanceof OrganicBlock organic) {
                 blocks.add(naturalBlock(organic.source(), occludes(organic.source(), self.source)));
             } else if (state.getBlock() instanceof CarvedBlock) {
                 Object attachment=ForgeTerrainData.at(world, p);

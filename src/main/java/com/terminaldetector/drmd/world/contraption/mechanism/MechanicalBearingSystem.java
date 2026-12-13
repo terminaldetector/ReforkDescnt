@@ -112,14 +112,19 @@ public final class MechanicalBearingSystem {
         var max=new BlockPos(Math.max(corner.getX(),previous.corner().getX()),Math.max(corner.getY(),previous.corner().getY()),Math.max(corner.getZ(),previous.corner().getZ()));
         if(max.getX()-min.getX()>=16||max.getY()-min.getY()>=16||max.getZ()-min.getZ()>=16){message(player,"selection_blocked");return false;}
         var world=player.getServerWorld();var access=WorldAccess.of(world);var cells=new LinkedHashMap<BlockPos,BlockState>();
+        boolean hasCuts=false;
         for(var cursor:BlockPos.iterate(min,max)){
             var snapshot=access.readIfLoaded(cursor);
             if(snapshot.isEmpty()){message(player,"selection_blocked");return false;}
             var state=snapshot.get();if(state.isAir())continue;
-            if(!world.canPlayerModifyAt(player,cursor)||state.hasBlockEntity()||!BlockBodyEntity.supports(state)||state.getHardness(world,cursor)<0){message(player,"selection_blocked");return false;}
+            boolean carved=state.getBlock() instanceof com.terminaldetector.drmd.world.micro.CarvedBlock;
+            hasCuts |= carved;
+            if(!world.canPlayerModifyAt(player,cursor)||(!carved&&(state.hasBlockEntity()||!BlockBodyEntity.supports(state)))||state.getHardness(world,cursor)<0){message(player,"selection_blocked");return false;}
             cells.put(cursor.toImmutable(),state);
         }
-        if(!CreateAssembly.connected(cells.keySet(),previous.corner(),corner)){message(player,"selection_blocked");return false;}
+        boolean connected=hasCuts ? CreateAssembly.connected(world,cells,previous.corner(),corner)
+                : CreateAssembly.connected(cells.keySet(),previous.corner(),corner);
+        if(!connected){message(player,"selection_blocked");return false;}
         try{BlockBodyEntity.assembleSelection(world,cells);message(player,"assembled");return true;}
         catch(IllegalArgumentException|IllegalStateException invalid){message(player,"selection_blocked");return false;}
     }

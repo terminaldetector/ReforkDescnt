@@ -257,9 +257,10 @@ public final class FlightSystem {
 			Vec3d to = anchor.point().subtract(player.getPos());
 			double dist = to.length();
 			double maxDist = DescentMod.su(HOOK_DIST);
-			if (dist < DescentMod.su(55) || dist > maxDist * 1.2 || !anchor.supported(player, data.portalEpoch())) {
-				data.setHookAnchor(null);
-			} else {
+			var grip = dist < DescentMod.su(55) || dist > maxDist * 1.2 ? null
+					: anchor.refresh(player, data.portalEpoch());
+			if (grip != anchor) data.setHookAnchor(grip);
+			if (grip != null) {
 				vel = vel.add(to.normalize().multiply(DescentMod.su(HOOK_PULL) * dt));
 			}
 		}

@@ -8,7 +8,9 @@ import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.flight.FlightEnvironment;
 import com.terminaldetector.drmd.physics.PhysicsTarget;
 import com.terminaldetector.drmd.physics.collision.*;
-import com.terminaldetector.drmd.vendor.immptl.ImmPtlAARotation;
+import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
+import com.terminaldetector.drmd.world.micro.CarvedBlock;
+import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.atmosphere.BlockBodyAirDrag;
 import com.terminaldetector.drmd.world.atmosphere.AtmosphereColumn;
 import com.terminaldetector.drmd.world.atmosphere.OrbitalHull;
@@ -40,7 +42,29 @@ import java.util.*;
 
 /** Inert local block grid. Physics position is COM; Entity tracks a fixed grid pivot across mass edits. */
 public class BlockBodyEntity extends Entity implements PhysicsTarget {
-    public record Cell(BlockPos pos, BlockState state) {}
+    /** The material stays in the ordinary palette. Only displaced partial cells need a snapshot. */
+    public record Cell(BlockPos pos, BlockState state, CellSnapshot cut) {
+        public Cell(BlockPos pos, BlockState state) { this(pos,state,null); }
+        public Cell {
+            pos = pos.toImmutable();
+            if (cut != null && (!state.isOf(Blocks.STONE) || cut.mask()==0 || cut.mask()==MicroGrid.FULL))
+                throw new IllegalArgumentException("Invalid displaced stone cell");
+        }
+    }
+    public static boolean supportsCarved(CarvedBlockEntity carved) {
+        return carved!=null && !carved.isRemoved() && carved.authoredRigid() && !carved.organic()
+                && !carved.thermalReadOnly() && carved.thermal()==null && carved.source().isOf(Blocks.STONE)
+                && carved.mask()!=0 && carved.mask()!=MicroGrid.FULL && carved.getCachedState().getFluidState().isEmpty();
+    }
+
+    private final Map<BlockPos,CellSnapshot> cuts = new HashMap<>();
+    private final Map<BlockPos,List<BodyBounds>> cutParts = new HashMap<>();
+    public CellSnapshot localCut(BlockPos pos) { return cuts.get(pos); }
+    private HybridTerrain.Data cutGeometry(BlockPos pos) {
+        var cut=localCut(pos);
+        return cut==null ? null : new HybridTerrain.Data(Blocks.STONE.getDefaultState(),cut.mask(),false,
+                List.of(),0,cut.revision(),true);
+    }
     private static java.util.function.BiConsumer<BlockBodyEntity,Vec3> clientShapeListener=(b,p)->{};
     public static void clientShapeListener(java.util.function.BiConsumer<BlockBodyEntity,Vec3> listener){clientShapeListener=java.util.Objects.requireNonNull(listener);}
     public static final int MAX_BLOCKS=32768,MAX_ASSEMBLY_EDGE=128;
@@ -64,7 +88,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     private static final double MAX_ANGULAR_SPEED = 2;
     private D6Volume<BlockState> volume = new D6Volume<>(Blocks.AIR.getDefaultState());
     /** Shape reads are restricted to the body grid and never sample live world terrain. */
-    private final BlockView localTerrain = new BlockView() {
+    private final BlockView localTerrain = new HybridTerrain.LocalCuts() {
+        @Override public HybridTerrain.Data cutAt(BlockPos pos) { return cutGeometry(pos); }
         @Override public BlockState getBlockState(BlockPos pos) { return getLocalBlock(pos); }
         @Override public FluidState getFluidState(BlockPos pos) { return getLocalBlock(pos).getFluidState(); }
         @Override public BlockEntity getBlockEntity(BlockPos pos) { return null; }
@@ -287,7 +312,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     }
 
     private void loadShape(NbtCompound tag) {
-        Vec3 oldPivot=pivot;var previous=new HashMap<BlockPos,BlockState>();for(var c:cells)previous.put(c.pos(),c.state());
+        Vec3 oldPivot=pivot;var previous=new HashMap<BlockPos,Cell>();for(var c:cells)previous.put(c.pos(),c);
         var nextVolume=new D6Volume<BlockState>(Blocks.AIR.getDefaultState());
         List<Cell> next = new ArrayList<>();
         D6MassProperties mass = new D6MassProperties();
@@ -306,7 +331,15 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         }
         for(var cell:next) {
             var pos=cell.pos();nextVolume.set(pos.getX(),pos.getY(),pos.getZ(),cell.state());
-            mass.addBlock(new Vec3(pos.getX()+.5,pos.getY()+.5,pos.getZ()+.5),blockMass(cell.state()));
+            var point=new Vec3(pos.getX()+.5,pos.getY()+.5,pos.getZ()+.5);
+            if(cell.cut()==null)mass.addBlock(point,blockMass(cell.state()));
+            else mass.addPartial(point,blockMass(cell.state()),cell.cut().mask());
+        }
+        cuts.clear();
+        cutParts.clear();
+        for(var cell:next)if(cell.cut()!=null) {
+            cuts.put(cell.pos(),cell.cut());
+            cutParts.put(cell.pos(),cutBounds(cell.pos(),cell.cut()));
         }
         volume=nextVolume;
         cells = List.copyOf(next); massProperties=mass;centre = mass.centreOfMass(); body.withMassProperties(mass);
@@ -319,7 +352,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         Set<BlockPos> changed=null;
         if(!previous.isEmpty()&&oldPivot.equals(pivot)) {
             changed=new HashSet<>();var remaining=new HashMap<>(previous);
-            for(var cell:cells)if(!cell.state().equals(remaining.remove(cell.pos())))markGeometryNeighbours(changed,cell.pos());
+            for(var cell:cells)if(!cell.equals(remaining.remove(cell.pos())))markGeometryNeighbours(changed,cell.pos());
             for(var pos:remaining.keySet())markGeometryNeighbours(changed,pos);
         }
         rebuildGeometry(changed);
@@ -336,11 +369,11 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             if(dirty!=null&&!dirty.contains(cell.pos()))continue;
             BlockState source = cell.state();
             if (source.getBlock() instanceof OrganicBlock organic) source = organic.source();
-            else if (!NaturalGeometry.applies(source)) {
+            else if (cell.cut()==null && !NaturalGeometry.applies(source)) {
                 meshes.remove(cell.pos());
                 continue;
             }
-            var geometry = new HybridTerrain.Data(source, MicroGrid.FULL, true);
+            var geometry = cell.cut()==null ? new HybridTerrain.Data(source, MicroGrid.FULL, true) : cutGeometry(cell.pos());
             var mesh = new HybridMesh(HybridTerrain.snapshot(localTerrain, cell.pos(), geometry));
             var faces = mesh.faces();
             meshes.put(cell.pos(), new Surface(mesh, !faces.isEmpty(), getWorld().isClient ? faces : List.of()));
@@ -373,7 +406,10 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         for(Cell cell:cells) {
             if(dirty!=null&&!dirty.contains(cell.pos()))continue;
             BodyBounds bounds;
-            if(BodyLocalHatches.supports(cell.state()))bounds=BodyLocalHatches.collisionBounds(cell.pos(),cell.state());
+            if(cell.cut()!=null) {
+                bounds=null;
+                for(var part:cutParts.get(cell.pos()))bounds=bounds==null?part:bounds.union(part);
+            } else if(BodyLocalHatches.supports(cell.state()))bounds=BodyLocalHatches.collisionBounds(cell.pos(),cell.state());
             else if(BodyLocalDoors.supports(cell.state()))bounds=BodyLocalDoors.collisionBounds(cell.pos(),cell.state());
             else if(cell.state().isOf(Blocks.LEVER))bounds=bounds(cell.state().getOutlineShape(net.minecraft.world.EmptyBlockView.INSTANCE,BlockPos.ORIGIN).getBoundingBox().offset(cell.pos()));
             else if(BlastStructuralCollapse.partialMaterial(cell.state())) {
@@ -414,7 +450,9 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                 var pos=new BlockPos(section.minBlockX()+x,section.minBlockY()+y,section.minBlockZ()+z);
                 var surface=surfaces.get(pos);
                 var mesh=surface == null ? null : surface.mesh();
-                if(mesh!=null&&mesh.axisAware())for(var shape:mesh.collisionBounds())
+                var cut=localCut(pos);
+                if(cut!=null)shaped.addAll(cutParts.get(pos));
+                else if(mesh!=null&&mesh.axisAware())for(var shape:mesh.collisionBounds())
                     shaped.add(new BodyBounds(new Vec3(pos.getX()+shape.minX(),pos.getY()+shape.minY(),pos.getZ()+shape.minZ()),
                         new Vec3(pos.getX()+shape.maxX(),pos.getY()+shape.maxY(),pos.getZ()+shape.maxZ())));
                 else if(BlastStructuralCollapse.partialMaterial(state)) {
@@ -424,7 +462,15 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                 else if(mesh!=null||state.isOf(Blocks.LEVER)||BodyLocalHatches.supports(state)||BodyLocalDoors.supports(state))shaped.add(cellBounds.get(pos));
                 else solid.add(new CompoundCollider.Cell(pos.getX(),pos.getY(),pos.getZ()));
             }
-            shaped.addAll(CompoundCollider.cells(solid).boxes());sections.put(key,new CompoundCollider(shaped));
+            shaped.addAll(CompoundCollider.mergedCells(solid));
+            // A 16³ section of perforated stone can contain more boxes than a single BVH leaf budget.
+            if (shaped.size()<=CompoundCollider.MAX_CELLS) sections.put(key,new CompoundCollider(shaped));
+            else {
+                var batches=new ArrayList<CompoundCollider>();
+                for (int from=0;from<shaped.size();from+=CompoundCollider.MAX_CELLS)
+                    batches.add(new CompoundCollider(shaped.subList(from,Math.min(shaped.size(),from+CompoundCollider.MAX_CELLS))));
+                sections.put(key,CompoundCollider.sections(batches));
+            }
         }
         colliderSections=Map.copyOf(sections);
         collider=CompoundCollider.sections(new TreeMap<>(sections).values());
@@ -441,6 +487,15 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         for (Cell c : cells) radius = Math.max(radius,
             Math.max(new Vec3(c.pos.getX()+.5,c.pos.getY()+.5,c.pos.getZ()+.5).minus(pivot).length(),new Vec3(c.pos.getX()+.5,c.pos.getY()+.5,c.pos.getZ()+.5).minus(centre).length()) + Math.sqrt(3) / 2);
     }
+    private static List<BodyBounds> cutBounds(BlockPos pos,CellSnapshot cut) {
+        var boxes=CarvedBlock.rigidProxy(cut.mask()).boxes();
+        var parts=new ArrayList<BodyBounds>(boxes.size());
+        for(var b:boxes)parts.add(new BodyBounds(
+                new Vec3(pos.getX()+b.minX(),pos.getY()+b.minY(),pos.getZ()+b.minZ()),
+                new Vec3(pos.getX()+b.maxX(),pos.getY()+b.maxY(),pos.getZ()+b.maxZ())));
+        return parts;
+    }
+
     public BlockState getLocalBlock(BlockPos pos){return !validLocal(pos)?Blocks.AIR.getDefaultState():volume.get(pos.getX(),pos.getY(),pos.getZ());}
     public Map<BlockPos,BodyBounds> localBlockBounds(){return cellBounds;}
     /** Server-only local-grid mutation. COM rebasing preserves every remaining material point. */
@@ -509,8 +564,16 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     private boolean admissibleRebase(List<LocalEdit> edits) {
         double mass=body.mass();Vec3 moment=centre.scaled(mass);
         for(var edit:edits) {
-            var old=getLocalBlock(edit.pos());double delta=(edit.state().isAir()?0:blockMass(edit.state()))-(old.isAir()?0:blockMass(old));
-            mass+=delta;moment=moment.plus(new Vec3(edit.pos().getX()+.5,edit.pos().getY()+.5,edit.pos().getZ()+.5).scaled(delta));
+            var old=getLocalBlock(edit.pos());
+            var point=new Vec3(edit.pos().getX()+.5,edit.pos().getY()+.5,edit.pos().getZ()+.5);
+            var cut=localCut(edit.pos());
+            double delta=edit.state().isAir()?0:blockMass(edit.state());
+            if(cut!=null) {
+                var partial=new D6MassProperties().addPartial(point,blockMass(old),cut.mask());
+                mass-=partial.mass();
+                moment=moment.minus(partial.centreOfMass().scaled(partial.mass()));
+            } else if(!old.isAir())delta-=blockMass(old);
+            mass+=delta;moment=moment.plus(point.scaled(delta));
         }
         if(mass<1e-9)return true;
         Vec3 shift=body.rotation().rotate(moment.scaled(1/mass).minus(centre));
@@ -528,7 +591,26 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         var removed=new HashSet<BodyTopology.Cell>();
         for(var edit:edits)if(edit.state().isAir()){removed.add(topology(edit.pos()));next.remove(edit.pos());}else next.put(edit.pos(),new Cell(edit.pos(),edit.state()));
         var after=new HashSet<BodyTopology.Cell>();for(var pos:next.keySet())after.add(topology(pos));
-        var topology=BodyTopology.afterRemoval(before,after,removed);
+        BodyTopology.Result topology;
+        if (cuts.isEmpty()) {
+            topology=BodyTopology.afterRemoval(before,after,removed);
+        } else {
+            var contacts = new BlastStructuralCollapse.Contacts();
+            // Scratch positions only probe existing maps synchronously. No copy of the hull's shape data.
+            var a = new BlockPos.Mutable();
+            var b = new BlockPos.Mutable();
+            topology = BodyTopology.afterRemoval(before, after, removed, (from, to) -> {
+                a.set(from.x(),from.y(),from.z());
+                b.set(to.x(),to.y(),to.z());
+                return contacts.touching(getLocalBlock(a),localCut(a),getLocalBlock(b),localCut(b),
+                        to.x()-from.x(),to.y()-from.y(),to.z()-from.z());
+            }, (from, to) -> {
+                var left = next.get(a.set(from.x(),from.y(),from.z()));
+                var right = next.get(b.set(to.x(),to.y(),to.z()));
+                return contacts.touching(left.state(),left.cut(),right.state(),right.cut(),
+                        to.x()-from.x(),to.y()-from.y(),to.z()-from.z());
+            });
+        }
         if(topology.detached().isEmpty())return new PreparedEdit(edits,List.of());
         if(topology.detached().size()>MAX_NEW_FRAGMENTS_PER_EDIT)return null;
         var parentEdits=new HashMap<BlockPos,BlockState>();for(var edit:edits)parentEdits.put(edit.pos(),edit.state());
@@ -589,7 +671,12 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         var dirty=new HashSet<BlockPos>();
         for(var edit:changes) {
             var pos=edit.pos();var before=getLocalBlock(pos);var point=new Vec3(pos.getX()+.5,pos.getY()+.5,pos.getZ()+.5);
-            if(!before.isAir())massProperties.addBlock(point,-blockMass(before));
+            var removedCut=cuts.remove(pos);
+            if(removedCut!=null) {
+                cutParts.remove(pos);
+                massProperties.removePartial(point,blockMass(before),removedCut.mask());
+            }
+            else if(!before.isAir())massProperties.addBlock(point,-blockMass(before));
             if(!edit.state().isAir())massProperties.addBlock(point,blockMass(edit.state()));
             volume.set(pos.getX(),pos.getY(),pos.getZ(),edit.state());materialDamage.remove(pos);markGeometryNeighbours(dirty,pos);
         }
@@ -725,7 +812,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             BlockState state=snapshot.get();
             if (state.isAir()) continue;
             hasCreate |= CreateAssembly.classify(state) == CreateAssembly.Kind.MATERIAL;
-            if (state.hasBlockEntity() || !supports(state) || world.getBlockEntity(p) != null || original.size() >= MAX_BLOCKS)
+            if (original.size() >= MAX_BLOCKS || (!(state.getBlock() instanceof CarvedBlock)
+                    && (state.hasBlockEntity() || !supports(state) || world.getBlockEntity(p) != null)))
                 throw new IllegalArgumentException("Up to 32768 supported inert blocks, including logs, leaves and planks");
             original.put(p, state);
         }
@@ -797,6 +885,13 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         return assembleSelection(world, original, identity, source, linearVelocity, angularVelocity);
     }
 
+    /** Recheck object identity as well as the snapshot after reentrant spawn/removal hooks. */
+    private record Displaced(CarvedBlockEntity owner, CellSnapshot cut) {
+        boolean current(BlockEntity candidate) {
+            return owner==candidate && supportsCarved(owner) && owner.geometry()==cut;
+        }
+    }
+
     private static BlockBodyEntity assembleSelection(ServerWorld world, Map<BlockPos,BlockState> requested,
             UUID identity, UUID source, Vec3d linearVelocity, Vec3d angularVelocity) {
         if(!world.getServer().isOnThread())throw new IllegalStateException("Assembly requires the server thread");
@@ -810,23 +905,33 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         int my=original.keySet().stream().mapToInt(BlockPos::getY).min().orElseThrow();
         int mz=original.keySet().stream().mapToInt(BlockPos::getZ).min().orElseThrow();
         BlockPos min=new BlockPos(mx,my,mz);
-        D6Volume<BlockState> shape=new D6Volume<>(Blocks.AIR.getDefaultState());
+        var shape=new ArrayList<Cell>(original.size());
+        var displaced=new HashMap<BlockPos,Displaced>();
         int maxX=mx,maxY=my,maxZ=mz;
         for(var e:original.entrySet()) {
             var p=e.getKey();var state=e.getValue();var local=p.subtract(min);
             maxX=Math.max(maxX,p.getX());maxY=Math.max(maxY,p.getY());maxZ=Math.max(maxZ,p.getZ());
-            if(state.hasBlockEntity() || !supports(state)) throw new IllegalArgumentException("Unsupported assembly material at "+p);
+
             var snapshot=access.readIfLoaded(p);
             if(snapshot.isEmpty() || world.isOutOfHeightLimit(p) || !world.getWorldBorder().contains(p)
-                || !snapshot.get().equals(state) || world.getBlockEntity(p)!=null
+                || !snapshot.get().equals(state)
                 || local.getX()>=MAX_ASSEMBLY_EDGE || local.getY()>=MAX_ASSEMBLY_EDGE || local.getZ()>=MAX_ASSEMBLY_EDGE)
                 throw new IllegalArgumentException("Unsupported, changed, unloaded or oversized selection");
-            shape.set(local.getX(),local.getY(),local.getZ(),state);
+            var owner=world.getBlockEntity(p);
+            if(state.getBlock() instanceof CarvedBlock && owner instanceof CarvedBlockEntity carved && supportsCarved(carved)) {
+                var cut=carved.geometry();
+                displaced.put(p,new Displaced(carved,cut));
+                shape.add(new Cell(local,carved.source(),cut));
+            } else {
+                if(owner!=null || state.hasBlockEntity() || !supports(state))
+                    throw new IllegalArgumentException("Unsupported assembly material at "+p);
+                shape.add(new Cell(local,state));
+            }
         }
         CreateAssembly.rejectGlue(world,original.keySet(),min,new BlockPos(maxX,maxY,maxZ));
         BlockBodyEntity entity = new BlockBodyEntity(ModEntities.BLOCK_BODY, world);
         if (identity != null) entity.setUuid(identity);
-        entity.loadShape(CubicBlockCodec.writeVolume(shape));
+        entity.loadShape(BodyShapeCodec.write(shape));
         if (source != null) {
             entity.orbitalParent = new OrbitalParent(source, source, 1);
             entity.orbitalConstruction = true;
@@ -843,7 +948,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             if (!world.spawnEntity(entity)) throw new IllegalArgumentException("Could not spawn body");
             for (BlockPos p : original.keySet()) {
                 if (entity.isRemoved() || access.readIfLoaded(p).filter(original.get(p)::equals).isEmpty()
-                        || world.getBlockEntity(p)!=null)
+                        || (displaced.containsKey(p) ? !displaced.get(p).current(world.getBlockEntity(p))
+                                                     : world.getBlockEntity(p)!=null))
                     throw new IllegalStateException("Assembly source changed at " + p);
                 attempted.add(p);
                 // A gun/support can precede its selected lever in the caller's order.
@@ -870,7 +976,9 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                     try {
                         var current=access.readIfLoaded(p);
                         if(current.filter(state::equals).isPresent())continue;
-                        if(current.filter(BlockState::isAir).isEmpty()||!world.setBlockState(p,state,Block.FORCE_STATE)
+                        if(current.filter(BlockState::isAir).isEmpty()
+                                || !(displaced.containsKey(p) ? CarvedBlock.restoreRigid(world,p,displaced.get(p).cut())
+                                                             : world.setBlockState(p,state,Block.FORCE_STATE))
                                 ||access.readIfLoaded(p)
                                     .filter(state::equals).isEmpty()) {
                             restored=false;failure.addSuppressed(new IllegalStateException("Assembly rollback blocked at "+p));
@@ -899,60 +1007,9 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         if (!(getWorld() instanceof ServerWorld world)) return;
         if (!world.getServer().isOnThread() || isRemoved() || materialTransfer)
             throw new IllegalStateException("Body is unavailable for landing");
-        var access = com.terminaldetector.drmd.world.access.WorldAccess.of(world);
-        ImmPtlAARotation turn = Arrays.stream(ImmPtlAARotation.values()).max(Comparator.comparingDouble(r -> {
-            Quat q = r.quaternion, b = body.rotation();
-            return Math.abs(q.x()*b.x()+q.y()*b.y()+q.z()*b.z()+q.w()*b.w());
-        })).orElseThrow();
-        Vec3 pivot = massPosition().minus(turn.quaternion.rotate(centre.minus(new Vec3(.5,.5,.5))));
-        BlockPos origin = BlockPos.ofFloored(pivot.x(), pivot.y(), pivot.z());
-        Map<BlockPos, BlockState> target = new LinkedHashMap<>();
-        for (Cell cell : cells) {
-            BlockPos p = origin.add(turn.transform(cell.pos));
-            var state=access.readIfLoaded(p);
-            if(state.isEmpty() || world.isOutOfHeightLimit(p) || !world.getWorldBorder().contains(p)
-                || !state.get().isAir())throw new IllegalArgumentException("Landing obstructed at "+p);
-            target.put(p, cell.state);
-        }
-        List<BlockPos> attempted = new ArrayList<>(target.size());
         materialTransfer = true;
-        try {
-            for (var e : target.entrySet()) {
-                var p = e.getKey();
-                if (isRemoved() || access.readIfLoaded(p).filter(BlockState::isAir).isEmpty())
-                    throw new IllegalStateException("Landing site changed at " + p);
-                attempted.add(p);
-                if (!world.setBlockState(p, e.getValue(), Block.FORCE_STATE))
-                    throw new IllegalStateException("Landing failed at " + p);
-            }
-            for (var e : target.entrySet())
-                if (access.readIfLoaded(e.getKey()).filter(e.getValue()::equals).isEmpty())
-                    throw new IllegalStateException("Landing changed before publication at " + e.getKey());
-        } catch (RuntimeException failure) {
-            // Never clear a replacement placed by a machine during a landing callback.
-            for (var p : attempted) {
-                try {
-                    var current = access.readIfLoaded(p);
-                    if (current.filter(BlockState::isAir).isPresent()) continue;
-                    if (current.filter(target.get(p)::equals).isEmpty()
-                            || !world.setBlockState(p, Blocks.AIR.getDefaultState(), Block.FORCE_STATE)
-                            || access.readIfLoaded(p).filter(BlockState::isAir).isEmpty())
-                        failure.addSuppressed(new IllegalStateException("Landing rollback blocked at " + p));
-                } catch (RuntimeException rollback) {
-                    failure.addSuppressed(rollback);
-                }
-            }
-            throw failure;
-        } finally {
-            materialTransfer = false;
-        }
-        discard();
-        target.forEach((p, state) -> {
-            world.updateListeners(p, Blocks.AIR.getDefaultState(), state, Block.NOTIFY_ALL);
-            world.updateNeighbors(p, state.getBlock());
-            world.getChunkManager().markForUpdate(p);
-            com.terminaldetector.drmd.world.store.SurfaceIngest.onGroundChanged(world,p);
-        });
+        try { BodyLanding.land(this,world); }
+        finally { materialTransfer = false; }
     }
     @Override public void tick() {
         // Entity.baseTick performs fluid scans over getBoundingBox(). That box is a render/
@@ -1201,8 +1258,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         return result;
     }
     /** Support contacts and SAT must use the same conservative physical primitive. */
-    private List<Vec3> corners(Cell cell,Vec3 position,Quat rotation) {
-        BodyBounds bounds=cellBounds.get(cell.pos());var result=new ArrayList<Vec3>(8);
+    private List<Vec3> corners(BodyBounds bounds,Vec3 position,Quat rotation) {
+        var result=new ArrayList<Vec3>(8);
         for(double x:new double[]{bounds.min().x(),bounds.max().x()})
             for(double y:new double[]{bounds.min().y(),bounds.max().y()})
                 for(double z:new double[]{bounds.min().z(),bounds.max().z()})
@@ -1243,27 +1300,32 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         double localPlane=plane-normal.dot(body.position())+localNormal.dot(centre)+1e-6;
         Vec3 oldNormal=previous.inverse().rotate(normal);
         double oldOrigin=normal.dot(before)-oldNormal.dot(centre);
-        for(Cell cell:cells) {
-            var local=cellBounds.get(cell.pos());
-            if(bounded&&local.nearestProjection(localNormal)>localPlane)continue;
-            Box bounds=box(cell);
-            if(!bounded&&!collisionRegionAvailable(bounds))return false;
-            double previousNear=sign*(oldOrigin+local.nearestProjection(oldNormal));
-            List<Vec3> currentCorners=null;
-            for(var shape:getWorld().getBlockCollisions(this,bounds.contract(1e-6))) {
-                if(currentCorners==null)currentCorners=corners(cell,body.position(),body.rotation());
-                Box obstacle=shape.getBoundingBox();
-                double surface=sign>0?boxMax(obstacle,axis):boxMin(obstacle,axis);
-                double currentNear=sign>0?boxMin(bounds,axis):boxMax(bounds,axis);
-                double penetration=sign>0?surface-currentNear:currentNear-surface;
-                // A side impact or a body already deep inside terrain is not a gravity support.
-                if((sign>0 && previousNear<surface-.06)||(sign<0 && previousNear>surface+.06)
-                    || penetration<0 || penetration>.2)return false;
-                lift=Math.max(lift,penetration);
-                for(Vec3 corner:currentCorners) {
-                    double near=component(corner,axis);
-                    if((sign>0?near<=surface+.001:near>=surface-.001) && insideTangents(corner,obstacle,axis))
-                        contacts.add(withComponent(corner,axis,surface));
+        // Resolve the same convex pieces as SAT. A block envelope alone can bridge a cut-out.
+        for(var cell:cells) {
+            var parts=cell.cut()==null?null:cutParts.get(cell.pos());
+            int count=parts==null?1:parts.size();
+            for(int i=0;i<count;i++) {
+                var local=parts==null?cellBounds.get(cell.pos()):parts.get(i);
+                if(bounded&&local.nearestProjection(localNormal)>localPlane)continue;
+                Box bounds=minecraft(OrientedBox.local(local,body.position(),centre,body.rotation()).bounds());
+                if(!bounded&&!collisionRegionAvailable(bounds))return false;
+                double previousNear=sign*(oldOrigin+local.nearestProjection(oldNormal));
+                List<Vec3> currentCorners=null;
+                for(var shape:getWorld().getBlockCollisions(this,bounds.contract(1e-6))) for(var obstacle:shape.getBoundingBoxes()) {
+                    if(!bounds.intersects(obstacle))continue;
+                    if(currentCorners==null)currentCorners=corners(local,body.position(),body.rotation());
+                    double surface=sign>0?boxMax(obstacle,axis):boxMin(obstacle,axis);
+                    double currentNear=sign>0?boxMin(bounds,axis):boxMax(bounds,axis);
+                    double penetration=sign>0?surface-currentNear:currentNear-surface;
+                    // A side impact or a body already deep inside terrain is not a gravity support.
+                    if((sign>0 && previousNear<surface-.06)||(sign<0 && previousNear>surface+.06)
+                        || penetration<0 || penetration>.2)return false;
+                    lift=Math.max(lift,penetration);
+                    for(Vec3 corner:currentCorners) {
+                        double near=component(corner,axis);
+                        if((sign>0?near<=surface+.001:near>=surface-.001) && insideTangents(corner,obstacle,axis))
+                            contacts.add(withComponent(corner,axis,surface));
+                    }
                 }
             }
         }
@@ -1325,7 +1387,9 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         // Supported inert materials have position-independent hardness. Never query world state
         // at a local-grid coordinate: the ship may be rotated or outside vanilla world height.
         float hardness=getLocalBlock(pos).getHardness(net.minecraft.world.EmptyBlockView.INSTANCE,pos);
-        return hardness<0?Double.POSITIVE_INFINITY:Math.max(4,hardness*12.);
+        var cut=localCut(pos);
+        double fraction=cut==null?1:Long.bitCount(cut.mask())/64.0;
+        return hardness<0?Double.POSITIVE_INFINITY:Math.max(4,hardness*12.)*fraction;
     }
     @Override public void weaponHit(Vec3d impact,Vec3d incoming,float damage) {
         if(!(getWorld() instanceof ServerWorld)||!Float.isFinite(damage)||damage<=0
@@ -1459,7 +1523,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     private static Vec3d minecraft(Vec3 v){return new Vec3d(v.x(),v.y(),v.z());}
     private Box box(Cell cell) {
         double minX=Double.POSITIVE_INFINITY,minY=minX,minZ=minX,maxX=-minX,maxY=-minX,maxZ=-minX;
-        for (Vec3 p:corners(cell,body.position(),body.rotation())) {
+        for (Vec3 p:corners(cellBounds.get(cell.pos()),body.position(),body.rotation())) {
             minX=Math.min(minX,p.x());minY=Math.min(minY,p.y());minZ=Math.min(minZ,p.z());
             maxX=Math.max(maxX,p.x());maxY=Math.max(maxY,p.y());maxZ=Math.max(maxZ,p.z());
         }

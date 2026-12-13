@@ -140,6 +140,11 @@ public class DescentSettingsScreen extends Screen {
                         value -> DescentConfig.voxelPageBudget = value, 1, 4, 8, 16, 32, 64, 128, 256),
                 voxelLimit("options.drmd.voxel_cache", () -> DescentConfig.voxelCachePages,
                         value -> DescentConfig.voxelCachePages = value, 64, 128, 256, 512, 1024, 2048, 4096));
+        y = addRow(y,
+                voxelLimit("options.drmd.micro_debris", () -> DescentConfig.microDebrisBudget,
+                        value -> DescentConfig.microDebrisBudget = value, 0, 8, 16, 32, 48, 64, 96, 128),
+                voxelLimit("options.drmd.micro_range", () -> DescentConfig.microDebrisRange,
+                        value -> DescentConfig.microDebrisRange = value, 4, 8, 12, 16, 24, 32));
         y=addRow(y,
                 ButtonWidget.builder(presentationLabel(),b->{
                     DescentConfig.presentationProfile=DescentConfig.presentationProfile.next();DescentConfig.save();b.setMessage(presentationLabel());

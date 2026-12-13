@@ -1,5 +1,8 @@
 package com.terminaldetector.drmd;
 
+import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
+import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
+import com.terminaldetector.drmd.world.micro.MicroGrid;
 import com.terminaldetector.drmd.physics.PhysicsProfile;
 import com.terminaldetector.drmd.physics.PhysicsProfileState;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
@@ -67,6 +70,55 @@ public final class FragmentRotationGameTests {
             } finally {
                 BodyBlockInteraction.receive(actor,drop);
                 actor.discard();body.discard();chunks.close();profile.set(prior);
+            }
+            c.complete();
+        });
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="empty-hand-stone",tickLimit=180)
+    public void crouchReleaseLandsOnePartialStoneOnlyOnRealSupport(TestContext c) {
+        var world = c.getWorld();
+        var at = c.getAbsolutePos(new BlockPos(608008,140,65000));
+        var chunks = new AiFixtureChunks(world, at, 1);
+        c.runAtEveryTick(() -> {
+            if (!chunks.entityTicking(at)) return;
+            var profile = PhysicsProfileState.get(world);
+            var prior = profile.profile();
+            var actor = c.createMockCreativeServerPlayerInWorld();
+            var cut = new CellSnapshot(MicroGrid.build((x,y,z) -> y < 2), 17, 52);
+            var cell = new BlockBodyEntity.Cell(BlockPos.ORIGIN, Blocks.STONE.getDefaultState(), cut);
+            var body = BlockBodyEntity.createLocal(world, List.of(cell), Vec3d.of(at));
+            var grab = new BodyBlockInteraction.Edit(body.getUuid(), body.shapeRevision(), BlockPos.ORIGIN, BodyBlockInteraction.CARRY);
+            var land = new BodyBlockInteraction.Edit(body.getUuid(), body.shapeRevision(), BlockPos.ORIGIN, BodyBlockInteraction.SET_DOWN);
+            try {
+                profile.set(PhysicsProfile.EXPANDED);
+                actor.changeGameMode(GameMode.SURVIVAL);
+                DescentPlayerData.get(actor).setEnabled(false);
+                actor.setStackInHand(Hand.MAIN_HAND, ItemStack.EMPTY);
+                actor.setSneaking(true);
+                body.tick();
+                body.setPhysicsGravity(true);
+                actor.setPosition(body.physicsCentre().add(0, actor.getY()-actor.getEyeY(), -2.5));
+                actor.setYaw(0);
+                actor.setPitch(0);
+                c.assertTrue(BodyBlockInteraction.receive(actor, grab), "grip real partial stone");
+                c.assertTrue(!BodyBlockInteraction.receive(actor, land) && body.isAlive() && world.getBlockState(at).isAir(),
+                        "unsupported landing releases the hand and preserves the body");
+                world.setBlockState(at.down(), Blocks.BEDROCK.getDefaultState());
+                c.assertTrue(BodyBlockInteraction.receive(actor, grab), "grip again after release");
+                c.assertTrue(BodyBlockInteraction.receive(actor, land), "land on the underlying bedrock");
+                c.assertTrue(body.isRemoved() && world.getBlockEntity(at) instanceof CarvedBlockEntity stone
+                        && stone.authoredRigid() && stone.geometry().equals(cut) && actor.getMainHandStack().isEmpty(),
+                        "exactly one world owner retains the partial mask, revision and receipt");
+            } finally {
+                BodyBlockInteraction.receive(actor, new BodyBlockInteraction.Edit(body.getUuid(), body.shapeRevision(),
+                        BlockPos.ORIGIN, BodyBlockInteraction.RELEASE));
+                actor.discard();
+                body.discard();
+                world.setBlockState(at, Blocks.AIR.getDefaultState());
+                world.setBlockState(at.down(), Blocks.AIR.getDefaultState());
+                chunks.close();
+                profile.set(prior);
             }
             c.complete();
         });

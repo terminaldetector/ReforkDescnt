@@ -50,8 +50,8 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 	public static final MapCodec<CarvedBlock> CODEC = createCodec(CarvedBlock::new);
 
 	/** Occupancy is the entire key only for flat, authored geometry. Never retain a world or owner. */
-	private static final LoadingCache<Long, VoxelShape> SHAPES = CacheBuilder.newBuilder()
-			.maximumSize(4096).build(CacheLoader.from(mask -> new EngineeredShape(mask)));
+	private static final LoadingCache<Long, EngineeredShape> SHAPES = CacheBuilder.newBuilder()
+			.maximumSize(4096).build(CacheLoader.from(EngineeredShape::new));
 
 	public CarvedBlock(Settings settings) {
 		super(settings);
@@ -158,6 +158,8 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 		BlockEntity be = builder.getOptional(net.minecraft.loot.context.LootContextParameters.BLOCK_ENTITY);
 		if (be instanceof CarvedBlockEntity carved) {
 			BlockState src = carved.source();
+            // A fraction of engineered stone cannot produce a whole block when mined.
+            if (carved.authoredRigid() && src.isOf(Blocks.STONE) && carved.mask() != MicroGrid.FULL) return List.of();
 			// A source carrying itself recurses here forever the moment anything asks for a drop —
 			// see the guard in replace() that stops it from being written in the first place. This
 			// is only reachable from a save that already has that corruption from before the guard
@@ -201,6 +203,11 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 		if (mask == MicroGrid.FULL) return VoxelShapes.fullCube();
 		if (mask == MicroGrid.EMPTY) return VoxelShapes.empty();
 		return SHAPES.getUnchecked(mask);
+	}
+
+	/** Reuse the same immutable occupancy proxy in world and moving body queries. */
+	public static RigidCellShape rigidProxy(long mask) {
+		return SHAPES.getUnchecked(mask).proxy;
 	}
 
 	/** Vanilla motion queries read the same occupancy bits as the compact box and ray queries. */
@@ -294,7 +301,25 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 		super.onStateReplaced(state, world, pos, next, moved);
 	}
 
-	/** Whole again: put the original block back. */
+	/** Restore a displaced cold stone cell without issuing a new edit or changing its receipt. */
+    public static boolean restoreRigid(ServerWorld world, BlockPos pos,
+                                       com.terminaldetector.drmd.hyrender.core.CellSnapshot cut) {
+        if (cut == null || cut.mask() == MicroGrid.EMPTY || cut.mask() == MicroGrid.FULL
+                || !com.terminaldetector.drmd.world.access.CubicAvailability.onWorldThread(world)
+                || !world.getWorldBorder().contains(pos) || world.isOutOfHeightLimit(pos)
+                || com.terminaldetector.drmd.world.access.WorldAccess.of(world)
+                        .readIfLoaded(pos).filter(BlockState::isAir).isEmpty()) return false;
+        var target = com.terminaldetector.drmd.entity.ModWorldBlocks.CARVED.getDefaultState();
+        if (!world.setBlockState(pos, target, Block.FORCE_STATE)) return false;
+        if (world.getBlockEntity(pos) instanceof CarvedBlockEntity carved && carved.getCachedState() == target) {
+            carved.restoreRigid(world, cut);
+            return true;
+        }
+        if (world.getBlockState(pos) == target) world.setBlockState(pos, Blocks.AIR.getDefaultState(), Block.FORCE_STATE);
+        return false;
+    }
+
+    /** Whole again: put the original block back. */
 	public static void restore(ServerWorld world, BlockPos pos) {
 		if (!com.terminaldetector.drmd.world.access.CubicAvailability.onWorldThread(world)
 				|| com.terminaldetector.drmd.world.access.WorldAccess.of(world).readIfLoaded(pos).isEmpty()) return;

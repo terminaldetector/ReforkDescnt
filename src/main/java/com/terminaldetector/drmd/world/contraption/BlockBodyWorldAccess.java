@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.world.contraption;
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.physics.collision.*;
 import com.terminaldetector.drmd.world.contraption.boarding.*;
+import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import net.minecraft.block.*;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.math.*;
@@ -30,11 +31,25 @@ public final class BlockBodyWorldAccess {
         var candidates=new ArrayList<>(body.localCollisionCandidates(new BodyBounds(min,max)));
         candidates.sort(Comparator.comparingInt(BlockPos::getX).thenComparingInt(BlockPos::getY).thenComparingInt(BlockPos::getZ));
         for(var pos:candidates) {
-            var hit=CompoundCollider.raycastBox(body.localBlockBounds().get(pos),start,end);
+            var hit=raycastCell(pos,start,end);
             if(hit.isPresent()&&(best==null||hit.get().fraction()<best.fraction())){best=hit.get();block=pos;}
         }
         return best==null?Optional.empty():Optional.of(transformHitResult(block,best,worldCom,rotation));
     }
+    // A bounds-only second pass can claim a hit at the mouth of a tunnel even
+    // when the collider hit a different block behind it. Trace each candidate's cut.
+    private Optional<CompoundCollider.RayHit> raycastCell(BlockPos pos, Vec3 start, Vec3 end) {
+        var cut = body.localCut(pos);
+        if (cut == null) return CompoundCollider.raycastBox(body.localBlockBounds().get(pos), start, end);
+        var hit = CarvedBlock.rigidProxy(cut.mask()).raycast(
+                start.x() - pos.getX(), start.y() - pos.getY(), start.z() - pos.getZ(),
+                end.x() - pos.getX(), end.y() - pos.getY(), end.z() - pos.getZ());
+        if (hit == null) return Optional.empty();
+        return Optional.of(new CompoundCollider.RayHit(hit.fraction(),
+                start.plus(end.minus(start).scaled(hit.fraction())),
+                new Vec3(hit.nx(), hit.ny(), hit.nz()), hit.inside()));
+    }
+
     public BodyHit transformHitResult(BlockPos pos,CompoundCollider.RayHit local,Vec3 worldCom,Quat rotation) {
         return new BodyHit(pos,local.point(),local.normal(),worldCom.plus(rotation.rotate(local.point().minus(body.localCentre()))),
             rotation.rotate(local.normal()),local.fraction(),body.shapeRevision(),local.inside());

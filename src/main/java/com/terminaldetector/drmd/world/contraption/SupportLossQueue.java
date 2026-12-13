@@ -20,6 +20,7 @@ public final class SupportLossQueue {
     private static final Map<ServerWorld,SupportLossQueue> STATES = new WeakHashMap<>();
     private final LinkedHashSet<BlockPos> seeds = new LinkedHashSet<>();
     private final LinkedHashMap<BlockPos,Long> later = new LinkedHashMap<>();
+    private final SupportOverflow overflow = new SupportOverflow();
     private Search active;
     private Set<BlockPos> transferring = Set.of();
 
@@ -28,9 +29,34 @@ public final class SupportLossQueue {
     public static void changed(ServerWorld world, BlockPos pos) {
         var queue = STATES.get(world);
         if (queue != null && queue.active != null && queue.active.observed.containsKey(pos)) {
-            queue.seeds.add(queue.active.seed);
+            queue.enqueue(queue.active.seed);
             queue.active = null;
         }
+    }
+
+    /** Same palette state can lose a bearing face without invoking the ordinary removal hook.
+     * Start at the changed cell too: a bottom cut can release it together with the load. */
+    public static void carved(ServerWorld world, BlockPos pos) {
+        if (!world.getServer().isOnThread()) return;
+        changed(world, pos);
+        if (world.restoringBlockSnapshots || !PhysicsProfileState.expanded(world)
+                || !Contacts.transferable(world, pos)) return;
+        var queue = STATES.computeIfAbsent(world, ignored -> new SupportLossQueue());
+        if (queue.transferring.contains(pos)) return;
+        queue.enqueue(pos.toImmutable());
+        for (var face : FACES) queue.enqueue(pos.offset(face));
+    }
+
+    private void enqueue(BlockPos pos) {
+        later.remove(pos);
+        if (seeds.size() < MAX_SEEDS && overflow.isEmpty()) seeds.add(pos);
+        else if (!seeds.contains(pos)) overflow.add(pos);
+    }
+
+    private void defer(BlockPos pos, long now) {
+        // Dense unavailable edges must neither exhaust the timed map nor lose the edit.
+        if (later.size() < MAX_SEEDS) later.putIfAbsent(pos, now + 40);
+        else overflow.add(pos);
     }
 
     public static void removed(ServerWorld world, BlockPos pos, BlockState previous) {
@@ -39,10 +65,7 @@ public final class SupportLossQueue {
         changed(world, pos);
         if (empty(previous) || !PhysicsProfileState.expanded(world)) return;
         var queue = STATES.computeIfAbsent(world, ignored -> new SupportLossQueue());
-        for (var face : FACES) {
-            if (queue.seeds.size() + queue.later.size() >= MAX_SEEDS) break;
-            queue.seeds.add(pos.offset(face));
-        }
+        for (var face : FACES) queue.enqueue(pos.offset(face));
     }
 
     public static void tick(ServerWorld world) {
@@ -50,7 +73,7 @@ public final class SupportLossQueue {
         if (queue == null) return;
         boolean enabled = PhysicsProfileState.expanded(world);
         if (enabled) queue.drain(world);
-        if (!enabled || queue.active == null && queue.seeds.isEmpty() && queue.later.isEmpty()) STATES.remove(world);
+        if (!enabled || queue.active == null && queue.seeds.isEmpty() && queue.later.isEmpty() && queue.overflow.isEmpty()) STATES.remove(world);
     }
 
     private enum Result { PENDING, ATTACHED, UNKNOWN, FREE }
@@ -80,26 +103,31 @@ public final class SupportLossQueue {
             return true;
         }
 
-        BlockState sample(WorldAccess access, BlockPos pos) {
+        BlockState sample(ServerWorld world, WorldAccess access, BlockPos pos) {
             var known = observed.get(pos);
             if (known != null) return known;
+            // Outside the dimension there can never be a neighbour to retry.
+            if (world.isOutOfHeightLimit(pos)) return net.minecraft.block.Blocks.AIR.getDefaultState();
             var state = access.readIfLoaded(pos).orElse(null);
-            if (state != null) observed.put(pos, state);
+            if (state != null) {
+                if (!contacts.observe(world, pos, state)) return null;
+                observed.put(pos, state);
+            }
             return state;
         }
 
-        Result step(WorldAccess access, Set<BlockPos> supported) {
+        Result step(ServerWorld world, WorldAccess access, Set<BlockPos> supported) {
             var from = frontier.removeFirst();
-            var state = sample(access, from);
+            var state = sample(world, access, from);
             if (state == null) return Result.UNKNOWN;
-            if (material.isEmpty() && (!inert(state) || !add(from, state))) return Result.ATTACHED;
+            if (material.isEmpty() && (!contacts.movable(from, state) || !add(from, state))) return Result.ATTACHED;
             for (var dir : FACES) {
                 var to = from.offset(dir);
                 if (material.containsKey(to)) continue;
-                var other = sample(access, to);
+                var other = sample(world, access, to);
                 if (other == null) return Result.UNKNOWN;
-                if (empty(other) || !contacts.touching(state, other, dir.getOffsetX(), dir.getOffsetY(), dir.getOffsetZ())) continue;
-                if (supported.contains(to) || !inert(other) || !add(to, other)) return Result.ATTACHED;
+                if (empty(other) || !contacts.touching(from, state, to, other)) continue;
+                if (supported.contains(to) || !contacts.movable(to, other) || !add(to, other)) return Result.ATTACHED;
                 // Follow the substrate down first. A stone cell alone never proves support.
                 if ((dir == Direction.DOWN || dir == Direction.WEST) && naturalFoundation(other)) frontier.addFirst(to);
                 else frontier.addLast(to);
@@ -111,11 +139,15 @@ public final class SupportLossQueue {
 
     private void drain(ServerWorld world) {
         long now = world.getTime();
-        for (int i = 0; i < 64 && !later.isEmpty(); i++) {
+        for (int i = 0; i < 64 && !later.isEmpty() && seeds.size() < MAX_SEEDS; i++) {
             var entry = later.firstEntry();
             if (entry.getValue() > now) break;
             seeds.add(later.pollFirstEntry().getKey());
         }
+        // Bound promotion as well as traversal. In a dense excavation a component can
+        // consume many queued seeds without needing a separate traversal for each one.
+        for (int i = 0; i < VISITS && !overflow.isEmpty() && seeds.size() < MAX_SEEDS; i++)
+            seeds.add(overflow.removeFirst());
         var access = WorldAccess.of(world);
         var supported = new HashSet<BlockPos>();
         int bodies = 0;
@@ -125,15 +157,17 @@ public final class SupportLossQueue {
                 active = new Search(seeds.removeFirst());
             }
             var job = active;
-            var result = job.step(access, supported);
+            var result = job.step(world, access, supported);
             if (result == Result.PENDING) continue;
             active = null;
             for (var p : job.material.keySet()) {
                 seeds.remove(p);
                 later.remove(p);
+                overflow.remove(p);
             }
-            if (result == Result.UNKNOWN) {
-                if (later.size() < MAX_SEEDS / 4) later.putIfAbsent(job.seed, now + 40);
+            // A multi-tick search may span a cube unload/reload with a new owner at the same XYZ.
+            if (result == Result.UNKNOWN || result == Result.FREE && !job.contacts.current(world)) {
+                defer(job.seed, now);
                 continue;
             }
             if (result == Result.ATTACHED) {
@@ -143,7 +177,7 @@ public final class SupportLossQueue {
             var first = job.material.firstEntry().getKey();
             if (BodySpatialIndex.query(world,new Box(first).expand(32)).stream()
                     .filter(BlockBodyEntity::physicsGravity).limit(MAX_NEARBY).count() >= MAX_NEARBY) {
-                later.putIfAbsent(first, now + 40);
+                defer(first, now);
                 continue;
             }
             if (job.timberOnly && job.material.size() <= 384)
@@ -151,7 +185,7 @@ public final class SupportLossQueue {
             if (job.material.keySet().stream().anyMatch(p -> !WorldEditSafety.permitsNaturalDebris(world,p))) continue;
             var section = job.material;
             if (section.keySet().stream().anyMatch(p -> !WorldEditSafety.mayChange(world,p,null))) {
-                later.putIfAbsent(first, now + 40);
+                defer(first, now);
                 continue;
             }
             transferring = section.keySet();

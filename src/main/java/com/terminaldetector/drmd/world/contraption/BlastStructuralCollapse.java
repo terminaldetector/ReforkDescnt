@@ -4,6 +4,12 @@ import com.terminaldetector.drmd.physics.PhysicsProfileState;
 import com.terminaldetector.drmd.physics.collision.BodyTopology;
 import com.terminaldetector.drmd.physics.collision.UnsupportedStructure;
 import com.terminaldetector.drmd.world.access.WorldAccess;
+import com.terminaldetector.drmd.world.access.CubicAvailability;
+import com.terminaldetector.drmd.d6.D6ChunkPos;
+import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
+import com.terminaldetector.drmd.world.geometry.OrganicMaterials;
+import com.terminaldetector.drmd.world.micro.CarvedBlock;
+import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import net.minecraft.block.*;
 import net.minecraft.entity.Entity;
 import net.minecraft.registry.tag.BlockTags;
@@ -85,7 +91,8 @@ public final class BlastStructuralCollapse {
         var cuts=new LinkedHashSet<BlockPos>();var access=WorldAccess.of(world);
         for(int i=0;i<Math.min(CAPTURE_SCAN,affected.size())&&cuts.size()<MAX_CUTS;i++){
             if(!b.read())break;var p=affected.get(i);var state=access.readIfLoaded(p);
-            if(state.isPresent()&&inert(state.get()))cuts.add(p.toImmutable());
+            if (state.isPresent() && (inert(state.get()) || state.get().getBlock() instanceof CarvedBlock
+                    && Contacts.transferable(world, p))) cuts.add(p.toImmutable());
         }
         return List.copyOf(cuts);
     }
@@ -146,21 +153,99 @@ public final class BlastStructuralCollapse {
             var known=cache.get(p);if(known!=null)return known;
             if(!budget.read())return Optional.empty();
             var value=world.getWorldBorder().contains(p)?WorldAccess.of(world).readIfLoaded(p):Optional.<BlockState>empty();
+            if (value.isPresent() && !contacts.observe(world,p,value.get())) value=Optional.empty();
             cache.put(p.toImmutable(),value);return value;
         }
         UnsupportedStructure.Contact contact(BodyTopology.Cell cell){
             var state=state(pos(cell));return state.isEmpty()?UnsupportedStructure.Contact.UNKNOWN
-                :empty(state.get())?UnsupportedStructure.Contact.EMPTY:inert(state.get())&&permission.test(pos(cell))?UnsupportedStructure.Contact.MATERIAL:UnsupportedStructure.Contact.ANCHOR;
+                :empty(state.get())?UnsupportedStructure.Contact.EMPTY:contacts.movable(pos(cell),state.get())&&permission.test(pos(cell))?UnsupportedStructure.Contact.MATERIAL:UnsupportedStructure.Contact.ANCHOR;
         }
         boolean touching(BodyTopology.Cell from,BodyTopology.Cell to) {
             var first=state(pos(from)).orElseThrow();var second=state(pos(to)).orElseThrow();
-            return contacts.touching(first,second,to.x()-from.x(),to.y()-from.y(),to.z()-from.z());
+            return contacts.touching(pos(from),first,pos(to),second);
         }
     }
     static final class Contacts {
         private static final List<Box> FULL=List.of(new Box(BlockPos.ORIGIN));
         private static final double CONTACT_EPSILON=1e-6;
         private final Map<BlockState,List<Box>> shapes=new HashMap<>();
+        private record Cut(CellSnapshot shape, BlockState material) {}
+        private final Map<BlockPos,Cut> cuts = new HashMap<>();
+
+        private static CarvedBlockEntity loaded(ServerWorld world, BlockPos pos) {
+            var cube = D6ChunkPos.ofBlock(pos.getX(), pos.getY(), pos.getZ());
+            var column = CubicAvailability.fullColumnAt(world, cube);
+            if (column == null) return null;
+            var be = column.getBlockEntity(pos, net.minecraft.world.chunk.WorldChunk.CreationType.CHECK);
+            return be instanceof CarvedBlockEntity cell && !cell.isRemoved() ? cell : null;
+        }
+
+        static boolean transferable(ServerWorld world, BlockPos pos) {
+            var cell = loaded(world, pos);
+            return cell != null && BlockBodyEntity.supportsCarved(cell);
+        }
+
+        /** A missing block entity is unknown even when the block palette is available.
+         * Unsupported geometry remains a static anchor. Never retain a world or BE in a job. */
+        boolean observe(ServerWorld world, BlockPos pos, BlockState state) {
+            if (!(state.getBlock() instanceof CarvedBlock)) return true;
+            var cell = loaded(world, pos);
+            if (cell == null || cell.getCachedState() != state) return false;
+            if (BlockBodyEntity.supportsCarved(cell))
+                cuts.put(pos.toImmutable(), new Cut(cell.geometry(), cell.source()));
+            return true;
+        }
+
+        boolean movable(BlockPos pos, BlockState state) {
+            return state.getBlock() instanceof CarvedBlock ? cuts.containsKey(pos) : inert(state);
+        }
+
+        boolean current(ServerWorld world) {
+            for (var e : cuts.entrySet()) {
+                var cell = loaded(world, e.getKey());
+                if (cell == null || cell.geometry() != e.getValue().shape()
+                        || !BlockBodyEntity.supportsCarved(cell)) return false;
+            }
+            return true;
+        }
+
+        boolean touching(BlockPos from, BlockState first, BlockPos to, BlockState second) {
+            int dx = to.getX()-from.getX(), dy = to.getY()-from.getY(), dz = to.getZ()-from.getZ();
+            var a = first.getBlock() instanceof CarvedBlock ? cuts.get(from) : null;
+            var b = second.getBlock() instanceof CarvedBlock ? cuts.get(to) : null;
+            return touching(a == null ? first : a.material, a == null ? null : a.shape,
+                    b == null ? second : b.material, b == null ? null : b.shape, dx,dy,dz);
+        }
+
+        /** Same seam test in the moving body's local lattice. Each state describes
+         * the actual material, independently of its optional quarter-cell damage. */
+        boolean touching(BlockState first, CellSnapshot a, BlockState second, CellSnapshot b,
+                         int dx, int dy, int dz) {
+            if (a == null && b == null) return touching(first,second,dx,dy,dz);
+            if (a == null) return cutAgainst(b, second.getBlock(), first, -dx, -dy, -dz);
+            if (b == null) return cutAgainst(a, first.getBlock(), second, dx, dy, dz);
+            return MasonryContact.bonded(a.mask(), b.mask(), dx, dy, dz, first.getBlock() == second.getBlock());
+        }
+
+        private boolean cutAgainst(CellSnapshot cut, Block material, BlockState other, int dx, int dy, int dz) {
+            int patches = MasonryContact.face(cut.mask(),dx,dy,dz);
+            if (patches == 0) return false;
+            boolean same = material == OrganicMaterials.materialSource(other).getBlock();
+            if (!partialMaterial(other)) return MasonryContact.holds(Integer.bitCount(patches)/16.0, 1, same);
+            double area = 0, footprint = 0;
+            for (Box box : shape(other)) {
+                // Only rectangles whose normal extent reaches the shared plane can carry load.
+                if (dx > 0 && box.minX > CONTACT_EPSILON || dx < 0 && box.maxX < 1-CONTACT_EPSILON
+                        || dy > 0 && box.minY > CONTACT_EPSILON || dy < 0 && box.maxY < 1-CONTACT_EPSILON
+                        || dz > 0 && box.minZ > CONTACT_EPSILON || dz < 0 && box.maxZ < 1-CONTACT_EPSILON) continue;
+                double u0 = dx != 0 ? box.minZ : box.minX, u1 = dx != 0 ? box.maxZ : box.maxX;
+                double v0 = dy != 0 ? box.minZ : box.minY, v1 = dy != 0 ? box.maxZ : box.maxY;
+                area += MasonryContact.clipped(patches, u0,v0,u1,v1);
+                footprint += Math.max(0,Math.min(1,u1)-Math.max(0,u0)) * Math.max(0,Math.min(1,v1)-Math.max(0,v0));
+            }
+            return MasonryContact.holds(area, footprint, same);
+        }
+
         boolean touching(BlockState first,BlockState second,int dx,int dy,int dz) {
             if(!partialMaterial(first)&&!partialMaterial(second))return true;
             for(var a:shape(first))for(var b:shape(second)) {

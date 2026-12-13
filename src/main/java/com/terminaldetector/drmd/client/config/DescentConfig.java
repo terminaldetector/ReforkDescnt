@@ -24,6 +24,10 @@ public final class DescentConfig {
     private static final VoxelLimit VOXEL_RANGE = new VoxelLimit("voxelDirectRange", 32, 8, 96);
     private static final VoxelLimit VOXEL_UPLOADS = new VoxelLimit("voxelPageBudget", 64, 1, 256);
     private static final VoxelLimit VOXEL_CACHE = new VoxelLimit("voxelCachePages", 1024, 64, 4096);
+    private static final VoxelLimit DEBRIS_BUDGET = new VoxelLimit("microDebrisBudget", 48, 0, 128);
+    private static final VoxelLimit DEBRIS_RANGE = new VoxelLimit("microDebrisRange", 16, 4, 32);
+    public static volatile int microDebrisBudget = DEBRIS_BUDGET.initial();
+    public static volatile int microDebrisRange = DEBRIS_RANGE.initial();
     /** Preference for the next client launch. The renderer captures the mode once at registration. */
     public static volatile boolean voxelDirect = false;
     public static volatile int voxelDirectRange = VOXEL_RANGE.initial();
@@ -211,6 +215,8 @@ public final class DescentConfig {
 		VOXEL_RANGE.write(props, voxelDirectRange);
 		VOXEL_UPLOADS.write(props, voxelPageBudget);
 		VOXEL_CACHE.write(props, voxelCachePages);
+        DEBRIS_BUDGET.write(props, microDebrisBudget);
+        DEBRIS_RANGE.write(props, microDebrisRange);
 		props.setProperty("cubismFarView", Boolean.toString(cubismFarView));
         props.setProperty("subspaceWireframe",Boolean.toString(subspaceWireframe));
         props.setProperty("subspaceCalm",Boolean.toString(subspaceCalm));
@@ -273,6 +279,8 @@ public final class DescentConfig {
 		voxelDirectRange = VOXEL_RANGE.read(props);
 		voxelPageBudget = VOXEL_UPLOADS.read(props);
 		voxelCachePages = VOXEL_CACHE.read(props);
+        microDebrisBudget = DEBRIS_BUDGET.read(props);
+        microDebrisRange = DEBRIS_RANGE.read(props);
 	}
 
 	private record VoxelLimit(String key, int initial, int min, int max) {

@@ -119,6 +119,65 @@ public final class D6MassProperties {
 	}
 
 	/**
+	 * Add the occupied quarter cubes of a rigid block. The mass parameter is for
+	 * the intact block. Bits use the shared x + 4*z + 16*y lattice.
+	 */
+	public D6MassProperties addPartial(Vec3 blockCentre, double fullMass, long mask) {
+		return changePartial(blockCentre, fullMass, mask, false);
+	}
+
+	/** Remove the same occupied material at its original body-local block centre. */
+	public D6MassProperties removePartial(Vec3 blockCentre, double fullMass, long mask) {
+		return changePartial(blockCentre, fullMass, mask, true);
+	}
+
+	private D6MassProperties changePartial(Vec3 blockCentre, double fullMass, long mask, boolean remove) {
+		if (!Double.isFinite(fullMass) || fullMass < 0 || !Double.isFinite(blockCentre.lengthSquared()))
+			throw new IllegalArgumentException("invalid partial block mass or position");
+		int n = Long.bitCount(mask);
+		double delta = (remove ? -fullMass : fullMass) * (n / 64.0);
+		if (Math.abs(delta) < 1e-12) return this;
+
+		// Work in eighths relative to the centre. Integer sums stay exact even
+		// at high world coordinates. No object or mass update per occupied bit.
+		int sx = 0, sy = 0, sz = 0, xx = 0, yy = 0, zz = 0, xy = 0, xz = 0, yz = 0;
+		for (long bits = mask; bits != 0; bits &= bits - 1) {
+			int i = Long.numberOfTrailingZeros(bits);
+			int x = 2 * (i & 3) - 3;
+			int z = 2 * ((i >> 2) & 3) - 3;
+			int y = 2 * (i >> 4) - 3;
+			sx += x;
+			sy += y;
+			sz += z;
+			xx += x * x;
+			yy += y * y;
+			zz += z * z;
+			xy += x * y;
+			xz += x * z;
+			yz += y * z;
+		}
+		Vec3 centroid = blockCentre.plus(new Vec3(sx, sy, sz).scaled(1.0 / (8 * n)));
+		// One parallel-axis update for the whole piece, including validation
+		// and the existing last-mass reset. Then add its own central tensor.
+		addPointMass(centroid, delta);
+		if (mass == 0) return this;
+		double scale = delta / (64 * n * n);
+		double cx = scale * (n * xx - sx * sx);
+		double cy = scale * (n * yy - sy * sy);
+		double cz = scale * (n * zz - sz * sz);
+		double ixy = -scale * (n * xy - sx * sy);
+		double ixz = -scale * (n * xz - sx * sz);
+		double iyz = -scale * (n * yz - sy * sz);
+		// Every occupied cube has side 1/4 and central moment m*(1/4)^2/6.
+		double intrinsic = delta / 96;
+		inertia = inertia.plus(new D6Mat3(
+				new Vec3(cy + cz + intrinsic, ixy, ixz),
+				new Vec3(ixy, cx + cz + intrinsic, iyz),
+				new Vec3(ixz, iyz, cx + cy + intrinsic)));
+		return this;
+	}
+
+	/**
 	 * Add a whole block, sampled at its centre and its eight corners.
 	 *
 	 * @param blockCentre the block's centre, so {@code pos + (0.5, 0.5, 0.5)} for a block position

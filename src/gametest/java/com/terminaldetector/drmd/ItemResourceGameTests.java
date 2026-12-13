@@ -32,7 +32,7 @@ public final class ItemResourceGameTests {
         var saved = ItemStack.fromNbt(world.getRegistryManager(), result.encode(world.getRegistryManager())).orElseThrow();
         context.assertTrue(saved.isOf(Items.WRITTEN_BOOK), "vanilla book item opens with the standard use action");
         var content = saved.get(DataComponentTypes.WRITTEN_BOOK_CONTENT);
-        context.assertTrue(content != null && content.resolved() && content.pages().size() == 14, "all guide pages survive crafting and save/load");
+        context.assertTrue(content != null && content.resolved() && content.pages().size() == 16, "all guide pages survive crafting and save/load");
         for (var page : content.pages()) {
             context.assertTrue(page.raw().getContent() instanceof TranslatableTextContent translation
                     && translation.getKey().startsWith("book.drmd.blockbody."), "the reader's client translates the page");

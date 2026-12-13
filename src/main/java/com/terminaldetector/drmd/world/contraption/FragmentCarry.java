@@ -127,6 +127,34 @@ public final class FragmentCarry {
         return ImmPtlQuaternions.hamiltonProduct(target,ImmPtlQuaternions.rotationByDegrees(axis,15)).normalized();
     }
 
+    /** A deliberate crouch-release may attach one carved piece to the grid.
+     * A failed attempt only drops the grip. It never zeroes velocity or creates a copy. */
+    static boolean setDown(ServerPlayerEntity player, BodyBlockInteraction.Edit edit) {
+        var grip = GRIPS.get(player.getUuid());
+        if (grip == null || !grip.edit.body().equals(edit.body())
+                || grip.edit.revision() != edit.revision() || !grip.edit.local().equals(edit.local())) return false;
+        release(player.getUuid(), edit.body());
+        if (!player.isSneaking() || player.getWorld().getRegistryKey() != grip.world
+                || player.getServer().getTicks() - grip.lastPulse > TIMEOUT) return false;
+        var body = BodySpatialIndex.find(player.getWorld(), grip.entityId).orElse(null);
+        if (body == null || !body.getUuid().equals(edit.body()) || body.shapeRevision() != edit.revision()
+                || !permitted(player, body) || body.physicsVelocity().lengthSquared() > 144) return false;
+        Vec3d eye = player.getEyePos(), anchor = body.localToWorld(grip.anchor);
+        double reach = Math.min(6, player.getBlockInteractionRange());
+        if (eye.squaredDistanceTo(anchor) > reach*reach
+                || BodyBlockInteraction.target(player, eye, anchor.subtract(eye), reach)
+                        .filter(hit -> hit.body() == body).isEmpty()
+                || !BodyLanding.maySetDown(player, body)) return false;
+        try {
+            body.disassemble();
+            return body.isRemoved();
+        } catch (IllegalArgumentException | IllegalStateException rejected) {
+            com.terminaldetector.drmd.DescentMod.LOGGER.warn("Fragment landing refused for {}", edit.body(), rejected);
+            return false;
+        }
+    }
+
+
     static boolean release(UUID player, UUID expected) {
         var grip=GRIPS.get(player);
         if (grip==null || expected!=null && !expected.equals(grip.edit.body())) return false;

@@ -21,7 +21,8 @@ public final class BodyEditClient {
   if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;}
   if(mining!=null&&(!eligible(c)||!c.options.attackKey.isPressed()))stop();
   if(carrying!=null){
-   if(!eligible(c)||!c.options.useKey.isPressed()||c.options.attackKey.isPressed()||!emptyHand(c))release(c);
+   if(!eligible(c)||c.options.attackKey.isPressed()||!emptyHand(c))release(c);
+   else if(!c.options.useKey.isPressed())release(c,c.isWindowFocused()&&c.player.isSneaking());
    else {
     int turn=turnKey(c);
     if(turn!=0&&c.player.age-lastTurn>=3){
@@ -45,10 +46,11 @@ public final class BodyEditClient {
  private static boolean emptyHand(MinecraftClient c){
   return DescentClientState.physicsProfile==PhysicsProfile.EXPANDED&&c.player.getMainHandStack().isEmpty()&&!c.player.isUsingItem();
  }
- private static void release(MinecraftClient c){
+ private static void release(MinecraftClient c){release(c,false);}
+ private static void release(MinecraftClient c,boolean setDown){
   if(carrying==null)return;
   if(c.player!=null&&owner==c.player&&ClientPlayNetworking.canSend(BodyBlockInteraction.Edit.ID))
-   ClientPlayNetworking.send(new BodyBlockInteraction.Edit(carrying.body(),carrying.revision(),carrying.local(),BodyBlockInteraction.RELEASE));
+   ClientPlayNetworking.send(new BodyBlockInteraction.Edit(carrying.body(),carrying.revision(),carrying.local(),setDown?BodyBlockInteraction.SET_DOWN:BodyBlockInteraction.RELEASE));
   carrying=null;
  }
  private static boolean eligible(MinecraftClient c){return c.player!=null&&c.world!=null&&c.currentScreen==null&&!c.player.isSpectator()

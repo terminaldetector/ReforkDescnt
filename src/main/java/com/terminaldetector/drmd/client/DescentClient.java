@@ -91,6 +91,7 @@ public class DescentClient {
 				com.terminaldetector.drmd.weapon.projectile.ProjectileTracerBudget.CLIENT.begin(
 						client.world == null ? null : client.gameRenderer.getCamera().getPos()));
 		DescentConfig.load();
+        com.terminaldetector.drmd.client.render.terrain.MicroDebris.register();
 		ClientPlayNetworking.registerGlobalReceiver(WorldModeAuthority.ProfilePayload.ID, (payload, context) -> {
 			var connection = context.client().getNetworkHandler();
 			context.client().execute(() -> {

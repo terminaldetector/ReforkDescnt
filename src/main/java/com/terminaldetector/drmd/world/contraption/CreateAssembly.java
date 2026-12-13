@@ -78,6 +78,23 @@ public final class CreateAssembly {
 
     /** Manual selection only. Physical fragments and blueprints can deliberately have gaps. */
     public static boolean connected(Set<BlockPos> cells, BlockPos first, BlockPos last) {
+        return connected(cells, first, last, (p,q) -> true);
+    }
+
+    /** Inert selections may include rigid cuts. A shared grid face alone cannot span an opening. */
+    public static boolean connected(ServerWorld world, java.util.Map<BlockPos,BlockState> cells,
+                                    BlockPos first, BlockPos last) {
+        var contacts = new BlastStructuralCollapse.Contacts();
+        for (var entry : cells.entrySet()) {
+            if (entry.getValue().getBlock() instanceof com.terminaldetector.drmd.world.micro.CarvedBlock
+                    && (!contacts.observe(world,entry.getKey(),entry.getValue())
+                        || !contacts.movable(entry.getKey(),entry.getValue()))) return false;
+        }
+        return connected(cells.keySet(), first, last, (p,q) -> contacts.touching(p,cells.get(p),q,cells.get(q)));
+    }
+
+    private static boolean connected(Set<BlockPos> cells, BlockPos first, BlockPos last,
+                                     java.util.function.BiPredicate<BlockPos,BlockPos> touches) {
         if (!cells.contains(first) || !cells.contains(last)) return false;
         var remaining = new HashSet<>(cells);
         var open = new ArrayDeque<BlockPos>();
@@ -87,7 +104,10 @@ public final class CreateAssembly {
             var p = open.removeFirst();
             for (var side : FACES) {
                 var q = p.offset(side);
-                if (remaining.remove(q)) open.addLast(q);
+                if (remaining.contains(q) && touches.test(p,q)) {
+                    remaining.remove(q);
+                    open.addLast(q);
+                }
             }
         }
         return remaining.isEmpty();

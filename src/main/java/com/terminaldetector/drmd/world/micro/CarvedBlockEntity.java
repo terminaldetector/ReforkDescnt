@@ -125,6 +125,25 @@ public class CarvedBlockEntity extends BlockEntity {
 
     public long mask() { return geometry.mask(); }
 
+    /** Quiet half of a material transfer. The caller publishes only after all cells have moved. */
+    void restoreRigid(ServerWorld server, CellSnapshot captured) {
+        source = Blocks.STONE.getDefaultState();
+        organic = false;
+        authoredRigid = true;
+        geometry = captured;
+        markDirty();
+        refreshGeometry();
+        MicroStore.get(server).set(pos, captured.mask());
+        com.terminaldetector.drmd.world.contraption.SupportLossQueue.carved(server, pos);
+    }
+
+    @Override public void onDataPacket(net.minecraft.network.ClientConnection connection,
+                                      BlockEntityUpdateS2CPacket packet, RegistryWrapper.WrapperLookup registries) {
+        var before = geometry;
+        super.onDataPacket(connection, packet, registries);
+        if (world != null && world.isClient && !thermalReadOnly()) CarvedDebris.updated(this, before);
+    }
+
     void init(BlockState source, long mask, boolean organic, boolean authoredRigid) {
         if (geometryReadOnly()) return;
         boolean changed = source != this.source || organic != this.organic || authoredRigid != this.authoredRigid;
@@ -166,6 +185,7 @@ public class CarvedBlockEntity extends BlockEntity {
         refreshGeometry();
         if (world instanceof ServerWorld server) {
             if (occupancyChanged) MicroStore.get(server).set(pos, next.mask());
+            com.terminaldetector.drmd.world.contraption.SupportLossQueue.carved(server, pos);
             SurfaceIngest.onGroundChanged(server, pos);
             server.updateListeners(pos, getCachedState(), getCachedState(), 3);
         }

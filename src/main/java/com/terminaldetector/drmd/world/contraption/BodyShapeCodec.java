@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.contraption;
 
 import net.minecraft.block.*;
+import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
 import net.minecraft.nbt.*;
 import net.minecraft.registry.Registries;
 import net.minecraft.util.math.BlockPos;
@@ -18,6 +19,23 @@ public final class BodyShapeCodec {
             var c=cells.get(i);positions[i]=pack(c.pos());
             states[i]=palette.computeIfAbsent(c.state(),s->palette.size());
         }
+        // Sorted cell indices keep the sparse stream independent of palette order.
+        int count=0;
+        for (var cell : cells) if (cell.cut()!=null) count++;
+        if (count>0) {
+            var cuts=new long[4*count];
+            int cursor=0;
+            for(int i=0;i<cells.size();i++){
+                var cut=cells.get(i).cut();
+                if(cut==null)continue;
+                cuts[cursor++]=i;
+                cuts[cursor++]=cut.mask();
+                cuts[cursor++]=cut.revision();
+                cuts[cursor++]=cut.lastOperation();
+            }
+            tag.putInt("cutSchema",CellSnapshot.SCHEMA);
+            tag.putLongArray("cuts",cuts);
+        }
         var entries=new NbtList();palette.keySet().forEach(s->entries.add(NbtHelper.fromBlockState(s)));
         tag.put("palette",entries);tag.putIntArray("positions",positions);tag.putIntArray("states",states);return tag;
     }
@@ -27,6 +45,12 @@ public final class BodyShapeCodec {
         var entries=tag.getList("palette",NbtElement.COMPOUND_TYPE);
         if(positions.length>BlockBodyEntity.MAX_BLOCKS||positions.length!=states.length||entries.size()>2048)
             throw new IllegalArgumentException("body palette/cell budget");
+        long[] cuts=tag.getLongArray("cuts");
+        if ((tag.contains("cuts") || tag.contains("cutSchema")) &&
+                (tag.getInt("cutSchema")!=CellSnapshot.SCHEMA || cuts.length==0 ||
+                 cuts.length%4!=0 || cuts.length/4>positions.length))
+            throw new IllegalArgumentException("Unsupported body cut stream");
+        int cursor=0;
         var palette=new ArrayList<BlockState>();
         for(int i=0;i<entries.size();i++) {
             var state=NbtHelper.toBlockState(Registries.BLOCK.getReadOnlyWrapper(),entries.getCompound(i));
@@ -37,8 +61,14 @@ public final class BodyShapeCodec {
         for(int i=0;i<positions.length;i++) {
             var pos=unpack(positions[i]);int id=states[i];
             if(!seen.add(pos)||id<0||id>=palette.size())throw new IllegalArgumentException("duplicate body cell or invalid palette index");
-            result.add(new BlockBodyEntity.Cell(pos,palette.get(id)));
+            CellSnapshot cut=null;
+            if(cursor<cuts.length && cuts[cursor]==i) {
+                cut=new CellSnapshot(cuts[cursor+1],cuts[cursor+2],cuts[cursor+3]);
+                cursor+=4;
+            }
+            result.add(new BlockBodyEntity.Cell(pos,palette.get(id),cut));
         }
+        if(cursor!=cuts.length)throw new IllegalArgumentException("Invalid or duplicate body cut index");
         return List.copyOf(result);
     }
     public static int pack(BlockPos pos) {

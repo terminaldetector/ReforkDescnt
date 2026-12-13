@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.physics.collision;
 
 import java.util.*;
+import java.util.function.BiPredicate;
 
 /** Six-face local connectivity after atomic damage. Only newly broken connections split:
  * an unrelated edit cannot shatter pre-existing disconnected legacy blueprint cells.
@@ -13,16 +14,28 @@ public final class BodyTopology {
         public Result{detached=detached.stream().map(s->Collections.unmodifiableSet(new HashSet<>(s))).toList();}
     }
     private static final Comparator<Cell> ORDER=Comparator.comparingInt(Cell::x).thenComparingInt(Cell::y).thenComparingInt(Cell::z);
+    private static final BiPredicate<Cell,Cell> ALL_FACES = (a,b) -> true;
     private BodyTopology(){}
     public static Result afterRemoval(Set<Cell> before,Set<Cell> after,Set<Cell> removed) {
+        return afterRemoval(before,after,removed,ALL_FACES,ALL_FACES);
+    }
+
+    /** Old contacts define which parts a cut could separate. The new geometry decides
+     * whether surviving parts still share a path, including replacements in this edit. */
+    public static Result afterRemoval(Set<Cell> before,Set<Cell> after,Set<Cell> removed,
+            BiPredicate<Cell,Cell> oldBond, BiPredicate<Cell,Cell> newBond) {
         for(var cell:removed)if(!before.contains(cell)||after.contains(cell))throw new IllegalArgumentException("only actually removed structural cells belong to a damage batch");
         var pending=new HashSet<>(removed);var component=new HashMap<Cell,Integer>();var pieces=new ArrayList<Set<Cell>>();
         var relations=new ArrayList<Set<Integer>>();int visited=0;
         while(!pending.isEmpty()) {
             var boundary=new HashSet<Cell>();var queue=new ArrayDeque<Cell>();var first=pending.iterator().next();pending.remove(first);queue.add(first);
-            while(!queue.isEmpty())for(var neighbour:queue.removeFirst().neighbours()) {
-                if(pending.remove(neighbour))queue.addLast(neighbour);
-                else if(before.contains(neighbour)&&after.contains(neighbour))boundary.add(neighbour);
+            while(!queue.isEmpty()) {
+                var cell = queue.removeFirst();
+                for(var neighbour:cell.neighbours()) {
+                    if (!before.contains(neighbour) || !oldBond.test(cell, neighbour)) continue;
+                    if(pending.remove(neighbour))queue.addLast(neighbour);
+                    else if(after.contains(neighbour))boundary.add(neighbour);
+                }
             }
             if(boundary.size()<2)continue;
             var ids=new HashSet<Integer>();var remaining=new HashSet<>(boundary);
@@ -35,7 +48,10 @@ public final class BodyTopology {
                     // Prove a connected boundary locally. A corner chip must not visit
                     // the other32760 cells of a solid that remains connected.
                     if(ids.isEmpty()&&remaining.isEmpty()){connected=true;break;}
-                    for(var neighbour:cell.neighbours())if(after.contains(neighbour)&&seen.add(neighbour))queue.addLast(neighbour);
+                    for(var neighbour:cell.neighbours()) {
+                        if (after.contains(neighbour) && newBond.test(cell,neighbour) && seen.add(neighbour))
+                            queue.addLast(neighbour);
+                    }
                 }
                 queue.clear();if(connected)break;
                 int id=pieces.size();pieces.add(seen);ids.add(id);for(var cell:seen)component.put(cell,id);
