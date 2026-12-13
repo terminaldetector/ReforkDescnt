@@ -1,0 +1,45 @@
+package com.terminaldetector.drmd.world.contraption;
+
+import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
+import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
+import com.terminaldetector.drmd.d6.D6PhysicsBody;
+import net.minecraft.util.math.Box;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+class GravitySupportTest {
+    @Test void supportsMustSurroundCentreAtTheSameDepth() {
+        var centre=new Vec3(0,523201,0);
+        var support=new GravitySupport(centre,Quat.IDENTITY,3,new Vec3(0,-9.81,0),1,1);
+        var plate=new Box(-5,523200,-5,5,523201,5);
+        for(int x:new int[]{-4,3})for(int z:new int[]{-4,3}) {
+            if(x>0&&z>0)continue;
+            support.contact(plate,new Box(x,523199,z,x+1,523200.125,z+1),.125);
+        }
+        assertFalse(support.balanced(.125));
+        support.contact(plate,new Box(3,523199,3,4,523200.0625,4),.0625);
+        assertFalse(support.balanced(.125));
+        support.contact(plate,new Box(3,523199,3,4,523200.125,4),.125);
+        assertTrue(support.balanced(.125));
+        support.contact(plate,new Box(2,523199,2,3,523200.1875,3),.1875);
+        assertFalse(support.balanced(.1875));
+    }
+    @Test void changedGravityForcesAndMovementPreventReuse() {
+        var g=new Vec3(9,0,0);
+        var body=new D6PhysicsBody().withMass(2).withLinearVelocity(g);
+        assertTrue(GravitySupport.normalLanding(body,g,0));
+        body.withLinearVelocity(new Vec3(1,.0001,0));
+        assertFalse(GravitySupport.normalLanding(body,g,0));
+        body.withLinearVelocity(new Vec3(0,0,0));
+        var patch=new GravitySupport(body.position(),body.rotation(),4,g,0,-1);
+        patch.settle(body.position(),new Box(-1,-1,-1,1,1,1));
+        body.applyForce(g.scaled(2));
+        assertTrue(patch.unchanged(body,4,g));
+        assertFalse(patch.unchanged(body,5,g));
+        assertFalse(patch.unchanged(body,4,g.scaled(-1)));
+        body.applyTorque(new Vec3(0,0,.001));
+        assertFalse(patch.unchanged(body,4,g));
+        body.clearAccumulators();body.applyForce(g.scaled(2));body.applyForce(new Vec3(0,0,.001));
+        assertFalse(patch.unchanged(body,4,g));
+    }
+}

@@ -30,7 +30,10 @@ public final class SurfaceStore {
 	private final SectionStorage storage;
 	private final Map<Long, SurfaceSection> live = new ConcurrentHashMap<>();
 	private final Deque<Long> residency = new ArrayDeque<>();
-	private final Map<Long, Integer> dirtyParents = new ConcurrentHashMap<>();
+	// Server thread only. Repeated edits merge in place without starving older regions.
+	private final java.util.LinkedHashMap<Long, Integer> dirtyParents = new java.util.LinkedHashMap<>();
+	// At most RESIDENT_CAP keys. Resolve the current snapshot only when its turn comes.
+	private final Deque<Long> saving = new ArrayDeque<>();
 	// Server thread. Count queued folds beneath each ancestor, including itself.
 	// New subscribers must not receive an old parent after an edited child while
 	// the budgeted rebuild is still climbing up the tree.
@@ -198,12 +201,11 @@ public final class SurfaceStore {
 	/** Publish a parent only after its new data is installed and available to the streamer. */
 	public int rebuildDirty(int budget, java.util.function.LongConsumer published) {
 		int done = 0;
-		var it = dirtyParents.keySet().iterator();
-		while (it.hasNext() && done < budget) {
-			long key = it.next();
-			Integer changes = dirtyParents.remove(key);
-			if (changes == null) continue;
-			boolean changed = rebuild(key, changes);
+		int count = Math.min(budget, dirtyParents.size());
+		while (done < count) {
+			var entry = dirtyParents.pollFirstEntry();
+			long key = entry.getKey();
+			boolean changed = rebuild(key, entry.getValue());
 			accountFold(key, -1);
 			if (changed) published.accept(key);
 			done++;
@@ -228,7 +230,9 @@ public final class SurfaceStore {
 			}
 		}
 		if (!parent.isDirty()) return false;
-		put(key,parent);
+		// A newly folded parent is already visible to the streamer. Keep it dirty,
+		// just like level zero, instead of deflating every intermediate version.
+		install(key, parent, false);
 		markParent(key);
 		return true;
 	}
@@ -257,13 +261,18 @@ public final class SurfaceStore {
 	 * there is nothing to merge and nothing to rebuild from — it simply replaces what was there.
 	 */
 	public void put(long key, SurfaceSection section) {
+		// Network delivery must still advance the client's backing packet window.
+		install(key, section, true);
+	}
+
+	private void install(long key, SurfaceSection section, boolean writeThrough) {
 		SurfaceSection previous = live.put(key, section);
 		if (previous == null) {
 			synchronized (residency) {
 				residency.addLast(key);
 			}
 		}
-		store(key, section);
+		if (writeThrough) store(key, section);
 		evictIfCrowded();
 	}
 
@@ -272,13 +281,33 @@ public final class SurfaceStore {
 		live.clear();
 		dirtyParents.clear();
 		pendingFolds.clear();
+		saving.clear();
 		synchronized (residency) {
 			residency.clear();
 		}
 	}
 
-	/** Write every dirty section back and push the backend. */
+	/** Periodic server save. Spread both compression and file replacement over ticks.
+	 * Evictions already stage their own bytes. A key replaced while waiting is
+	 * resolved from live, so this queue can never publish an older snapshot. */
+	void saveStep(int budget, boolean checkpoint) {
+		if (budget <= 0) return;
+		if (checkpoint && saving.isEmpty()) {
+			live.forEach((key, section) -> {
+				if (section.isDirty()) saving.addLast(key);
+			});
+		}
+		for (int n = 0; n < budget && !saving.isEmpty(); n++) {
+			long key = saving.removeFirst();
+			SurfaceSection section = live.get(key);
+			if (section != null && section.isDirty()) store(key, section);
+		}
+		storage.flushStep(budget, checkpoint);
+	}
+
+	/** Explicit save and shutdown still complete synchronously. */
 	public void flush() {
+		saving.clear();
 		for (Map.Entry<Long, SurfaceSection> entry : live.entrySet()) {
 			if (entry.getValue().isDirty()) store(entry.getKey(), entry.getValue());
 		}
@@ -293,6 +322,7 @@ public final class SurfaceStore {
 		live.clear();
 		dirtyParents.clear();
 		pendingFolds.clear();
+		saving.clear();
 		synchronized (residency) {
 			residency.clear();
 		}

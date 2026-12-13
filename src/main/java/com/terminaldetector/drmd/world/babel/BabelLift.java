@@ -1,6 +1,8 @@
 package com.terminaldetector.drmd.world.babel;
 
 import com.terminaldetector.drmd.DescentPlayerData;
+import com.terminaldetector.drmd.entity.ModBlocks;
+import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
@@ -89,6 +91,19 @@ public final class BabelLift {
                 && world.getBlockState(floor).isSideSolidFullSquare(world,floor,Direction.UP);
     }
 
+    // An unloaded destination is unknown, not destroyed. Preserve a long ride
+    // across cubic streaming boundaries and require a positive check before exit.
+    private static boolean damaged(ServerWorld world, BlockPos pad) {
+        var panel=WorldAccess.of(world).readIfLoaded(pad).orElse(null);
+        if (panel!=null && !panel.isOf(ModBlocks.BABEL_LIFT)) return true;
+        for (int x=1;x<=2;x++) {
+            var floor=pad.add(x,-1,0);
+            if (WorldEditSafety.neighbourhoodLoaded(world,floor)
+                    && !world.getBlockState(floor).isSideSolidFullSquare(world,floor,Direction.UP)) return true;
+        }
+        return false;
+    }
+
     public static void use(ServerPlayerEntity player, BlockPos pad) {
         var world = player.getServerWorld();
         if (!player.canInteractWithBlockAt(pad,0)) return;
@@ -112,6 +127,7 @@ public final class BabelLift {
             return;
         }
         boolean up = bottom.equals(pad);
+        if (damaged(world,up ? top : bottom)) { hint(player,"off"); return; }
         // Between velocity updates the client applies normal gravity. Even one extra
         // integration step can pin the player below the entry threshold on slow clients.
         // The synced temporary modifier preserves the base value and other modifiers.
@@ -125,7 +141,8 @@ public final class BabelLift {
     private static final class Ride {
         final WeakReference<ServerPlayerEntity> rider;
         final BlockPos from, to, shaft;
-        final Vec3d entry, exit, landing;
+        final Vec3d entry, exit, landing, origin;
+        boolean returning;
         Vec3d previous, drive = Vec3d.ZERO;
         int age, stage;
 
@@ -139,6 +156,20 @@ public final class BabelLift {
             entry = new Vec3d(shaft.getX()-1.5,from.getY()+.36,shaft.getZ()+.5);
             exit = entry.add(0,to.getY()-from.getY(),0);
             landing = Vec3d.of(to).add(2,.36,.5);
+            origin = Vec3d.of(from).add(2,.36,.5);
+        }
+
+        BlockPos destination() { return returning ? from : to; }
+        Vec3d pickup() { return returning ? exit : entry; }
+        Vec3d dropoff() { return returning ? entry : exit; }
+        Vec3d goal() { return stage==0 ? pickup() : stage==1 ? dropoff() : returning ? origin : landing; }
+
+        void reverse() {
+            // Retreat along the same three segments, including a finished turn.
+            // Preserve drive: the acceleration limiter brakes before reversing.
+            returning=true;
+            stage=2-stage;
+            age=0;
         }
 
         boolean inside(Vec3d pos) {
@@ -147,7 +178,7 @@ public final class BabelLift {
             if (pos.squaredDistanceTo(previous)>(stage==1 ? 49 : 16) || Math.abs(pos.z-entry.z)>1.65) return false;
             if (stage==1) return Math.abs(pos.x-entry.x)<1.15
                     && pos.y>=Math.min(from.getY(),to.getY())-.25 && pos.y<=Math.max(from.getY(),to.getY())+1.5;
-            return pos.x>=from.getX()+1.2 && pos.x<=entry.x+1.15 && Math.abs(pos.y-(stage==0 ? entry.y : exit.y))<1;
+            return pos.x>=from.getX()+1.2 && pos.x<=entry.x+1.15 && Math.abs(pos.y-(stage==0 ? pickup().y : dropoff().y))<1;
         }
     }
 
@@ -186,14 +217,23 @@ public final class BabelLift {
         }
         ride.previous = pos;
         if (!BabelSystem.powered(world,ride.from,true)) { stop(world,ride,player,"off"); return; }
-        if (ride.stage==0 && pos.squaredDistanceTo(ride.entry)<.055) ride.stage=1;
-        if (ride.stage==1 && pos.squaredDistanceTo(ride.exit)<.055) ride.stage=2;
-        if (ride.stage==2) {
-            if (!BabelSystem.powered(world,ride.to) || !support(world,ride.to.add(1,-1,0))
-                    || !support(world,ride.to.add(2,-1,0))) { stop(world,ride,player,"blocked"); return; }
-            if (pos.squaredDistanceTo(ride.landing)<.055) { stop(world,ride,player,"arrived"); return; }
+        // During the long straight segment sample only once per five ticks.
+        // A failed return may never bounce between two broken stations.
+        if (!ride.returning && (ride.stage!=1 || ride.age%5==0 || pos.squaredDistanceTo(ride.exit)<.055)
+                && damaged(world,ride.to)) {
+            if (damaged(world,ride.from)) { stop(world,ride,player,"blocked"); return; }
+            ride.reverse();
+            hint(player,ride.from.getY()>ride.to.getY() ? "up" : "down");
         }
-        Vec3d goal = ride.stage==0 ? ride.entry : ride.stage==1 ? ride.exit : ride.landing;
+        if (ride.stage==0 && pos.squaredDistanceTo(ride.pickup())<.055) ride.stage=1;
+        if (ride.stage==1 && pos.squaredDistanceTo(ride.dropoff())<.055) ride.stage=2;
+        var destination=ride.destination();
+        if (ride.stage==2) {
+            if (!BabelSystem.powered(world,destination) || !support(world,destination.add(1,-1,0))
+                    || !support(world,destination.add(2,-1,0))) { stop(world,ride,player,"blocked"); return; }
+            if (pos.squaredDistanceTo(ride.goal())<.055) { stop(world,ride,player,"arrived"); return; }
+        }
+        Vec3d goal = ride.goal();
         Vec3d delta = goal.subtract(pos);
         // Ease into motion and round both turns. Limit the vector change, so the
         // horizontal pickup cannot turn instantly into a full-speed ascent.
@@ -204,8 +244,8 @@ public final class BabelLift {
         Vec3d change = desired.subtract(ride.drive);
         Vec3d impulse = change.lengthSquared()>.11*.11 ? ride.drive.add(change.normalize().multiply(.11)) : desired;
         // Never request an impulse into the landing floor when packets arrive late.
-        if (ride.stage!=0 && impulse.y<0 && pos.y+impulse.y<ride.to.getY()+.04 && ride.to.getY()<ride.from.getY())
-            impulse=new Vec3d(impulse.x,Math.min(0,ride.to.getY()+.04-pos.y),impulse.z);
+        if (ride.stage!=0 && impulse.y<0 && pos.y+impulse.y<destination.getY()+.04 && destination.getY()==Math.min(ride.from.getY(),ride.to.getY()))
+            impulse=new Vec3d(impulse.x,Math.min(0,destination.getY()+.04-pos.y),impulse.z);
         var swept = player.getBoundingBox().stretch(impulse).contract(1e-5);
         if (!clear(world,player,swept)) { stop(world,ride,player,"blocked"); return; }
         ride.drive=impulse;

@@ -9,6 +9,10 @@ import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
+import net.minecraft.util.math.Vec3d;
+import com.terminaldetector.drmd.world.geometry.BoundedHybridShape;
+import com.terminaldetector.drmd.world.geometry.HybridMesh;
+import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
 import net.minecraftforge.gametest.GameTestPrefix;
 import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 
@@ -217,6 +221,56 @@ public final class SupportLossGameTests {
                 chunks.close();
                 throw failure;
             }
+        });
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="supported-plate",tickLimit=300)
+    public void widePlateWakesWhenFeetAreRemoved(TestContext c) {
+        var world=c.getWorld();
+        var shape=BoundedHybridShape.from(java.util.List.of(
+                new HybridMesh.Bounds(-.125,0,0,.25,.75,1),
+                new HybridMesh.Bounds(.75,0,0,1.125,.75,1)));
+        var reference=shape.getBoundingBoxes().stream().map(b->b.offset(-16.5,523200.25,3.5)).toList();
+        for(int pass=0;pass<2;pass++) {
+            var moved=shape.offset(-16.5,523200.25,3.5);
+            c.assertTrue(reference.equals(moved.getBoundingBoxes()) && moved.getBoundingBox().minX==-16.625,
+                    "cold and warm translated terrain must preserve all boxes around the opening");
+        }
+        var origin=new BlockPos(605000,160,65000);
+        var chunks=new AiFixtureChunks(world,origin.add(8,0,8),1);
+        var piers=java.util.List.of(origin.add(1,0,1),origin.add(1,0,14),origin.add(14,0,1),origin.add(14,0,14));
+        BlockBodyEntity[] plate={null};
+        long[] removed={-1};
+        c.runAtEveryTick(()->{
+            world.resetIdleTimeout();
+            if(plate[0]==null) {
+                if(!chunks.entityTicking(origin,origin.add(15,0,15)))return;
+                for(var p:piers)world.setBlockState(p,Blocks.IRON_BLOCK.getDefaultState(),2);
+                var cells=new java.util.ArrayList<BlockBodyEntity.Cell>();
+                for(int x=0;x<16;x++)for(int z=0;z<16;z++)
+                    cells.add(new BlockBodyEntity.Cell(new BlockPos(x,0,z),Blocks.BRICKS.getDefaultState()));
+                plate[0]=BlockBodyEntity.createLocal(world,cells,Vec3d.of(origin.up(2)),Quat.IDENTITY,Vec3d.ZERO,Vec3d.ZERO);
+                plate[0].setPhysicsGravity(true);
+                return;
+            }
+            var body=plate[0];
+            double height=body.physicsCentre().y-origin.getY();
+            if(removed[0]<0) {
+                c.assertTrue(c.getTick()<275 && height>1.49,"plate did not balance, height="+height+" ticks="+body.supportedTicks());
+                if(body.supportedTicks()<8)return;
+                c.assertTrue(Math.abs(height-1.5)<.00001 && body.physics().angularMomentum().lengthSquared()==0,
+                        "balanced load has no angular drift");
+                for(var p:piers)world.setBlockState(p,Blocks.AIR.getDefaultState(),3);
+                removed[0]=world.getTime();
+                return;
+            }
+            if(world.getTime()-removed[0]<3)return;
+            c.assertTrue(body.supportedTicks()==0 && height<1.4 && body.physics().linearVelocity().y()<0,
+                    "removing support resumes gravity, height="+height);
+            System.out.println("GRAVITY_SUPPORT_PASS cells=256 piers=4 balancedTicks=8 awake=true height="+height);
+            body.discard();
+            chunks.close();
+            c.complete();
         });
     }
 }

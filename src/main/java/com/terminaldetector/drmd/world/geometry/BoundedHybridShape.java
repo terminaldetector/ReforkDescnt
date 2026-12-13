@@ -3,6 +3,9 @@ package com.terminaldetector.drmd.world.geometry;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
+import it.unimi.dsi.fastutil.doubles.DoubleList;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.shape.OffsetDoubleList;
 import net.minecraft.util.shape.ArrayVoxelShape;
 import net.minecraft.util.shape.BitSetVoxelSet;
 import net.minecraft.util.shape.VoxelShape;
@@ -54,6 +57,37 @@ public final class BoundedHybridShape extends ArrayVoxelShape {
         for (int i = 0; i < boxes.length; i += 6) {
             visitor.consume(MIN + boxes[i] * PITCH, MIN + boxes[i + 1] * PITCH, MIN + boxes[i + 2] * PITCH,
                     MIN + boxes[i + 3] * PITCH, MIN + boxes[i + 4] * PITCH, MIN + boxes[i + 5] * PITCH);
+        }
+    }
+
+    // BlockCollisionSpliterator shifts shapes before returning them. A plain
+    // ArrayVoxelShape there loses the cached decomposition and walks the entire
+    // 32³ raster again for each neighbouring hull cell. Keep the original voxel
+    // set and point lists for intersection/raycast, only reuse the immutable boxes.
+    @Override public VoxelShape offset(double x,double y,double z) {
+        return isEmpty() ? VoxelShapes.empty() : new Shifted(this,x,y,z);
+    }
+
+    private static final class Shifted extends VoxelShape {
+        private final BoundedHybridShape source;
+        private final double x,y,z;
+        private final DoubleList xs,ys,zs;
+
+        Shifted(BoundedHybridShape source,double x,double y,double z) {
+            super(source.voxels);
+            this.source=source;
+            this.x=x;this.y=y;this.z=z;
+            xs=new OffsetDoubleList(source.getPointPositions(Direction.Axis.X),x);
+            ys=new OffsetDoubleList(source.getPointPositions(Direction.Axis.Y),y);
+            zs=new OffsetDoubleList(source.getPointPositions(Direction.Axis.Z),z);
+        }
+
+        @Override public DoubleList getPointPositions(Direction.Axis axis) {
+            return axis==Direction.Axis.X ? xs : axis==Direction.Axis.Y ? ys : zs;
+        }
+
+        @Override public void forEachBox(VoxelShapes.BoxConsumer visitor) {
+            source.forEachBoardingBox((a,b,c,d,e,f)->visitor.consume(a+x,b+y,c+z,d+x,e+y,f+z));
         }
     }
 

@@ -54,6 +54,12 @@ public final class BabelLiftGameTests {
                     c.assertTrue(player.getAttributeValue(EntityAttributes.GENERIC_GRAVITY)==(BabelLift.active(player)?0:baseline),
                             "client gravity must be suspended only during an active ride in phase "+phase);
                     if (BabelLift.active(player)) {
+                        if (phase==5 && pos.y>bottom.getY()+9) {
+                            world.setBlockState(top,Blocks.AIR.getDefaultState(),2);
+                            phase=6;
+                        }
+                        if (phase==6) c.assertTrue(pos.y<bottom.getY()+16,
+                                "a lost destination must brake and reverse close to the fault");
                         if (phase==1 && pos.y>bottom.getY()+9) {
                             world.setBlockState(relay,Blocks.AIR.getDefaultState(),2);
                             phase=2;
@@ -98,7 +104,22 @@ public final class BabelLiftGameTests {
                         }
                         case 4 -> {
                             checkArrival(bottom);
-                            System.out.println("BABEL_LIFT_PASS twoWay=128 obstruction=true powerLoss=true ticks="+elapsed);
+                            player.move(MovementType.SELF,new Vec3d(0,-.55,0));
+                            var floor=top.add(2,-1,0);
+                            world.setBlockState(floor,Blocks.AIR.getDefaultState(),2);
+                            BabelLift.use(player,bottom);
+                            c.assertTrue(!BabelLift.active(player)
+                                            && player.getAttributeValue(EntityAttributes.GENERIC_GRAVITY)==baseline,
+                                    "a missing receiving deck must prevent departure");
+                            world.setBlockState(floor,Blocks.IRON_BLOCK.getDefaultState(),2);
+                            start(bottom);
+                            phase=5;
+                        }
+                        case 6 -> {
+                            checkArrival(bottom);
+                            c.assertTrue(world.isAir(top) && BabelSystem.powered(world,bottom),
+                                    "a lost upper console was not respawned and did not cut relay power");
+                            System.out.println("BABEL_LIFT_PASS twoWay=128 obstruction=true powerLoss=true brokenDeck=true returnToOrigin=true ticks="+elapsed);
                             close();
                             c.complete();
                         }

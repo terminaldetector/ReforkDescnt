@@ -53,7 +53,7 @@ public final class MicroDebris {
     }
 
     private static void tick(MinecraftClient client) {
-        BUDGET.beginTick();
+        BUDGET.beginTick(client.getCurrentFps(), BURSTS.size());
         if (size == 0 && BURSTS.size() == 0) return;
         if (client.world == null || client.player == null) {
             clear();
@@ -64,13 +64,22 @@ public final class MicroDebris {
             return;
         }
         int limit = limit(client);
+        var camera = client.gameRenderer.getCamera();
+        if (!camera.isReady() || limit <= 0) {
+            clear();
+            return;
+        }
+        int radius = DescentConfig.microDebrisRange;
+        // The camera can move far more than a chip during one 6DoF step. Retire stale
+        // contacts before admitting new cuts, even on ticks with no network deltas.
+        int retainedContacts = 0;
         for (int i = size - 1; i >= 0; --i) {
-            if (!LIVE[i].keep(client.world) || i >= limit) remove(i);
+            var chip = LIVE[i];
+            if (i >= limit || !chip.keep(client.world, camera.getPos(), radius, retainedContacts)) remove(i);
+            else if (chip.contact) ++retainedContacts;
         }
         if (BURSTS.size() == 0) return;
         try {
-            var camera = client.gameRenderer.getCamera();
-            if (!camera.isReady()) return;
             for (int i = 0; i < BURSTS.size() && size < limit; ++i) {
                 var cell = BURSTS.owner(i);
                 if (cell.getWorld() != client.world || cell.isRemoved() || cell.thermalReadOnly()) continue;
@@ -108,12 +117,13 @@ public final class MicroDebris {
         Vec3d acceleration = gravity(client.world, Vec3d.ofCenter(pos));
         long seed = 31L * (31L * pos.getX() + pos.getY()) + pos.getZ();
         var random = new SplittableRandom(seed ^ removed ^ cell.geometry().revision());
+        long remaining = cell.mask();
+        boolean timber = CarvedBlock.timber(cell.source());
         for (int i = 0; i < count; ++i) {
             int bit = ChipBudget.sample(removed, i, count);
-            int x = bit & 3, y = bit >> 4, z = bit >> 2 & 3;
             boolean dust = (i & 1) != 0;
-            boolean contact = ChipBudget.contact(distanceSq, DescentConfig.microDebrisRange, contacts, dust);
-            var chip = new Chip(client.world, cell, x, y, z, acceleration, random, dust, contact);
+            boolean contact = BUDGET.allowContact(distanceSq, DescentConfig.microDebrisRange, contacts, dust);
+            var chip = new Chip(client.world, cell, bit, remaining, acceleration, random, dust, contact, timber);
             if (contact) ++contacts;
             LIVE[size++] = chip;
             client.particleManager.addParticle(chip);
@@ -131,30 +141,41 @@ public final class MicroDebris {
     private static final class Chip extends BlockDustParticle {
         private final Vec3d acceleration;
         private final boolean contact;
+        private final float spin;
         private int ttl;
 
-        Chip(ClientWorld world, CarvedBlockEntity cell, int x, int y, int z, Vec3d acceleration,
-             SplittableRandom random, boolean dust, boolean contact) {
-            super(world, cell.getPos().getX() + .125 + x * .25,
-                    cell.getPos().getY() + .125 + y * .25, cell.getPos().getZ() + .125 + z * .25,
+        Chip(ClientWorld world, CarvedBlockEntity cell, int bit, long remaining, Vec3d acceleration,
+             SplittableRandom random, boolean dust, boolean contact, boolean timber) {
+            super(world, cell.getPos().getX() + .125 + (bit & 3) * .25,
+                    cell.getPos().getY() + .125 + (bit >> 4) * .25, cell.getPos().getZ() + .125 + (bit >> 2 & 3) * .25,
                     0, 0, 0, cell.source(), cell.getPos());
             this.acceleration = dust ? acceleration.multiply(.1) : acceleration;
             gravityStrength = 0;
-            velocityMultiplier = dust ? .82f : .96f;
+            velocityMultiplier = dust ? .82f : timber ? .90f : .96f;
+            spin = dust ? 0 : (float) random.nextDouble(-1, 1) * (timber ? .55f : .22f);
             collidesWithWorld = this.contact = contact;
             scale = dust ? .018f : .038f;
             setBoundingBoxSpacing(.04f, .04f);
-            setVelocity((x - 1.5) * .045 + random.nextDouble(-.05, .05),
-                    (y - 1.5) * .045 + random.nextDouble(-.05, .05),
-                    (z - 1.5) * .045 + random.nextDouble(-.05, .05));
+            setVelocity(ChipBudget.impulse(remaining, bit, 1, random.nextDouble(-.05, .05)),
+                    ChipBudget.impulse(remaining, bit, 16, random.nextDouble(-.05, .05)),
+                    ChipBudget.impulse(remaining, bit, 4, random.nextDouble(-.05, .05)));
             maxAge = random.nextInt(7, 13);
             ttl = maxAge + 2;
         }
 
         // The particle manager may evict or clear its batch without ticking the remaining entries.
-        boolean keep(ClientWorld current) { return world == current && isAlive() && --ttl > 0; }
+        boolean keep(ClientWorld current, Vec3d camera, int radius, int retainedContacts) {
+            if (world != current || !isAlive() || --ttl <= 0) return false;
+            double distanceSq = camera.squaredDistanceTo(x, y, z);
+            return distanceSq < radius * radius && (!contact
+                    || BUDGET.allowContact(distanceSq, radius, retainedContacts, false));
+        }
 
         @Override public void tick() {
+            // ParticleManager may invoke a particle once before dropping its dead entry.
+            if (dead) return;
+            prevAngle = angle;
+            angle += spin;
             velocityX += acceleration.x;
             velocityY += acceleration.y;
             velocityZ += acceleration.z;

@@ -57,7 +57,8 @@ import java.util.function.IntFunction;
 public final class SurfaceIngest {
 	/** Coarse sections rebuilt per tick — the climb up the levels is spread over ticks. */
 	private static final int REBUILD_PER_TICK = 4;
-	/** Ticks between flushes of everything dirty. */
+	/** Start a staged save each minute. Evictions drain continuously. */
+	private static final int SAVE_PER_TICK = 4;
 	private static final int FLUSH_INTERVAL = 20 * 60;
 	private static final int MAX_NATIVE_PENDING = 4096;
 	private static final int NATIVE_PROBES_PER_TICK = 4;
@@ -590,6 +591,6 @@ public final class SurfaceIngest {
 		}
 		if(world!=null && remaining>0) refreshAvailable(world,remaining);
 		live.rebuildDirty(REBUILD_PER_TICK,SurfaceStreamer::invalidate);
-		if (server.getTicks() % FLUSH_INTERVAL == 0) live.flush();
+		live.saveStep(SAVE_PER_TICK, server.getTicks() % FLUSH_INTERVAL == 0);
 	}
 }

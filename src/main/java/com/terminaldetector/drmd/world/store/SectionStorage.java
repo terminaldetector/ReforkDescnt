@@ -19,6 +19,9 @@ public interface SectionStorage extends AutoCloseable {
 
 	void delete(long key);
 
+	/** Drain a bounded number of staged writes. In-memory stores need no second pass. */
+	default void flushStep(int budget, boolean checkpoint) {}
+
 	/** Push everything pending to wherever it actually lives. */
 	void flush();
 

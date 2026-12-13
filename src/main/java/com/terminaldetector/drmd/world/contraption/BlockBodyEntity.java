@@ -135,6 +135,11 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     private boolean simulatedPhysics;
     private boolean materialTransfer;
     private int rubbleRest;
+    // Evidence of a balanced load is local to a continuous sequence of ordinary ticks.
+    // Never serialized or reused across joint solves, teleports or an unloaded volume.
+    private GravitySupport gravitySupport;
+    private int supportedTicks;
+    public int supportedTicks() { return gravitySupport==null ? 0 : supportedTicks; }
     public boolean hasSimulatedPhysics(){return simulatedPhysics;}
     private boolean remoteMotionPaused=true;
     private boolean publishingPhysicsPosition;
@@ -959,6 +964,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
 
     @Override protected void readCustomDataFromNbt(NbtCompound n) {
         var shape = n.getCompound("shape");
+        gravitySupport=null;
         loadShape(shape); readPose(n.getCompound("body"));
         if (!n.contains("materialMassVersion")) migrateUnitMassPose(shape);
         var thermal = n.getCompound("orbitalThermal");
@@ -1252,6 +1258,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         Box envelope=getBoundingBox();setBoundingBox(new Box(getPos(),getPos()).expand(.5));
         try{super.tick();}finally{setBoundingBox(envelope);}
         if (getWorld().isClient) { setBoundingBox(new Box(getPos(), getPos()).expand(radius));BodySpatialIndex.update(this); return; }
+        var priorSupport=physicsTick==getWorld().getTime()-1 ? gravitySupport : null;
+        gravitySupport=null;
         if (cells.isEmpty()) return;
         body.withPosition(massPosition()); previousRotation = body.rotation();
         previousPhysicsPosition=body.position();
@@ -1278,6 +1286,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             }
         }
         // Substeps bound corner travel to about 0.15 blocks, including rotation. Inelastic contact.
+        boolean balanceAllowed=gravityHull!=null && gravity && !orbitalConstruction && terrainImpact==null
+                && !controlCore.bound() && getClass()==BlockBodyEntity.class;
         boolean rubbleContact = false;
         int steps=BodyStepBudget.steps(body,pendingTorque,radius,gravity || continuumOrbitalBody());
         double seconds = .05 / steps;
@@ -1294,6 +1304,15 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             // external torque to each collision substep so its total impulse remains torque*0.05,
             // independent of body speed/radius and therefore of the chosen substep count.
             body.applyTorque(externalTorque);
+            if (balanceAllowed && steps==1 && priorSupport!=null
+                    && priorSupport.unchanged(body,shapeRevision,gravityAcceleration)
+                    && priorSupport.stillSupported(this)) {
+                body.clearAccumulators();
+                gravitySupport=priorSupport;
+                if(supportedTicks<Integer.MAX_VALUE) supportedTicks++;
+                return;
+            }
+            gravitySupport=null;
             body.step(seconds);
             boolean collision=blocked(terrainImpact);
             if (collision && !collisionUnavailable && naturalOrbitalDebris && body.angularVelocity().lengthSquared() > 1e-10) {
@@ -1312,7 +1331,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             }
             if (collision && gravityAcceleration.y() < 0 && gravityAcceleration.x() == 0 && gravityAcceleration.z() == 0)
                 rubbleContact = true;
-            if (collision && !gravityContacts(before,rotation,gravityAcceleration)) {
+            if (collision && !gravityContacts(before,rotation,gravityAcceleration,balanceAllowed)) {
                 body.withPosition(before).withRotation(rotation)
                     .withLinearVelocity(new Vec3(0,0,0)).withAngularMomentum(new Vec3(0,0,0));
                 break;
@@ -1527,6 +1546,9 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
      * face most aligned with local UP, transfer point impulses there and keep tangential motion.
      */
     private boolean gravityContacts(Vec3 before,Quat previous,Vec3 acceleration) {
+        return gravityContacts(before,previous,acceleration,false);
+    }
+    private boolean gravityContacts(Vec3 before,Quat previous,Vec3 acceleration,boolean balanceAllowed) {
         double gravityMagnitude = acceleration.length();
         if (gravityMagnitude == 0) return false;
         Vec3 up = acceleration.scaled(-1 / gravityMagnitude);
@@ -1537,6 +1559,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         double plane=supportPlane(axis,sign);
         if(plane==Double.NEGATIVE_INFINITY)return false;
         boolean bounded=Double.isFinite(plane);
+        GravitySupport support=balanceAllowed && bounded && GravitySupport.normalLanding(body,acceleration,axis)
+                ? new GravitySupport(body.position(),body.rotation(),shapeRevision,acceleration,axis,sign) : null;
         Vec3 localNormal=body.rotation().inverse().rotate(normal);
         double localPlane=plane-normal.dot(body.position())+localNormal.dot(centre)+1e-6;
         Vec3 oldNormal=previous.inverse().rotate(normal);
@@ -1562,6 +1586,15 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                     if((sign>0 && previousNear<surface-.06)||(sign<0 && previousNear>surface+.06)
                         || penetration<0 || penetration>.2)return false;
                     lift=Math.max(lift,penetration);
+                    if(support!=null) {
+                        // Bouncing material must first go through the ordinary restitution solve.
+                        if(Math.abs(component(body.linearVelocity(),axis))>1
+                                && CarvedBlock.materialProfile(cell.state()).restitutionAgainst(RigidMaterial.DEFAULT)>0)
+                            support=null;
+                        else if(cell.cut()!=null || (surface(cell)==null && !BlastStructuralCollapse.partialMaterial(cell.state())
+                                && !cell.state().isOf(Blocks.LEVER)))
+                            support.contact(bounds,obstacle,penetration);
+                    }
                     // A small flat chip on a matching crest can cycle between opposite
                     // corners forever. Start with the zero-torque reaction through its COM
                     // when the actual lower face spans the centre. No support over holes.
@@ -1581,6 +1614,16 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         }
         if(contacts.isEmpty() || lift>.2)return false;
         body.withPosition(body.position().plus(normal.scaled(Math.max(0,lift)+1e-6)));
+        if(support!=null && support.balanced(lift)) {
+            // Pure axial inelastic impact, with a positive normal reaction available on
+            // all sides of the COM. The total impulse through the COM has zero torque.
+            if(blocked())return false;
+            body.withLinearVelocity(NO_GRAVITY);
+            support.settle(body.position(),minecraft(OrientedBox.local(gravityHull,body.position(),centre,body.rotation()).bounds()).expand(1e-5));
+            gravitySupport=support;
+            supportedTicks=0;
+            return true;
+        }
         // The same two-sided constraint will serve moving supports. Terrain is one immovable
         // participant, never one RigidBody per block; keep accumulated impulses within this step.
         var terrain=new D6PhysicsBody();

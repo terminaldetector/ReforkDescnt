@@ -72,6 +72,11 @@ public final class CompressedSectionStorage implements SectionStorage {
 	}
 
 	@Override
+	public void flushStep(int budget, boolean checkpoint) {
+		delegate.flushStep(budget, checkpoint);
+	}
+
+	@Override
 	public void flush() {
 		delegate.flush();
 	}

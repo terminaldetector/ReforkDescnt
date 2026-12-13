@@ -5,6 +5,7 @@ import com.terminaldetector.drmd.DescentMod;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -19,12 +20,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * of {@link SectionStorage} and nothing above it changes — which is the whole reason the interface
  * is five methods wide.
  *
- * <p>Writes land in a map first and go to disk on {@link #flush()}, so a busy ingest does not turn
- * into a write per observation.
+ * <p>Writes coalesce by key until a budgeted {@link #flushStep} or explicit {@link #flush()}.
  */
 public final class FileSectionStorage implements SectionStorage {
 	private final Path root;
 	private final Map<Long, byte[]> pending = new ConcurrentHashMap<>();
+	private final LinkedHashSet<Long> ready = new LinkedHashSet<>();
 
 	public FileSectionStorage(Path root) {
 		this.root = root;
@@ -62,22 +63,41 @@ public final class FileSectionStorage implements SectionStorage {
 
 	@Override
 	public void write(long key, byte[] data) {
-		pending.put(key, data);
+		synchronized (ready) {
+			pending.put(key, data);
+			ready.add(key);
+		}
 	}
 
 	@Override
 	public void delete(long key) {
 		// An empty array is the tombstone: it has to survive in the map until flush, or a delete
 		// followed by a read would still find the file that flush has not removed yet.
-		pending.put(key, new byte[0]);
+		write(key, new byte[0]);
 	}
 
 	@Override
 	public void flush() {
-		if (pending.isEmpty()) return;
-		for (Map.Entry<Long, byte[]> entry : pending.entrySet()) {
-			long key = entry.getKey();
-			byte[] data = entry.getValue();
+		flushStep(Integer.MAX_VALUE, true);
+	}
+
+	@Override
+	public synchronized void flushStep(int budget, boolean checkpoint) {
+		if (budget <= 0 || pending.isEmpty()) return;
+		int count;
+		synchronized (ready) {
+			// A failed path keeps its bytes readable. Retry it at the next checkpoint
+			// or when replaced, without starving other files or logging every tick.
+			if (checkpoint && ready.size() < pending.size()) ready.addAll(pending.keySet());
+			count = Math.min(budget, ready.size());
+		}
+		for (int i = 0; i < count; i++) {
+			long key;
+			byte[] data;
+			synchronized (ready) {
+				key = ready.removeFirst();
+				data = pending.get(key);
+			}
 			Path path = pathOf(key);
 			try {
 				if (data.length == 0) {
@@ -88,7 +108,10 @@ public final class FileSectionStorage implements SectionStorage {
 					Files.write(tmp, data);
 					Files.move(tmp, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
 				}
-				pending.remove(key, data);
+				synchronized (ready) {
+					// A newer write, even of the same byte array, owns a new slot.
+					if (!ready.contains(key)) pending.remove(key, data);
+				}
 			} catch (IOException e) {
 				// Keep it pending: the next flush tries again rather than losing the observation.
 				DescentMod.LOGGER.warn("Section {} not written: {}", SectionKey.describe(key), e.toString());
