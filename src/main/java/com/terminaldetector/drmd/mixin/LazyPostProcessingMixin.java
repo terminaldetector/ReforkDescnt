@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.At;
  * WorldChunk copies into its own field in the constructor. Unknown subclasses
  * may index that protected field directly, so both keep vanilla allocation. */
 @Mixin(Chunk.class)
-public abstract class LazyPostProcessingMixin {
+public abstract class LazyPostProcessingMixin implements com.terminaldetector.drmd.world.compat.DeferredPostProcessing {
     @Unique private int drmd$postSlots;
     @Unique private volatile ShortList[] drmd$expandedPost;
 
@@ -28,6 +28,10 @@ public abstract class LazyPostProcessingMixin {
             return sections;
         drmd$postSlots = sections;
         return 0;
+    }
+
+    @Override public boolean drmd$unallocatedPostSlots() {
+        return drmd$postSlots > 0 && drmd$expandedPost == null;
     }
 
     // The public API exposes writable slots. Once observed, this column's array
