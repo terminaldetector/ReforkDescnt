@@ -3,7 +3,7 @@ package com.terminaldetector.drmd.client.render;
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.entity.mob.TripodEntity;
 import com.terminaldetector.drmd.entity.model.TripodModel;
-import net.minecraft.client.render.VertexConsumerProvider;
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.entity.EntityRendererFactory;
 import net.minecraft.client.render.entity.MobEntityRenderer;
 import net.minecraft.client.render.entity.model.EntityModelLayer;
@@ -21,13 +21,16 @@ public class TripodRenderer extends MobEntityRenderer<TripodEntity, TripodModel>
 	}
 
 	@Override
-	public void render(TripodEntity entity, float yaw, float tickDelta, MatrixStack matrices,
-					   VertexConsumerProvider consumers, int light) {
-		matrices.push();
-		// Early WotW machines are big — presence scale beyond the collision box.
-		matrices.scale(1.35f, 1.4f, 1.35f);
-		super.render(entity, yaw, tickDelta, matrices, consumers, light);
-		matrices.pop();
+	protected void scale(TripodEntity entity, MatrixStack matrices, float tickDelta) {
+		// Vanilla applies the SCALE attribute upstream. All our pivots are measured in
+		// hundredths of deployed height, including the origin of the local ground plane.
+		float scale=(float)entity.tripodClass().height()/6.25f;
+		float width=scale*(entity.isStowed()?.64f:1);
+		matrices.scale(width,scale*(entity.isStowed()?.55f:1),width);
+		shadowRadius=entity.getWidth()*.32f;
+		double distance=MinecraftClient.getInstance().gameRenderer.getCamera().getPos().squaredDistanceTo(entity.getPos());
+		double near=entity.getHeight()*10;
+		model.setDistant(distance>near*near);
 	}
 
 	@Override

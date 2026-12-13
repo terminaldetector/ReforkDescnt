@@ -1,6 +1,10 @@
 package com.terminaldetector.drmd.client.render;
 
 import com.terminaldetector.drmd.entity.RagdollEntity;
+import com.terminaldetector.drmd.entity.model.TripodWreckRig;
+import com.terminaldetector.drmd.entity.model.TripodModel;
+import net.minecraft.client.model.ModelPart;
+import net.minecraft.client.render.OverlayTexture;
 import com.terminaldetector.drmd.physics.ragdoll.RagdollRig;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
@@ -18,9 +22,62 @@ import java.util.List;
 public final class RagdollRenderer extends EntityRenderer<RagdollEntity> {
 	private static final Identifier WHITE = Identifier.ofVanilla("textures/misc/white.png");
 
+	private static final Identifier TRIPOD = Identifier.of("drmd","textures/entity/tripod.png");
+	private final ModelPart tripodRoot;
+	private final ModelPart[] tripodParts = new ModelPart[7];
+	private int tripodVariant = -1;
+
 	public RagdollRenderer(EntityRendererFactory.Context context) {
 		super(context);
 		shadowRadius = .55f;
+		// Private baked copy. Live gait and charge animation never mutate a wreck.
+		tripodRoot = context.getPart(TripodRenderer.LAYER);
+		tripodParts[0] = tripodRoot.getChild("chassis");
+		for (int leg=0; leg<3; leg++) {
+			var hip = tripodRoot.getChild("hip"+leg);
+			var lower = hip.getChild("upper"+leg).getChild("lower"+leg);
+			hip.yaw = lower.yaw = (float)TripodWreckRig.yaw(leg);
+			tripodParts[1+leg*2] = hip;
+			tripodParts[2+leg*2] = lower;
+		}
+		for (var part:tripodParts) part.pivotX = part.pivotY = part.pivotZ = 0;
+	}
+
+	private void prepareTripod(int variant) {
+		if (tripodVariant==variant) return;
+		tripodVariant=variant;
+		TripodModel.applyVariant(tripodRoot,variant);
+		double radius=TripodWreckRig.radius(variant);
+		double thigh=radius*1.04-11.5, shin=-.04*radius;
+		for(int leg=0;leg<3;leg++) {
+			var upper=tripodParts[1+leg*2].getChild("upper"+leg);
+			var lower=tripodParts[2+leg*2];
+			upper.pitch=(float)Math.atan2(thigh,23);
+			upper.getChild("shaft").yScale=(float)(Math.hypot(thigh,23)/26);
+			lower.pitch=(float)Math.atan2(shin,31);
+			var ankle=lower.getChild("ankle");
+			ankle.pitch=-lower.pitch;
+			ankle.pivotY=(float)Math.hypot(shin,31);
+			lower.getChild("shaft").yScale=ankle.pivotY/33;
+		}
+	}
+
+	private void drawTripodPart(int index, RagdollRig.Segment segment, float scale,
+			MatrixStack matrices, VertexConsumer vertices, int light) {
+		var offset=TripodWreckRig.pivot(index,tripodVariant).scaled(scale).minus(segment.restPosition());
+		matrices.translate(offset.x(),offset.y(),offset.z());
+		float horizontal=TripodWreckRig.HORIZONTAL*scale;
+		matrices.scale(horizontal,-TripodWreckRig.VERTICAL*scale,-horizontal);
+		// A shin is parented to the thigh in the live model but drawn by its own joint here.
+		ModelPart shin=index%2==1?tripodParts[index+1]:null;
+		if (shin!=null) shin.visible=false;
+		try {
+			tripodParts[index].render(matrices,vertices,light,OverlayTexture.DEFAULT_UV,0xFF997F72);
+			if(index==0) TripodModel.drawWreckMantle(tripodVariant,matrices,vertices,
+					light,OverlayTexture.DEFAULT_UV,0xFF997F72);
+		} finally {
+			if (shin!=null) shin.visible=true;
+		}
 	}
 
     /** Cubic air volumes have no terrain render section to certify Sodium's section occlusion.
@@ -42,8 +99,9 @@ public final class RagdollRenderer extends EntityRenderer<RagdollEntity> {
 		List<RagdollEntity.RenderPart> current = entity.currentRenderParts();
 		List<RagdollRig.Segment> segments = entity.rig().segments();
 		int count = Math.min(segments.size(), Math.min(previous.size(), current.size()));
-		VertexConsumer vertices = consumers.getBuffer(RenderLayer.getEntitySolid(WHITE));
+		VertexConsumer vertices = consumers.getBuffer(entity.tripodHull()?RenderLayer.getEntityCutoutNoCull(TRIPOD):RenderLayer.getEntitySolid(WHITE));
 
+		if (entity.tripodHull()) prepareTripod(TripodWreckRig.variant(entity.hullScale()));
 		for (int i = 0; i < count; i++) {
 			RagdollEntity.RenderPart a = previous.get(i);
 			RagdollEntity.RenderPart b = current.get(i);
@@ -61,7 +119,9 @@ public final class RagdollRenderer extends EntityRenderer<RagdollEntity> {
 					(float) b.rotation().z(), (float) b.rotation().w()), tickDelta);
 			matrices.multiply(rotation);
 
-            if(entity.flightHullKind()==null){
+            if(entity.tripodHull()){
+                drawTripodPart(i,segment,entity.hullScale(),matrices,vertices,light);
+            }else if(entity.flightHullKind()==null){
                 int colour=i==0?0xFF33434B:(i%2==0?0xFF9B382E:0xFF6F2B2B);
                 drawBox(vertices,matrices.peek(),(float)segment.halfExtents().x(),(float)segment.halfExtents().y(),(float)segment.halfExtents().z(),colour,light);
             }else{
@@ -121,6 +181,6 @@ public final class RagdollRenderer extends EntityRenderer<RagdollEntity> {
 
 	@Override
 	public Identifier getTexture(RagdollEntity entity) {
-		return WHITE;
+		return entity.tripodHull()?TRIPOD:WHITE;
 	}
 }

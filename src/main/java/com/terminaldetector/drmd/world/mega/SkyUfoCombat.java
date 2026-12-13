@@ -39,12 +39,38 @@ public final class SkyUfoCombat {
         MOTION.put(world,next);
     }
     public static boolean allowed(SkyUfoEntity b){return b.getWorld() instanceof ServerWorld w&&w.getServer().isOnThread()&&!b.isRemoved()&&b.hasPoweredReactor()&&b.autopilotEnabled()&&!UfoControlSystem.hasPilot(b)&&w.getDifficulty()!=Difficulty.PEACEFUL&&BodySpatialIndex.find(w,b.getId()).orElse(null)==b;}
-    static boolean eligible(SkyUfoEntity b,ServerPlayerEntity p){return p!=null&&p.getWorld()==b.getWorld()&&!p.isRemoved()&&p.isAlive()&&(p.interactionManager.getGameMode()==GameMode.SURVIVAL||p.interactionManager.getGameMode()==GameMode.ADVENTURE)&&!b.containsPos(p.getPos())&&p.getPos().squaredDistanceTo(b.physicsCentre())<=96*96;}
+    static boolean eligible(SkyUfoEntity b,ServerPlayerEntity p){
+        if(p==null||p.getWorld()!=b.getWorld()||p.isRemoved()||!p.isAlive()
+            ||p.getPos().squaredDistanceTo(b.physicsCentre())>96*96||b.containsPos(p.getPos()))return false;
+        var mode=p.interactionManager.getGameMode();
+        var trainee=b.trainingTarget();
+        if(trainee!=null)return trainee==p;
+        return mode==GameMode.SURVIVAL||mode==GameMode.ADVENTURE;
+    }
+
+    private long lastProgress;
+    /** Slide along cover after a sustained stall. No extra world queries or pose writes. */
+    Vec3 pursuit(SkyUfoEntity b,ServerPlayerEntity enemy){
+        var offset=enemy.getBoundingBox().getCenter().subtract(b.physicsCentre());
+        double distance=offset.length();
+        if(distance<1e-8)return new Vec3(0,0,0);
+        var toward=offset.multiply(1/distance);
+        var v=toward.multiply(MathHelper.clamp((distance-36)*.3,-3,3)).add(targetVelocity(enemy).multiply(20));
+        long stalled=prepared-lastProgress;
+        if(stalled>40) {
+            var side=new Vec3d(-toward.z,0,toward.x);
+            if(side.lengthSquared()<.0001)side=new Vec3d(1,0,0);
+            double sign=((b.getUuid().getLeastSignificantBits()+(stalled-41)/160)&1)==0?1:-1;
+            v=v.multiply(.5).add(side.normalize().multiply(2.2*sign)).add(0,1.35,0);
+        }
+        if(v.lengthSquared()>9)v=v.normalize().multiply(3);
+        return new Vec3(v.x,v.y,v.z);
+    }
     public ServerPlayerEntity target(SkyUfoEntity b){return target==null?null:com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem.players((ServerWorld)b.getWorld()).stream().filter(p->p.getUuid().equals(target)).findFirst().orElse(null);}
     public Vec3 prepare(SkyUfoEntity b){
         moduleAim=false;prepared=b.getWorld().getTime();if(!allowed(b)){target=null;return null;}
         var current=target(b);if(!eligible(b,current)){target=null;current=null;}
-        if(current==null&&prepared>=nextSearch){nextSearch=prepared+10;current=com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem.players((ServerWorld)b.getWorld()).stream().filter(p->eligible(b,p)).min(Comparator.<ServerPlayerEntity>comparingDouble(p->p.getPos().squaredDistanceTo(b.physicsCentre())).thenComparing(p->p.getUuid().toString())).orElse(null);target=current==null?null:current.getUuid();rocketBattery=false;modulePhase=false;burst=0;selectedSince=prepared;}
+        if(current==null&&prepared>=nextSearch){nextSearch=prepared+10;current=com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem.players((ServerWorld)b.getWorld()).stream().filter(p->eligible(b,p)).min(Comparator.<ServerPlayerEntity>comparingDouble(p->p.getPos().squaredDistanceTo(b.physicsCentre())).thenComparing(p->p.getUuid().toString())).orElse(null);target=current==null?null:current.getUuid();rocketBattery=false;modulePhase=false;burst=0;selectedSince=lastProgress=prepared;}
         if(current==null){modulePhase=false;return null;}
         var module=b.turretModule().filter(t->t.functional(b)).orElse(null);
         if(modulePhase&&(module==null||prepared-moduleSince>=160))endModule(prepared);
@@ -99,8 +125,9 @@ public final class SkyUfoCombat {
     }
     public boolean ready(SkyUfoEntity b){return allowed(b)&&prepared==b.getWorld().getTime()&&lastFire!=prepared&&b.hasSimulatedPhysics()&&!b.boardingMotionPaused()&&eligible(b,target(b));}
     public void fired(SkyUfoEntity b){lastFire=b.getWorld().getTime();}
-    void emitted(SkyUfoEntity b,boolean rockets,int count){if(!modulePhase&&count>0&&rockets==rocketBattery){burst+=count;if(burst>=(rockets?1:3)){rocketBattery=!rocketBattery;burst=0;selectedSince=b.getWorld().getTime();if(!rockets&&b.turretModule().filter(t->t.functional(b)).isPresent())startModule(selectedSince);}}}
+    void emitted(SkyUfoEntity b,boolean rockets,int count){if(count>0)lastProgress=prepared;if(!modulePhase&&count>0&&rockets==rocketBattery){burst+=count;if(burst>=(rockets?1:3)){rocketBattery=!rocketBattery;burst=0;selectedSince=b.getWorld().getTime();if(!rockets&&b.turretModule().filter(t->t.functional(b)).isPresent())startModule(selectedSince);}}}
     void moduleEmitted(SkyUfoEntity b,int mask){
+        if(mask!=0)lastProgress=prepared;
         if(!modulePhase||mask==0)return;if((mask&1)!=0)moduleLasers++;if((mask&2)!=0)moduleRockets++;
         var child=b.turretModule().flatMap(t->t.body(b)).orElse(null);
         if(child==null||(moduleLasers>=3||!child.getLocalBlock(SkyUfoTurret.LASER).isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_LASER))&&(moduleRockets>=1||!child.getLocalBlock(SkyUfoTurret.ROCKET).isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_ROCKET)))endModule(b.getWorld().getTime());

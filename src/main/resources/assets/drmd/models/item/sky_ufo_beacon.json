@@ -1,0 +1,31 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "drmd:block/reactor_casing",
+    "hull": "drmd:block/reactor_casing",
+    "panel": "drmd:block/locator_panel",
+    "signal": "drmd:block/locator_resonator",
+    "core": "drmd:block/locator_core"
+  },
+  "elements": [
+    {"from": [5, 3, 5], "to": [11, 5, 11],
+     "faces": {"north": {"texture": "#signal"}, "south": {"texture": "#signal"}, "east": {"texture": "#signal"}, "west": {"texture": "#signal"}, "up": {"texture": "#signal"}, "down": {"texture": "#signal"}}},
+    {"from": [3, 5, 3], "to": [13, 6, 13],
+     "faces": {"north": {"texture": "#panel"}, "south": {"texture": "#panel"}, "east": {"texture": "#panel"}, "west": {"texture": "#panel"}, "up": {"texture": "#panel"}, "down": {"texture": "#panel"}}},
+    {"from": [1, 6, 1], "to": [15, 7, 15],
+     "faces": {"north": {"texture": "#hull"}, "south": {"texture": "#hull"}, "east": {"texture": "#hull"}, "west": {"texture": "#hull"}, "up": {"texture": "#hull"}, "down": {"texture": "#hull"}}},
+    {"from": [0, 7, 0], "to": [16, 8, 16],
+     "faces": {"north": {"texture": "#signal"}, "south": {"texture": "#signal"}, "east": {"texture": "#signal"}, "west": {"texture": "#signal"}, "up": {"texture": "#signal"}, "down": {"texture": "#signal"}}},
+    {"from": [1, 8, 1], "to": [15, 9, 15],
+     "faces": {"north": {"texture": "#hull"}, "south": {"texture": "#hull"}, "east": {"texture": "#hull"}, "west": {"texture": "#hull"}, "up": {"texture": "#hull"}, "down": {"texture": "#hull"}}},
+    {"from": [3, 9, 3], "to": [13, 10, 13],
+     "faces": {"north": {"texture": "#panel"}, "south": {"texture": "#panel"}, "east": {"texture": "#panel"}, "west": {"texture": "#panel"}, "up": {"texture": "#panel"}, "down": {"texture": "#panel"}}},
+    {"from": [5, 10, 5], "to": [11, 12, 11],
+     "faces": {"north": {"texture": "#core"}, "south": {"texture": "#core"}, "east": {"texture": "#core"}, "west": {"texture": "#core"}, "up": {"texture": "#core"}, "down": {"texture": "#core"}}}
+  ],
+  "display": {
+    "gui": {"rotation": [24, 35, 0], "scale": [0.74, 0.74, 0.74]},
+    "firstperson_righthand": {"rotation": [0, 40, 0], "translation": [0, 1, 0], "scale": [0.4, 0.4, 0.4]},
+    "thirdperson_righthand": {"translation": [0, 3, 0], "scale": [0.38, 0.38, 0.38]}
+  }
+}

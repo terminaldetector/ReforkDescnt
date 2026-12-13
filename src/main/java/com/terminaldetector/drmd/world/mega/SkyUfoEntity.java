@@ -2,6 +2,8 @@ package com.terminaldetector.drmd.world.mega;
 
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.entity.*;
+import com.terminaldetector.drmd.entity.mob.TripodEntity;
+import com.terminaldetector.drmd.physics.collision.BodyBounds;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodyBlockInteraction;
@@ -29,6 +31,7 @@ public class SkyUfoEntity extends BlockBodyEntity {
     private static final BlockPos CORE=new BlockPos(0,1,0);
     private static final Vec3 ZERO=new Vec3(0,0,0);
     private static final Map<UUID,WeakReference<SkyUfoEntity>> ACTIVE=new ConcurrentHashMap<>();
+    final TripodCargo cargo=new TripodCargo();
     private final SkyUfoEscorts escorts=new SkyUfoEscorts();
     private boolean initialized,crashing,detonated,legacyThrusters,autopilot=true;
     private boolean legacyMotionPending;
@@ -57,6 +60,23 @@ public class SkyUfoEntity extends BlockBodyEntity {
         reactorEscapeTicks=ticks;return true;
     }
     public void setAutopilot(boolean value){autopilot=value;if(!value&&turret!=null)turret.stopAutonomous(this);}
+    // Consent is scoped to this hull and this player session, never serialized.
+    private WeakReference<net.minecraft.server.network.ServerPlayerEntity> trainee;
+    private long trainingUntil;
+    public void setTrainingTarget(net.minecraft.server.network.ServerPlayerEntity player) {
+        if(!(getWorld() instanceof ServerWorld w)||!w.getServer().isOnThread()
+            ||player.getWorld()!=w||player.interactionManager.getGameMode()!=net.minecraft.world.GameMode.CREATIVE)return;
+        trainee=new WeakReference<>(player);
+        trainingUntil=w.getTime()+2400;
+    }
+    net.minecraft.server.network.ServerPlayerEntity trainingTarget(){
+        if(trainee==null)return null;
+        var p=trainee.get();
+        if(p!=null&&!p.isRemoved()&&p.isAlive()&&getWorld()==p.getWorld()
+            &&getWorld().getTime()<trainingUntil&&p.interactionManager.getGameMode()==net.minecraft.world.GameMode.CREATIVE)return p;
+        trainee=null;
+        return null;
+    }
     public boolean autopilotEnabled(){return autopilot;}
     public boolean hasControlConsole(){return getLocalBlock(UfoControlSystem.CONSOLE).isOf(Blocks.GOLD_BLOCK);}
     @Override public boolean canUseLocalBlock(BlockPos local){return local.equals(UfoControlSystem.CONSOLE)&&hasControlConsole()||super.canUseLocalBlock(local);}
@@ -103,6 +123,26 @@ public class SkyUfoEntity extends BlockBodyEntity {
         if(!isMaterialized())return false;var p=worldToLocal(world);
         return p.x>=-7.5&&p.x<=7.5&&p.y>=0&&p.y<=3&&p.z>=-7.5&&p.z<=7.5;
     }
+    @Override public BodyBounds loadingBounds() {
+        var bounds=super.loadingBounds();
+        var mob=TripodCargo.passenger(this);
+        return mob==null?bounds:bounds.union(TripodCargo.loading(this,mob));
+    }
+    @Override protected void updatePassengerPosition(Entity passenger,Entity.PositionUpdater updater) {
+        if(passenger instanceof TripodEntity mob)TripodCargo.position(this,mob,updater);
+        else super.updatePassengerPosition(passenger,updater);
+    }
+    @Override protected void addPassenger(Entity passenger) {
+        super.addPassenger(passenger);
+        if(passenger instanceof TripodEntity mob)cargo.attached(this,mob);
+    }
+    @Override protected void removePassenger(Entity passenger) {
+        super.removePassenger(passenger);
+        if(passenger instanceof TripodEntity mob)cargo.detached(this,mob);
+    }
+    @Override public Vec3d updatePassengerForDismount(LivingEntity passenger) {
+        return passenger instanceof TripodEntity ? passenger.getPos() : super.updatePassengerForDismount(passenger);
+    }
     @Override public void tick() {
         if(getWorld().isClient){super.tick();return;}
         var world=(ServerWorld)getWorld();
@@ -133,6 +173,7 @@ public class SkyUfoEntity extends BlockBodyEntity {
             }
         }
         super.tick();
+        cargo.tick(this,!piloted&&autopilot);
         // Capturing the carrier pauses deployment without spending its timer or slot ledger.
         if(!piloted&&autopilot&&hasPoweredReactor())escorts.tick(this,world);
     }
@@ -162,17 +203,28 @@ public class SkyUfoEntity extends BlockBodyEntity {
         if(turret!=null)turret.aimAutonomous(this);
         cruiseYaw+=.15;double yaw=Math.toRadians(cruiseYaw);
         var desired=new Vec3(-Math.sin(yaw)*3,MathHelper.clamp((cruiseAltitude-massPosition().y())*.4,-2,2),Math.cos(yaw)*3);
-        if(combatAim!=null){
-            var enemy=combat.target(this);var offset=enemy.getBoundingBox().getCenter().subtract(physicsCentre());double distance=offset.length();
-            // Existing bounded propulsion keeps separation instead of flying through
-            // the target while the finite-inertia hull is still aiming its guns.
-            if(distance>1e-8){var closing=MathHelper.clamp((distance-36)*.3,-3,3);var v=offset.multiply(closing/distance).add(SkyUfoCombat.targetVelocity(enemy).multiply(20));if(v.length()>3)v=v.normalize().multiply(3);desired=new Vec3(v.x,v.y,v.z);}
+        var enemy=combat.target(this);
+        // Level the clamp before deployment, including a manual release on autopilot.
+        var passenger=TripodCargo.passenger(this);
+        boolean deploying=passenger!=null && (enemy!=null || cargo.releasePending());
+        if(deploying) {
+            // If a low pass leaves no room to unfold, climb a bounded distance
+            // above the target. The clamp still tests real clearance on release.
+            double clearance=enemy==null?0:enemy.getY()+passenger.tripodClass().height()+7-physicsCentre().y;
+            desired=new Vec3(0,MathHelper.clamp(clearance,0,1.6),0);
+            combatAim=null;
+        } else if(enemy!=null) {
+            desired=combat.pursuit(this,enemy);
         }
         Vec3 dv=desired.minus(physics().linearVelocity()).scaled(.2);if(dv.length()>.2)dv=dv.scaled(.2/dv.length());
         var pitch=ImmPtlQuaternions.rotationByDegrees(new Vec3(1,0,0),12*Math.sin(age*.012));
         var roll=ImmPtlQuaternions.rotationByDegrees(new Vec3(0,0,1),18*Math.sin(age*.009));
         var heading=ImmPtlQuaternions.rotationByDegrees(new Vec3(0,1,0),-cruiseYaw);
         var target=ImmPtlQuaternions.hamiltonProduct(heading,ImmPtlQuaternions.hamiltonProduct(pitch,roll)).normalized();
+        if(deploying){
+            var front=rotation().rotate(new Vec3(0,0,1));
+            target=ImmPtlQuaternions.rotationByDegrees(new Vec3(0,1,0),Math.toDegrees(Math.atan2(front.x(),front.z())));
+        }
         if(combatAim!=null){var forward=combat.aimReference(this,combatAim);target=ImmPtlQuaternions.hamiltonProduct(com.terminaldetector.drmd.client.portal.PortalTransform.rotationBetween(forward,combatAim),rotation()).normalized();}
         var error=ImmPtlQuaternions.hamiltonProduct(target,rotation().inverse()).normalized();
         if(error.w()<0)error=new Quat(-error.x(),-error.y(),-error.z(),-error.w());
@@ -184,6 +236,8 @@ public class SkyUfoEntity extends BlockBodyEntity {
         applyThrusterWrench(dv.scaled(physicsMass()/.05),torque);
     }
     @Override protected void onLocalMaterialChanged(List<BlockBodyEntity> fragments) {
+        var mob=TripodCargo.passenger(this);
+        if(mob!=null&&!isRemoved())cargo.attached(this,mob);
         if(!hasControlConsole())UfoControlSystem.releaseBody(this);
         if(initialized&&!isRemoved()&&getLocalBlock(CORE).isAir())enterCrash(fragments);
     }
@@ -288,6 +342,7 @@ public class SkyUfoEntity extends BlockBodyEntity {
         laserCooldown=MathHelper.clamp(n.getInt("laserCooldown"),0,8);rocketCooldown=MathHelper.clamp(n.getInt("rocketCooldown"),0,24);
         turret=n.contains("turret",NbtElement.COMPOUND_TYPE)?SkyUfoTurret.read(n.getCompound("turret")):null;
         escorts.read(n,getUuid());
+        cargo.read(n);
     }
     @Override protected void writeCustomDataToNbt(NbtCompound n) {
         super.writeCustomDataToNbt(n);n.putInt("physicalUfoSchema",initialized?2:0);n.putBoolean("legacyThrusters",legacyThrusters);n.putBoolean("crashing",crashing);n.putBoolean("detonated",detonated);
@@ -298,5 +353,6 @@ public class SkyUfoEntity extends BlockBodyEntity {
         n.putString("destructionMode",destructionMode.name());n.putInt("laserCooldown",laserCooldown);n.putInt("rocketCooldown",rocketCooldown);
         if(turret!=null)n.put("turret",turret.write());
         escorts.write(n,getUuid());
+        cargo.write(n,this);
     }
 }

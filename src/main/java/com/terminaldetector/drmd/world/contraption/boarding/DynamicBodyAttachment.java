@@ -57,7 +57,7 @@ public final class DynamicBodyAttachment {
         });
     }
     public static State step(State state,Input input,List<BodyMotion> bodies,double width,double height,double seconds,Motion world) {
-        return step(state,input,bodies,width,height,seconds,world,false,false);
+        return step(state,input,bodies,width,height,seconds,world,false,false,1);
     }
     /** Already integrated suit velocity: shared moving-hull CCD without a second gravity,
      * walking motor, automatic frame turn or tangential foot friction. The flight model
@@ -71,14 +71,18 @@ public final class DynamicBodyAttachment {
             var allowed=world.move(state.feet,state.frame,state.velocity.scaled(seconds));
             return new State(state.feet.plus(allowed.displacement()),blockedVelocity(state.velocity,allowed.blockingNormals()),false,-1,state.frame,-1);
         }
-        return step(state,Input.idle(),bodies,width,height,seconds,world,true,false);
+        return step(state,Input.idle(),bodies,width,height,seconds,world,true,false,1);
     }
     /** Native loose-body forces were integrated already. Share the contact trajectory and
      * friction/reaction, without a walking motor, another gravity step or automatic frame turn. */
     public static State passiveContact(State state,List<BodyMotion> bodies,double width,double height,double seconds,Motion world) {
-        return step(state,Input.idle(),bodies,width,height,seconds,world,true,true);
+        return passiveContact(state,bodies,width,height,seconds,world,1);
     }
-    private static State step(State state,Input input,List<BodyMotion> bodies,double width,double height,double seconds,Motion world,boolean flight,boolean passive) {
+    static State passiveContact(State state,List<BodyMotion> bodies,double width,double height,double seconds,Motion world,double mass) {
+        if(!(mass>0)||!Double.isFinite(mass))throw new IllegalArgumentException("invalid actor mass");
+        return step(state,Input.idle(),bodies,width,height,seconds,world,true,true,mass);
+    }
+    private static State step(State state,Input input,List<BodyMotion> bodies,double width,double height,double seconds,Motion world,boolean flight,boolean passive,double mass) {
         if(!Double.isFinite(seconds)||seconds<=0||seconds>.05)throw new IllegalArgumentException("one bounded tick required");
         BodyBounds.finite(state.feet);BodyBounds.finite(state.velocity);
         Quat frame=state.frame;
@@ -139,7 +143,7 @@ public final class DynamicBodyAttachment {
                 velocity=velocity.plus((owner==null?new Vec3(0,-32,0):owner.acceleration((t+end)/2)).scaled(dt));
             }
             grounded=false;
-            var actor=new D6PhysicsBody().withMass(1).withInertia(D6Mat3.diagonal(1e12,1e12,1e12))
+            var actor=new D6PhysicsBody().withMass(mass).withInertia(D6Mat3.diagonal(1e12,1e12,1e12))
                 .withPosition(feet.plus(centreOffset)).withRotation(frame).withAngularVelocity(spin)
                 .withLinearVelocity(velocity.plus(spin.cross(centreOffset)));
             // Resolve a small old-pose overlap (e.g. bounded angular substeps), never chase an anchor.

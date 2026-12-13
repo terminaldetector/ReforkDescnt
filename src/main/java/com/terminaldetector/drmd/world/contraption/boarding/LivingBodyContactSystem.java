@@ -10,7 +10,8 @@ import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerWorldEvents;
 import net.minecraft.entity.EntityPose;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.effect.StatusEffects;
-import net.minecraft.entity.passive.CowEntity;
+import net.minecraft.entity.EntityType;
+import com.terminaldetector.drmd.entity.mob.TripodEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.Vec3d;
 import java.lang.ref.WeakReference;
@@ -23,9 +24,9 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.WeakHashMap;
 
-/** First living adapter: native dry upright Cow travel, followed by existing material contacts.
+/** Native dry upright ground travel, followed by existing material contacts.
  * AI, jump, native acceleration and post-move gravity keep their ordinary owners. No pose anchor.
- * Arbitrary actor frames/ship fields and other species deliberately remain outside this adapter.
+ * Riders, fluids and active local fields retain their original movement owner.
  * Like existing hull/player/item contact, this core collision path remains active in STANDARD;
  * PhysicsProfile controls optional destruction/conversion, not already existing hull material. */
 public final class LivingBodyContactSystem {
@@ -52,7 +53,13 @@ public final class LivingBodyContactSystem {
         ServerWorldEvents.UNLOAD.register((server, world) -> {PENDING.remove(world); SUPPORTS.remove(world);});
     }
     private static boolean eligible(LivingEntity actor) {
-        return actor.getClass() == CowEntity.class && actor.getWorld() instanceof ServerWorld
+        var type=actor.getType();
+        boolean ground=ActorFrames.supported(actor)||type==EntityType.STRIDER||type==EntityType.IRON_GOLEM
+            ||type==EntityType.RAVAGER||type==EntityType.SNOW_GOLEM||type==EntityType.MOOSHROOM
+            ||type==EntityType.HORSE||type==EntityType.DONKEY||type==EntityType.MULE
+            ||type==EntityType.CAT||type==EntityType.WOLF||type==EntityType.GOAT;
+        double width=actor instanceof TripodEntity?30:3,height=actor instanceof TripodEntity?50:4;
+        return ground && actor.getWorld() instanceof ServerWorld
             && actor.isAlive() && actor.getPose() == EntityPose.STANDING && !actor.isBaby()
             && !actor.hasNoGravity() && !actor.hasNoDrag() && !actor.hasVehicle() && !actor.hasPassengers()
             && !actor.noClip && !actor.isTouchingWater() && !actor.isInLava() && !actor.isFallFlying()
@@ -60,13 +67,13 @@ public final class LivingBodyContactSystem {
             && !actor.hasStatusEffect(StatusEffects.LEVITATION) && !actor.hasStatusEffect(StatusEffects.SLOW_FALLING)
             && GravityFields.sample(actor.getWorld(), actor.getPos()) == null
             && Double.isFinite(actor.getVelocity().lengthSquared()) && actor.getVelocity().lengthSquared() <= 64
-            && actor.getWidth() > 0 && actor.getWidth() <= 2 && actor.getHeight() > 0 && actor.getHeight() <= 3;
+            && actor.getWidth() > 0 && actor.getWidth() <= width && actor.getHeight() > 0 && actor.getHeight() <= height;
     }
     private static List<BlockBodyEntity> nearby(LivingEntity actor, Vec3d delta) {
-        return BodySpatialIndex.query(actor.getWorld(), actor.getBoundingBox().stretch(delta).expand(REACH));
+        return BodySpatialIndex.querySwept(actor.getWorld(), actor.getBoundingBox(), delta, REACH);
     }
     private static boolean nativeGravity(BodyMotion body) {
-        // Material may rotate freely under the world-up Cow. passiveContact already casts
+        // Material may rotate freely under the world-up actor. passiveContact already casts
         // the actual oriented hull and returns real normals/reactions without turning the actor.
         // Refuse artificial body fields: their local-up actor/force ownership is not implemented here.
         return !body.hasGravity();
@@ -80,18 +87,15 @@ public final class LivingBodyContactSystem {
     /** One actual native applyMovementInput move; its acceleration and later drag/gravity still run.
      * False means unowned native behavior, including UNKNOWN and unsupported actors/artificial fields. */
     public static boolean deferMove(LivingEntity actor, Vec3d delta, float slipperiness, boolean grounded) {
-        if (!eligible(actor)) return false;
-        var world = (ServerWorld)actor.getWorld();
-        if (!world.getServer().isOnThread()) throw new IllegalStateException("Living contact is server-owned");
-        var pending = PENDING.computeIfAbsent(world, ignored -> new LinkedHashMap<>());
-        pending.entrySet().removeIf(e -> e.getValue().tick != world.getTime());
-        // A second native travel/move in one tick has another owner: never silently discard it.
-        if (pending.size() >= MAX_ACTORS || pending.containsKey(actor.getUuid())) return false;
-        var supports = SUPPORTS.get(world);
-        var support = supports == null ? null : supports.get(actor.getUuid());
-        if (support != null && (support.actor.get() != actor || support.tick != world.getTime() - 1)) support = null;
-        var bodies = nearby(actor, delta);
-        if (bodies.size() > MAX_BODIES) return false;
+        if (!(actor.getWorld() instanceof ServerWorld world) || !(actor instanceof net.minecraft.entity.mob.MobEntity)
+            || !world.getServer().isOnThread() || !Double.isFinite(delta.lengthSquared()) || delta.lengthSquared()>64) return false;
+        var bodies=nearby(actor,delta);
+        var supports=SUPPORTS.get(world);
+        var support=supports==null?null:supports.get(actor.getUuid());
+        if(support!=null&&(support.actor.get()!=actor||support.tick!=world.getTime()-1))support=null;
+        if((bodies.isEmpty()&&support==null)||bodies.size()>MAX_BODIES||!eligible(actor))return false;
+        var pending=PENDING.get(world);
+        if(pending!=null&&(pending.size()>=MAX_ACTORS||pending.containsKey(actor.getUuid())))return false;
         boolean touched = false;
         double reach = .5;
         for (var body : bodies) {
@@ -99,8 +103,8 @@ public final class LivingBodyContactSystem {
             if (interacts(actor, motion, delta)) {
                 if (!nativeGravity(motion)) return false;
                 touched = true;
+                reach = Math.max(reach, .5 + motion.travelBound());
             }
-            reach = Math.max(reach, .5 + motion.travelBound());
         }
         if (!touched && support == null) return false;
         var geometry = new LooseItemWorldMotion(actor);
@@ -108,7 +112,7 @@ public final class LivingBodyContactSystem {
             || !world.isSpaceEmpty(actor, actor.getBoundingBox().contract(1e-7))) return false;
         double drag = grounded ? slipperiness * .91f : .91f; // same dry native float operator
         if (!Double.isFinite(drag) || drag < 0 || drag > 1) return false;
-        pending.put(actor.getUuid(), new Pending(actor, delta, drag, support));
+        PENDING.computeIfAbsent(world, ignored -> new LinkedHashMap<>()).put(actor.getUuid(), new Pending(actor, delta, drag, support));
         return true;
     }
     public static void nativeFinished(LivingEntity actor) {
@@ -161,7 +165,8 @@ public final class LivingBodyContactSystem {
             if (!geometry.available(actor.getBoundingBox().stretch(moving).expand(reach))) {nativeFallback(actor, p); continue;}
             var state = new DynamicBodyAttachment.State(BoardingSystem.pure(actor.getPos()),
                 BoardingSystem.pure(moving).scaled(20), false, -1);
-            var after = DynamicBodyAttachment.passiveContact(state, near, actor.getWidth(), actor.getHeight(), .05, geometry);
+            double mass=actor instanceof TripodEntity walker?walker.physicsMass():1;
+            var after = DynamicBodyAttachment.passiveContact(state, near, actor.getWidth(), actor.getHeight(), .05, geometry,mass);
             Vec3d carrier = p.previousSurface;
             boolean contact = false;
             if (after.grounded()) for (var body : near) if (body.id == after.support()) {

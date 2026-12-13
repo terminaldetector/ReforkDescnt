@@ -127,7 +127,7 @@ public final class ModEntities {
 			Identifier.of(DescentMod.MOD_ID, "tripod"),
 			EntityType.Builder.<com.terminaldetector.drmd.entity.mob.TripodEntity>create(
 							com.terminaldetector.drmd.entity.mob.TripodEntity::new, SpawnGroup.MONSTER)
-					.dimensions(3.2f, 6.0f)
+					.dimensions(4.8f, 10.0f).eyeHeight(8.2f)
 					.maxTrackingRange(96));
 
 	public static final EntityType<com.terminaldetector.drmd.entity.mob.ScannerEntity> SCANNER = ForgeRegistries.entity(Registries.ENTITY_TYPE,

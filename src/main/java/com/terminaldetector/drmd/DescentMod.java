@@ -71,6 +71,7 @@ public class DescentMod {
         com.terminaldetector.drmd.world.portal.PortalTravel.register();
         com.terminaldetector.drmd.world.portal.PortalExitInterest.register();
         com.terminaldetector.drmd.world.mega.SkyUfoCombat.register();
+        com.terminaldetector.drmd.world.mega.TripodCargo.register();
         com.terminaldetector.drmd.inventory.DroneInventoryHandler.register();
 		ModEntities.register();
 		ModBlocks.register();

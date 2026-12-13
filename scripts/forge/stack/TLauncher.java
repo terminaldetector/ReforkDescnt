@@ -128,24 +128,39 @@ final class TLauncher {
 
     private record Edit(Path file, String before, String after) {}
     private final List<Edit> changes = new ArrayList<>();
-    private final Set<Path> disabled = new LinkedHashSet<>();
+    private final Map<Path,UngravitySetup.Entry> backups = new LinkedHashMap<>();
+    private final Map<Path,UngravitySetup.Entry> previous = new LinkedHashMap<>();
     private final Pack pack;
-    private final UngravitySetup.Entry previous;
+
+    private void allowPrevious(int build, String forge, String neo) {
+        String name = "mods/drmd-6dof-1.1.36-stage-b.12.9-" + pack.loader + "." + build + ".jar";
+        var item = new UngravitySetup.Entry(pack.loader, name, pack.loader.equals("forge") ? forge : neo, "-");
+        previous.put(pack.root.resolve(name), item);
+    }
 
     boolean verifiedPrevious(Path path) throws IOException {
-        return path.equals(pack.root.resolve(previous.name())) && UngravitySetup.matches(path, previous);
+        var item = previous.get(path);
+        return item != null && UngravitySetup.matches(path, item);
     }
 
     private TLauncher(Pack pack, List<UngravitySetup.Entry> entries) throws IOException {
         this.pack = pack;
         var current = entries.stream().filter(e -> e.name().startsWith("mods/drmd-")).findFirst().orElseThrow();
-        previous = new UngravitySetup.Entry(pack.loader, "mods/drmd-6dof-1.1.36-stage-b.12.9-" + pack.loader + ".14.jar",
-                pack.loader.equals("forge") ? "746cc4bac460eb9530d64d1d3435d55e44be27f4ba9d623463de01e6ec5ef79c"
-                : "e6ed05880afa48a12233089d81beeaea12afcf587fb3c3f1c389ce638a5140b8", "-");
+        allowPrevious(14, "746cc4bac460eb9530d64d1d3435d55e44be27f4ba9d623463de01e6ec5ef79c",
+                "e6ed05880afa48a12233089d81beeaea12afcf587fb3c3f1c389ce638a5140b8");
+        allowPrevious(15, "48fc32f73c0bb44f00e3f261ac5d78d22eeb077b07efac39934458007d782a71",
+                "80eaebd39b54aa258e3eb9400680764d794d5b19d4a97e81bf17064de4b0d2bb");
         UngravitySetup.checkProfile(pack.root, entries, this);
-        for (var suffix : List.of("", OFF)) {
-            var oldFile = pack.root.resolve(previous.name() + suffix);
-            if (UngravitySetup.matches(oldFile, previous)) disabled.add(oldFile);
+        var upgrades = new HashSet<String>();
+        for (var item : previous.values()) {
+            for (var suffix : List.of("", OFF)) {
+                var oldFile = pack.root.resolve(item.name() + suffix);
+                if (!Files.exists(oldFile, NOFOLLOW_LINKS)) continue;
+                if (!UngravitySetup.matches(oldFile, item))
+                    throw new IOException("Не удалось подтвердить версию Ungravity " + oldFile);
+                backups.put(oldFile, item);
+                upgrades.add(item.name());
+            }
         }
         var targets = new HashSet<String>();
         for (var item : entries) {
@@ -154,7 +169,7 @@ final class TLauncher {
             Path off = pack.root.resolve(item.name() + OFF);
             if (Files.exists(off, NOFOLLOW_LINKS)) {
                 if (!UngravitySetup.matches(off, item)) throw new IOException("Другая версия отключённого файла " + off);
-                disabled.add(off);
+                backups.put(off, item);
             }
         }
         var mods = version(pack.data).get("mods");
@@ -166,7 +181,7 @@ final class TLauncher {
                 var path = value(meta, "path").replace('\\','/').toLowerCase(Locale.ROOT);
                 if (path.endsWith(OFF)) path = path.substring(0, path.length() - OFF.length());
                 if (!path.contains("/")) path = "mods/" + path;
-                if (path.equals(previous.name()) && (disabled.contains(pack.root.resolve(previous.name())) || disabled.contains(pack.root.resolve(previous.name() + OFF)))) {
+                if (upgrades.contains(path)) {
                     if (!value(meta, "url").isBlank() && !value(mod, "userInstall").equalsIgnoreCase("true"))
                         throw new IOException("Эту версию Ungravity обновляет сам TL MODS. Выберите чистую сборку.");
                     meta.addProperty("path", current.name());
@@ -215,7 +230,7 @@ final class TLauncher {
     }
 
     void activate() throws IOException {
-        if (changes.isEmpty() && disabled.isEmpty()) return;
+        if (changes.isEmpty() && backups.isEmpty()) return;
         var saved = Files.createTempDirectory(pack.root, ".ug-backup-");
         System.out.println("Резервная копия — " + saved);
         var changed = new ArrayList<Edit>();
@@ -228,9 +243,9 @@ final class TLauncher {
                 replace(edit.file, edit.after);
                 changed.add(edit);
             }
-            for (Path off : disabled) {
-                if ((off.equals(pack.root.resolve(previous.name())) || off.equals(pack.root.resolve(previous.name() + OFF)))
-                        && !UngravitySetup.matches(off, previous))
+            for (var backup : backups.entrySet()) {
+                Path off = backup.getKey();
+                if (!UngravitySetup.matches(off, backup.getValue()))
                     throw new IOException("Файл изменился во время установки " + off);
                 Files.move(off, saved.resolve(off.getFileName()));
                 moved.add(off);

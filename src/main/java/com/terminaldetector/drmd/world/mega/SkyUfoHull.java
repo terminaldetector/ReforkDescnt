@@ -86,7 +86,10 @@ public final class SkyUfoHull {
         for(var slot:SkyUfoWeapons.LASERS)cells.put(new StructureDelta.Cell(slot.getX(),slot.getY(),slot.getZ()),ModWorldBlocks.SHIP_LASER.getDefaultState());
         for(var slot:SkyUfoWeapons.ROCKETS)cells.put(new StructureDelta.Cell(slot.getX(),slot.getY(),slot.getZ()),ModWorldBlocks.SHIP_ROCKET.getDefaultState());
 
-		// Reactor core pedestal + ring lights
+		// Three physical suspension cells under the centre of the deck.
+        for(int y=-4;y<=-2;y++)cells.put(new StructureDelta.Cell(0,y,0),Blocks.IRON_BLOCK.getDefaultState());
+
+        // Reactor core pedestal + ring lights
         cells.put(new StructureDelta.Cell(3,-1,0),Blocks.GOLD_BLOCK.getDefaultState());
 		cells.put(new StructureDelta.Cell(0, 0, 0), Blocks.OBSIDIAN.getDefaultState());
 		StructureDelta.Cell core = new StructureDelta.Cell(0, 1, 0);

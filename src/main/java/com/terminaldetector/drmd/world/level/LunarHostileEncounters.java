@@ -6,6 +6,9 @@ import com.terminaldetector.drmd.ai.LunarDronePattern;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.entity.mob.ShapesInfantryEntity;
+import com.terminaldetector.drmd.entity.mob.TripodEntity;
+import com.terminaldetector.drmd.entity.mob.TripodClass;
+import com.terminaldetector.drmd.entity.mob.TripodSupport;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
@@ -83,7 +86,7 @@ public final class LunarHostileEncounters {
         for(var kind:FlightEnemyKind.values())out.add(new Variant(kind.id,kind.entityType(),kind.defaultRole,true,Special.NONE));
         out.add(new Variant("shapes_laser",ModEntities.SHAPES_INFANTRY,null,false,Special.NONE));
         out.add(new Variant("shapes_rocket",ModEntities.SHAPES_INFANTRY,null,false,Special.SHAPES_ROCKET));
-        out.add(new Variant("tripod",ModEntities.TRIPOD,null,false,Special.NONE));
+        for(var size:TripodClass.values())out.add(new Variant(size==TripodClass.LIGHT?"tripod":"tripod_"+size.id(),ModEntities.TRIPOD,null,false,Special.NONE));
         out.add(new Variant("scanner",ModEntities.SCANNER,null,true,Special.NONE));
         out.add(new Variant("spider_turret",ModEntities.SPIDER_TURRET,null,false,Special.NONE));
         out.add(new Variant("oblivion_seeker",ModEntities.OBLIVION_SEEKER,null,true,Special.NONE));
@@ -184,14 +187,22 @@ public final class LunarHostileEncounters {
             if(!LunarPatrol.inRange(scale,at))continue;
             var mob=choice.type.create(world);if(mob==null)continue;
             boolean close=false;for(var other:world.getServer().getPlayerManager().getPlayerList())if(other.getWorld()==world&&!other.isRemoved()&&other.isAlive()&&other.squaredDistanceTo(at)<20*20){close=true;break;}if(close){mob.discard();continue;}
+            if(mob instanceof TripodEntity walker){
+                var size=choice.key.equals("tripod")?TripodClass.LIGHT:TripodClass.parse(choice.key.substring(7));
+                walker.setTripodClass(size);
+            }
             if(mob instanceof DroneEntity drone&&choice.role!=null)drone.applyRole(choice.role);
             if(mob instanceof ShapesInfantryEntity&&choice.special==Special.SHAPES_ROCKET)mob.equipStack(EquipmentSlot.MAINHAND,new ItemStack(ModItems.ROCKET_DUAL));
             if(mob instanceof ReactorKeeperEntity keeper){keeper.setLunarEncounter();keeper.setAnchor(at);}
             if(mob instanceof EndReactorBossEntity boss){boss.setLunarEncounter();boss.setAnchor(at);}
             mob.refreshPositionAndAngles(at.x,at.y,at.z,player.getYaw()+180,0);
             var box=mob.getBoundingBox();
-            if(!world.getWorldBorder().contains(box)||!volumeLoaded(world,box.expand(1))||!world.shouldTickEntity(mob.getBlockPos())
+            if(!world.getWorldBorder().contains(box)||!volumeLoaded(world,box.expand(1),mob instanceof TripodEntity)||!world.shouldTickEntity(mob.getBlockPos())
                 ||!world.isSpaceEmpty(mob,box)||world.containsFluid(box)||overlap(world,mob,box)||!visible(world,mob,player)){mob.discard();continue;}
+            if(mob instanceof TripodEntity walker){
+                var support=TripodSupport.sample(walker);
+                if(!support.known()||support.mask()!=7){mob.discard();continue;}
+            }
             mob.setAiDisabled(false);mob.setPersistent();var follow=mob.getAttributeInstance(EntityAttributes.GENERIC_FOLLOW_RANGE);if(follow!=null)follow.setBaseValue(Math.max(96,follow.getBaseValue()));
             mob.setTarget(player);var lease=new Lease(player.getUuid(),choice.key,now,now+LIFETIME);
             if(!mob.addCommandTag(MARKER)||!mob.addCommandTag(tag(state,lease))||!state.reserve(mob.getUuid(),lease)){mob.discard();return;}
@@ -223,12 +234,14 @@ public final class LunarHostileEncounters {
         }
         return null;
     }
-    private static boolean volumeLoaded(ServerWorld world,Box box){
+    private static boolean volumeLoaded(ServerWorld world,Box box,boolean walker){
         if(box.minY<world.getBottomY()||box.maxY>=world.getTopY())return false;
         int x0=MathHelper.floor(box.minX),x1=MathHelper.floor(box.maxX);
         int y0=MathHelper.floor(box.minY),y1=MathHelper.floor(box.maxY);
         int z0=MathHelper.floor(box.minZ),z1=MathHelper.floor(box.maxZ);
-        if((long)(x1-x0+1)*(y1-y0+1)*(z1-z0+1)>512)return false;
+        // Even a 10-block scout exceeds the old 512-cell limit with the one-block halo.
+        if((long)(x1-x0+1)*(y1-y0+1)*(z1-z0+1)>(walker?65536:512))return false;
+        if((long)((x1>>4)-(x0>>4)+1)*((y1>>4)-(y0>>4)+1)*((z1>>4)-(z0>>4)+1)>64)return false;
         var access=WorldAccess.of(world);
         for(int x=x0>>4;x<=x1>>4;x++)for(int y=y0>>4;y<=y1>>4;y++)for(int z=z0>>4;z<=z1>>4;z++){
             if(!access.isVolumeAvailable(new D6ChunkPos(x,y,z)))return false;
