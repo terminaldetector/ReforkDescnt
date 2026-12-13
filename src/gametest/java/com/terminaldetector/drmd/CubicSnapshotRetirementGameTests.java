@@ -4,7 +4,8 @@ import com.terminaldetector.drmd.d6.*;
 import com.terminaldetector.drmd.world.DrmdServerConfig;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.cubic.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.test.*;
@@ -14,7 +15,8 @@ import java.nio.file.*;
 import java.util.*;
 
 /** Retire obsolete capture only AFTER actual native parity. No old/user cache is removed by main. */
-public final class CubicSnapshotRetirementGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.cubicsnapshotretirementgametests")
+public final class CubicSnapshotRetirementGameTests {
     private static Path root(TestContext c){var w=c.getWorld();return w.getServer().getSavePath(WorldSavePath.ROOT).resolve("drmd/cubes").resolve(w.getRegistryKey().getValue().getNamespace()).resolve(w.getRegistryKey().getValue().getPath());}
     private static Set<String> files(Path root,D6ChunkPos centre){
         try{if(!Files.exists(root))return Set.of();try(var stream=Files.walk(root)){return stream.filter(Files::isRegularFile).map(p->root.relativize(p).toString()).filter(name->wantedFile(name,centre)).collect(java.util.stream.Collectors.toSet());}}

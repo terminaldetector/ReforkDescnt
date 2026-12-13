@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.world.level;
 
+import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
+
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import com.terminaldetector.drmd.DescentMod;
@@ -42,7 +44,7 @@ public record LunarTerrain(DensityFunction ground, DensityFunction roughness) im
 	private static final CodecHolder<LunarTerrain> CODEC_HOLDER = CodecHolder.of(CODEC);
 
 	public static void register() {
-		Registry.register(Registries.DENSITY_FUNCTION_TYPE, Identifier.of(DescentMod.MOD_ID, "lunar_terrain"), CODEC);
+		ForgeRegistries.register(Registries.DENSITY_FUNCTION_TYPE, Identifier.of(DescentMod.MOD_ID, "lunar_terrain"), CODEC);
 	}
 
 	@Override

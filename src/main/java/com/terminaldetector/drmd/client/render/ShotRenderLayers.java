@@ -1,6 +1,6 @@
 package com.terminaldetector.drmd.client.render;
 
-import net.fabricmc.fabric.api.client.rendering.v1.CoreShaderRegistrationCallback;
+import com.terminaldetector.drmd.forge.client.rendering.v1.CoreShaderRegistrationCallback;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.RenderPhase;
 import net.minecraft.client.render.VertexFormat;

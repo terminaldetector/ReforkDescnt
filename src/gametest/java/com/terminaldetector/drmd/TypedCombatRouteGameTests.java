@@ -2,7 +2,8 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.ai.DroneSwarmAi;
 import com.terminaldetector.drmd.entity.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
@@ -13,7 +14,8 @@ import net.minecraft.world.RaycastContext;
 import java.util.*;
 
 /** Default combat roles must obtain a real firing lane through cover, without a test-supplied route. */
-public final class TypedCombatRouteGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.typedcombatroutegametests")
+public final class TypedCombatRouteGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="typed-route-orb",tickLimit=500)
     public void orbFindsFiringLaneThroughOffsetCover(TestContext c){check(c,FlightEnemyKind.ORB);}
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="typed-route-rocket",tickLimit=500)

@@ -5,7 +5,8 @@ import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.flight.FlightSystem;
 import com.terminaldetector.drmd.flight.GrappleAnchor;
 import com.terminaldetector.drmd.world.LocalOrientation;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
@@ -13,7 +14,8 @@ import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
 
 /** UG-001/005/009/021: exercise the actual player/vehicle lifecycle and velocity assignment. */
-public final class FlightRecoveryGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.flightrecoverygametests")
+public final class FlightRecoveryGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE)
     public void explicitOffDismountsAndCannotBeRearmedByTheOldHull(TestContext context) {
         var world=context.getWorld(); var player=context.createMockCreativeServerPlayerInWorld();

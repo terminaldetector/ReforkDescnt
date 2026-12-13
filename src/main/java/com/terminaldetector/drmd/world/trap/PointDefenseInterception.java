@@ -9,7 +9,7 @@ import com.terminaldetector.drmd.weapon.projectile.*;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.mechanism.*;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
-import net.fabricmc.fabric.api.event.lifecycle.v1.*;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
 import net.minecraft.entity.*;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.TypeFilter;

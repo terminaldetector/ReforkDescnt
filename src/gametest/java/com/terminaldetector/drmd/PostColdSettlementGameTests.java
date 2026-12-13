@@ -5,7 +5,8 @@ import com.terminaldetector.drmd.physics.ragdoll.RagdollDebrisGroups;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.fixture.city.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.entity.*;
 import net.minecraft.nbt.*;
 import net.minecraft.registry.*;
@@ -16,7 +17,8 @@ import net.minecraft.world.PersistentState;
 import java.util.*;
 
 /** Separate opt-in two-process proof. Never part of the running elapsed-time soak. */
-public final class PostColdSettlementGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.postcoldsettlementgametests")
+public final class PostColdSettlementGameTests {
     static final int TICK_LIMIT=60_000;
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="post-cold-authored-settlement",tickLimit=TICK_LIMIT)
     public void aRealSavedAuthoredSettlementReceivesNativeExplosionAndPhysicalCleanupAfterAnotherColdRestart(TestContext c){

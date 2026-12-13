@@ -2,9 +2,9 @@ package com.terminaldetector.drmd.gate;
 
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.world.access.*;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerLifecycleEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import java.nio.file.*;
 import java.util.*;
 
@@ -33,7 +33,7 @@ public final class NativeCubeLifecycleGate {
                 throw new IllegalStateException("Vertical unload test lost the retained parent column's near marker");
             subscription[0].close();done[0]=true;
             try {
-                Files.writeString(FabricLoader.getInstance().getGameDir().resolve("native-cube-lifecycle-ok.json"),
+                Files.writeString(PlatformLoader.getInstance().getGameDir().resolve("native-cube-lifecycle-ok.json"),
                     "{\"status\":\"OBSERVED_NATIVE_LOAD_UNLOAD_PASS\",\"cube\":[0,143,0],\"parentColumnRetained\":true,\"singleExternalTicket\":true,\"observerTickets\":0,\"ticks\":"+ticks[0]+",\"events\":"+events.size()+"}\n");
             }catch(java.io.IOException failure){throw new IllegalStateException(failure);}
             System.out.println("CUBIC_LIFECYCLE_PASS ticks="+ticks[0]+" events="+events);

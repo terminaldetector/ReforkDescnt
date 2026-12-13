@@ -2,7 +2,8 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.ai.*;
 import com.terminaldetector.drmd.entity.ModEntities;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.entity.*;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.effect.*;
@@ -10,7 +11,8 @@ import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 
 /** Real target selectors; no setTarget calls or manual entity ticks. */
-public final class DroneTargetVolumeGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.dronetargetvolumegametests")
+public final class DroneTargetVolumeGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="drone-target-up",tickLimit=140)
     public void acquiresTargetTwentyBlocksAbove(TestContext c){acquire(c,20,ModEntities.DRONE);}
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="drone-target-down",tickLimit=140)

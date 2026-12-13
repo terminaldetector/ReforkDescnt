@@ -5,7 +5,8 @@ import com.terminaldetector.drmd.weapon.core.*;
 import com.terminaldetector.drmd.weapon.projectile.*;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.terminaldetector.drmd.world.trap.DefenseTurrets;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.passive.CowEntity;
@@ -16,7 +17,8 @@ import java.util.*;
 
 /** Natural scheduled-block/ordinary-missile baseline. No defensive-fire call,
  * fake owner, entity tick, follow teleport, hit injection or in-flight rewrite. */
-public final class PointDefenseInterceptionGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.pointdefenseinterceptiongametests")
+public final class PointDefenseInterceptionGameTests {
     private static final class Rig implements AutoCloseable {
         final TestContext c;
         final ServerWorld world;

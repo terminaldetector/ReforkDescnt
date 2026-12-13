@@ -5,7 +5,8 @@ import com.terminaldetector.drmd.entity.ProjectileEntity;
 import com.terminaldetector.drmd.inventory.*;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import io.netty.channel.embedded.EmbeddedChannel;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.entity.Entity;
 import net.minecraft.inventory.SimpleInventory;
@@ -20,7 +21,8 @@ import java.util.*;
 
 /** Actual registered items through the server receiver and arsenal tick.
  * This layer deliberately does not claim native client/packet acceptance. */
-public final class DroneTriggerEdgeGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.dronetriggeredgegametests")
+public final class DroneTriggerEdgeGameTests {
     private static final class Rig implements AutoCloseable {
         final TestContext c;
         final ServerPlayerEntity p;

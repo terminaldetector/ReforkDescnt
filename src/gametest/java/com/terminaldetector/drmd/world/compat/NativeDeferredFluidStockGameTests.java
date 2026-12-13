@@ -2,8 +2,9 @@ package com.terminaldetector.drmd.world.compat;
 
 import com.terminaldetector.drmd.stock.SurfaceStockFixtureState;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
-import net.fabricmc.loader.api.FabricLoader;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.block.Blocks;
 import net.minecraft.fluid.FlowableFluid;
 import net.minecraft.fluid.Fluids;
@@ -16,10 +17,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 /** Fresh ordinary-profile STOCK controls, selected only by the dedicated focus helper. */
-public final class NativeDeferredFluidStockGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.nativedeferredfluidstockgametests")
+public final class NativeDeferredFluidStockGameTests {
     private static void stock(TestContext c) {
         var world=c.getWorld();
-        var actual=FabricLoader.getInstance().getGameDir().toAbsolutePath().normalize();
+        var actual=PlatformLoader.getInstance().getGameDir().toAbsolutePath().normalize();
         var expected=System.getProperty("drmd.test.surfaceStock.directory","");
         c.assertTrue(!expected.isBlank()&&actual.equals(Path.of(expected).toAbsolutePath().normalize()),"dedicated fresh STOCK gate required");
         c.assertTrue(SurfaceStockFixtureState.ENABLED&&SurfaceStockFixtureState.selected&&!SurfaceStockFixtureState.enabled.contains(SurfaceStockFixtureState.LEGACY)&&SurfaceStockFixtureState.disabled.contains(SurfaceStockFixtureState.LEGACY),"actual ordinary profile selected before registry loading");

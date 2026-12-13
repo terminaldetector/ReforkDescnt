@@ -1,6 +1,6 @@
 {
   "required": true,
-  "package": "com.terminaldetector.drmd.aerisfixture",
+  "package": "com.terminaldetector.drmd.aerisfixture.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "AerisDataPackSelectionProbe"

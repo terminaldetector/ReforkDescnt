@@ -3,6 +3,6 @@
   "minVersion": "0.8",
   "package": "com.terminaldetector.drmd.assemblyprobe.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["AssemblyWorldWriteMixin"],
+  "mixins": ["AssemblyWorldWriteMixin", "TrackingProbe", "DamageProbe"],
   "injectors": {"defaultRequire": 1}
 }

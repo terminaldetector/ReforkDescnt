@@ -4,7 +4,7 @@ import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.physics.collision.*;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
-import net.fabricmc.fabric.api.event.lifecycle.v1.*;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
 import net.minecraft.server.world.*;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.BlockPos;

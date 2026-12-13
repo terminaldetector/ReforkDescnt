@@ -5,7 +5,8 @@ import com.terminaldetector.drmd.entity.ProjectileEntity;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.registry.RegistryKeys;
@@ -23,7 +24,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-public final class GeneratedWorldDestructionGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.generatedworlddestructiongametests")
+public final class GeneratedWorldDestructionGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="world-generated-oak-rocket",tickLimit=120)
     public void aRealRocketFellsAnOakPlacedByTheVanillaConfiguredFeature(TestContext c) {
         var world=c.getWorld();var root=c.getAbsolutePos(new BlockPos(9,160,9));

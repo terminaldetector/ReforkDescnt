@@ -122,7 +122,7 @@ public final class DiagServerTick {
 	 * Close the tick that just ended at {@code now} and start the next.
 	 *
 	 * <p>Called from a tick handler, and deliberately indifferent to where in the order it runs.
-	 * Fabric fires handlers in registration order, which depends on class-initialisation order and is
+	 * The event bridge fires handlers in registration order, which depends on class-initialisation order and is
 	 * not something a diagnostic should depend on; whichever handler this lands between, every bucket
 	 * closed here holds exactly one tick's work, offset by at most one tick boundary. An average over
 	 * thousands of ticks does not notice that, and a worst-tick figure lands on the tick next door at

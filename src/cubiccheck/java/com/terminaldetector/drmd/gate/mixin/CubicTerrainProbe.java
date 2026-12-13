@@ -1,36 +1,42 @@
 package com.terminaldetector.drmd.gate.mixin;
 
 import com.terminaldetector.drmd.client.render.terrain.HybridTerrainModel;
-import com.terminaldetector.drmd.world.geometry.HybridMesh;
 import com.terminaldetector.drmd.gate.CubicTerrainCheck;
-import net.fabricmc.fabric.api.renderer.v1.material.RenderMaterial;
-import net.fabricmc.fabric.api.renderer.v1.mesh.QuadEmitter;
-import net.fabricmc.fabric.api.renderer.v1.render.RenderContext;
+import com.terminaldetector.drmd.gate.NativeHybridCavityCheck;
+import com.terminaldetector.drmd.world.geometry.HybridMesh;
 import net.minecraft.block.BlockState;
 import net.minecraft.client.render.model.BakedModel;
 import net.minecraft.client.render.model.BakedQuad;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.random.Random;
 import net.minecraft.world.BlockRenderView;
-import java.util.function.Supplier;
+import net.minecraftforge.client.model.data.ModelData;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin(value=HybridTerrainModel.class,remap=false)
+import java.util.List;
+
+@Mixin(value = HybridTerrainModel.class, remap = false)
 public abstract class CubicTerrainProbe {
-    @Inject(method="emitBlockQuads",at=@At("HEAD"),remap=false)
-    private void begin(BlockRenderView world,BlockState state,BlockPos pos,Supplier<Random> random,RenderContext context,CallbackInfo ci) {
-        CubicTerrainCheck.begin(state,pos);com.terminaldetector.drmd.gate.NativeHybridCavityCheck.begin(world,state,pos);
+    @Inject(method = "getModelData", at = @At("HEAD"), remap = false)
+    private void begin(BlockRenderView world, BlockPos pos, BlockState state, ModelData data,
+                       CallbackInfoReturnable<ModelData> ci) {
+        CubicTerrainCheck.begin(state, pos);
+        NativeHybridCavityCheck.begin(world, state, pos);
     }
-    @Inject(method="emitBlockQuads",at=@At("RETURN"),remap=false)
-    private void end(CallbackInfo ci){CubicTerrainCheck.end();com.terminaldetector.drmd.gate.NativeHybridCavityCheck.end();}
-    @Inject(method="emit",at=@At("HEAD"),remap=false)
-    private static void emitted(QuadEmitter out,HybridMesh.Face face,int[] order,BakedQuad template,
-            RenderMaterial material,int colour,BakedModel source,CallbackInfo ci) {
+
+    @Inject(method = "getModelData", at = @At("RETURN"), remap = false)
+    private void end(CallbackInfoReturnable<ModelData> ci) {
+        CubicTerrainCheck.end();
+        NativeHybridCavityCheck.end();
+    }
+
+    @Inject(method = "emit", at = @At("TAIL"), remap = false)
+    private static void emitted(List<BakedQuad> out, HybridMesh.Face face, int[] order, BakedQuad template,
+                                int colour, BakedModel source, boolean emissive, CallbackInfo ci) {
         CubicTerrainCheck.face(face);
+        NativeHybridCavityCheck.emitted(face, order);
     }
-    @Inject(method="emit",at=@At("RETURN"),remap=false)
-    private static void hybridAfter(QuadEmitter out,HybridMesh.Face face,int[] order,BakedQuad template,
-            RenderMaterial material,int colour,BakedModel source,CallbackInfo ci){com.terminaldetector.drmd.gate.NativeHybridCavityCheck.emitted(face,order);}
 }

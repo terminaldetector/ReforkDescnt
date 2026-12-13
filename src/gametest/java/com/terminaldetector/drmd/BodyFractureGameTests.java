@@ -2,14 +2,16 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.world.contraption.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 import java.util.*;
 import java.util.stream.Collectors;
 
-public final class BodyFractureGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.bodyfracturegametests")
+public final class BodyFractureGameTests {
     private BlockBodyEntity line(TestContext c,int count) {
         var cells=new ArrayList<BlockBodyEntity.Cell>();for(int i=0;i<count;i++)cells.add(new BlockBodyEntity.Cell(new BlockPos(i,0,0),Blocks.IRON_BLOCK.getDefaultState()));
         var w=c.getWorld();for(int x=1023;x<=1033;x++)for(int z=1023;z<=1025;z++)w.getChunk(x,z);

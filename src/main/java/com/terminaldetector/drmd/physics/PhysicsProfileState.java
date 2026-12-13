@@ -24,7 +24,7 @@ public final class PhysicsProfileState extends PersistentState {
     public void set(PhysicsProfile value) {if(profile!=value){profile=value;markDirty();}}
     public static boolean expanded(ServerWorld world) {return get(world).profile==PhysicsProfile.EXPANDED;}
     public static void sync(ServerPlayerEntity player) {
-        net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
+        com.terminaldetector.drmd.forge.networking.v1.ServerPlayNetworking.send(player,
                 new com.terminaldetector.drmd.network.ModNetworking.PhysicsProfilePayload(get(player.getServerWorld()).profile.name(),player.hasPermissionLevel(2)));
     }
     public static void request(ServerPlayerEntity player,PhysicsProfile desired) {

@@ -1,8 +1,8 @@
 package com.terminaldetector.drmd.world.contraption;
 
 import com.terminaldetector.drmd.world.geometry.OrganicMaterials;
-import net.fabricmc.fabric.api.event.lifecycle.v1.*;
-import net.fabricmc.fabric.api.networking.v1.*;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
+import com.terminaldetector.drmd.forge.networking.v1.*;
 import net.minecraft.block.Block;
 import net.minecraft.entity.*;
 import net.minecraft.entity.player.PlayerEntity;

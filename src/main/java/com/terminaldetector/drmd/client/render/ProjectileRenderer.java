@@ -204,7 +204,7 @@ public class ProjectileRenderer extends EntityRenderer<ProjectileEntity> {
 		// below (cross product of each face's own edges) shows all six *are* wound consistently
 		// outward — the "not wound consistently" claim this comment used to make was stale, left over
 		// from before these coordinates were last touched. What's actually unresolved is the other
-		// half of the question: whether getEntitySolid culls backfaces at all in this MC/Fabric
+		// half of the question: whether getEntitySolid culls backfaces at all in this MC/Forge
 		// version's RenderPhase setup, and if so, which winding it treats as front — this project has
 		// no decompiled Minecraft source and no live client available to check either way. See quad()
 		// below for how that is made not to matter.

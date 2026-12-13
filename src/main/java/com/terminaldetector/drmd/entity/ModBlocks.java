@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.entity;
 
+import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
+
 import com.terminaldetector.drmd.DescentMod;
 import net.minecraft.block.AbstractBlock;
 import net.minecraft.block.Block;
@@ -38,8 +40,8 @@ public final class ModBlocks {
 
 	private static Block register(String id, Block block) {
 		Identifier ident = Identifier.of(DescentMod.MOD_ID, id);
-		Registry.register(Registries.BLOCK, ident, block);
-		Registry.register(Registries.ITEM, ident, new BlockItem(block, new Item.Settings()));
+		ForgeRegistries.register(Registries.BLOCK, ident, block);
+		ForgeRegistries.register(Registries.ITEM, ident, new BlockItem(block, new Item.Settings()));
 		return block;
 	}
 

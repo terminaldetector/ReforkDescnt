@@ -2,7 +2,8 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.world.LegacyGeneration;
 import com.terminaldetector.drmd.world.gen.ModWorldgen;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.registry.Registries;
 import net.minecraft.test.*;
 import net.minecraft.util.Identifier;
@@ -16,7 +17,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** Routing regression only: test-only fail-fast observation prevents the forbidden old
  * generator from materializing a huge arena on the negative; no fake block/height is returned. */
-public final class LegacyFeatureAdmissionGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.legacyfeatureadmissiongametests")
+public final class LegacyFeatureAdmissionGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="retired-feature-admission")
     public void savedConfiguredFeatureIdIsAnInertPlaceholderBeforeAnyWorldRead(TestContext c){
         c.assertTrue(LegacyGeneration.retired(),"fixture requires the actual retired policy");

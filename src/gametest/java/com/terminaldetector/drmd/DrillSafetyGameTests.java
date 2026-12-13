@@ -12,7 +12,8 @@ import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
 import com.terminaldetector.drmd.world.micro.TunnelCarving;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.item.Item;
@@ -31,7 +32,8 @@ import net.minecraft.world.GameRules;
 import java.util.ArrayList;
 import java.util.UUID;
 
-public final class DrillSafetyGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.drillsafetygametests")
+public final class DrillSafetyGameTests {
     @GameTest(templateName = "drmd:collapse_lab")
     public void poweredDrillStoresAcceptedLootAndDropsOnlyOverflow(TestContext context) {
         var world = context.getWorld();

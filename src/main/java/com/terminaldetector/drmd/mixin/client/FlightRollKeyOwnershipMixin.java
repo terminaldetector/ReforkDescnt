@@ -3,7 +3,7 @@ package com.terminaldetector.drmd.mixin.client;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.flight.UfoControlClient;
 import com.terminaldetector.drmd.client.input.DescentKeybinds;
-import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import com.terminaldetector.drmd.forge.client.keybinding.v1.KeyBindingHelper;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.KeyBinding;
 import org.spongepowered.asm.mixin.Mixin;

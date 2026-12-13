@@ -3,10 +3,8 @@ package com.terminaldetector.drmd.world.engineer;
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
-import net.fabricmc.fabric.api.transfer.v1.item.ItemStorage;
-import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
-import net.fabricmc.fabric.api.transfer.v1.storage.Storage;
-import net.fabricmc.fabric.api.transfer.v1.transaction.Transaction;
+import net.minecraftforge.common.capabilities.ForgeCapabilities;
+import net.minecraftforge.items.IItemHandler;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.item.ItemStack;
@@ -26,12 +24,12 @@ final class DrillRigOutput {
         this.outlet = rig.up();
     }
 
-    private Storage<ItemVariant> receiver() {
+    private IItemHandler receiver() {
         var state = WorldAccess.of(world).readIfLoaded(outlet).orElse(null);
         if (state == null || state.isAir() || !WorldEditSafety.neighbourhoodLoaded(world, outlet)) return null;
         var owner = state.hasBlockEntity() ? world.getBlockEntity(outlet) : null;
         try {
-            return ItemStorage.SIDED.find(world, outlet, state, owner, Direction.DOWN);
+            return owner == null ? null : owner.getCapability(ForgeCapabilities.ITEM_HANDLER, Direction.DOWN).orElse(null);
         } catch (RuntimeException unavailable) {
             report(unavailable);
             return null;
@@ -61,19 +59,18 @@ final class DrillRigOutput {
         DescentMod.LOGGER.warn("A drill output provider failed; returning unaccepted loot at the cut", failure);
     }
 
-    private static void insert(Storage<ItemVariant> storage, ItemStack stack) {
-        try (var tx = Transaction.openOuter()) {
-            long moved;
-            try {
-                moved = storage.insert(ItemVariant.of(stack), stack.getCount(), tx);
-            } catch (RuntimeException unavailable) {
-                // Leaving the uncommitted transaction restores a conforming provider's slot.
-                report(unavailable);
-                return;
+    private static void insert(IItemHandler storage, ItemStack stack) {
+        // Forge commits per slot. Keep only the unaccepted quantity even if a later slot fails.
+        try {
+            for (int slot = 0; !stack.isEmpty() && slot < storage.getSlots(); slot++) {
+                var left = storage.insertItem(slot, stack.copy(), false);
+                if (left.isEmpty()) stack.setCount(0);
+                else if (left.getCount() <= stack.getCount() && ItemStack.areItemsAndComponentsEqual(left, stack)) {
+                    stack.setCount(left.getCount());
+                } else throw new IllegalStateException("Invalid drill receiver remainder");
             }
-            if (moved <= 0 || moved > stack.getCount()) return;
-            tx.commit();
-            stack.decrement((int)moved);
+        } catch (RuntimeException unavailable) {
+            report(unavailable);
         }
     }
 }

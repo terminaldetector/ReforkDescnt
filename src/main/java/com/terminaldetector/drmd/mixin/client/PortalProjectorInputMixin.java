@@ -2,7 +2,7 @@ package com.terminaldetector.drmd.mixin.client;
 
 import com.terminaldetector.drmd.world.portal.gun.PortalProjectorItem;
 import com.terminaldetector.drmd.network.ModNetworking;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.Hand;
 import org.spongepowered.asm.mixin.Mixin;

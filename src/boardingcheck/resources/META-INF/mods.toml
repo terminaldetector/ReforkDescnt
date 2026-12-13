@@ -1,0 +1,15 @@
+modLoader="javafml"
+loaderVersion="[52,53)"
+license="MIT"
+
+[[mods]]
+modId="drmd_boardingcheck"
+version="0.0.1"
+displayName="DRMD production boarding regression"
+
+[[dependencies.drmd_boardingcheck]]
+modId="drmd"
+mandatory=true
+versionRange="[1,)"
+ordering="AFTER"
+side="BOTH"

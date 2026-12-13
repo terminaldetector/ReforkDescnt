@@ -5,7 +5,7 @@ import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.entity.mob.*;
 import com.terminaldetector.drmd.mixin.client.CameraAccessor;
 import com.terminaldetector.drmd.world.gravity.*;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.*;
 import net.minecraft.client.render.Camera;
 import net.minecraft.client.util.ScreenshotRecorder;

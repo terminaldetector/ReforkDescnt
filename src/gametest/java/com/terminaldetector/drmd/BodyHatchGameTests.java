@@ -6,7 +6,8 @@ import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.physics.collision.*;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.world.contraption.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.block.enums.BlockHalf;
 import net.minecraft.entity.ItemEntity;
@@ -21,7 +22,8 @@ import net.minecraft.world.GameMode;
 import java.util.*;
 
 /** Unregistered source candidate: real local geometry/USE/atomic refusal, no client proof. */
-public final class BodyHatchGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.bodyhatchgametests")
+public final class BodyHatchGameTests {
     private static final BlockPos CELL=BlockPos.ORIGIN;
     private static BlockState hatch(boolean open) {
         return Blocks.OAK_TRAPDOOR.getDefaultState().with(Properties.OPEN,open);

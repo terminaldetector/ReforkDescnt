@@ -17,7 +17,7 @@ import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.weapon.registry.WeaponRegistry;
 import com.terminaldetector.drmd.world.event.WorldEventState;
-import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import com.terminaldetector.drmd.forge.command.v2.CommandRegistrationCallback;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.server.command.CommandManager;

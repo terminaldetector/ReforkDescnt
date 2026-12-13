@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.world.gen;
 
+import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
+
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.ai.AiRole;
 import com.terminaldetector.drmd.entity.DroneEntity;
@@ -7,7 +9,7 @@ import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.world.WorldRules;
 import com.terminaldetector.drmd.world.gen2.MacroEntry;
 import com.terminaldetector.drmd.world.gen2.MacroWorld;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerChunkEvents;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.Registry;
 import net.minecraft.server.world.ServerWorld;
@@ -48,7 +50,7 @@ public final class ModWorldgen {
 	}
 
 	public static void register() {
-		Registry.register(Registries.FEATURE, Identifier.of(DescentMod.MOD_ID, "industrial_underground"), INDUSTRIAL);
+		ForgeRegistries.register(Registries.FEATURE, Identifier.of(DescentMod.MOD_ID, "industrial_underground"), INDUSTRIAL);
 		// The feature stays registered either way — only the live placement is parked, so existing
 		// worlds and the /d6 commands keep working.
 		if (!com.terminaldetector.drmd.world.WorldFeatures.MACRO_WORLDGEN) {

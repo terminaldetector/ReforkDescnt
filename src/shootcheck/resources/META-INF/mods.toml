@@ -1,0 +1,15 @@
+modLoader="javafml"
+loaderVersion="[52,53)"
+license="MIT"
+
+[[mods]]
+modId="drmd_shootcheck"
+version="1.0.0"
+displayName="DRMD isolated weapon verification"
+
+[[dependencies.drmd_shootcheck]]
+modId="drmd"
+mandatory=true
+versionRange="[1,)"
+ordering="AFTER"
+side="BOTH"

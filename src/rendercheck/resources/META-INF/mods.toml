@@ -1,0 +1,15 @@
+modLoader="javafml"
+loaderVersion="[52,53)"
+license="MIT"
+
+[[mods]]
+modId="drmd_rendercheck"
+version="1.0.0"
+displayName="DRMD isolated render verification"
+
+[[dependencies.drmd_rendercheck]]
+modId="drmd"
+mandatory=true
+versionRange="[1,)"
+ordering="AFTER"
+side="BOTH"

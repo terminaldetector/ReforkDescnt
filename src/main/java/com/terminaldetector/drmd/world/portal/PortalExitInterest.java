@@ -6,7 +6,7 @@ import com.terminaldetector.drmd.physics.collision.BodyBounds;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.contraption.BodyVolumeLeases;
 import com.terminaldetector.drmd.world.contraption.BodyVolumePlan;
-import net.fabricmc.fabric.api.event.lifecycle.v1.*;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
 import net.minecraft.server.world.*;
 import net.minecraft.util.math.*;
 import java.util.*;

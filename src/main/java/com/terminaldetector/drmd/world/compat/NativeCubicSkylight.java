@@ -1,7 +1,7 @@
 package com.terminaldetector.drmd.world.compat;
 
 import com.terminaldetector.drmd.DescentMod;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
@@ -193,7 +193,7 @@ public final class NativeCubicSkylight {
     private static Api api() {
         if (!initialized) {
             initialized = true;
-            if (FabricLoader.getInstance().isModLoaded("bettercubicchunks")) {
+            if (PlatformLoader.getInstance().isModLoaded("bettercubicchunks")) {
                 try {
                     api = new Api();
                     DescentMod.LOGGER.info("[drmd cubic light] bounded native sky-source repair enabled");

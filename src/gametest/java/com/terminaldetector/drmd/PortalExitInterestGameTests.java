@@ -4,7 +4,8 @@ import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.portal.PortalExitInterest;
 import com.terminaldetector.drmd.world.portal.mirror.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Block;
 import net.minecraft.network.*;
 import net.minecraft.server.network.*;
@@ -17,7 +18,8 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Actual BE/ordinary-world ticket progress. Unknown-exit loading is not a portal traversal claim. */
-public final class PortalExitInterestGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.portalexitinterestgametests")
+public final class PortalExitInterestGameTests {
     private static final AtomicInteger IDS=new AtomicInteger();
     private static final class Fixture implements AutoCloseable {
         final TestContext c;final BlockPos source,destination;final AiFixtureChunks chunks;

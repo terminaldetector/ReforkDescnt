@@ -2,7 +2,7 @@ package com.terminaldetector.drmd.client.planet;
 
 import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.world.World;
 

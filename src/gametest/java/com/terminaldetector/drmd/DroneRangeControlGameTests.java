@@ -2,14 +2,16 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.ai.*;
 import com.terminaldetector.drmd.entity.ModEntities;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.entity.EntityType;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 import java.util.*;
 
 /** Real goal motion in free space; a single target assignment isolates role steering from detection. */
-public final class DroneRangeControlGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.dronerangecontrolgametests")
+public final class DroneRangeControlGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="drone-range-flank",tickLimit=160)
     public void interceptorClosesLongRangeWhileFlanking(TestContext c){check(c,AiRole.INTERCEPTOR,24,0,22);}
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="drone-range-hold",tickLimit=160)

@@ -8,7 +8,8 @@ import com.terminaldetector.drmd.physics.collision.*;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.world.contraption.*;
 import io.netty.channel.embedded.EmbeddedChannel;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.block.enums.*;
 import net.minecraft.entity.ItemEntity;
@@ -24,7 +25,8 @@ import net.minecraft.world.GameMode;
 import java.util.*;
 
 /** Real local grid/vanilla slab/authoritative USE and mining; no render or full-world cold claim. */
-public final class BodyDoorGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.bodydoorgametests")
+public final class BodyDoorGameTests {
     private static final BlockPos LOWER=BlockPos.ORIGIN,UPPER=LOWER.up();
     private static BlockState door(boolean open){return Blocks.OAK_DOOR.getDefaultState().with(Properties.OPEN,open).with(Properties.DOOR_HINGE,DoorHinge.RIGHT);}
     private static final class Fixture implements AutoCloseable {

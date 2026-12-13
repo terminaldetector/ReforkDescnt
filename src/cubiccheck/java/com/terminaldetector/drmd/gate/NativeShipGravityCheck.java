@@ -7,8 +7,8 @@ import com.terminaldetector.drmd.network.*;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.boarding.*;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.block.Blocks;
 import net.minecraft.client.*;
 import net.minecraft.client.option.Perspective;
@@ -178,7 +178,7 @@ public final class NativeShipGravityCheck {
         // Only the disposable test pilot is an operator; exercise the actual permission-checked command.
         c.getServer().getPlayerManager().addToOperators(p.getGameProfile());p.getAbilities().flying=false;p.getAbilities().allowFlying=false;p.sendAbilitiesUpdate();
         p.teleport(w,DECK.getX()+(UFO?2:4),DECK.getY()+1.05,DECK.getZ()+(UFO?0:3),Set.of(),0,0);w.setTimeOfDay(6000);ready=true;modeStarted=w.getTime();
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.START_WORLD_TICK.register(world->{
+        com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents.START_WORLD_TICK.register(world->{
             if(world!=w||finished||!ready)return;
             Vec3 dv=VELOCITY.minus(body.physics().linearVelocity()).scaled(.3);if(dv.length()>.25)dv=dv.scaled(.25/dv.length());
             body.applyPhysicsImpulse(entity(body).getPos(),BoardingSystem.mc(dv.scaled(body.physicsMass())));

@@ -2,10 +2,10 @@ package com.terminaldetector.drmd.world.level;
 
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerLifecycleEvents;
+import com.terminaldetector.drmd.forge.networking.v1.PayloadTypeRegistry;
+import com.terminaldetector.drmd.forge.networking.v1.ServerPlayConnectionEvents;
+import com.terminaldetector.drmd.forge.networking.v1.ServerPlayNetworking;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;

@@ -7,7 +7,8 @@ import com.terminaldetector.drmd.world.portal.PortalTravel;
 import com.terminaldetector.drmd.world.portal.mirror.*;
 import com.mojang.authlib.GameProfile;
 import io.netty.channel.embedded.EmbeddedChannel;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Block;
 import net.minecraft.entity.MovementType;
 import net.minecraft.network.*;
@@ -20,7 +21,8 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Real saved far BE unload/ordinary ticket reload. No fake availability or destination writes after unload. */
-public final class PortalPendingTravelGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.portalpendingtravelgametests")
+public final class PortalPendingTravelGameTests {
     private static final AtomicInteger IDS=new AtomicInteger();
     private static final class Player implements AutoCloseable {
         final ServerPlayerEntity entity;final EmbeddedChannel channel;

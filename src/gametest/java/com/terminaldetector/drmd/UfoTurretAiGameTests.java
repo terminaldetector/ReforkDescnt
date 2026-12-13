@@ -3,13 +3,15 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.mega.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 import java.util.*;
 
-public final class UfoTurretAiGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.ufoturretaigametests")
+public final class UfoTurretAiGameTests {
     private double motor(Fixture f){return BodyJointRegistry.get(f.c.getWorld()).find(f.module.jointId()).orElseThrow().speed();}
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="ufo-turret-ai-pilot",tickLimit=170)
     public void actualPilotCaptureImmediatelyPreemptsAiWithoutErasingManualMotorCommands(TestContext c){admitted(c,f->{f.root.setAutopilot(true);c.waitAndRun(3,()->{try{

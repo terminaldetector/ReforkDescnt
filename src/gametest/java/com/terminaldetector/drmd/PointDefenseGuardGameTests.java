@@ -7,7 +7,8 @@ import com.terminaldetector.drmd.weapon.projectile.*;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.world.trap.PointDefenseInterception;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.entity.*;
 import net.minecraft.nbt.NbtCompound;
@@ -18,7 +19,8 @@ import java.util.*;
 
 /** Component API guards complement the unchanged natural scheduled-block baseline.
  * Normal entity ticking always supplies flight/contact; no manual tick/list/ID/pose manipulation. */
-public final class PointDefenseGuardGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.pointdefenseguardgametests")
+public final class PointDefenseGuardGameTests {
     enum Mode {MISSILE_FIRST,ROUND_FIRST,BLOCK,HULL,FRIENDLY,UNKNOWN_OWNER,UNKNOWN_ANCHOR,LEGACY,ROUND_CAP,CANDIDATES}
     private static final class Rig implements AutoCloseable {
         final TestContext c;final ServerWorld world;final Mode mode;final BlockPos base;

@@ -7,9 +7,9 @@ import com.terminaldetector.drmd.flight.FlightSystem;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.gravity.GravityFields;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.entity.Entity;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -149,8 +149,8 @@ public final class NativeRagdollVolumeCheck {
 
         report.put("failureKind", "GAMEPLAY");
         report.put("realNativeCubic", true);
-        report.put("nativeVersion", FabricLoader.getInstance().getModContainer("bettercubicchunks")
-                .orElseThrow().getMetadata().getVersion().getFriendlyString());
+        report.put("nativeVersion", PlatformLoader.getInstance().getModContainer("bettercubicchunks")
+                .orElseThrow().version());
         report.put("parentColumnLoaded", world.isChunkLoaded(boundary.known.x(), boundary.known.z()));
         report.put("unknownReadEmptyBeforeTick", true);
         report.put("queriesLeaveNativeStateUnchanged", true);
@@ -276,7 +276,7 @@ public final class NativeRagdollVolumeCheck {
         report.put("nativeVisualAcceptance", false);
         report.put("scope", "server-side ragdoll admission at an actual native Y availability boundary");
         try {
-            var file = FabricLoader.getInstance().getGameDir().resolve(pass
+            var file = PlatformLoader.getInstance().getGameDir().resolve(pass
                     ? "ragdoll-volumes-ok.json" : "ragdoll-volumes-failure.json");
             Files.writeString(file, new com.google.gson.Gson().toJson(report) + "\n");
         } catch (java.io.IOException failure) { throw new IllegalStateException(failure); }

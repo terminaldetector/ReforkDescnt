@@ -25,7 +25,7 @@ final class ShapesSurfaceFixture implements AutoCloseable {
     private record Birth(ProjectileEntity projectile,Vec3d position,Vec3d velocity,Vec3d actualShooterPosition,long worldTick,int actorAge) {}
     static {
         // Read-only native event observations, armed only for these finite fixture objects.
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents.ENTITY_LOAD.register((entity,w)->{
+        FixtureEvents.observeTracking((entity,w)->{
             if(!(entity instanceof ProjectileEntity shot)||!(shot.getOwnerLiving() instanceof ShapesInfantryEntity owner))return;
             var f=ACTIVE.get(owner);if(f==null||f.closed||f.world!=w)return;
             f.emitted++;
@@ -33,7 +33,7 @@ final class ShapesSurfaceFixture implements AutoCloseable {
             f.births.put(shot.getUuid(),new Birth(shot,shot.getPos(),shot.getVelocity(),owner.getPos(),w.getTime(),owner.age));
             if(f.emitted<=8)System.out.println("SHAPES_SURFACE_REAL_ENTITY_LOAD owner="+owner.getUuid()+" shot="+shot.getUuid()+" actorAge="+owner.age+" worldTick="+w.getTime()+" shotPosition="+shot.getPos()+" shotVelocity="+shot.getVelocity()+" actualShooterPosition="+owner.getPos());
         });
-        net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity,source,amount)->{
+        FixtureEvents.observeAttempt((entity,source,amount)->{
             if(source.getAttacker() instanceof ShapesInfantryEntity owner){
                 var f=ACTIVE.get(owner);
                 if(f!=null&&!f.closed&&entity==f.victim&&entity.getWorld()==f.world&&amount>0){
@@ -52,12 +52,11 @@ final class ShapesSurfaceFixture implements AutoCloseable {
                     if(f.hitAttempts<=8)System.out.println("SHAPES_SURFACE_NATIVE_HIT_ATTEMPT owner="+owner.getUuid()+" victim="+entity.getUuid()+" actorAge="+owner.age+" worldTick="+f.world.getTime()+" damage="+amount+" appliedRoundIdentity=NOT_IN_DAMAGE_SOURCE registeredNativeBirth="+f.nativeImpactAfterBirth);
                 }
             }
-            return true; // the observer never changes damage permission or the hurt-window branch
         });
-        net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.AFTER_DAMAGE.register((entity,source,base,amount,blocked)->{
+        FixtureEvents.observeDamage((entity,source,base,amount,blocked)->{
             if(source.getAttacker() instanceof ShapesInfantryEntity owner){var f=ACTIVE.get(owner);if(f!=null&&!f.closed&&entity==f.victim&&amount>0&&!blocked)f.appliedDamage++;}
         });
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents.UNLOAD.register((server,w)->ACTIVE.entrySet().removeIf(e->e.getValue().world==w));
+        com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerWorldEvents.UNLOAD.register((server,w)->ACTIVE.entrySet().removeIf(e->e.getValue().world==w));
     }
     final TestContext c;final ServerWorld world;final BlockPos centre,min,max;final Vec3d up,plane;
     final AiFixtureChunks chunks;final ShapesInfantryEntity receiver,scout;final CowEntity victim;

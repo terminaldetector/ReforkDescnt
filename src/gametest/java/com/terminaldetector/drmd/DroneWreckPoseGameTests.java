@@ -4,13 +4,15 @@ import com.terminaldetector.drmd.ai.FlightAttitude;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.physics.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 import java.util.*;
 
 /** Actual lethal damage and registered replacement physics, before the first solver step. */
-public final class DroneWreckPoseGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.dronewreckposegametests")
+public final class DroneWreckPoseGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="orb-wreck-pose")
     public void destroyedOrbKeepsItsHeading(TestContext c){check(c,FlightEnemyKind.ORB,90,0,0);}
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="rocket-wreck-pose")

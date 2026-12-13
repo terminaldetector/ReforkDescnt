@@ -3,13 +3,15 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 import java.util.*;
 
-public final class HullContactGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.hullcontactgametests")
+public final class HullContactGameTests {
     private Vec3d arena(TestContext c) {
         var at=c.getAbsolutePos(new BlockPos(8,150,8));var w=c.getWorld();
         for(int x=-1;x<=8;x++)for(int z=-1;z<=1;z++)w.getChunk((at.getX()>>4)+x,(at.getZ()>>4)+z);

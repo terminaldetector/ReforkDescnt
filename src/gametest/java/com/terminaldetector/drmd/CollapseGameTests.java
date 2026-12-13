@@ -3,12 +3,13 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
 import net.minecraft.test.*;
 import net.minecraft.block.*;
 import net.minecraft.util.math.*;
 
-public final class CollapseGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.collapsegametests")
+public final class CollapseGameTests {
     @GameTest(templateName="drmd:collapse_lab",tickLimit=400)
     public void vanillaExplosionFellsTreeAndPreservesItsSmoothCanopy(TestContext ctx) {
         var world=ctx.getWorld();var root=ctx.getAbsolutePos(new BlockPos(12,3,12));

@@ -4,7 +4,8 @@ import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.entity.model.*;
 import com.terminaldetector.drmd.physics.*;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.nbt.NbtCompound;
@@ -13,7 +14,8 @@ import net.minecraft.util.math.*;
 import java.util.*;
 
 /** Actual deaths must retain their authored mesh identity/scale and a reloadable compound rig. */
-public final class DroneWreckKindGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.dronewreckkindgametests")
+public final class DroneWreckKindGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="orb-wreck-kind")
     public void orbKeepsItsOwnPhysicalHullAndSavedIdentity(TestContext c){check(c,FlightEnemyKind.ORB,1,1);}
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="rocket-wreck-kind")

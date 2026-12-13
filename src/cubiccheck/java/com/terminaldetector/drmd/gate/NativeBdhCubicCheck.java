@@ -9,7 +9,7 @@ import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.compat.DistantHorizonsCompat;
 import com.terminaldetector.drmd.world.contraption.BodyVolumeLeases;
 import com.terminaldetector.drmd.world.contraption.BodyVolumePlan;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;

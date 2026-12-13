@@ -2,13 +2,15 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.world.access.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
 import java.util.*;
 
-public final class CubeLifecycleGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.cubelifecyclegametests")
+public final class CubeLifecycleGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE)
     public void subscriptionHasOneInitialStateAndOneIdempotentClose(TestContext context) {
         var world=context.getWorld();var at=context.getAbsolutePos(new BlockPos(3,4,3));

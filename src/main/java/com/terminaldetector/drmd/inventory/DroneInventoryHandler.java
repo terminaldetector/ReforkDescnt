@@ -1,4 +1,6 @@
 package com.terminaldetector.drmd.inventory;
+
+import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
 import net.minecraft.entity.player.*;
@@ -13,7 +15,7 @@ public final class DroneInventoryHandler extends ScreenHandler {
  public static final ScreenHandlerType<DroneInventoryHandler> TYPE=new ScreenHandlerType<>(DroneInventoryHandler::new,FeatureFlags.VANILLA_FEATURES);
  private final Inventory hull;
  private final PlayerEntity owner;
- public static void register(){Registry.register(Registries.SCREEN_HANDLER,Identifier.of("drmd","drone_inventory"),TYPE);}
+ public static void register(){ForgeRegistries.register(Registries.SCREEN_HANDLER,Identifier.of("drmd","drone_inventory"),TYPE);}
  public DroneInventoryHandler(int id,PlayerInventory inventory){this(id,inventory,new SimpleInventory(5));}
  public DroneInventoryHandler(int id,PlayerInventory inventory,Inventory hull){super(TYPE,id);this.hull=hull;this.owner=inventory.player;checkSize(hull,5);
   for(int i=0;i<5;i++){final int index=i;addSlot(new Slot(hull,i,8+i*36,91){

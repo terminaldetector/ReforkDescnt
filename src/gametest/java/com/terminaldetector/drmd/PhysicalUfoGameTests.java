@@ -10,7 +10,8 @@ import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.boarding.*;
 import com.terminaldetector.drmd.world.mega.SkyUfoEntity;
 import com.terminaldetector.drmd.world.mega.SkyUfoEscorts;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.test.*;
@@ -21,7 +22,8 @@ import java.util.HashSet;
 import java.util.List;
 
 /** Real registered UFO geometry and state; not a replacement decorative fixture. */
-public final class PhysicalUfoGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.physicalufogametests")
+public final class PhysicalUfoGameTests {
     private net.minecraft.server.network.ServerPlayerEntity pilot(TestContext c,SkyUfoEntity ufo) {
         var p=c.createMockCreativeServerPlayerInWorld();DescentPlayerData.get(p).setEnabled(false);p.getAbilities().flying=false;
         p.setPosition(ufo.localToWorld(new Vec3d(3.5,.1,-1)));return p;

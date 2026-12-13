@@ -4,7 +4,8 @@ import com.terminaldetector.drmd.ai.*;
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.world.contraption.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.test.*;
@@ -13,7 +14,8 @@ import java.util.*;
 import java.util.function.IntConsumer;
 
 /** Ordinary existing SUPPORT goal, no hostile target, manual ticks, follow poses or direct healing. */
-public final class DroneQuietSupportGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.dronequietsupportgametests")
+public final class DroneQuietSupportGameTests {
     private static final class Rig implements AutoCloseable {
         final TestContext c;final ServerWorld w;final BlockPos base;final Vec3d start;
         final AiFixtureChunks chunks;final DroneEntity support,patient;final float initialHealth;

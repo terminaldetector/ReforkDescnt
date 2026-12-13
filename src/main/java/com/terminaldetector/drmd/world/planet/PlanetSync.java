@@ -4,7 +4,7 @@ import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.world.gen2.MacroEntry;
 import com.terminaldetector.drmd.world.gen2.MacroWorld;
 import com.terminaldetector.drmd.world.scar.ScarMapState;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import com.terminaldetector.drmd.forge.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;

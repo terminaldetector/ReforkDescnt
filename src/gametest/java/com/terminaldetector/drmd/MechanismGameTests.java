@@ -5,7 +5,8 @@ import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.mechanism.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.item.ItemStack;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -17,7 +18,8 @@ import net.minecraft.world.GameMode;
 import java.util.*;
 
 /** Generic blocks/assembly and the real joint world phase, without SkyUfo or a turret kit. */
-public final class MechanismGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.mechanismgametests")
+public final class MechanismGameTests {
     private static final BlockPos DRIVE=new BlockPos(-1,0,0);
     private BlockState bearing(Direction direction){return ModWorldBlocks.MECHANICAL_BEARING.getDefaultState().with(MechanicalBearingBlock.FACING,direction);}
     private BlockState drive(Direction direction,int power){return ModWorldBlocks.ROTARY_DRIVE.getDefaultState().with(MechanicalBearingBlock.FACING,direction).with(Properties.POWER,power);}

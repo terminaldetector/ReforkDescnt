@@ -1,13 +1,15 @@
 package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.physics.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 
 /** NBT persistence without changing another concurrently running test's world profile. */
-public final class PhysicsProfileGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.physicsprofilegametests")
+public final class PhysicsProfileGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE)
     public void explicitStandardSurvivesSavedWorldState(TestContext context) {
         var state=new PhysicsProfileState();state.set(PhysicsProfile.STANDARD);

@@ -3,7 +3,7 @@ package com.terminaldetector.drmd.workshop;
 import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
 import com.terminaldetector.drmd.weapon.registry.WeaponRegistry;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
@@ -422,7 +422,7 @@ public class WorkshopScreen extends Screen {
 	}
 
     private java.nio.file.Path presetDirectory() {
-        return net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("drmd/weapon-presets");
+        return com.terminaldetector.drmd.forge.loader.PlatformLoader.getInstance().getConfigDir().resolve("drmd/weapon-presets");
     }
 
     /** UI and client verification both enter the same selection/save/apply path. */

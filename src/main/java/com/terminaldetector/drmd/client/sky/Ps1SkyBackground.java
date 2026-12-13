@@ -4,7 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
 import com.terminaldetector.drmd.client.presentation.ScenePresentation;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.*;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.*;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.VertexBuffer;
 import net.minecraft.client.render.*;

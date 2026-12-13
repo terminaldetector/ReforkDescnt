@@ -4,7 +4,7 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.weapon.core.InterceptAim;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
-import net.fabricmc.fabric.api.event.lifecycle.v1.*;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;

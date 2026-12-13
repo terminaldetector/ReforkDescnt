@@ -1,46 +1,35 @@
-plugins {
-	id 'fabric-loom' version "${loom_version}"
-	id 'maven-publish'
-}
-
-loom {
-	accessWidenerPath = file("src/main/resources/drmd.accesswidener")
-}
+plugins { id 'java' }
 
 version = project.mod_version
 group = project.maven_group
+base { archivesName = project.archives_base_name }
+java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
+repositories { mavenCentral() }
 
-base {
-	archivesName = project.archives_base_name
-}
-
-repositories {
-	// Loom injects the Fabric and Mojang repositories itself, and the project resolved with this
-	// block empty for as long as every dependency came from one of those. JUnit does not, so Central
-	// is declared rather than assumed.
-	mavenCentral()
+def work = file(findProperty('forgeWorkDir') ?: new File(gradle.gradleUserHomeDir, 'caches/ungravity/forge-52.1.2'))
+def python = findProperty('python') ?: 'python3'
+def prepareForge = tasks.register('prepareForge', Exec) {
+    commandLine python, 'scripts/forge/build.py', 'prepare', work, gradle.gradleUserHomeDir, gradle.startParameter.offline
 }
 
 dependencies {
-	minecraft "com.mojang:minecraft:${project.minecraft_version}"
-	mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
-	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
-	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
-
-	testImplementation platform("org.junit:junit-bom:${project.junit_version}")
-	testImplementation 'org.junit.jupiter:junit-jupiter'
-	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    implementation files(providers.provider {
+        def cp = new File(work, 'compile.cp')
+        cp.exists() ? cp.readLines() : []
+    }).builtBy(prepareForge)
+    testImplementation platform("org.junit:junit-bom:${project.junit_version}")
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-// Runs as part of `gradlew build`, so CI covers it with no workflow change.
-// Only the pure geometry and world-layout classes are exercised: Vec3d and MathHelper stand alone
-// without a game bootstrap, which is what makes these testable at all.
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+    options.compilerArgs.add('-proc:none')
+}
 test {
-	useJUnitPlatform()
-	testLogging {
-		events "failed"
-		exceptionFormat "full"
-	}
+    useJUnitPlatform()
+    testLogging { events 'failed'; exceptionFormat 'full' }
 }
 
 // Use the same geological, lunar and native BCC settings as the backend available at launch.
@@ -96,502 +85,28 @@ def engineeredPacks = tasks.register('generateEngineeredPacks') {
     }
 }
 
-processResources {
-	from(engineeredPacks)
-	inputs.property "version", project.version
-	filesMatching("fabric.mod.json") {
-		expand "version": project.version
-	}
+processResources { from(engineeredPacks) }
+
+// Only the production Mojmap artifact is installable.
+jar { enabled = false }
+def releaseName = "${project.archives_base_name}-${project.version}"
+def artifact = layout.buildDirectory.file("libs/${releaseName}.jar").get().asFile
+def packageForge = tasks.register('packageForge', Exec) {
+    dependsOn classes, prepareForge
+    inputs.files(sourceSets.main.output, fileTree('scripts/forge') { include '*.py', '*.java' }, file('LICENSE'))
+    outputs.file(artifact)
+    commandLine python, 'scripts/forge/build.py', 'package', work, sourceSets.main.output.resourcesDir,
+            artifact, compileJava.destinationDirectory.get().asFile, project.version
+}
+assemble.dependsOn(packageForge)
+
+tasks.register('packageForgeCubic', Exec) {
+    dependsOn packageForge
+    def bundle = new File(artifact.parent, "${releaseName}-cubic.zip")
+    inputs.files(artifact, fileTree('src/cubicForge'), fileTree('src/cubicLocator'), fileTree('scripts/forge') { include '*.py', '*.ps1' }, file('FORGE.md'))
+    outputs.file(bundle)
+    commandLine python, 'scripts/forge/cubic.py', work, artifact, bundle, gradle.startParameter.offline
 }
 
-tasks.withType(JavaCompile).configureEach {
-	it.options.release = 21
-}
-
-java {
-	withSourcesJar()
-	sourceCompatibility = JavaVersion.VERSION_21
-	targetCompatibility = JavaVersion.VERSION_21
-}
-
-jar {
-	from("LICENSE") {
-		rename { "${it}_${project.base.archivesName.get()}" }
-	}
-}
-
-// The remapped jar under a name that says what it is.
-//
-// build/libs holds several jars and only one of them is the mod: dropping -sources or -dev into
-// mods/ fails in a way that reads like the mod is broken. This writes the loader and game version
-// into the filename and leaves an install note next to it.
-tasks.register('packageTlauncher') {
-	group = 'distribution'
-	description = 'Copy the remapped Fabric jar for TLauncher / third-party Fabric loaders'
-	dependsOn remapJar
-	doLast {
-		def distDir = file('dist')
-		distDir.mkdirs()
-		def remapped = remapJar.archiveFile.get().asFile
-		def outName = "${project.archives_base_name}-${project.version}-fabric-1.21.1.jar"
-		copy {
-			from remapped
-			into distDir
-			rename { outName }
-		}
-		new File(distDir, 'INSTALL_TLAUNCHER.txt').text = """DRMD 6DOF ${project.version} — ПК TLauncher Fabric 1.21.1
-=======================================
-Jar: ${outName}
-
-Установка
-  1. Версии → Fabric Loader для Minecraft 1.21.1
-  2. Java 21+ в настройках лаунчера
-  3. УДАЛИ ВСЕ старые drmd-6dof*.jar из mods/ и versions/*/mods/
-  4. Положи ТОЛЬКО ${outName} + Fabric API 1.21.1
-  5. В логе должно быть: "DRMD 6DOF ${project.version} ready"
-  6. Новый мир
-
-Не класть *-sources.jar / *-dev.jar в mods.
-
-В логе обязательно: "DRMD 6DOF ${project.version} ready"
-  Нет строки — в mods старый jar. 6DoF: H · кокпит FP · "," настройки.
-
-Сборка: ./gradlew build --no-daemon
-"""
-		println "TLauncher package → ${new File(distDir, outName)}"
-	}
-}
-build.finalizedBy(packageTlauncher)
-
-// Explicit private jar-in-jar editions. The normal build never downloads or bundles these providers.
-['packageCubicStack': 'cubic-stack', 'packageCubicRenderStack': 'cubic-render-stack'].each { taskName, profile ->
-    tasks.register(taskName, Exec) {
-        group = 'distribution'
-        description = "Assemble the private Ungravity ${profile} edition"
-        dependsOn remapJar
-        doFirst {
-            def cubicDir = layout.buildDirectory.dir('cubic-stack').get().asFile
-            def output = new File(cubicDir, "${project.archives_base_name}-${project.version}-${profile}-local.jar")
-            def cache = new File(cubicDir, 'upstream')
-            def args = ['python3', file('scripts/package_cubic_stack.py'), remapJar.archiveFile.get().asFile,
-                        output, '--cache-dir', cache]
-            if (profile == 'cubic-render-stack') args.add('--include-renderers')
-            if (gradle.startParameter.offline) args.add('--offline')
-            commandLine args
-        }
-    }
-}
-
-publishing {
-	publications {
-		create("mavenJava", MavenPublication) {
-			artifactId = project.archives_base_name
-			from components.java
-		}
-	}
-}
-
-// Isolated headless world tests. Test entrypoints are never packaged into the release jar.
-sourceSets {
-    gametest {
-        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
-        runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
-    }
-}
-loom {
-    mods {
-        drmd { sourceSet sourceSets.main }
-        drmd_gametest { sourceSet sourceSets.gametest }
-    }
-    runs {
-        gametest {
-            server()
-            name "DRMD world regression tests"
-            source sourceSets.gametest
-            vmArg "-Dfabric-api.gametest"
-            vmArg "-Dfabric-api.gametest.report-file=reports/gametest-results.xml"
-            runDir "build/gametest"
-        }
-    }
-}
-
-// Isolated real-client verification. Reuses a disposable GameTest save, never a user's world.
-sourceSets {
-    rendercheck {
-        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
-        runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
-    }
-}
-loom {
-    mods { drmd_rendercheck { sourceSet sourceSets.rendercheck } }
-    runs {
-        rendercheck {
-            client()
-            name "DRMD hybrid terrain render verification"
-            source sourceSets.rendercheck
-            runDir "build/rendercheck"
-            programArg "--quickPlaySingleplayer"
-            programArg "DRMD-render-lab"
-            programArg "--width"
-            programArg "1280"
-            programArg "--height"
-            programArg "720"
-        }
-    }
-}
-tasks.register('prepareRendercheckWorld', Sync) {
-    dependsOn runGametest
-    from 'build/gametest/world'
-    into 'build/rendercheck/saves/DRMD-render-lab'
-    exclude '**/session.lock'
-    doLast {
-        def save = file('build/rendercheck/saves/DRMD-render-lab/level.dat')
-        if (!save.isFile()) throw new GradleException('GameTest fixture is missing level.dat: ' + save)
-        file('build/rendercheck/options.txt').text = 'onboardAccessibility:false\npauseOnLostFocus:false\nmaxFps:30\nrenderDistance:8\nsimulationDistance:5\n'
-    }
-}
-tasks.named('runRendercheck') { dependsOn prepareRendercheckWorld }
-
-// Weapon verification has its own disposable client and never enters the playable JAR.
-sourceSets {
-    shootcheck {
-        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
-        runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
-    }
-}
-loom {
-    mods { drmd_shootcheck { sourceSet sourceSets.shootcheck } }
-    runs {
-        shootcheck {
-            client()
-            name "DRMD weapon image and motion verification"
-            source sourceSets.shootcheck
-            runDir "build/shootcheck"
-            programArg "--quickPlaySingleplayer"
-            programArg "DRMD-shot-lab"
-            programArg "--width"
-            programArg "1280"
-            programArg "--height"
-            programArg "720"
-        }
-    }
-}
-tasks.register('prepareShootcheckWorld', Sync) {
-    dependsOn runGametest
-    from 'build/gametest/world'
-    into 'build/shootcheck/saves/DRMD-shot-lab'
-    exclude '**/session.lock'
-    doLast {
-        if (!file('build/shootcheck/saves/DRMD-shot-lab/level.dat').isFile())
-            throw new GradleException('Missing disposable shootcheck world')
-        file('build/shootcheck/options.txt').text = 'onboardAccessibility:false\npauseOnLostFocus:false\nmaxFps:30\nrenderDistance:8\nsimulationDistance:8\nfov:0.5\n'
-        if (System.getenv('DRMD_TEST_FABULOUS') == '1') file('build/shootcheck/options.txt') << 'graphicsMode:2\n'
-    }
-}
-tasks.named('runShootcheck') { dependsOn prepareShootcheckWorld }
-
-// Production-client gate harness. It compiles against our game and public vanilla/Fabric APIs;
-// the closed BCC artifact is installed unchanged in a separate production runtime.
-sourceSets {
-    cubiccheck {
-        compileClasspath += sourceSets.main.output
-        compileClasspath += sourceSets.main.compileClasspath
-        runtimeClasspath += sourceSets.main.compileClasspath
-    }
-}
-loom { mods { drmd_cubiccheck { sourceSet sourceSets.cubiccheck } } }
-tasks.register('cubiccheckJar', Jar) {
-    archiveClassifier = 'cubiccheck-dev'
-    from sourceSets.cubiccheck.output
-}
-tasks.register('remapCubiccheckJar', net.fabricmc.loom.task.RemapJarTask) {
-    dependsOn cubiccheckJar
-    inputFile = tasks.cubiccheckJar.archiveFile
-    archiveClassifier = 'cubiccheck'
-    addNestedDependencies = false
-}
-
-// Bind local native-client evidence to the same bytes produced by CI.
-tasks.withType(AbstractArchiveTask).configureEach {
-    preserveFileTimestamps = false
-    reproducibleFileOrder = true
-}
-
-// The same actual-input boarding harness runs in CI's ordinary world and the native BCC lab.
-sourceSets {
-    boardingcheck {
-        java.srcDir 'src/cubiccheck/java'
-        java.include 'com/terminaldetector/drmd/gate/NativeBoardingCheck.java'
-        java.include 'com/terminaldetector/drmd/gate/NativeShipGravityCheck.java'
-        java.include 'com/terminaldetector/drmd/gate/NativeBodyEditCheck.java'
-        java.include 'com/terminaldetector/drmd/gate/NativeBodyIndexCheck.java'
-        java.include 'com/terminaldetector/drmd/gate/NativeBodyCollisionCheck.java'
-        java.include 'com/terminaldetector/drmd/gate/NativeJointCheck.java'
-        java.include 'com/terminaldetector/drmd/gate/NativeJointReloadCheck.java'
-        java.include 'com/terminaldetector/drmd/boardingcheck/**'
-        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
-        runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
-    }
-}
-loom {
-    mods { drmd_boardingcheck { sourceSet sourceSets.boardingcheck } }
-    runs {
-        boardingcheck {
-            client()
-            source sourceSets.boardingcheck
-            runDir 'build/boardingcheck'
-            vmArg '-Ddrmd.boarding.labY=140'
-            programArg '--quickPlaySingleplayer'
-            programArg 'DRMD-boarding-lab'
-            programArg '--width'
-            programArg '1280'
-            programArg '--height'
-            programArg '720'
-        }
-    }
-}
-tasks.register('prepareBoardingcheckWorld', Sync) {
-    dependsOn runGametest
-    from 'build/gametest/world'
-    into 'build/boardingcheck/saves/DRMD-boarding-lab'
-    exclude '**/session.lock'
-    doLast {
-        if(!file('build/boardingcheck/saves/DRMD-boarding-lab/level.dat').isFile())
-            throw new GradleException('Missing disposable boarding world')
-        file('build/boardingcheck/options.txt').text='onboardAccessibility:false\npauseOnLostFocus:false\nmaxFps:30\nrenderDistance:8\nsimulationDistance:8\n'
-    }
-}
-tasks.named('runBoardingcheck') { dependsOn prepareBoardingcheckWorld }
-
-// Same ship-gravity test source on a disposable ordinary world, independent of private BCC inputs.
-loom {
-    runs {
-        shipboardingcheck {
-            client()
-            source sourceSets.boardingcheck
-            runDir 'build/shipboardingcheck'
-            vmArg '-Ddrmd.boarding.labY=140'
-            vmArg '-Ddrmd.gate.shipGravity=true'
-            programArg '--quickPlaySingleplayer'
-            programArg 'DRMD-shipboarding-lab'
-            programArg '--width'
-            programArg '1280'
-            programArg '--height'
-            programArg '720'
-        }
-    }
-}
-tasks.register('prepareShipboardingcheckWorld', Sync) {
-    dependsOn runGametest
-    from 'build/gametest/world'
-    into 'build/shipboardingcheck/saves/DRMD-shipboarding-lab'
-    exclude '**/session.lock'
-    doLast {
-        if(!file('build/shipboardingcheck/saves/DRMD-shipboarding-lab/level.dat').isFile())
-            throw new GradleException('Missing disposable shipboarding world')
-        file('build/shipboardingcheck/options.txt').text='onboardAccessibility:false\npauseOnLostFocus:false\nmaxFps:30\nrenderDistance:8\nsimulationDistance:8\n'
-    }
-}
-tasks.named('runShipboardingcheck') { dependsOn prepareShipboardingcheckWorld }
-
-// Real local-block editing in the same disposable ordinary/native player motor.
-loom { runs { bodyeditcheck {
-    client()
-    source sourceSets.boardingcheck
-    runDir 'build/bodyeditcheck'
-    vmArg '-Ddrmd.boarding.labY=140'
-    vmArg '-Ddrmd.gate.bodyEdit=true'
-    programArg '--quickPlaySingleplayer'
-    programArg 'DRMD-bodyedit-lab'
-    programArg '--width'
-    programArg '1280'
-    programArg '--height'
-    programArg '720'
-} } }
-tasks.register('prepareBodyeditcheckWorld', Sync) {
-    dependsOn runGametest
-    from 'build/gametest/world'
-    into 'build/bodyeditcheck/saves/DRMD-bodyedit-lab'
-    exclude '**/session.lock'
-    doLast {
-        if(!file('build/bodyeditcheck/saves/DRMD-bodyedit-lab/level.dat').isFile())throw new GradleException('Missing disposable body edit world')
-        file('build/bodyeditcheck/options.txt').text='onboardAccessibility:false\npauseOnLostFocus:false\nmaxFps:30\nrenderDistance:8\nsimulationDistance:8\n'
-    }
-}
-tasks.named('runBodyeditcheck') { dependsOn prepareBodyeditcheckWorld }
-
-// Real distant-wing indexing in the same disposable ordinary/native player motor.
-loom { runs { bodyindexcheck {
-    client()
-    source sourceSets.boardingcheck
-    runDir 'build/bodyindexcheck'
-    vmArg '-Ddrmd.boarding.labY=140'
-    vmArg '-Ddrmd.gate.bodyIndex=true'
-    programArg '--quickPlaySingleplayer'
-    programArg 'DRMD-bodyindex-lab'
-    programArg '--width'
-    programArg '1280'
-    programArg '--height'
-    programArg '720'
-} } }
-tasks.register('prepareBodyindexcheckWorld', Sync) {
-    dependsOn runGametest
-    from 'build/gametest/world'
-    into 'build/bodyindexcheck/saves/DRMD-bodyindex-lab'
-    exclude '**/session.lock'
-    doLast {
-        if(!file('build/bodyindexcheck/saves/DRMD-bodyindex-lab/level.dat').isFile())throw new GradleException('Missing disposable body edit world')
-        file('build/bodyindexcheck/options.txt').text='onboardAccessibility:false\npauseOnLostFocus:false\nmaxFps:30\nrenderDistance:8\nsimulationDistance:8\n'
-    }
-}
-tasks.named('runBodyindexcheck') { dependsOn prepareBodyindexcheckWorld }
-
-// Full 32768-block /128-edge hull, real mouse input, bounded patch baseline rebase.
-loom { runs { bodyscalecheck {
-    client()
-    source sourceSets.boardingcheck
-    runDir 'build/bodyscalecheck'
-    vmArg '-Ddrmd.gate.shapeDelayTicks=30'
-    vmArg '-Ddrmd.boarding.labY=140'
-    vmArg '-Ddrmd.gate.bodyIndex=true'
-    vmArg '-Ddrmd.gate.bodyScale=true'
-    programArg '--quickPlaySingleplayer'
-    programArg 'DRMD-bodyscale-lab'
-    programArg '--width'
-    programArg '1280'
-    programArg '--height'
-    programArg '720'
-} } }
-tasks.register('prepareBodyscalecheckWorld', Sync) {
-    dependsOn runGametest
-    from 'build/gametest/world'
-    into 'build/bodyscalecheck/saves/DRMD-bodyscale-lab'
-    exclude '**/session.lock'
-    doLast {
-        if(!file('build/bodyscalecheck/saves/DRMD-bodyscale-lab/level.dat').isFile())throw new GradleException('Missing disposable body edit world')
-        file('build/bodyscalecheck/options.txt').text='onboardAccessibility:false\npauseOnLostFocus:false\nmaxFps:30\nrenderDistance:8\nsimulationDistance:8\n'
-    }
-}
-tasks.named('runBodyscalecheck') { dependsOn prepareBodyscalecheckWorld }
-
-// Actual oriented hull/hull contacts, CCD, remaining time and synchronized renderer.
-loom { runs { hullcontactcheck {
-    client()
-    source sourceSets.boardingcheck
-    runDir 'build/hullcontactcheck'
-    vmArg '-Ddrmd.contacts.labY=140'
-    vmArg '-Ddrmd.gate.contacts=true'
-    programArg '--quickPlaySingleplayer'
-    programArg 'DRMD-hullcontact-lab'
-    programArg '--width'
-    programArg '1280'
-    programArg '--height'
-    programArg '720'
-} } }
-tasks.register('prepareHullcontactcheckWorld', Sync) {
-    dependsOn runGametest
-    from 'build/gametest/world'
-    into 'build/hullcontactcheck/saves/DRMD-hullcontact-lab'
-    exclude '**/session.lock'
-    doLast {
-        if(!file('build/hullcontactcheck/saves/DRMD-hullcontact-lab/level.dat').isFile())throw new GradleException('Missing disposable hull contact world')
-        file('build/hullcontactcheck/options.txt').text='onboardAccessibility:false\npauseOnLostFocus:false\nmaxFps:30\nrenderDistance:8\nsimulationDistance:8\n'
-    }
-}
-tasks.named('runHullcontactcheck') { dependsOn prepareHullcontactcheckWorld }
-
-// Hull fracture uses the same production renderer and installed/native harness.
-loom { runs { fracturecheck {
-    client()
-    source sourceSets.boardingcheck
-    runDir 'build/fracturecheck'
-    vmArg '-Ddrmd.contacts.labY=140'
-    vmArg '-Ddrmd.gate.contacts=true'
-    vmArg '-Ddrmd.gate.fracture=true'
-    programArg '--quickPlaySingleplayer'
-    programArg 'DRMD-fracture-lab'
-    programArg '--width'
-    programArg '1280'
-    programArg '--height'
-    programArg '720'
-} } }
-tasks.register('prepareFracturecheckWorld', Sync) {
-    dependsOn runGametest
-    from 'build/gametest/world'
-    into 'build/fracturecheck/saves/DRMD-fracture-lab'
-    exclude '**/session.lock'
-    doLast {
-        if(!file('build/fracturecheck/saves/DRMD-fracture-lab/level.dat').isFile())throw new GradleException('Missing disposable hull fracture world')
-        file('build/fracturecheck/options.txt').text='onboardAccessibility:false\npauseOnLostFocus:false\nmaxFps:30\nrenderDistance:8\nsimulationDistance:8\n'
-    }
-}
-tasks.named('runFracturecheck') { dependsOn prepareFracturecheckWorld }
-
-// Player contact across a real physical deck fracture.
-loom { runs { fragmentboardingcheck {
-    client()
-    source sourceSets.boardingcheck
-    runDir 'build/fragmentboardingcheck'
-    vmArg '-Ddrmd.boarding.labY=140'
-    vmArg '-Ddrmd.gate.boarding=true'
-    vmArg '-Ddrmd.gate.fragmentBoarding=true'
-    programArg '--quickPlaySingleplayer'
-    programArg 'DRMD-fragment-boarding-lab'
-    programArg '--width'
-    programArg '1280'
-    programArg '--height'
-    programArg '720'
-} } }
-tasks.register('prepareFragmentboardingcheckWorld', Sync) {
-    dependsOn runGametest
-    from 'build/gametest/world'
-    into 'build/fragmentboardingcheck/saves/DRMD-fragment-boarding-lab'
-    exclude '**/session.lock'
-    doLast {
-        if(!file('build/fragmentboardingcheck/saves/DRMD-fragment-boarding-lab/level.dat').isFile())throw new GradleException('Missing disposable hull fracture world')
-        file('build/fragmentboardingcheck/options.txt').text='onboardAccessibility:false\npauseOnLostFocus:false\nmaxFps:30\nrenderDistance:8\nsimulationDistance:8\n'
-    }
-}
-tasks.named('runFragmentboardingcheck') { dependsOn prepareFragmentboardingcheckWorld }
-
-// Joint/island physics and a real pilot on a moving child component.
-loom { runs { jointcheck {
-    client()
-    source sourceSets.boardingcheck
-    runDir 'build/jointcheck'
-    vmArg '-Ddrmd.joints.labY=140'
-    vmArg '-Ddrmd.gate.joints=true'
-    programArg '--quickPlaySingleplayer'
-    programArg 'DRMD-joint-lab'
-    programArg '--width'
-    programArg '1280'
-    programArg '--height'
-    programArg '720'
-} } }
-tasks.register('prepareJointcheckWorld', Sync) {
-    dependsOn runGametest
-    from 'build/gametest/world'
-    into 'build/jointcheck/saves/DRMD-joint-lab'
-    exclude '**/session.lock'
-    doLast {file('build/jointcheck/options.txt').text='onboardAccessibility:false\npauseOnLostFocus:false\nmaxFps:30\nrenderDistance:8\nsimulationDistance:8\n'}
-}
-tasks.named('runJointcheck') {dependsOn prepareJointcheckWorld}
-
-// The Forge target reuses Yarn names only while compiling. Its game and event APIs
-// come from Forge's patched client. No Fabric API/Loader is on its javac classpath.
-tasks.register('packageForge', Exec) {
-    group = 'distribution'
-    description = 'Build the native Forge 52.1.2 jar for Minecraft 1.21.1'
-    dependsOn processResources
-    def edition = "${project.version}-forge.1"
-    def output = layout.buildDirectory.file("libs/${project.archives_base_name}-${edition}-mc1.21.1.jar")
-    inputs.files(fileTree('src/forge'), fileTree('src/main/java'), fileTree('scripts/forge'),
-            fileTree('scripts') { include 'forge_*.py' }, processResources.outputs, file('LICENSE'))
-    inputs.property('forgeEdition', edition)
-    outputs.file(output)
-    doFirst {
-        def work = project.findProperty('forgeWorkDir') ?: layout.buildDirectory.dir('forge').get().asFile
-        commandLine 'python3', 'scripts/forge/build.py', file(work), gradle.gradleUserHomeDir,
-                processResources.destinationDir, output.get().asFile, edition, gradle.startParameter.offline
-    }
-}
+apply from: 'scripts/forge/gametest.gradle'
+apply from: 'scripts/forge/clientchecks.gradle'

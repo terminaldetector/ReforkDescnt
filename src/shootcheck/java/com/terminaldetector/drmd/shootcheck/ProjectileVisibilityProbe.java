@@ -1,6 +1,6 @@
 package com.terminaldetector.drmd.shootcheck;
 
-import com.terminaldetector.drmd.WeaponRenderCheck;
+import com.terminaldetector.drmd.shotfixture.WeaponRenderCheck;
 import com.terminaldetector.drmd.entity.ProjectileEntity;
 import net.minecraft.client.render.Frustum;
 import net.minecraft.client.render.entity.EntityRenderer;

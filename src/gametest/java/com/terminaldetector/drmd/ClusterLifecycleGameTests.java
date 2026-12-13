@@ -2,7 +2,8 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.world.bombardment.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
@@ -10,7 +11,8 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import java.util.UUID;
 
-public final class ClusterLifecycleGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.clusterlifecyclegametests")
+public final class ClusterLifecycleGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE)
     public void regularClusterCreatesSevenChildrenExactlyOnce(TestContext context) {checkBurst(context,OrdnanceType.CLUSTER,7);}
     @GameTest(templateName=EMPTY_STRUCTURE)

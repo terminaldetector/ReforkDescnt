@@ -9,7 +9,7 @@ import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.boarding.*;
 import com.terminaldetector.drmd.world.gravity.*;
 import com.terminaldetector.drmd.world.portal.gun.PortalMotionAccess;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import com.terminaldetector.drmd.forge.networking.v1.ServerPlayNetworking;
 import net.minecraft.entity.*;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;

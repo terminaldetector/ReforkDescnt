@@ -2,7 +2,8 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.ai.*;
 import com.terminaldetector.drmd.entity.ModEntities;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EntityType;
 import net.minecraft.test.*;
@@ -10,7 +11,8 @@ import net.minecraft.util.math.*;
 import java.util.*;
 
 /** Actual support goal and vanilla movement, isolated from weapon destruction by using a non-firing role. */
-public final class DroneRouteGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.droneroutegametests")
+public final class DroneRouteGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="drone-route-side",tickLimit=420)
     public void supportClimbsToAnOpeningInAVerticalWall(TestContext c){route(c,false);}
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="drone-route-up",tickLimit=420)

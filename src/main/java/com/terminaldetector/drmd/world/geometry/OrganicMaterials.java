@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.world.geometry;
 
+import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
+
 import com.terminaldetector.drmd.world.level.WorldModeAuthority;
 import net.minecraft.block.*;
 import net.minecraft.registry.*;
@@ -22,10 +24,10 @@ public final class OrganicMaterials {
             Blocks.NETHERRACK,Blocks.END_STONE,Blocks.TERRACOTTA,Blocks.BASALT,Blocks.SMOOTH_BASALT,Blocks.BLACKSTONE}) {
             var id=Identifier.of("drmd","organic_"+Registries.BLOCK.getId(source).getPath());
             var block=new OrganicBlock(source.getDefaultState(),AbstractBlock.Settings.copy(source).nonOpaque().dynamicBounds());
-            Registry.register(Registries.BLOCK,id,block);MATERIALS.put(source,block);
+            ForgeRegistries.register(Registries.BLOCK,id,block);MATERIALS.put(source,block);
             var rigidId=Identifier.of("drmd","rigid_"+Registries.BLOCK.getId(source).getPath());
             var rigid=new RigidTerrainBlock(source.getDefaultState(),AbstractBlock.Settings.copy(source));
-            Registry.register(Registries.BLOCK,rigidId,rigid);RIGID.put(source,rigid);
+            ForgeRegistries.register(Registries.BLOCK,rigidId,rigid);RIGID.put(source,rigid);
         }
     }
     public static BlockState intact(BlockState source) {

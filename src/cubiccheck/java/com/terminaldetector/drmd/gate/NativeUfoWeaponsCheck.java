@@ -4,7 +4,7 @@ import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.world.mega.*;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.weapon.core.WeaponCore;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.block.*;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.Perspective;

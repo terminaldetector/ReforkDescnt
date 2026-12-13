@@ -8,7 +8,8 @@ import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.ItemEntity;
@@ -26,7 +27,8 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 /** First U11 boundary only: native dropped items, ordinary world ticks, no passenger bootstrap. */
-public final class LooseItemBodyGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.looseitembodygametests")
+public final class LooseItemBodyGameTests {
     private static final int PICKUP_DELAY = 40;
     private static final double NATIVE_GRAVITY = .04, NATIVE_DRAG = .98;
     private static final double FIELD_ACCELERATION = 16; // metres/second squared, .04 blocks/tick squared.

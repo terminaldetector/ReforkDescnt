@@ -2,7 +2,8 @@ package com.terminaldetector.drmd.aerisfixture;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
 import com.terminaldetector.drmd.aeris.AerisDensityChunkGenerator;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.registry.*;
 import net.minecraft.test.*;
 import net.minecraft.util.Identifier;
@@ -11,7 +12,8 @@ import net.minecraft.world.dimension.DimensionOptions;
 import java.nio.charset.StandardCharsets;
 
 /** Dedicated real profile controls, not part of ordinary auto-all-packs aggregate. */
-public final class AerisPackAdmissionGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.aerispackadmissiongametests")
+public final class AerisPackAdmissionGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="aeris-real-profile")
     public void actualUnoptedAndExplicitRegistriesRetainOldCodecWithoutAddingAnOrdinaryWorld(TestContext c){
         c.assertTrue(AerisProfileState.ENABLED&&AerisProfileState.selected,"actual profile must be captured before registry load");

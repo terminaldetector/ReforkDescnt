@@ -2,7 +2,7 @@ package com.terminaldetector.drmd.world.contraption.mechanism;
 
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.world.contraption.*;
-import net.fabricmc.fabric.api.event.lifecycle.v1.*;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
 import net.minecraft.block.*;
 import net.minecraft.nbt.*;
 import net.minecraft.server.network.ServerPlayerEntity;

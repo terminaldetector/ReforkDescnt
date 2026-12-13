@@ -9,7 +9,7 @@ import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.mechanism.*;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import io.netty.channel.embedded.EmbeddedChannel;
-import net.fabricmc.fabric.api.event.lifecycle.v1.*;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
 import net.minecraft.block.*;
 import net.minecraft.block.enums.BlockFace;
 import net.minecraft.item.*;

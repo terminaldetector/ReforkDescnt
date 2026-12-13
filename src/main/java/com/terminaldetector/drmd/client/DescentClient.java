@@ -11,15 +11,14 @@ import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.workshop.ClusterModule;
 import com.terminaldetector.drmd.workshop.ConstructionRegistry;
 import com.terminaldetector.drmd.workshop.WorkshopScreen;
-import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.math.Vec3d;
 
 import java.util.ArrayList;
 
-public class DescentClient implements ClientModInitializer {
+public class DescentClient {
 	/** True once the pilot has toggled flight themselves — suppresses the join auto-arm for the rest of the session. */
 	private static boolean userFlightChoice;
 	/** True once any SyncPayload arrived — force-arm must not fight intentional H-off. */
@@ -54,7 +53,6 @@ public class DescentClient implements ClientModInitializer {
 		userFlightChoice = true;
 	}
 
-	@Override
 	public void onInitializeClient() {
         com.terminaldetector.drmd.client.flight.BodySpatialClient.register();
         com.terminaldetector.drmd.client.flight.BoardingClient.register();
@@ -64,7 +62,7 @@ public class DescentClient implements ClientModInitializer {
         com.terminaldetector.drmd.client.flight.BodyEditClient.register();
 		com.terminaldetector.drmd.world.access.CubicAvailability.bindClientThread(
 				()->net.minecraft.client.MinecraftClient.getInstance().isOnThread());
-		net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(
+		com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(
 				client->com.terminaldetector.drmd.world.access.CubeLifecycle.clientTick(client.world));
 		ClientTickEvents.START_CLIENT_TICK.register(client ->
 				com.terminaldetector.drmd.weapon.projectile.ProjectileTracerBudget.CLIENT.begin(
@@ -85,7 +83,7 @@ public class DescentClient implements ClientModInitializer {
         }));
 		ClientPlayNetworking.registerGlobalReceiver(ModNetworking.DroneLoadoutPayload.ID,(payload,context)->context.client().execute(()->{var p=context.client().player;if(p!=null)com.terminaldetector.drmd.inventory.DroneLoadout.load(p,payload.nbt());}));
         DescentKeybinds.register();
-        net.minecraft.client.gui.screen.ingame.HandledScreens.register(com.terminaldetector.drmd.inventory.DroneInventoryHandler.TYPE,com.terminaldetector.drmd.client.screen.DroneInventoryScreen::new);
+        com.terminaldetector.drmd.forge.client.ForgeClient.registerScreens(() -> net.minecraft.client.gui.screen.ingame.HandledScreens.register(com.terminaldetector.drmd.inventory.DroneInventoryHandler.TYPE,com.terminaldetector.drmd.client.screen.DroneInventoryScreen::new));
 		ModEntityRenderers.register();
 		com.terminaldetector.drmd.client.render.ShotRenderLayers.register();
         com.terminaldetector.drmd.client.portal.SurfaceComposite.register();
@@ -191,7 +189,7 @@ public class DescentClient implements ClientModInitializer {
 		// Pause-menu button: GameMenuScreenMixin.addDrawableChild (reliable).
 		// Keybind below opens the same screen in-world without Esc.
 
-		net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register(
+		com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register(
 				(handler, client) -> {
 					WorldModeAuthority.setClientProfile(null);
 					com.terminaldetector.drmd.client.hud.TerrainMap3d.close();
@@ -203,7 +201,7 @@ public class DescentClient implements ClientModInitializer {
 					lastY = Double.NaN;
 				});
 
-		net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.JOIN.register(
+		com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayConnectionEvents.JOIN.register(
 				(handler, sender, client) -> client.execute(() -> {
 					com.terminaldetector.drmd.client.flight.ShipAttitudeClient.portalEpoch = 0;
 					userFlightChoice = false;
@@ -263,11 +261,11 @@ public class DescentClient implements ClientModInitializer {
 
 	/** Alpha-bearing DRMD blocks need a non-solid layer or their textures render opaque. */
 	private static void registerRenderLayers() {
-		net.fabricmc.fabric.api.blockrenderlayer.v1.BlockRenderLayerMap.INSTANCE.putBlocks(
+		com.terminaldetector.drmd.forge.blockrenderlayer.v1.BlockRenderLayerMap.INSTANCE.putBlocks(
 				net.minecraft.client.render.RenderLayer.getTranslucent(),
 				com.terminaldetector.drmd.entity.ModWorldBlocks.LASER_BARRIER,
 				com.terminaldetector.drmd.entity.ModBlocks.COMBAT_ZONE);
-		net.fabricmc.fabric.api.blockrenderlayer.v1.BlockRenderLayerMap.INSTANCE.putBlocks(
+		com.terminaldetector.drmd.forge.blockrenderlayer.v1.BlockRenderLayerMap.INSTANCE.putBlocks(
 				net.minecraft.client.render.RenderLayer.getCutout(),
 				com.terminaldetector.drmd.entity.ModWorldBlocks.GRAVITY_TORCH);
 	}

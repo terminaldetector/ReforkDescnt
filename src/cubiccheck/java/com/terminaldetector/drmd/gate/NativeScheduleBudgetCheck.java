@@ -11,7 +11,7 @@ public final class NativeScheduleBudgetCheck {
     private static final Map<Object,CubicScheduleBudget.Snapshot> INSTANCES=new IdentityHashMap<>();
     private static volatile CubicScheduleBudget.Snapshot accepted=new CubicScheduleBudget.Snapshot(0,0,0,0);
     private NativeScheduleBudgetCheck(){}
-    public static void register(){net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(server->write("server-stopped",false));}
+    public static void register(){com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(server->write("server-stopped",false));}
     public static void observed(Object scheduler){
         if(!ENABLED)return;
         if(!(scheduler instanceof CubicScheduleBudgetAccess access))throw new IllegalStateException("Actual native scheduler budget mixin missing");

@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 /** Keep all eight native vision/overlay tests, centred and oriented on the actual local eye. */
 @Mixin(InGameOverlayRenderer.class)
 public abstract class LocalGravityOverlayMixin {
-    @Redirect(method="getInWallBlockState",at=@At(value="INVOKE",target="Lnet/minecraft/util/math/BlockPos$Mutable;set(DDD)Lnet/minecraft/util/math/BlockPos$Mutable;"),require=1,allow=1)
+    @Redirect(method="getOverlayBlock",at=@At(value="INVOKE",target="Lnet/minecraft/util/math/BlockPos$Mutable;set(DDD)Lnet/minecraft/util/math/BlockPos$Mutable;"),require=1,allow=1)
     private static BlockPos.Mutable actualEyeSample(BlockPos.Mutable position,double x,double y,double z,PlayerEntity player){
         if(!FootGravitySystem.isActive(player))return position.set(x,y,z);
         var nativeEye=new Vec3d(player.getX(),player.getEyeY(),player.getZ());

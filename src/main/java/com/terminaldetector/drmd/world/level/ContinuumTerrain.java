@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.world.level;
 
+import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
+
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
@@ -57,7 +59,7 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 
 	public static void register() {
 		ArchonRouteMaterial.register();
-		Registry.register(Registries.DENSITY_FUNCTION_TYPE, Identifier.of(DescentMod.MOD_ID, "continuum_terrain"), CODEC);
+		ForgeRegistries.register(Registries.DENSITY_FUNCTION_TYPE, Identifier.of(DescentMod.MOD_ID, "continuum_terrain"), CODEC);
 	}
 
 	@Override

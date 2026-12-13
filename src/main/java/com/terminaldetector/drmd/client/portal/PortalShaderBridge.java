@@ -3,7 +3,7 @@ package com.terminaldetector.drmd.client.portal;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.client.render.OffscreenGlState;
 import com.terminaldetector.drmd.diag.DiagTrace;
-import net.fabricmc.fabric.api.client.rendering.v1.CoreShaderRegistrationCallback;
+import com.terminaldetector.drmd.forge.client.rendering.v1.CoreShaderRegistrationCallback;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.ShaderProgram;
 import net.minecraft.client.gl.Framebuffer;

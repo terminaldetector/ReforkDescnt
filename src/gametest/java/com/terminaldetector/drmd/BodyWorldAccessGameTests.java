@@ -4,7 +4,8 @@ import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.boarding.*;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.entity.ModEntities;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
@@ -13,7 +14,8 @@ import net.minecraft.util.Hand;
 import net.minecraft.world.GameMode;
 import java.util.*;
 
-public final class BodyWorldAccessGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.bodyworldaccessgametests")
+public final class BodyWorldAccessGameTests {
  private static final Vec3 ZERO=new Vec3(0,0,0);
  private BlockBodyEntity fixture(TestContext c,Map<BlockPos,BlockState> local) {
   var w=c.getWorld();var at=c.getAbsolutePos(new BlockPos(8,150,8));

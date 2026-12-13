@@ -5,8 +5,9 @@ import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.store.SurfaceIngest;
 import com.terminaldetector.drmd.stock.SurfaceStockFixtureState;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
-import net.fabricmc.loader.api.FabricLoader;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.block.Blocks;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
@@ -14,7 +15,8 @@ import net.minecraft.util.math.BlockPos;
 import java.nio.file.Path;
 
 /** Real STOCK public-callback regression; selected by the dedicated focus helper. */
-public final class SurfaceIngestHeightGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.surfaceingestheightgametests")
+public final class SurfaceIngestHeightGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="surface-ingest-loaded-gold")
     public void loadedGoldUsesItsActualColourAndPhysicalTopFace(TestContext c){exercise(c,false);}
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="surface-ingest-loaded-demolition")
@@ -23,7 +25,7 @@ public final class SurfaceIngestHeightGameTests implements FabricGameTest {
         var world=c.getWorld();var origin=c.getAbsolutePos(new BlockPos(3,3,3));
         int cx=origin.getX()>>4,cz=origin.getZ()>>4;
         var high=new BlockPos((cx<<4)+8,240,(cz<<4)+8);var low=high.down(2);
-        var runDir=FabricLoader.getInstance().getGameDir().toAbsolutePath().normalize();var expectedDir=System.getProperty("drmd.test.surfaceStock.directory","");
+        var runDir=PlatformLoader.getInstance().getGameDir().toAbsolutePath().normalize();var expectedDir=System.getProperty("drmd.test.surfaceStock.directory","");
         System.out.println("SURFACE_STOCK_FIXTURE actualBottom="+world.getBottomY()+" actualTop="+world.getTopY()+" directory="+runDir+" expectedDirectory="+expectedDir+" enabled="+SurfaceStockFixtureState.enabled+" disabled="+SurfaceStockFixtureState.disabled);
         c.assertTrue(CubicAvailability.backend(world)==CubicAvailability.Backend.STOCK,"actual STOCK backend control");
         c.assertTrue(SurfaceStockFixtureState.ENABLED&&SurfaceStockFixtureState.selected&&!SurfaceStockFixtureState.enabled.contains(SurfaceStockFixtureState.LEGACY)&&SurfaceStockFixtureState.disabled.contains(SurfaceStockFixtureState.LEGACY),"actual ordinary profile selection before registry load required");

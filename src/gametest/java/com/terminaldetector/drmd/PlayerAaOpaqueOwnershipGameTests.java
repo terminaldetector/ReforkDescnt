@@ -9,8 +9,9 @@ import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.mechanism.*;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import io.netty.channel.embedded.EmbeddedChannel;
-import net.fabricmc.fabric.api.event.lifecycle.v1.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.block.enums.BlockFace;
 import net.minecraft.item.*;
@@ -30,7 +31,8 @@ import java.util.*;
 
 /** Physical automatic-fire policy for optional, unreadable AA ownership data.
  * No defense/emitter/weapon ticks or factories are called by this fixture. */
-public final class PlayerAaOpaqueOwnershipGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.playeraaopaqueownershipgametests")
+public final class PlayerAaOpaqueOwnershipGameTests {
     private static final BlockPos BEARING=BlockPos.ORIGIN,DRIVE=new BlockPos(-1,0,0),GUN=new BlockPos(1,0,0),LEVER=GUN.up();
     private static final int OBSERVATION_TICKS=16,MAX_RIGS=4,MAX_END_ACTIONS=4;
     private static final Set<Rig> RIGS=Collections.newSetFromMap(new IdentityHashMap<>());

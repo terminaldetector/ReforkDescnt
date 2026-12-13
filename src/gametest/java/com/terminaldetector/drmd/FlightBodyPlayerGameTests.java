@@ -4,7 +4,8 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.network.*;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.boarding.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.test.*;
@@ -12,7 +13,8 @@ import net.minecraft.util.math.*;
 import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
 import java.util.*;
 
-public final class FlightBodyPlayerGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.flightbodyplayergametests")
+public final class FlightBodyPlayerGameTests {
     private record Fixture(TestContext c,ServerPlayerEntity p,BlockBodyEntity body,BlockPos at) implements AutoCloseable {
         public void close(){body.discard();p.discard();FlightBodySystem.tick(c.getWorld());BoardingSystem.tick(c.getWorld());}
         void phase(){body.tick();BodyContactSystem.solve(c.getWorld());FlightBodySystem.tick(c.getWorld());BoardingSystem.tick(c.getWorld());}
@@ -62,7 +64,7 @@ public final class FlightBodyPlayerGameTests implements FabricGameTest {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="flight-body-after-world-phase",tickLimit=40)
     public void aRequestDeferredAfterTheWorldPhaseCannotStrandTheNextTicksCommands(TestContext c) {
         var f=fixture(c);var done=new java.util.concurrent.atomic.AtomicBoolean();var sent=new java.util.concurrent.atomic.AtomicBoolean();
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(server->{
+        com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(server->{
             if(done.get()||server!=c.getWorld().getServer())return;
             // Reproduce the actual network-player ordering, later than the world's contact phase.
             FlightBodySystem.defer(f.p);int epoch=FlightBodySystem.epoch(f.p);

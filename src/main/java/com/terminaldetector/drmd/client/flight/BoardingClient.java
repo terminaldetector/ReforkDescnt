@@ -5,7 +5,7 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.network.BoardingNetworking;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.boarding.*;
-import net.fabricmc.fabric.api.client.networking.v1.*;
+import com.terminaldetector.drmd.forge.client.networking.v1.*;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.entity.MovementType;
@@ -75,7 +75,7 @@ public final class BoardingClient {
         ClientPlayNetworking.registerGlobalReceiver(BoardingNetworking.State.ID,(p,c)->c.client().execute(()->apply(p)));
         ClientPlayConnectionEvents.DISCONNECT.register((h,c)->{clear();TRANSFERS.reset();BoardingPose.clearClient();readyOwner=null;});
         ClientPlayConnectionEvents.JOIN.register((h,s,c)->{clear();TRANSFERS.reset();BoardingPose.clearClient();readyOwner=null;});
-        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(c->{
+        com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(c->{
             if(waitingForShape!=null&&c.world!=null) {
                 var pending=waitingForShape;int id=pending.pose().gravityOwner()>=0?pending.pose().gravityOwner():pending.support();
                 if(c.world.getEntityById(id) instanceof BlockBodyEntity b&&!b.cells().isEmpty()&&b.shapeRevision()==pending.body().shapeRevision()&&fixedReady(pending.body(),id)){waitingForShape=null;apply(pending);}

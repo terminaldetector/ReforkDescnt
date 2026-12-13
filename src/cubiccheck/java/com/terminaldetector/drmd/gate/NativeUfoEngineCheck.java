@@ -5,7 +5,7 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.mega.*;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.Perspective;

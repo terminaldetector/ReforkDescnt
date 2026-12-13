@@ -4,7 +4,8 @@ import com.mojang.authlib.GameProfile;
 import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.entity.RocketDroneEntity;
 import io.netty.channel.embedded.EmbeddedChannel;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.datafixer.Schemas;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.network.*;
@@ -18,7 +19,8 @@ import java.util.*;
 
 /** Saved protocol/intent isolation. Supplied DTO observations and ACK IDs are not
  * live sight/emission proof; no runtime siege/counterplay acceptance is claimed. */
-public final class SiegePlanStateGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.siegeplanstategametests")
+public final class SiegePlanStateGameTests {
     private static final UUID SITE=UUID.fromString("cfb945d7-0899-47df-90ca-7c11aab44d92"),
         OBSERVER=UUID.fromString("679ec242-3781-4a49-b0ed-c64be4c91dd4"),
         FIRST=UUID.fromString("8c793274-df2f-4df9-befd-e3021e33740f"),SECOND=UUID.fromString("b1b6b682-b288-46ab-b1c8-a9c1ef7b935d");

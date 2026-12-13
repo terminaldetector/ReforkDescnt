@@ -5,7 +5,7 @@ import com.terminaldetector.drmd.world.WorldRules;
 import com.terminaldetector.drmd.world.mega.DroneSwarmEntity;
 import com.terminaldetector.drmd.world.mega.ReactorKeeperEntity;
 import com.terminaldetector.drmd.entity.ModEntities;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerChunkEvents;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;

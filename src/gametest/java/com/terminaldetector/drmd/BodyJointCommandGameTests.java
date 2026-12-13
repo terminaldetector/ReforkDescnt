@@ -2,13 +2,15 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.physics.collision.BodyJointConstraint;
 import com.terminaldetector.drmd.world.contraption.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 import java.util.*;
 
-public final class BodyJointCommandGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.bodyjointcommandgametests")
+public final class BodyJointCommandGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="joint-operator-commands",tickLimit=60)
     public void realCommandsCreateConfigureAndRemoveMaterialLinksWithoutMovingBodies(TestContext c) {
         var w=c.getWorld();var at=Vec3d.of(c.getAbsolutePos(new BlockPos(8,150,8)));

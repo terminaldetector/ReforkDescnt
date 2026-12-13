@@ -1,11 +1,11 @@
 package com.terminaldetector.drmd.network;
 
 import com.terminaldetector.drmd.world.event.WorldEventState;
-import net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import com.terminaldetector.drmd.forge.entity.event.v1.ServerEntityWorldChangeEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
+import com.terminaldetector.drmd.forge.networking.v1.PayloadTypeRegistry;
+import com.terminaldetector.drmd.forge.networking.v1.ServerPlayConnectionEvents;
+import com.terminaldetector.drmd.forge.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
 import net.minecraft.network.packet.CustomPayload;

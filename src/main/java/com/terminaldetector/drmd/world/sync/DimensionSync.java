@@ -6,7 +6,7 @@ import com.terminaldetector.drmd.world.dungeon.FacilityReactorFight;
 import com.terminaldetector.drmd.world.dungeon.ReactorAftermath;
 import com.terminaldetector.drmd.world.level.WorldLevels;
 import com.terminaldetector.drmd.world.smoke.SmokeSystem;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import com.terminaldetector.drmd.forge.networking.v1.ServerPlayNetworking;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.registry.RegistryKeys;
 import net.minecraft.server.MinecraftServer;

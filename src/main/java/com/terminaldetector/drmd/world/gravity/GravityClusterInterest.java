@@ -1,7 +1,7 @@
 package com.terminaldetector.drmd.world.gravity;
 
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerEntityEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerWorldEvents;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.server.world.ServerWorld;

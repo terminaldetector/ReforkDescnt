@@ -1,0 +1,24 @@
+modLoader="javafml"
+loaderVersion="[52,53)"
+license="MIT (platform adapter only). Better Cubic Chunks is separately licensed by fallingcloud."
+
+[[mods]]
+modId="bettercubicchunks"
+version="0.1.1+mc1.21.1"
+displayName="Better Cubic Chunks via Ungravity Forge adapter"
+authors="fallingcloud (external library), Ungravity (Forge adapter)"
+description="Forge platform services for the separately installed Better Cubic Chunks 0.1.1 library."
+
+[[dependencies.bettercubicchunks]]
+modId="forge"
+mandatory=true
+versionRange="[52.1.2,53)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.bettercubicchunks]]
+modId="drmd"
+mandatory=true
+versionRange="[1.1.35,)"
+ordering="BEFORE"
+side="BOTH"

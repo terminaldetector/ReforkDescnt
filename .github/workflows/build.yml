@@ -19,12 +19,24 @@ defaults:
 jobs:
   source-checkpoint:
     name: Preserve source checkpoint
+    outputs:
+      loader: ${{ steps.platform.outputs.loader }}
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Select build from source metadata
+        id: platform
+        run: |
+          if test -f src/main/resources/META-INF/mods.toml; then
+            echo "loader=forge" >> "$GITHUB_OUTPUT"
+          elif test -f src/main/resources/fabric.mod.json; then
+            echo "loader=fabric" >> "$GITHUB_OUTPUT"
+          else
+            exit 1
+          fi
       - name: Archive the exact source revision
         run: |
           mkdir -p checkpoint
@@ -40,9 +52,41 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  forge-pc:
+    name: Forge 52 build, unit tests and fixture compilation
+    needs: source-checkpoint
+    if: needs.source-checkpoint.outputs.loader == 'forge'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build Forge artifacts and test modules
+        run: |
+          ./gradlew --no-daemon --max-workers=2 --stacktrace build packageForgeCubic packageForgeGameTests packageForgeClientChecks
+          cd build/libs
+          sha256sum *.jar *.zip > SHA256SUMS
+          git rev-parse HEAD > SOURCE_SHA.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: forge-unit-results-${{ github.sha }}-${{ github.run_attempt }}
+          path: build/test-results/test/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forge-candidate-${{ github.sha }}-${{ github.run_attempt }}
+          path: build/libs/
+          if-no-files-found: error
+
   fabric-pc:
+    needs: source-checkpoint
     name: Unit, world, real client and JAR
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    if: needs.source-checkpoint.outputs.loader == 'fabric'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

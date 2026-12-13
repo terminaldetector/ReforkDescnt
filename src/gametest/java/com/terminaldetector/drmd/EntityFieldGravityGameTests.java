@@ -1,7 +1,8 @@
 package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.world.gravity.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
@@ -14,7 +15,8 @@ import net.minecraft.test.TestContext;
 import net.minecraft.util.math.*;
 import java.util.UUID;
 
-public final class EntityFieldGravityGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.entityfieldgravitygametests")
+public final class EntityFieldGravityGameTests {
     private static final EntityType<?>[] NATIVE_FISH = {
         EntityType.COD, EntityType.SALMON, EntityType.TROPICAL_FISH, EntityType.PUFFERFISH
     };

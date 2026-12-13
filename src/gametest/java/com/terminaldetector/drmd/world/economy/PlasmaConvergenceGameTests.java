@@ -4,7 +4,8 @@ import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.entity.ProjectileEntity;
 import com.terminaldetector.drmd.weapon.core.*;
 import com.terminaldetector.drmd.weapon.items.ModItems;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EntityType;
 import net.minecraft.test.*;
@@ -14,7 +15,8 @@ import java.util.*;
 
 /** Granted test gun, ordinary Survival item input and real twin physical rounds.
  * Crafting is accepted separately; this fixture grants no energy or target locks. */
-public final class PlasmaConvergenceGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.plasmaconvergencegametests")
+public final class PlasmaConvergenceGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="plasma-reticle-victim",tickLimit=450)
     public void realTwinMuzzlesHitANarrowReticleVictimForTheOriginalEightEnergy(TestContext c){run(c,false);}
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="plasma-reticle-cover",tickLimit=450)

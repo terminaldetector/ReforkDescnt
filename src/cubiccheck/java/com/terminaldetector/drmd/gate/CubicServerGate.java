@@ -1,9 +1,8 @@
 package com.terminaldetector.drmd.gate;
 
-import net.fabricmc.api.ModInitializer;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerLifecycleEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.entity.ChestBlockEntity;
@@ -22,7 +21,7 @@ import java.nio.file.*;
 import java.util.*;
 
 /** Disposable second-seed authority/reopen test. Never part of the distributed game mod. */
-public final class CubicServerGate implements ModInitializer {
+public final class CubicServerGate {
     private static final int[] HEIGHTS={-512,-420,-240,-64,0,320,640,880,1024,1025,1640,2150,2160};
     private static final BlockPos HIGH=new BlockPos(8,2150,8),LOW=new BlockPos(8,-512,8);
     private final Map<BlockPos,BlockState> markers=new LinkedHashMap<>();
@@ -30,10 +29,10 @@ public final class CubicServerGate implements ModInitializer {
     private int ticks;
     private boolean checked;
     private Path root;
-    @Override public void onInitialize() {
+    public void onInitialize() {
         if(!Boolean.getBoolean("drmd.gate.server"))return;
         if(Boolean.getBoolean("drmd.gate.lifecycle"))NativeCubeLifecycleGate.register();
-        root=FabricLoader.getInstance().getGameDir().toAbsolutePath().normalize();
+        root=PlatformLoader.getInstance().getGameDir().toAbsolutePath().normalize();
         if(!root.getFileName().toString().equals("cubic-seed2-gate"))throw new IllegalStateException("Dedicated disposable second-seed runtime required");
         if(reopen && !Files.isRegularFile(root.resolve("server-gate-write-ok.json")))
             throw new IllegalStateException("Reopen requires the saved write-run proof");

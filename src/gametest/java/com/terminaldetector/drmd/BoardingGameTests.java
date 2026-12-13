@@ -4,7 +4,8 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.network.BoardingNetworking;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.test.*;
@@ -12,7 +13,8 @@ import net.minecraft.util.math.*;
 import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
 
 /** Real server-owned player motor. Full rotated local gravity/UFO acceptance remains open. */
-public final class BoardingGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.boardinggametests")
+public final class BoardingGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="boarding-restored-world-contact")
     public void savedWorldGravityDeckAcquiresThroughRealContactWithoutAField(TestContext c){restoredWorldContact(c,false);}
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="boarding-restored-world-contact-wait")

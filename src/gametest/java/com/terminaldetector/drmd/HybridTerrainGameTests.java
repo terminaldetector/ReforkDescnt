@@ -4,7 +4,8 @@ import com.terminaldetector.drmd.flight.GrappleAnchor;
 import com.terminaldetector.drmd.world.geometry.*;
 import com.terminaldetector.drmd.world.micro.*;
 import com.terminaldetector.drmd.world.build.AdaptivePlacement;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.LeavesBlock;
 import net.minecraft.item.ItemStack;
@@ -19,7 +20,8 @@ import net.minecraft.util.Hand;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.world.GameMode;
 
-public class HybridTerrainGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.hybridterraingametests")
+public class HybridTerrainGameTests {
     @GameTest(templateName = EMPTY_STRUCTURE)
     public void foliageDecayStatesHideOnlyMaterialThatStillTouches(TestContext ctx) {
         var world = ctx.getWorld();

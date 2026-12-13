@@ -8,7 +8,8 @@ import com.terminaldetector.drmd.weapon.core.DamageClass;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.entity.ChestBlockEntity;
@@ -32,7 +33,8 @@ import java.util.List;
 import java.util.Map;
 
 /** Actual native TNT/projectile damage and normal body ticks. Never invokes the collapse service. */
-public final class BlastStructuralCollapseGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.blaststructuralcollapsegametests")
+public final class BlastStructuralCollapseGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="building-real-tnt",tickLimit=240)
     public void actualTntRemovesSupportAndTheSurvivingObsidianRoofFallsOnOrdinaryTicks(TestContext c) {
         drive(c,new Fixture(c,0,Mode.TNT));

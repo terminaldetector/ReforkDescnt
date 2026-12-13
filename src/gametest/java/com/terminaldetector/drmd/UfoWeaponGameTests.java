@@ -5,7 +5,8 @@ import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.mega.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EntityType;
 import net.minecraft.nbt.NbtCompound;
@@ -14,7 +15,8 @@ import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 import java.util.*;
 
-public final class UfoWeaponGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.ufoweapongametests")
+public final class UfoWeaponGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="ufo-turret-detached-contact",tickLimit=140)
     public void actualDetachedCapAndTurretCannotFreezeTheirCarrier(TestContext c){
         // Keep the native near-origin fixture near the origin: strict absolute momentum

@@ -28,8 +28,8 @@ final class GravityTorchFields {
         if (!world.getServer().isOnThread()) throw new IllegalStateException("Torch fields require the world thread");
         if (!registered) {
             registered = true;
-            net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents.UNLOAD.register((server, closed) -> close(closed));
-            net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerWorldEvents.UNLOAD.register((server, closed) -> close(closed));
+            com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
                 for (var closed : java.util.List.copyOf(WORLDS.keySet())) if (closed.getServer() == server) close(closed);
             });
         }

@@ -19,7 +19,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 public abstract class NativeCubicClientLightStatusMixin {
     // One-for-one forwarding keeps the actual receiver available for the foreign-provider guard.
     // No extra light invocation, payload replay, task, array or world load is introduced.
-    @Redirect(method="lambda$handleCubeData$5",at=@At(value="INVOKE",target="Lnet/minecraft/class_3568;method_15551(Lnet/minecraft/class_4076;Z)V",remap=false),remap=false,require=1)
+    @Redirect(method="lambda$handleCubeData$5",at=@At(value="INVOKE",target="Lnet/minecraft/world/level/lighting/LevelLightEngine;updateSectionStatus(Lnet/minecraft/core/SectionPos;Z)V",remap=false),remap=false,require=1)
     private static void drmd$currentSectionStatus(LightingProvider provider,ChunkSectionPos section,boolean originalEmpty,
             ClientWorld world,int cubeX,int cubeY,int cubeZ,@Coerce Object payload,boolean capturedEmpty,long cubeKey){
         provider.setSectionStatus(section,drmd$currentSectionEmpty(provider,section,originalEmpty,world,cubeX,cubeY,cubeZ));

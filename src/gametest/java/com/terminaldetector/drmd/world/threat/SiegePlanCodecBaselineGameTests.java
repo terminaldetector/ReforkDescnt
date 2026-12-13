@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.threat;
 
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.nbt.*;
 import net.minecraft.test.*;
 import java.util.UUID;
@@ -8,7 +9,8 @@ import static com.terminaldetector.drmd.world.threat.ThreatProgress.*;
 
 /** Preimplementation protocol fixtures: no new plan class/API, actor or auto-raid.
  * Raw non-executable data roundtrips cannot be called natural combat acceptance. */
-public final class SiegePlanCodecBaselineGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.siegeplancodecbaselinegametests")
+public final class SiegePlanCodecBaselineGameTests {
     static final UUID PARTICIPANT=UUID.fromString("4232cf0c-8006-4c67-97d1-706e4eadf8f1"),
         PLAN=UUID.fromString("c08f398d-59d6-4d4a-89d6-21a038681a38");
     static NbtCompound legacy(){

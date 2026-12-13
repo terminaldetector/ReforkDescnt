@@ -2,14 +2,16 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.inventory.*;
 import com.terminaldetector.drmd.weapon.items.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.item.*;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.test.*;
 import net.minecraft.util.Hand;
 import net.minecraft.util.math.*;
-public final class DroneInventoryGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.droneinventorygametests")
+public final class DroneInventoryGameTests {
  private record Fixture(ServerPlayerEntity p,PyroShipEntity ship) implements AutoCloseable {
   public void close(){DroneArsenal.clear(p.getUuid());p.stopRiding();ship.discard();p.discard();}
  }

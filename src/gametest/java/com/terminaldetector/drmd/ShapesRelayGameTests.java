@@ -3,7 +3,8 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.ai.*;
 import com.terminaldetector.drmd.entity.ProjectileEntity;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.Entity;
 import net.minecraft.test.*;
@@ -12,7 +13,8 @@ import net.minecraft.util.math.*;
 import java.util.*;
 
 /** NEW real-cover relay: original flat same-victim contention remains a retained known negative. */
-public final class ShapesRelayGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.shapesrelaygametests")
+public final class ShapesRelayGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="shapes-physical-observer-cover",tickLimit=340)
     public void liveArmedScoutLosesRealLosAndWingmanFinishesFromAnExpiringObservation(TestContext c){
         var rig=new ShapesFixture(c,2048,true,true);DroneSquadMailbox.Message[] original={null};

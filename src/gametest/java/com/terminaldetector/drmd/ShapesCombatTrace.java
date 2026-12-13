@@ -2,8 +2,7 @@ package com.terminaldetector.drmd;
 
 import com.google.gson.*;
 import com.terminaldetector.drmd.entity.ProjectileEntity;
-import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerWorldEvents;
 import net.minecraft.entity.*;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.util.TypeFilter;
@@ -17,13 +16,12 @@ final class ShapesCombatTrace {
     private static final Map<ShapesFixture,Trace> ACTIVE=new IdentityHashMap<>();
     private static long refusedRigs;
     static {
-        // Fabric1.21.1 ALLOW_DAMAGE is injected before isSleeping(), ahead of vanilla's hurt-window branch.
+        // Test-only observer is injected before isSleeping(), ahead of vanilla's hurt-window branch.
         // AFTER_DAMAGE is TAIL only: early false returns (including equal damage during hurt cooldown) skip it.
-        ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity,source,amount)->{
+        FixtureEvents.observeAttempt((entity,source,amount)->{
             for(var trace:ACTIVE.values())if(trace.contains(entity))trace.damage("ATTEMPT",entity,source,amount,Float.NaN,false);
-            return true; // Observer never changes permission, even when a trace record is dropped.
         });
-        ServerLivingEntityEvents.AFTER_DAMAGE.register((entity,source,base,amount,blocked)->{
+        FixtureEvents.observeDamage((entity,source,base,amount,blocked)->{
             for(var trace:ACTIVE.values())if(trace.contains(entity))trace.damage("AFTER_DAMAGE",entity,source,base,amount,blocked);
         });
         ServerWorldEvents.UNLOAD.register((server,world)->{

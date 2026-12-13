@@ -4,7 +4,8 @@ import com.google.gson.GsonBuilder;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.physics.ragdoll.RagdollDebrisGroups;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.entity.*;
 import net.minecraft.nbt.*;
 import net.minecraft.test.*;
@@ -15,7 +16,8 @@ import java.time.*;
 import java.util.*;
 
 /** Opt-in real elapsed-time gate. A rehearsal can never produce TWO_HOUR_SOAK_PASS. */
-public final class RagdollSoakGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.ragdollsoakgametests")
+public final class RagdollSoakGameTests {
     static final long TWO_HOURS_NANOS=Duration.ofHours(2).toNanos(),WAVE_NANOS=Duration.ofMinutes(1).toNanos();
     static final int MIN_WAVES=12,MAX_WAVES=128;
     static final int TEST_TICK_LIMIT=4_000_000;
@@ -27,7 +29,7 @@ public final class RagdollSoakGameTests implements FabricGameTest {
         String source=System.getProperty("drmd.lifecycle.source","");c.assertTrue(source.matches("[0-9a-f]{40}"),"exact tested source40 required");
         var state=RagdollSoakState.get(c.getWorld());state.begin(source,mode);long started=System.nanoTime(),worldStarted=c.getWorld().getTime();
         int[] waves={0},peakRoofs={0},peakRagdolls={0};double[] peakAverageMSPT={0};Wave[] active={null};boolean[] closed={false};long[] heartbeat={0};
-        write("actual-java.json",Map.of("pid",ProcessHandle.current().pid(),"executable",ProcessHandle.current().info().command().orElse(""),"jvmArgs",ManagementFactory.getRuntimeMXBean().getInputArguments(),"classPath",System.getProperty("java.class.path"),"source",source,"mode",mode,"utc",Instant.now().toString(),"system",System.getProperties().entrySet().stream().filter(e->e.getKey().toString().startsWith("fabric.")).collect(java.util.stream.Collectors.toMap(e->e.getKey().toString(),e->e.getValue().toString()))));
+        write("actual-java.json",Map.of("pid",ProcessHandle.current().pid(),"executable",ProcessHandle.current().info().command().orElse(""),"jvmArgs",ManagementFactory.getRuntimeMXBean().getInputArguments(),"classPath",System.getProperty("java.class.path"),"source",source,"mode",mode,"utc",Instant.now().toString(),"system",System.getProperties().entrySet().stream().filter(e->e.getKey().toString().startsWith("forge.")).collect(java.util.stream.Collectors.toMap(e->e.getKey().toString(),e->e.getValue().toString()))));
         // TestContext.runAtEveryTick expands the full tick budget into individual map entries.
         // A single native timed task avoids scanning millions of future callbacks per world tick.
         c.createTimedTaskRunner().expectMinDurationOrRun(TEST_TICK_LIMIT,()->{if(closed[0])return;try{

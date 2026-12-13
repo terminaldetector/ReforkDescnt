@@ -31,10 +31,6 @@ import java.util.concurrent.CompletableFuture;
  * every ordinary generator uses, per doc 01/02's shared conclusion that the storage layer does not need
  * to change for this experiment.
  *
- * <p>This file has no local Minecraft/Fabric classpath to compile against in this sandbox (no Loom/Yarn
- * decompile cache present) — every method signature was reconstructed from memory and WebSearch and
- * confirmed against GitHub Actions CI, the only real compiler available for it (see
- * {@code aeris-mirai/04-first-experiment-density-generator.md} for the fix history that took).
  */
 public final class AerisDensityChunkGenerator extends ChunkGenerator {
 	public static final MapCodec<AerisDensityChunkGenerator> CODEC = RecordCodecBuilder.mapCodec(instance ->

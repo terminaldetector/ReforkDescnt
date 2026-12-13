@@ -6,8 +6,8 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.network.*;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.block.Blocks;
 import net.minecraft.client.*;
 import net.minecraft.client.option.Perspective;
@@ -218,7 +218,7 @@ public final class NativeBoardingCheck {
         player.teleport(w,DECK.getX()+(FRAGMENT?11:4),DECK.getY()+(FRAGMENT?1.05:2.4),DECK.getZ()+4,Set.of(),0,15);
         w.setTimeOfDay(6000);ready=true;
         long launched=w.getTime();
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.START_WORLD_TICK.register(world->{
+        com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents.START_WORLD_TICK.register(world->{
             if(!ready||finished||world!=w)return;
             // A flying test ship has actual bounded propulsion and an attitude controller. A
             // freely floating plate correctly tips under an off-centre passenger in world gravity;
@@ -239,8 +239,8 @@ public final class NativeBoardingCheck {
             if(DescentPlayerData.get(player).isEnabled()&&!BoardingSystem.drives(player)&&!player.hasVehicle())serverHandoff=true;
         });
         Vec3d[] old={player.getPos(),entity(body).getPos()};int[] steps={0};
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.START_WORLD_TICK.register(world->{if(world==w&&!finished){old[0]=player.getPos();old[1]=entity(body).getPos();}});
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_WORLD_TICK.register(world->{
+        com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents.START_WORLD_TICK.register(world->{if(world==w&&!finished){old[0]=player.getPos();old[1]=entity(body).getPos();}});
+        com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents.END_WORLD_TICK.register(world->{
             if(world!=w||finished)return;
             if(++steps[0]<=20||steps[0]%20==0)System.out.println("BOARDING_STEP n="+steps[0]+" playerDelta="+player.getPos().subtract(old[0])+" bodyDelta="+entity(body).getPos().subtract(old[1])
                 +" leased="+BoardingSystem.drives(player)+" state="+BoardingSystem.state(player));

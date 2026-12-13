@@ -2,7 +2,7 @@ package com.terminaldetector.drmd.client.presentation;
 
 import java.util.Properties;
 
-/** Persistent client choices, with no Fabric/Minecraft or world-state dependency. */
+/** Persistent client choices, with no Forge/Minecraft or world-state dependency. */
 public record PresentationOptions(PresentationProfile profile, int sceneHeight) {
     public static final int DEFAULT_HEIGHT = 360, MIN_HEIGHT = 90, MAX_HEIGHT = 1080;
 

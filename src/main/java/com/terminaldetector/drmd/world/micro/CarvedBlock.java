@@ -102,7 +102,7 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 		return new CarvedBlockEntity(pos, state);
 	}
 
-	/** Meshed into terrain sections through Fabric Renderer API. */
+	/** Meshed into terrain sections through Forge model data. */
 	@Override
 	public BlockRenderType getRenderType(BlockState state) {
 		return BlockRenderType.MODEL;

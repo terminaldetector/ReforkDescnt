@@ -4,7 +4,8 @@ import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.entity.RagdollEntity;
 import com.terminaldetector.drmd.world.gravity.FieldShape;
 import com.terminaldetector.drmd.world.gravity.GravityFields;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.Entity;
 import net.minecraft.nbt.NbtCompound;
@@ -20,7 +21,8 @@ import net.minecraft.util.math.Vec3d;
 
 import java.util.UUID;
 
-public final class RagdollGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.ragdollgametests")
+public final class RagdollGameTests {
 	@GameTest(templateName=EMPTY_STRUCTURE,batchId="ragdoll-thin-wall-sweep",tickLimit=180)
 	public void aPlayerKilledSmallOrbCannotCrossAThinTrapdoorBetweenClearEndpoints(TestContext context){
 		var world=context.getWorld();var base=context.getAbsolutePos(new BlockPos(7,80,7));var clock=new CodecClock(context,base);

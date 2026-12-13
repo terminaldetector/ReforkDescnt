@@ -7,7 +7,8 @@ import com.terminaldetector.drmd.d6.D6PortalTransform;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.entity.model.FlightHullPose;
 import com.terminaldetector.drmd.flight.ShipAttitude;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.*;
 import net.minecraft.entity.mob.MobEntity;
@@ -19,7 +20,8 @@ import java.lang.reflect.*;
 import java.util.*;
 
 /** Real registered actors and production portal transactions. No entity/physics ticks or motor-state proxies. */
-public final class DronePortalGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.droneportalgametests")
+public final class DronePortalGameTests {
     private static final Vec3 ZERO=new Vec3(0,0,0);
     // Vec3d.fromPolar uses the native65536-entry float sine table for BOTH reconstructed angles.
     // Preserve the rigid frame within two native angular bins plus finite float/JOML roundoff.

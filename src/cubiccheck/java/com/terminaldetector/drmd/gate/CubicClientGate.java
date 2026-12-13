@@ -1,9 +1,8 @@
 package com.terminaldetector.drmd.gate;
 
-import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.entity.BlockEntity;
 import net.minecraft.block.entity.ChestBlockEntity;
@@ -22,7 +21,7 @@ import java.nio.file.*;
 import java.util.*;
 
 /** Isolated production-classpath client gate, not a replacement world backend or a gameplay mod. */
-public final class CubicClientGate implements ClientModInitializer {
+public final class CubicClientGate {
     private static final BlockPos HIGH=new BlockPos(8,2150,8),LOW=new BlockPos(8,-512,8);
     private static CubicClientGate instance;
     private boolean started,forward,pendingLowTeleport,lowFlightDisableRequested,serverCrossRequested;
@@ -44,7 +43,7 @@ public final class CubicClientGate implements ClientModInitializer {
     private int phase,ticks,age;
     private String capture;
     private final List<String> results=new ArrayList<>();
-    @Override public void onInitializeClient() {
+    public void onInitializeClient() {
         if(NativeIndustrialPlacementCheck.ENABLED){NativeIndustrialPlacementCheck.register();return;}
         if(NativeDeferredSpawnerCheck.ENABLED){NativeDeferredSpawnerCheck.register();return;}
         if(NativeOpenTorchCheck.ENABLED){NativeOpenTorchCheck.register();return;}
@@ -140,7 +139,7 @@ public final class CubicClientGate implements ClientModInitializer {
         if(client.player==null || client.world==null || client.getServer()==null)return;
         if(!started) {
             if(!client.runDirectory.toPath().getFileName().toString().equals("cubic-client-automation"))throw new IllegalStateException("Disposable cubic runtime required");
-            if(!FabricLoader.getInstance().isModLoaded("bettercubicchunks"))throw new IllegalStateException("No actual cubic backend");
+            if(!PlatformLoader.getInstance().isModLoaded("bettercubicchunks"))throw new IllegalStateException("No actual cubic backend");
             if(reopen && !Files.isRegularFile(client.runDirectory.toPath().resolve("cubic-client-ok.json")))
                 throw new IllegalStateException("Reopen requires a completed earlier pass in this disposable runtime");
             if(client.world.getBottomY()!=-16384 || client.world.getHeight()!=32768)

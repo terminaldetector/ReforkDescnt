@@ -7,8 +7,8 @@ import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.physics.PhysicsProfile;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientLifecycleEvents;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.server.MinecraftServer;
@@ -30,7 +30,7 @@ public final class NativeBenchmarkRecorder {
     private static final Object LOCK=new Object();
     private static final Gson JSON=new GsonBuilder().serializeNulls().create();
     private static final String[] FIELDS={"seed","coords","dimension","flight_state","runtime_source_sha",
-        "runtime_game_sha256","java_version","fabric_loader_version","sodium_version","cubic_backend",
+        "runtime_game_sha256","java_version","forge_version","sodium_version","cubic_backend",
         "ps1_profile","hybrid_on","expanded_physics","view_distance","sim_distance","gpu_vendor",
         "gpu_renderer","gpu_version","gpu_hardware","heap_max_bytes","requested_entities","active_entities",
         "moving_entities","rendered_entities","ragdolls","rigid_bodies","cubes_loaded","mesh_queue","draw_calls"};
@@ -76,7 +76,7 @@ public final class NativeBenchmarkRecorder {
         require(capacity>=16&&capacity<=262144,"maxSamples must be within [16,262144]");
         String file=property("output","benchmark-"+run+".json");
         require(file.matches("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\\.json"),"output must be a fresh JSON basename");
-        Path output=FabricLoader.getInstance().getGameDir().resolve("benchmark-observations").resolve(file);
+        Path output=PlatformLoader.getInstance().getGameDir().resolve("benchmark-observations").resolve(file);
         require(!Files.exists(output),"output already exists: "+output);
         return new Config(run,scenario,mode.equals("sidecar"),seconds("warmupSeconds","5",true),seconds("sampleSeconds","30",false),capacity,output);
     }
@@ -109,7 +109,7 @@ public final class NativeBenchmarkRecorder {
         }
         values.put(name,item(value,value==null?missing:null));
     }
-    private static String version(String id){return FabricLoader.getInstance().getModContainer(id).map(m->m.getMetadata().getVersion().getFriendlyString()).orElse(null);}
+    private static String version(String id){return PlatformLoader.getInstance().getModContainer(id).map(m->m.version()).orElse(null);}
     private static Options options(MinecraftClient client){
         return new Options(DescentConfig.presentationProfile,DescentConfig.hybridRender,DescentClientState.physicsProfile,
             client.options.getViewDistance().getValue(),client.options.getSimulationDistance().getValue());
@@ -122,7 +122,7 @@ public final class NativeBenchmarkRecorder {
         observed(result,"dimension",client.world.getRegistryKey().getValue().toString(),"No client dimension");
         observed(result,"flight_state",DescentClientState.enabled?"descent_6dof":DescentClientState.footGravity?"local_gravity_enabled":"descent_disabled","No flight mirror");
         observed(result,"java_version",System.getProperty("java.version"),"java.version property unavailable");
-        observed(result,"fabric_loader_version",version("fabricloader"),"No loaded Fabric Loader metadata");
+        observed(result,"forge_version",version("forge"),"No loaded Forge metadata");
         observed(result,"sodium_version",version("sodium"),"Sodium not present in the loaded mod registry");
         observed(result,"cubic_backend",CubicAvailability.backend(client.world).name(),"No client backend observation");
         String presentation=switch(DescentConfig.presentationProfile){case HYBRID_NATIVE->"native";case PS1_HYBRID->"ps1";case RENDER_DEBUG->"debug";};

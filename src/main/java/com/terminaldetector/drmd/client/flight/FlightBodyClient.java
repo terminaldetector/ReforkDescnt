@@ -7,7 +7,7 @@ import com.terminaldetector.drmd.d6.D6PhysicsBody;
 import com.terminaldetector.drmd.network.FlightBodyNetworking;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.boarding.*;
-import net.fabricmc.fabric.api.client.networking.v1.*;
+import com.terminaldetector.drmd.forge.client.networking.v1.*;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.math.Vec3d;
@@ -43,8 +43,8 @@ public final class FlightBodyClient {
     public static void register() {
         ClientPlayNetworking.registerGlobalReceiver(FlightBodyNetworking.State.ID,(p,c)->c.client().execute(()->receive(p)));
         ClientPlayConnectionEvents.DISCONNECT.register((h,c)->resetConnection());ClientPlayConnectionEvents.JOIN.register((h,s,c)->resetConnection());
-        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.START_CLIENT_TICK.register(c->flushFreeFlight());
-        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(c->{if(waitingForShape!=null&&c.world!=null&&ready(waitingForShape)){var packet=waitingForShape;waitingForShape=null;apply(packet);}});
+        com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents.START_CLIENT_TICK.register(c->flushFreeFlight());
+        com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(c->{if(waitingForShape!=null&&c.world!=null&&ready(waitingForShape)){var packet=waitingForShape;waitingForShape=null;apply(packet);}});
     }
     public static void clear(){LEASE.update(null,false);epoch=-1;sequence=0;HISTORY.clear();correction=new Vec3(0,0,0);lastVelocity=null;waitingForShape=null;latestFreeFlight=null;lastSnapshotHadNoBodies=false;}
     private static void resetConnection(){TRANSFERS.reset();clear();}

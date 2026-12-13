@@ -2,7 +2,7 @@ package com.terminaldetector.drmd.world.contraption;
 
 import com.terminaldetector.drmd.physics.collision.*;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
-import net.fabricmc.fabric.api.event.lifecycle.v1.*;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;

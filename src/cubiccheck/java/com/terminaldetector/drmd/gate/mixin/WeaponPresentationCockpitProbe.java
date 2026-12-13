@@ -1,7 +1,7 @@
 package com.terminaldetector.drmd.gate.mixin;
 import com.terminaldetector.drmd.gate.NativeWeaponPresentationCheck;
 import com.terminaldetector.drmd.client.render.WeaponViewRenderer;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
+import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderContext;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.util.math.MatrixStack;
 import org.spongepowered.asm.mixin.Mixin;

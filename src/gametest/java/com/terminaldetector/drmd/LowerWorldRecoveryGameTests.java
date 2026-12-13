@@ -3,14 +3,16 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.world.level.LowerWorldRecovery;
 import com.terminaldetector.drmd.world.layer.WorldLayer;
 import com.terminaldetector.drmd.flight.FlightSystem;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.Heightmap;
 
-public final class LowerWorldRecoveryGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.lowerworldrecoverygametests")
+public final class LowerWorldRecoveryGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE)
     public void lowerBoundaryReturnsToClearSpaceWithControlBeforeVoidDamage(TestContext context) {
         var player=context.createMockCreativeServerPlayerInWorld();

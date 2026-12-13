@@ -13,9 +13,9 @@ import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.planet.*;
 import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
 import com.terminaldetector.drmd.mixin.client.WorldViewTargetsAccess;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.*;
-import net.fabricmc.fabric.api.client.rendering.v1.*;
-import net.fabricmc.fabric.api.resource.*;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.*;
+import com.terminaldetector.drmd.forge.client.rendering.v1.*;
+import com.terminaldetector.drmd.forge.resource.*;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.*;
 import net.minecraft.client.render.VertexFormats;
@@ -65,7 +65,7 @@ public final class AltitudeCloudRenderer {
         WorldRenderEvents.END.register(ctx->{if(!OffscreenWorldView.busy())scopeDepth=0;});
         ClientTickEvents.END_CLIENT_TICK.register(c->{if(world!=null&&world!=c.world)release();});
         ClientLifecycleEvents.CLIENT_STOPPING.register(c->release());
-        ResourceManagerHelper.get(ResourceType.CLIENT_RESOURCES).registerReloadListener(new SimpleSynchronousResourceReloadListener(){public Identifier getFabricId(){return Identifier.of("drmd","altitude_cloud_targets");}public void reload(ResourceManager resources){MinecraftClient.getInstance().execute(AltitudeCloudRenderer::release);}});
+        ResourceManagerHelper.get(ResourceType.CLIENT_RESOURCES).registerReloadListener(new SimpleSynchronousResourceReloadListener(){public Identifier getReloadId(){return Identifier.of("drmd","altitude_cloud_targets");}public void reload(ResourceManager resources){MinecraftClient.getInstance().execute(AltitudeCloudRenderer::release);}});
     }
     private static void release(){if(target!=null){target.close();target=null;}valid=hasFarSource=delegated=failed=logged=suspended=false;worldView=worldProjection=null;viewRotation=null;camera=null;world=null;scopeDepth=0;viewerAltitude=eyeAltitude=selectedWeight=0;selectedDepthCeiling=1;focusedEntityId=-1;focusStatus="UNOBSERVED";}
     private static boolean eligible(MinecraftClient c){

@@ -5,7 +5,7 @@ import com.terminaldetector.drmd.client.flight.ShipAttitudeClient;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.flight.ShipAttitude;
 import com.terminaldetector.drmd.network.TerrainImpactSync;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
 import com.terminaldetector.drmd.world.WorldRules;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.layer.WorldLayer;

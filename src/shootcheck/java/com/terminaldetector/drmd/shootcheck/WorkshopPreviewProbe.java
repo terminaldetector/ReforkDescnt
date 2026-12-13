@@ -1,6 +1,6 @@
 package com.terminaldetector.drmd.shootcheck;
 
-import com.terminaldetector.drmd.HybridWeaponCheck;
+import com.terminaldetector.drmd.shotfixture.HybridWeaponCheck;
 import com.terminaldetector.drmd.workshop.WorkshopScreen;
 import net.minecraft.client.gui.DrawContext;
 import org.spongepowered.asm.mixin.Mixin;

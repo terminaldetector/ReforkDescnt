@@ -2,6 +2,8 @@ package com.terminaldetector.drmd.world.micro;
 
 import com.terminaldetector.drmd.entity.ModBlockEntities;
 import net.minecraft.block.BlockState;
+import com.terminaldetector.drmd.world.geometry.ForgeTerrainData;
+import net.minecraftforge.client.model.data.ModelData;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.entity.BlockEntity;
 import net.minecraft.nbt.NbtCompound;
@@ -54,8 +56,18 @@ public class CarvedBlockEntity extends BlockEntity {
 		return true;
 	}
 
-	@Override
-	public com.terminaldetector.drmd.world.geometry.HybridTerrain.Data getRenderData() {
+
+    private volatile ModelData modelData = ForgeTerrainData.pack(getRenderData());
+
+    @Override
+    public ModelData getModelData() { return modelData; }
+
+    private void refreshGeometry() {
+        modelData = ForgeTerrainData.pack(getRenderData());
+        requestModelDataUpdate();
+    }
+
+    public com.terminaldetector.drmd.world.geometry.HybridTerrain.Data getRenderData() {
 		return new com.terminaldetector.drmd.world.geometry.HybridTerrain.Data(source, mask, organic(),thermal==null?java.util.List.of():thermal.bores(),thermal==null?0:thermal.heat());
 	}
 
@@ -108,6 +120,7 @@ public class CarvedBlockEntity extends BlockEntity {
 	}
 
 	private void sync() {
+		refreshGeometry();
 		if (world != null && !world.isClient) {
 			world.updateListeners(pos, getCachedState(), getCachedState(), 3);
 		}
@@ -142,6 +155,7 @@ public class CarvedBlockEntity extends BlockEntity {
 			if(decoded.isPresent())thermal=decoded.get();else opaqueThermal=raw.copy();
 		}
 		if (source.getBlock() instanceof CarvedBlock || source.isAir()) source = Blocks.STONE.getDefaultState();
+		refreshGeometry();
 		// BE packets change geometry without replacing block state. ClientWorld schedules a one-block halo.
 		if (world != null && world.isClient) {
 			world.updateListeners(pos, getCachedState(), getCachedState(), 3);

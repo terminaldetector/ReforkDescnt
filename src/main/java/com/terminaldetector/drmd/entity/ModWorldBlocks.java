@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.entity;
 
+import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
+
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.build.BuildToolItem;
@@ -7,7 +9,6 @@ import com.terminaldetector.drmd.world.engineer.EngineerTools;
 import com.terminaldetector.drmd.world.soil.SixDSoilBlock;
 import com.terminaldetector.drmd.world.trap.DefenseTurrets;
 import com.terminaldetector.drmd.world.trap.TrapBlocks;
-import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
 import net.minecraft.block.AbstractBlock;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
@@ -162,84 +163,84 @@ public final class ModWorldBlocks {
 							.dropsNothing().pistonBehavior(net.minecraft.block.piston.PistonBehavior.BLOCK)));
 
 	private static Block registerBlockNoItem(String id, Block block) {
-		return Registry.register(Registries.BLOCK, Identifier.of(DescentMod.MOD_ID, id), block);
+		return ForgeRegistries.register(Registries.BLOCK, Identifier.of(DescentMod.MOD_ID, id), block);
 	}
 
 	private static Block registerBlock(String id, Block block) {
 		Identifier ident = Identifier.of(DescentMod.MOD_ID, id);
-		Registry.register(Registries.BLOCK, ident, block);
-		Registry.register(Registries.ITEM, ident, new BlockItem(block, new Item.Settings()));
+		ForgeRegistries.register(Registries.BLOCK, ident, block);
+		ForgeRegistries.register(Registries.ITEM, ident, new BlockItem(block, new Item.Settings()));
 		return block;
 	}
 
 	public static void register() {
-		BUILD_TOOL = Registry.register(Registries.ITEM,
+		BUILD_TOOL = ForgeRegistries.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "build_tool"),
 				new BuildToolItem(new Item.Settings()));
-		CONSTRUCTION_LASER_GREEN = Registry.register(Registries.ITEM,
+		CONSTRUCTION_LASER_GREEN = ForgeRegistries.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "construction_laser_green"),
 				new com.terminaldetector.drmd.world.build.ConstructLaserItem(new Item.Settings(),
 						com.terminaldetector.drmd.world.build.ConstructLaserTier.GREEN));
-		CONSTRUCTION_LASER_YELLOW = Registry.register(Registries.ITEM,
+		CONSTRUCTION_LASER_YELLOW = ForgeRegistries.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "construction_laser_yellow"),
 				new com.terminaldetector.drmd.world.build.ConstructLaserItem(new Item.Settings(),
 						com.terminaldetector.drmd.world.build.ConstructLaserTier.YELLOW));
-		CONSTRUCTION_LASER_BLUE = Registry.register(Registries.ITEM,
+		CONSTRUCTION_LASER_BLUE = ForgeRegistries.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "construction_laser_blue"),
 				new com.terminaldetector.drmd.world.build.ConstructLaserItem(new Item.Settings(),
 						com.terminaldetector.drmd.world.build.ConstructLaserTier.BLUE));
-		CONSTRUCTION_LASER_PURPLE = Registry.register(Registries.ITEM,
+		CONSTRUCTION_LASER_PURPLE = ForgeRegistries.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "construction_laser_purple"),
 				new com.terminaldetector.drmd.world.build.ConstructLaserItem(new Item.Settings(),
 						com.terminaldetector.drmd.world.build.ConstructLaserTier.PURPLE));
 		// Back-compat id → green tier
-		CONSTRUCTION_LASER = Registry.register(Registries.ITEM,
+		CONSTRUCTION_LASER = ForgeRegistries.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "construction_laser"),
 				new com.terminaldetector.drmd.world.build.ConstructLaserItem(new Item.Settings(),
 						com.terminaldetector.drmd.world.build.ConstructLaserTier.GREEN));
-		REPAIR_LASER = Registry.register(Registries.ITEM,
+		REPAIR_LASER = ForgeRegistries.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "repair_laser"),
 				new com.terminaldetector.drmd.world.engineer.EngineerTools.RepairLaserItem(new Item.Settings()));
-		MINING_LASER = Registry.register(Registries.ITEM,
+		MINING_LASER = ForgeRegistries.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "mining_laser"),
 				new com.terminaldetector.drmd.world.engineer.EngineerTools.MiningLaserItem(new Item.Settings()));
-		PILOT_DRILL_LASER = Registry.register(Registries.ITEM,
+		PILOT_DRILL_LASER = ForgeRegistries.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "pilot_drill_laser"),
 				new EngineerTools.MiningLaserItem(new Item.Settings(), EngineerTools.MiningLaserItem.Profile.PILOT));
-		TUNNEL_LASER = Registry.register(Registries.ITEM,
+		TUNNEL_LASER = ForgeRegistries.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "tunnel_laser"),
 				new com.terminaldetector.drmd.world.engineer.EngineerTools.TunnelLaserItem(new Item.Settings()));
-		GRAVITY_SCANNER = Registry.register(Registries.ITEM,
+		GRAVITY_SCANNER = ForgeRegistries.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "gravity_scanner"),
 				new com.terminaldetector.drmd.world.engineer.EngineerTools.GravityScannerItem(new Item.Settings()));
-		CYCLIC_LASER_KIT = Registry.register(Registries.ITEM,
+		CYCLIC_LASER_KIT = ForgeRegistries.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "cyclic_laser_kit"),
 				new com.terminaldetector.drmd.world.build.CyclicLaserKitItem(new Item.Settings()));
-		MIRROR_LINKER_SAME_DIMENSION = Registry.register(Registries.ITEM,
+		MIRROR_LINKER_SAME_DIMENSION = ForgeRegistries.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "mirror_linker_same_dimension"),
 				new com.terminaldetector.drmd.world.portal.mirror.MirrorLinkerItem(new Item.Settings(),
 						com.terminaldetector.drmd.world.portal.mirror.MirrorLinkerTier.SAME_DIMENSION));
-		MIRROR_LINKER_ROTATED_SCALED = Registry.register(Registries.ITEM,
+		MIRROR_LINKER_ROTATED_SCALED = ForgeRegistries.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "mirror_linker_rotated_scaled"),
 				new com.terminaldetector.drmd.world.portal.mirror.MirrorLinkerItem(new Item.Settings(),
 						com.terminaldetector.drmd.world.portal.mirror.MirrorLinkerTier.ROTATED_SCALED));
-		MIRROR_LINKER_CROSS_DIMENSION = Registry.register(Registries.ITEM,
+		MIRROR_LINKER_CROSS_DIMENSION = ForgeRegistries.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "mirror_linker_cross_dimension"),
 				new com.terminaldetector.drmd.world.portal.mirror.MirrorLinkerItem(new Item.Settings(),
 						com.terminaldetector.drmd.world.portal.mirror.MirrorLinkerTier.CROSS_DIMENSION));
-		PORTAL_GUN = Registry.register(Registries.ITEM,
+		PORTAL_GUN = ForgeRegistries.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "portal_gun"),
 				new com.terminaldetector.drmd.world.portal.mirror.PortalGunItem(new Item.Settings().maxCount(1)));
-		PORTAL_PROJECTOR=Registry.register(Registries.ITEM,Identifier.of(DescentMod.MOD_ID,"portal_projector"),
+		PORTAL_PROJECTOR=ForgeRegistries.register(Registries.ITEM,Identifier.of(DescentMod.MOD_ID,"portal_projector"),
 			new com.terminaldetector.drmd.world.portal.gun.PortalProjectorItem(new Item.Settings()));
 
-        SHIP_TURRET_KIT=Registry.register(Registries.ITEM,Identifier.of(DescentMod.MOD_ID,"ship_turret_kit"),new Item(new Item.Settings().maxCount(1)){
+        SHIP_TURRET_KIT=ForgeRegistries.register(Registries.ITEM,Identifier.of(DescentMod.MOD_ID,"ship_turret_kit"),new Item(new Item.Settings().maxCount(1)){
             @Override public void appendTooltip(net.minecraft.item.ItemStack stack,TooltipContext context,java.util.List<net.minecraft.text.Text> tooltip,net.minecraft.item.tooltip.TooltipType type){tooltip.add(net.minecraft.text.Text.translatable("tooltip.drmd.turret.install"));tooltip.add(net.minecraft.text.Text.translatable("tooltip.drmd.turret.controls"));}
         });
 
-        MECHANISM_WRENCH=Registry.register(Registries.ITEM,Identifier.of(DescentMod.MOD_ID,"mechanism_wrench"),
+        MECHANISM_WRENCH=ForgeRegistries.register(Registries.ITEM,Identifier.of(DescentMod.MOD_ID,"mechanism_wrench"),
             new com.terminaldetector.drmd.world.contraption.mechanism.MechanismWrenchItem(new Item.Settings().maxCount(1)));
-		ItemGroupEvents.modifyEntriesEvent(ModItems.GROUP_KEY).register(entries -> {
+		ForgeRegistries.contents(ModItems.GROUP_KEY, entries -> {
 			entries.add(MECHANICAL_BEARING);entries.add(ROTARY_DRIVE);entries.add(SLIDING_BEARING);entries.add(LINEAR_DRIVE);entries.add(MECHANISM_WRENCH);
 			entries.add(SIX_D_SOIL);
 			entries.add(HERMETIC_GATE);

@@ -1,13 +1,15 @@
 package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.entity.ModEntities;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.Vec3d;
 
 /** Server-side metadata/range regressions; client motion is checked separately in shootcheck. */
-public final class ProjectileVisualGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.projectilevisualgametests")
+public final class ProjectileVisualGameTests {
     @GameTest(templateName = EMPTY_STRUCTURE)
     public void visualVelocityAndRangeDoNotUseVanillaSmallProjectileLimits(TestContext context) {
         var shot = ModEntities.PROJECTILE.create(context.getWorld());

@@ -2,14 +2,16 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.physics.collision.BodyJointConstraint;
 import com.terminaldetector.drmd.world.contraption.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 import java.util.*;
 
 /** Real world-phase integration on two existing colliding hulls, not a replacement engine. */
-public final class BodyJointRuntimeGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.bodyjointruntimegametests")
+public final class BodyJointRuntimeGameTests {
     private record Fixture(TestContext c,BlockBodyEntity a,BlockBodyEntity b,BodyJointLink link,BodyJointRegistry registry) implements AutoCloseable {
         public void close(){registry.remove(link.id());a.discard();b.discard();}
     }

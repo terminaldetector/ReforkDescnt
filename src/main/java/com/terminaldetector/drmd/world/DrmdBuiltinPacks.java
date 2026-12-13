@@ -6,10 +6,10 @@ import com.terminaldetector.drmd.world.level.EngineeredTerrain;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.level.LunarTerrain;
 import com.terminaldetector.drmd.world.psychedelic.InfinityPsychedelicTerrain;
-import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
-import net.fabricmc.fabric.api.resource.ResourcePackActivationType;
-import net.fabricmc.loader.api.FabricLoader;
-import net.fabricmc.loader.api.ModContainer;
+import com.terminaldetector.drmd.forge.resource.ResourceManagerHelper;
+import com.terminaldetector.drmd.forge.resource.ResourcePackActivationType;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
+import com.terminaldetector.drmd.forge.loader.ModContainer;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
 
@@ -21,7 +21,7 @@ public final class DrmdBuiltinPacks {
 	private DrmdBuiltinPacks() {}
 
 	public static void register() {
-		ModContainer mod = FabricLoader.getInstance().getModContainer(DescentMod.MOD_ID)
+		ModContainer mod = PlatformLoader.getInstance().getModContainer(DescentMod.MOD_ID)
 				.orElseThrow(() -> new IllegalStateException(DescentMod.MOD_ID + " has no ModContainer at init"));
 		registerProfilePack(mod, "world_profiles");
 		ResourcePackActivationType activation = ResourcePackActivationType.NORMAL;
@@ -34,7 +34,7 @@ public final class DrmdBuiltinPacks {
 			DescentMod.LOGGER.warn("Could not register the advanced_column built-in pack — "
 					+ "resourcepacks/advanced_column may be missing from the jar.");
 		}
-		if (FabricLoader.getInstance().isModLoaded("bettercubicchunks")) {
+		if (PlatformLoader.getInstance().isModLoaded("bettercubicchunks")) {
 			ContinuumTerrain.register();
 			EngineeredTerrain.register();
 			InfinityPsychedelicTerrain.register();

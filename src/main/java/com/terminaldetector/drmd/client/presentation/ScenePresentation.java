@@ -9,9 +9,9 @@ import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
 import com.terminaldetector.drmd.mixin.client.ViewFramebufferAccess;
 import com.terminaldetector.drmd.mixin.client.WorldViewTargetsAccess;
 import com.terminaldetector.drmd.world.level.WorldModeAuthority;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.*;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
-import net.fabricmc.fabric.api.resource.*;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.*;
+import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderContext;
+import com.terminaldetector.drmd.forge.resource.*;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.Framebuffer;
 import net.minecraft.client.render.*;
@@ -53,7 +53,7 @@ public final class ScenePresentation {
         });
         ClientLifecycleEvents.CLIENT_STOPPING.register(c->release());
         ResourceManagerHelper.get(ResourceType.CLIENT_RESOURCES).registerReloadListener(new SimpleSynchronousResourceReloadListener(){
-            public Identifier getFabricId(){return Identifier.of("drmd","presentation_targets");}
+            public Identifier getReloadId(){return Identifier.of("drmd","presentation_targets");}
             public void reload(ResourceManager resources){MinecraftClient.getInstance().execute(ScenePresentation::release);}
         });
     }

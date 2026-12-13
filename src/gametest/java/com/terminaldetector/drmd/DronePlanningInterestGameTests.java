@@ -5,7 +5,8 @@ import com.terminaldetector.drmd.ai.*;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.weapon.core.*;
 import io.netty.channel.embedded.EmbeddedChannel;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.entity.*;
 import net.minecraft.entity.passive.CowEntity;
 import net.minecraft.network.*;
@@ -17,7 +18,8 @@ import java.util.*;
 import java.util.function.Consumer;
 
 /** Real ordinary goal ticks, exact XYZ presence and a genuine shield-only projectile impact. */
-public final class DronePlanningInterestGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.droneplanninginterestgametests")
+public final class DronePlanningInterestGameTests {
     private static final class Rig implements AutoCloseable {
         final TestContext c;final AiFixtureChunks lease;final DroneEntity drone;final CowEntity cow;final ServerPlayerEntity p;final EmbeddedChannel channel;
         final Vec3d at;final long began;boolean closed;

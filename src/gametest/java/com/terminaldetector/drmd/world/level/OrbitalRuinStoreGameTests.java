@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.level;
 
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.entity.BarrelBlockEntity;
 import net.minecraft.test.GameTest;
@@ -8,8 +9,9 @@ import net.minecraft.test.TestContext;
 import net.minecraft.util.BlockRotation;
 import net.minecraft.util.math.BlockPos;
 
-public final class OrbitalRuinStoreGameTests implements FabricGameTest {
-    @GameTest(templateName=FabricGameTest.EMPTY_STRUCTURE, batchId="orbital-ruin-storage")
+@GameTestPrefix("drmd.orbitalruinstoregametests")
+public final class OrbitalRuinStoreGameTests {
+    @GameTest(templateName=EMPTY_STRUCTURE, batchId="orbital-ruin-storage")
     public void turnedDoorAndNativeBarrelsSurviveADecorationRetry(TestContext context) {
         var world = context.getWorld();
         var corner = context.getAbsolutePos(new BlockPos(2,2,2));

@@ -3,7 +3,7 @@ package com.terminaldetector.drmd.world.portal;
 import com.terminaldetector.drmd.entity.RagdollEntity;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
-import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
+import com.terminaldetector.drmd.forge.networking.v1.PlayerLookup;
 import net.minecraft.entity.Entity;
 import net.minecraft.network.packet.s2c.play.*;
 import net.minecraft.server.network.ServerPlayerEntity;

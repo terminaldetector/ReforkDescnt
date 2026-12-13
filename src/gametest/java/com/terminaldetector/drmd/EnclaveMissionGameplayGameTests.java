@@ -1,11 +1,13 @@
 package com.terminaldetector.drmd;
 
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 
 /** Actual dispatcher, movement, ordinary mining and Herald extraction; no protocol mutation. */
-public final class EnclaveMissionGameplayGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.enclavemissiongameplaygametests")
+public final class EnclaveMissionGameplayGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="enclave-mission-lab",tickLimit=500)
     public void labInfiltrationRequiresActualObjectivesAndOneExtraction(TestContext context){run(context,EnclaveMissionGameplayFixture.Case.LAB);}
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="enclave-mission-side",tickLimit=500)

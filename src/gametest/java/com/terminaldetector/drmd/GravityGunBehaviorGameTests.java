@@ -8,7 +8,8 @@ import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.gravity.GravityFields;
 import com.terminaldetector.drmd.world.gravity.TransientGravityFields;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
@@ -21,7 +22,8 @@ import java.util.*;
 import java.util.function.Consumer;
 
 /** Actual registered gravity-item paths over real BlockBody targets; no direct tryGrab/fling calls. */
-public final class GravityGunBehaviorGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.gravitygunbehaviorgametests")
+public final class GravityGunBehaviorGameTests {
     private static final class Rig implements AutoCloseable {
         final TestContext c;
         final ServerPlayerEntity player;

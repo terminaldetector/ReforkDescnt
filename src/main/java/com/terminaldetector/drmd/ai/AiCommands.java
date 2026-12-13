@@ -5,7 +5,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.terminaldetector.drmd.entity.AirMineEntity;
 import com.terminaldetector.drmd.entity.DroneEntity;
 import com.terminaldetector.drmd.entity.ModEntities;
-import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import com.terminaldetector.drmd.forge.command.v2.CommandRegistrationCallback;
 import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.server.network.ServerPlayerEntity;

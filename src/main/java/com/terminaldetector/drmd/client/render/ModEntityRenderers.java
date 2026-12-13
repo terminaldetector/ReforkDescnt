@@ -4,8 +4,8 @@ import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.entity.model.DescentDroneModel;
 import com.terminaldetector.drmd.entity.model.PyroShipModel;
 import com.terminaldetector.drmd.entity.model.ReactorCoreModel;
-import net.fabricmc.fabric.api.client.rendering.v1.EntityModelLayerRegistry;
-import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
+import com.terminaldetector.drmd.forge.client.rendering.v1.EntityModelLayerRegistry;
+import com.terminaldetector.drmd.forge.client.rendering.v1.EntityRendererRegistry;
 
 public final class ModEntityRenderers {
 	private ModEntityRenderers() {}

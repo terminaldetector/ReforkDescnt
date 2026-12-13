@@ -2,7 +2,7 @@ package com.terminaldetector.drmd.world.access;
 
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
@@ -83,7 +83,7 @@ public final class CubicAvailability {
     }
     private static synchronized void initialize() {
         if(initialized)return;
-        initialized=true;present=FabricLoader.getInstance().isModLoaded("bettercubicchunks");
+        initialized=true;present=PlatformLoader.getInstance().isModLoaded("bettercubicchunks");
         if(!present)return;
         try {
             dimension=Class.forName("dev.fallingcloud.bettercubicchunks.core.CubicDimensions");

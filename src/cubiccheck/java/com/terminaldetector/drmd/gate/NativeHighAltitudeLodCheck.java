@@ -18,8 +18,8 @@ import com.terminaldetector.drmd.flight.FlightSystem;
 import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.access.WorldAccess;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.world.BackupPromptScreen;
 import net.minecraft.client.gui.widget.ButtonWidget;
@@ -79,7 +79,7 @@ public final class NativeHighAltitudeLodCheck {
     public static void register() {
         started = System.nanoTime();
         ClientTickEvents.END_CLIENT_TICK.register(NativeHighAltitudeLodCheck::client);
-        if (RING_ASCENT) net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents.AFTER_ENTITIES.register(context->{
+        if (RING_ASCENT) com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents.AFTER_ENTITIES.register(context->{
             boolean staging=observingRingSurface();
             if ((!armed&&!staging)||done||OffscreenWorldView.busy()) return;
             try { NativeRingAscentWitness.residentSurfaceWithoutHorizon(context.positionMatrix(),staging); }

@@ -1,0 +1,56 @@
+import java.nio.file.Files
+
+// Each fixture runs in its own disposable Forge profile alongside the production JAR.
+// Keep probe mixins and test-world mutators out of the player artifact.
+def forgeCache = file(findProperty('forgeWorkDir') ?: new File(gradle.gradleUserHomeDir, 'caches/ungravity/forge-52.1.2'))
+def clientChecks = tasks.register('packageForgeClientChecks') {
+    group = 'verification'
+    description = 'Package isolated Forge diagnostics for boarding, cubic worlds, rendering and projectiles.'
+}
+
+['boardingcheck', 'cubiccheck', 'rendercheck', 'shootcheck'].each { fixture ->
+    def fixtureSources = sourceSets.create(fixture) {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.runtimeClasspath
+    }
+    if (fixture == 'boardingcheck') {
+        // Reuse precisely the ordinary-world subset, without the cubic backend or its probes.
+        fixtureSources.java {
+            srcDir 'src/cubiccheck/java'
+            include 'com/terminaldetector/drmd/boardingcheck/**'
+            ['Boarding', 'ShipGravity', 'BodyEdit', 'BodyIndex', 'BodyCollision', 'Joint', 'JointReload'].each { scenario ->
+                include "com/terminaldetector/drmd/gate/Native${scenario}Check.java"
+            }
+        }
+    }
+    def remapped = layout.buildDirectory.file("forge-checks/${fixture}/classes.jar").get().asFile
+    def remap = tasks.register("remap${fixture.capitalize()}Classes", JavaExec) {
+        dependsOn fixtureSources.classesTaskName, 'prepareForge'
+        inputs.files(fixtureSources.output.classesDirs, sourceSets.main.output.classesDirs,
+                file('scripts/forge/ForgeRemap.java'), new File(forgeCache, 'dev.tiny'), new File(forgeCache, 'game.jar'))
+        outputs.file(remapped)
+        mainClass = 'ForgeRemap'
+        maxHeapSize = '768m'
+        classpath = files(providers.provider { new File(forgeCache, 'tool.cp').readLines() })
+        // Probe mixins target production classes, including mapped overrides such as Item.use.
+        def targetClasspath = files(new File(forgeCache, 'game.jar'), sourceSets.main.output.classesDirs)
+        args 'prod', new File(forgeCache, 'dev.tiny'), targetClasspath.asPath, remapped,
+                fixtureSources.output.classesDirs.singleFile
+        doFirst {
+            remapped.parentFile.mkdirs()
+            Files.deleteIfExists(remapped.toPath())
+        }
+    }
+
+    def bundle = tasks.register("remap${fixture.capitalize()}Jar", Jar) {
+        group = 'verification'
+        description = "Build the standalone Forge ${fixture} test mod."
+        dependsOn remap
+        archiveClassifier = fixture
+        destinationDirectory = layout.buildDirectory.dir('forge-checks')
+        from(zipTree(remapped)) { include '**/*.class' }
+        from(fixtureSources.output.resourcesDir)
+        if (fixture != 'rendercheck') manifest.attributes('MixinConfigs': "drmd.${fixture}.mixins.json")
+    }
+    clientChecks.configure { dependsOn bundle }
+}

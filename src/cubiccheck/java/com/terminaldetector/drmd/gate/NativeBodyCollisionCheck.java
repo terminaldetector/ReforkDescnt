@@ -8,7 +8,7 @@ import com.terminaldetector.drmd.d6.*;
 import com.terminaldetector.drmd.physics.collision.*;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.mixin.client.CameraAccessor;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.block.Blocks;
 import net.minecraft.client.*;
 import net.minecraft.client.render.Camera;

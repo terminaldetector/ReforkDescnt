@@ -8,7 +8,8 @@ import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.weapon.core.*;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.*;
 import net.minecraft.entity.attribute.EntityAttributes;
@@ -22,7 +23,8 @@ import net.minecraft.world.GameMode;
 import java.util.*;
 
 /** New role identity, real physical shots and negative admission; no claim of native visual acceptance. */
-public final class ShapesInfantryGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.shapesinfantrygametests")
+public final class ShapesInfantryGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="shapes-identity")
     public void tallArmedIdentityAndOrdinaryCombatStateSurviveActualNbtFactory(TestContext c){
         var shape=ModEntities.SHAPES_INFANTRY.create(c.getWorld());var vanilla=EntityType.ENDERMAN.create(c.getWorld());Entity copy=null;

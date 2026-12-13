@@ -6,8 +6,9 @@ import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.weapon.core.*;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.mechanism.*;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.*;
 import net.minecraft.entity.attribute.EntityAttributes;
@@ -20,11 +21,12 @@ import java.util.*;
 import java.util.function.Consumer;
 
 /** Actual operator motors/scheduler/normal shots; no manual physics/AI ticks. */
-public final class HeavyOperatorGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.heavyoperatorgametests")
+public final class HeavyOperatorGameTests {
     private record Birth(UUID id,BlockPos gun,Vec3d at,Vec3d velocity,int mesh){}
     private static final Map<UUID,Rig> WATCH=new HashMap<>();
     private static boolean observing;
-    private static void observers(){if(observing)return;observing=true;ServerEntityEvents.ENTITY_LOAD.register((entity,world)->{
+    private static void observers(){if(observing)return;observing=true;FixtureEvents.observeTracking((entity,world)->{
         if(!(entity instanceof ProjectileEntity shot))return;var rig=WATCH.get(shot.getOwnerUuid());
         if(rig==null||rig.closed||rig.c.getWorld()!=world)return;
         if(rig.births.stream().anyMatch(b->b.id.equals(shot.getUuid())))return; // Tracking re-entry is not a second emission.

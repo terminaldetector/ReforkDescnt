@@ -68,7 +68,7 @@ public final class HybridTerrain {
             if (state.getBlock() instanceof OrganicBlock organic) {
                 blocks.add(naturalBlock(organic.source(), occludes(organic.source(), self.source)));
             } else if (state.getBlock() instanceof CarvedBlock) {
-                Object attachment=world.getBlockEntityRenderData(p);
+                Object attachment=ForgeTerrainData.at(world, p);
                 if (attachment instanceof Data data) {
                     blocks.add(data.meshBlock(occludes(data.source,self.source),false));
                 } else blocks.add(new HybridMesh.Block(MicroGrid.FULL,false,true,true));

@@ -2,7 +2,8 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.world.build.AdaptivePlacement;
 import com.terminaldetector.drmd.world.geometry.OrganicMaterials;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.item.ItemStack;
 import net.minecraft.test.GameTest;
@@ -15,7 +16,8 @@ import net.minecraft.world.GameMode;
 import java.util.List;
 
 /** Actual inventory/world transactions, not a second implementation of the placement policy. */
-public final class ConstructionPlacementGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.constructionplacementgametests")
+public final class ConstructionPlacementGameTests {
     @GameTest(templateName = EMPTY_STRUCTURE)
     public void orbitalRodModeNeverWritesTerrainAtGroundLevel(TestContext context) {
         var world = context.getWorld();

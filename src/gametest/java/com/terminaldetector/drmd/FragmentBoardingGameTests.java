@@ -4,13 +4,15 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.network.BoardingNetworking;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.boarding.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 import java.util.*;
 
-public final class FragmentBoardingGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.fragmentboardinggametests")
+public final class FragmentBoardingGameTests {
     private BlockBodyEntity line(TestContext c) {
         var cells=new ArrayList<BlockBodyEntity.Cell>();for(int i=0;i<7;i++)cells.add(new BlockBodyEntity.Cell(new BlockPos(i,0,0),Blocks.IRON_BLOCK.getDefaultState()));
         for(int x=1874;x<=1876;x++)for(int z=1874;z<=1876;z++)c.getWorld().getChunk(x,z);

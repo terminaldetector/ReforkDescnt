@@ -4,7 +4,8 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.entity.model.FlightHullPose;
 import com.terminaldetector.drmd.weapon.core.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.*;
 import net.minecraft.entity.data.TrackedData;
@@ -15,7 +16,8 @@ import java.nio.file.*;
 import java.util.*;
 
 /** Actual engine death after a real blink, plus an explicitly coarse-box contact negative. */
-public final class TeleportFlyerWreckGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.teleportflyerwreckgametests")
+public final class TeleportFlyerWreckGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="u07-natural-lethal-wreck",tickLimit=360)
     public void anActualLethalProjectileAtTheAdmittedEndpointCreatesOneMatchingTickedReloadableCorpse(TestContext c){
         var rig=new TeleportFlyerFixture(c,3072,true);

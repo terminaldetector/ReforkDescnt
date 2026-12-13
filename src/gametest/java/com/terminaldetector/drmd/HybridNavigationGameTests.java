@@ -2,13 +2,15 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.ai.*;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.world.micro.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 import java.util.*;
 /** Existing quiet-support AI and ordinary collision must agree with a visible retained-solid cavity. */
-public final class HybridNavigationGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.hybridnavigationgametests")
+public final class HybridNavigationGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="hybrid-shaped-navigation",tickLimit=280)
     public void ordinarySupportEntersTheActualCarvedVolumeCrossesAndHealsWithoutRemovingItsShell(TestContext ctx){
         var w=ctx.getWorld();var base=ctx.getAbsolutePos(new BlockPos(12000,160,4000));var leases=new AiFixtureChunks(w,base,2);

@@ -1,7 +1,7 @@
 package com.terminaldetector.drmd.world.build;
 
 import com.terminaldetector.drmd.network.ModNetworking;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import com.terminaldetector.drmd.forge.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.block.Block;

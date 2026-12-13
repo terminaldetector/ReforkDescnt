@@ -5,7 +5,7 @@ import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
 import com.terminaldetector.drmd.workshop.ClusterModule;
 import com.terminaldetector.drmd.workshop.ConstructionRegistry;
 import com.terminaldetector.drmd.workshop.WeaponClusters;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.util.math.MatrixStack;
@@ -47,7 +47,7 @@ public final class WeaponViewRenderer {
 	public static void register() {
         WorldRenderEvents.AFTER_TRANSLUCENT.register(WeaponViewRenderer::render);
     }
-    private static void render(net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext context) {
+    private static void render(com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderContext context) {
             if(com.terminaldetector.drmd.client.portal.OffscreenWorldView.busy())return;
 			MinecraftClient mc = MinecraftClient.getInstance();
             if(!replacesVanillaHand(mc))return;
@@ -271,7 +271,7 @@ public final class WeaponViewRenderer {
 		// below (cross product of each face's own edges) shows all six *are* wound consistently
 		// outward — the "not wound consistently" claim this comment used to make was stale, left over
 		// from before these coordinates were last touched. What's actually unresolved is the other
-		// half of the question: whether getEntitySolid culls backfaces at all in this MC/Fabric
+		// half of the question: whether getEntitySolid culls backfaces at all in this MC/Forge
 		// version's RenderPhase setup, and if so, which winding it treats as front — this project has
 		// no decompiled Minecraft source and no live client available to check either way. See quad()
 		// below for how that is made not to matter.

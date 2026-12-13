@@ -5,7 +5,8 @@ import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.mega.UfoControlSystem;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -17,7 +18,8 @@ import java.util.*;
 /** Unregistered first server contracts. No direct body.tick/drive/force invocation.
  * Propulsion fixtures use a floating Creative observer, explicitly isolating actuator
  * force from passenger friction; they do not claim boarding/client/cold-process proof. */
-public final class GenericControlCoreGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.genericcontrolcoregametests")
+public final class GenericControlCoreGameTests {
     static final BlockPos CORE = new BlockPos(2,1,0);
     private static final List<BlockPos> MOTORS = List.of(new BlockPos(0,1,0),new BlockPos(0,1,4),
             new BlockPos(4,1,0),new BlockPos(4,1,4));

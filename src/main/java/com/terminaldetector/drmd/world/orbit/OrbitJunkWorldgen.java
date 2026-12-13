@@ -6,7 +6,7 @@ import com.terminaldetector.drmd.world.WorldRules;
 import com.terminaldetector.drmd.world.base.DescentSession;
 import com.terminaldetector.drmd.world.gen2.MacroEntry;
 import com.terminaldetector.drmd.world.gen2.MegaStructureGenerator;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerChunkEvents;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
 import net.minecraft.server.world.ServerWorld;

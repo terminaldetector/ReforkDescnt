@@ -5,14 +5,16 @@ import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.physics.collision.*;
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.nbt.*;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 import java.util.*;
 
-public final class BodyScaleGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.bodyscalegametests")
+public final class BodyScaleGameTests {
     private List<BlockBodyEntity.Cell> cells(int sx,int sy,int sz) {
         var cells=new ArrayList<BlockBodyEntity.Cell>();
         for(int x=0;x<sx;x++)for(int y=0;y<sy;y++)for(int z=0;z<sz;z++)

@@ -3,7 +3,8 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
 import com.terminaldetector.drmd.world.smoke.SmokeSystem;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.*;
 import net.minecraft.entity.passive.CowEntity;
@@ -14,7 +15,8 @@ import net.minecraft.world.*;
 import java.util.*;
 
 /** Real registered bodies/rounds and ordinary engine travel; explicit weapon API, not a native-key claim. */
-public final class DroneFireAdmissionGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.dronefireadmissiongametests")
+public final class DroneFireAdmissionGameTests {
     private static final class Rig implements AutoCloseable {
         final TestContext c;final net.minecraft.server.world.ServerWorld w;final BlockPos base;final AiFixtureChunks lease;
         final List<FlightEnemyEntity> shooters=new ArrayList<>();final List<CowEntity> targets=new ArrayList<>();final List<Entity> extra=new ArrayList<>();

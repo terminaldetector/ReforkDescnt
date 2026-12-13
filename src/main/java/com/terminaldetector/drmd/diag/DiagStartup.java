@@ -1,7 +1,7 @@
 package com.terminaldetector.drmd.diag;
 
 import com.terminaldetector.drmd.DescentMod;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 
 /**
  * The few facts worth having in the log before anything can go wrong.
@@ -23,14 +23,14 @@ public final class DiagStartup {
 
 	public static void logBanner() {
 		DescentMod.LOGGER.info("[drmd] {} on Minecraft {} / loader {} / {} mods",
-				version("drmd"), version("minecraft"), version("fabricloader"),
-				FabricLoader.getInstance().getAllMods().size());
+				version("drmd"), version("minecraft"), version("forge"),
+				PlatformLoader.getInstance().getAllMods().size());
 
 		StringBuilder optional = new StringBuilder();
 		for (String id : OPTIONAL) {
 			if (optional.length() > 0) optional.append(", ");
 			optional.append(id).append('=').append(
-					FabricLoader.getInstance().isModLoaded(id) ? version(id) : "no");
+					PlatformLoader.getInstance().isModLoaded(id) ? version(id) : "no");
 		}
 		DescentMod.LOGGER.info("[drmd] optional: {}", optional);
 
@@ -38,11 +38,11 @@ public final class DiagStartup {
 	}
 
 	/**
-	 * Confirm DRMD's own access widener actually applied.
+	 * Confirm DRMD's own access transformer actually applied.
 	 *
 	 * <p>This is the check for the failure that once shipped past a green CI and cost an evening:
 	 * {@code SkyUfoEntity} overrides a method vanilla declares {@code final}, which only links because
-	 * {@code drmd.accesswidener} widens it. When that widener is missing the class dies at link time
+	 * {@code META-INF/accesstransformer.cfg} widens it. When that widener is missing the class dies at link time
 	 * with an {@code IncompatibleClassChangeError}, at whatever random moment something first touches
 	 * it — a crash whose message says nothing about wideners. Forcing the link here moves it to the
 	 * first second of startup and names the cause.
@@ -54,17 +54,17 @@ public final class DiagStartup {
 	private static void checkAccessWidener() {
 		try {
 			Class.forName("com.terminaldetector.drmd.world.mega.SkyUfoEntity");
-			DescentMod.LOGGER.info("[drmd] access widener applied");
+			DescentMod.LOGGER.info("[drmd] access transformer applied");
 		} catch (Throwable failure) {
-			DescentMod.LOGGER.error("[drmd] ACCESS WIDENER NOT APPLIED — drmd.accesswidener did not take "
+			DescentMod.LOGGER.error("[drmd] ACCESS TRANSFORMER NOT APPLIED — META-INF/accesstransformer.cfg did not take "
 					+ "effect. Expect IncompatibleClassChangeError later; this is the cause.", failure);
-			DiagProblems.record("startup", "access widener not applied: " + failure);
+			DiagProblems.record("startup", "access transformer not applied: " + failure);
 		}
 	}
 
 	private static String version(String id) {
-		return FabricLoader.getInstance().getModContainer(id)
-				.map(container -> container.getMetadata().getVersion().getFriendlyString())
+		return PlatformLoader.getInstance().getModContainer(id)
+				.map(container -> container.version())
 				.orElse("absent");
 	}
 }

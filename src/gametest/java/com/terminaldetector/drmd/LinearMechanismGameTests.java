@@ -6,7 +6,8 @@ import com.terminaldetector.drmd.physics.collision.BodyJointConstraint;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.mechanism.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NbtCompound;
@@ -18,7 +19,8 @@ import net.minecraft.util.math.*;
 import java.util.*;
 
 /** Player-built linear components exercise the existing world solver; no UFO kit or pose driver. */
-public final class LinearMechanismGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.linearmechanismgametests")
+public final class LinearMechanismGameTests {
     private static final BlockPos DRIVE=new BlockPos(-1,0,0);
     private static BlockState bearing(Direction d){return ModWorldBlocks.SLIDING_BEARING.getDefaultState().with(MechanicalBearingBlock.FACING,d);}
     private static BlockState drive(Direction d,int power){return ModWorldBlocks.LINEAR_DRIVE.getDefaultState().with(MechanicalBearingBlock.FACING,d).with(Properties.POWER,power);}

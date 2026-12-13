@@ -1,6 +1,6 @@
 package com.terminaldetector.drmd.shootcheck;
 
-import com.terminaldetector.drmd.AuditRenderCheck;
+import com.terminaldetector.drmd.shotfixture.AuditRenderCheck;
 import com.terminaldetector.drmd.client.hud.DescentHud;
 import net.minecraft.client.MinecraftClient;
 import org.spongepowered.asm.mixin.Mixin;

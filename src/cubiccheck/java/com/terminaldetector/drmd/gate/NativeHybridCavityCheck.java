@@ -11,8 +11,8 @@ import com.terminaldetector.drmd.flight.FlightSystem;
 import com.terminaldetector.drmd.world.access.*;
 import com.terminaldetector.drmd.world.geometry.*;
 import com.terminaldetector.drmd.world.micro.*;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.block.*;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.util.ScreenshotRecorder;
@@ -106,11 +106,11 @@ public final class NativeHybridCavityCheck {
     public static void begin(net.minecraft.world.BlockRenderView world,BlockState state,BlockPos pos){
         if(!ENABLED)return;BLOCK.remove();if(!armed||done||!expected.containsKey(pos))return;
         // Render-region copies taken before the admitted BE packets are not the admitted fixture.
-        for(var q:BlockPos.iterate(pos.add(-1,-1,-1),pos.add(1,1,1))){Long mask=MASKS.get(q);if(mask!=null&&(!(world.getBlockEntityRenderData(q)instanceof HybridTerrain.Data data)||data.mask()!=mask))return;}
+        for(var q:BlockPos.iterate(pos.add(-1,-1,-1),pos.add(1,1,1))){Long mask=MASKS.get(q);if(mask!=null){var data=ForgeTerrainData.at(world,q);if(data==null||data.mask()!=mask)return;}}
         BLOCK.set(pos.toImmutable());
     }
     public static void end(){if(ENABLED)BLOCK.remove();}
-    /** Called only after normal HybridTerrainModel.emit RETURN; nondegenerate path has submitted out.emit(). */
+    /** Called only after normal HybridTerrainModel.emit RETURN; nondegenerate path has added a baked quad. */
     public static void emitted(HybridMesh.Face face,int[] order){if(!ENABLED)return;var at=BLOCK.get();if(at==null||!armed||done)return;var points=expected.get(at);if(points==null)return;
         var a=face.vertices().get(order[0]).position();var b=face.vertices().get(order[1]).position();var c=face.vertices().get(order[2]).position();double nx=(b.y()-a.y())*(c.z()-a.z())-(b.z()-a.z())*(c.y()-a.y()),ny=(b.z()-a.z())*(c.x()-a.x())-(b.x()-a.x())*(c.z()-a.z()),nz=(b.x()-a.x())*(c.y()-a.y())-(b.y()-a.y())*(c.x()-a.x());if(nx*nx+ny*ny+nz*nz<1e-20)return;
         for(var vertex:face.vertices()){var p=vertex.position();boolean found=points.stream().anyMatch(v->Math.abs(v.x()-p.x())<1e-9&&Math.abs(v.y()-p.y())<1e-9&&Math.abs(v.z()-p.z())<1e-9);if(!found)failure="actual chunk emitted a vertex outside the authoritative collision mesh at "+at;if(Math.abs(p.x()*4-Math.rint(p.x()*4))>.01||Math.abs(p.y()*4-Math.rint(p.y()*4))>.01||Math.abs(p.z()*4-Math.rint(p.z()*4))>.01)CURVED.incrementAndGet();}FACES.incrementAndGet();SEEN.add(at);
@@ -127,5 +127,5 @@ public final class NativeHybridCavityCheck {
         require(GL11.glGetError()==GL11.GL_NO_ERROR,"capture restores GL state without error");STATES.add(Map.of("phase",phase,"frame",file,"actualHybridFaces",FACES.get(),"curvedVertices",CURVED.get(),"actualPartialCarriersEmitted",SEEN.size(),"actualFluidHandlerCalls",WATER_CALLS.get(),"actualClippedFluidFaces",WATER_FACES.get()));
         if(phase==0){phase=1;armed=false;waterRequest=true;}else finish("PASS","actual XYZ cold-cavity mesh/collision and retained flowing-water client witness; no universal navigation/fluid or pixelbeauty claim");
     }catch(Throwable error){finish("FAIL",error.toString());}}
-    private static void finish(String status,String reason){if(done)return;done=true;var c=MinecraftClient.getInstance();try{var data=new LinkedHashMap<String,Object>();data.put("status",status);data.put("reason",reason);data.put("phase",phase);data.put("states",STATES);data.put("server",serverProof);data.put("sourceWaterTick",sourceTick);data.put("firstActualFlowTick",flowTick);data.put("ticks",ticks);data.put("frames",frames);data.put("expectedCarriers",expected.size());data.put("actualEmittedCarriers",SEEN.size());data.put("sodiumLoaded",net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("sodium"));data.put("schema",1);Files.writeString(c.runDirectory.toPath().resolve("hybrid-cavity-outcome.json"),new GsonBuilder().setPrettyPrinting().create().toJson(data));}catch(Exception error){error.printStackTrace();}System.out.println("NATIVE_HYBRID_CAVITY "+status+" "+reason);c.scheduleStop();}
+    private static void finish(String status,String reason){if(done)return;done=true;var c=MinecraftClient.getInstance();try{var data=new LinkedHashMap<String,Object>();data.put("status",status);data.put("reason",reason);data.put("phase",phase);data.put("states",STATES);data.put("server",serverProof);data.put("sourceWaterTick",sourceTick);data.put("firstActualFlowTick",flowTick);data.put("ticks",ticks);data.put("frames",frames);data.put("expectedCarriers",expected.size());data.put("actualEmittedCarriers",SEEN.size());data.put("sodiumLoaded",com.terminaldetector.drmd.forge.loader.PlatformLoader.getInstance().isModLoaded("sodium"));data.put("schema",1);Files.writeString(c.runDirectory.toPath().resolve("hybrid-cavity-outcome.json"),new GsonBuilder().setPrettyPrinting().create().toJson(data));}catch(Exception error){error.printStackTrace();}System.out.println("NATIVE_HYBRID_CAVITY "+status+" "+reason);c.scheduleStop();}
 }

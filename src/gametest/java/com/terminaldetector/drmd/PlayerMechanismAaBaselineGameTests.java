@@ -11,7 +11,8 @@ import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.mechanism.*;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import io.netty.channel.embedded.EmbeddedChannel;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.block.enums.BlockFace;
 import net.minecraft.item.*;
@@ -31,7 +32,8 @@ import java.util.*;
 /** First actual player-mechanism AA transaction. Existing public USE packets, an
  * authored drone weapon action and normal entity/contact phases own all effects.
  * Missing gun mode acceptance is recorded; only a real terminal outcome decides AA. */
-public final class PlayerMechanismAaBaselineGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.playermechanismaabaselinegametests")
+public final class PlayerMechanismAaBaselineGameTests {
     private static final BlockPos BEARING=BlockPos.ORIGIN,DRIVE=new BlockPos(-1,0,0),GUN=new BlockPos(1,0,0),LEVER=GUN.up();
     private static final int ADMISSION_TICKS=80,TRANSACTION_TICKS=40;
 

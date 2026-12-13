@@ -1,9 +1,11 @@
 package com.terminaldetector.drmd.aeris;
 
+import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
+
 import com.terminaldetector.drmd.DescentMod;
-import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
-import net.fabricmc.fabric.api.resource.ResourcePackActivationType;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.resource.ResourceManagerHelper;
+import com.terminaldetector.drmd.forge.resource.ResourcePackActivationType;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.Registry;
 import net.minecraft.text.Text;
@@ -15,9 +17,9 @@ import net.minecraft.util.Identifier;
 public final class AerisMirai {
     private AerisMirai() {}
     public static void register() {
-        Registry.register(Registries.CHUNK_GENERATOR,
+        ForgeRegistries.register(Registries.CHUNK_GENERATOR,
             Identifier.of(DescentMod.MOD_ID,"aeris_density_generator"),AerisDensityChunkGenerator.CODEC);
-        var mod=FabricLoader.getInstance().getModContainer(DescentMod.MOD_ID).orElseThrow();
+        var mod=PlatformLoader.getInstance().getModContainer(DescentMod.MOD_ID).orElseThrow();
         boolean registered=ResourceManagerHelper.registerBuiltinResourcePack(
             Identifier.of(DescentMod.MOD_ID,"aeris_demo"),mod,Text.literal("DRMD legacy ÆRis demo"),ResourcePackActivationType.NORMAL);
         if(!registered)throw new IllegalStateException("Legacy ÆRis demo pack resource missing; keep old codec/type and explicit profile available");

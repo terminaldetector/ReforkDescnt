@@ -2,7 +2,8 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.world.gravity.GravityFields;
 import com.terminaldetector.drmd.world.gravity.TransientGravityFields;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
@@ -10,7 +11,8 @@ import net.minecraft.util.math.Vec3d;
 
 import java.util.UUID;
 
-public final class GravityWeaponGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.gravityweapongametests")
+public final class GravityWeaponGameTests {
 	@GameTest(templateName = EMPTY_STRUCTURE)
 	public void projectedGravityFieldPublishesMovesDownAndExpires(TestContext context) {
 		var world = context.getWorld();

@@ -10,9 +10,10 @@ import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.mechanism.*;
 import com.terminaldetector.drmd.world.trap.PointDefenseInterception;
 import io.netty.channel.embedded.EmbeddedChannel;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerWorldEvents;
 import net.minecraft.block.*;
 import net.minecraft.block.enums.BlockFace;
 import net.minecraft.entity.*;
@@ -35,7 +36,8 @@ import java.util.function.Consumer;
 /** Material/owner/ordinary-collision and shared-factory controls. These lower-layer
  * cases complement the separate unchanged natural packet-driven pair; they are
  * not native keys, two-process reload or a 256-missile combat benchmark. */
-public final class PlayerMechanismAaGuardGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.playermechanismaaguardgametests")
+public final class PlayerMechanismAaGuardGameTests {
     private static final BlockPos GUN=new BlockPos(2,0,0),LEVER=GUN.up();
     private static final int MAX_FACTORY_RIGS=16,MAX_PENDING=2,WORLD_ACTIONS=8;
     private static final Set<Rig> FACTORY_RIGS=Collections.newSetFromMap(new IdentityHashMap<>());

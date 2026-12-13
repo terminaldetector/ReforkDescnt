@@ -2,7 +2,7 @@ package com.terminaldetector.drmd.client.sky;
 
 import com.terminaldetector.drmd.client.presentation.ScenePresentation;
 import com.terminaldetector.drmd.world.level.ArchonMoon;
-import net.fabricmc.fabric.api.client.rendering.v1.CoreShaderRegistrationCallback;
+import com.terminaldetector.drmd.forge.client.rendering.v1.CoreShaderRegistrationCallback;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.ShaderProgram;
 import net.minecraft.client.gl.VertexBuffer;

@@ -1,7 +1,7 @@
 package com.terminaldetector.drmd.client.portal;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import net.fabricmc.fabric.api.client.rendering.v1.CoreShaderRegistrationCallback;
+import com.terminaldetector.drmd.forge.client.rendering.v1.CoreShaderRegistrationCallback;
 import net.minecraft.client.gl.*;
 import net.minecraft.client.render.*;
 import net.minecraft.util.Identifier;

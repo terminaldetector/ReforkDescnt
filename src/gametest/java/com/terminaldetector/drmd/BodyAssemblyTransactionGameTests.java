@@ -4,7 +4,8 @@ import com.terminaldetector.drmd.assemblyprobe.AssemblyWriteProbe;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.mechanism.BodyMountedWeapons;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.block.enums.BlockFace;
 import net.minecraft.entity.ItemEntity;
@@ -15,7 +16,8 @@ import java.util.*;
 
 /** Actual source material and vanilla dependent blocks. The only injected fault
  * is an explicitly armed exact-cell write denial in the opt-in test mixin. */
-public final class BodyAssemblyTransactionGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.bodyassemblytransactiongametests")
+public final class BodyAssemblyTransactionGameTests {
     private static final BlockPos SUPPORT=BlockPos.ORIGIN,SECOND=new BlockPos(3,0,0);
     private static BlockState lever(Direction fromSupport,boolean powered){
         return Blocks.LEVER.getDefaultState().with(Properties.POWERED,powered)

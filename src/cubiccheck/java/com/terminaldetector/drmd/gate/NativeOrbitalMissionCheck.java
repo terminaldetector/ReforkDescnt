@@ -13,10 +13,10 @@ import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.contraption.BodyVolumeLeases;
 import com.terminaldetector.drmd.world.contraption.BodyVolumePlan;
 import com.terminaldetector.drmd.world.fixture.city.*;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerLifecycleEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.util.ScreenshotRecorder;
 import net.minecraft.entity.Entity;
@@ -70,11 +70,11 @@ public final class NativeOrbitalMissionCheck {
     private NativeOrbitalMissionCheck(){}
     public static void register(){
         boot=System.nanoTime();
-        net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player,world,hand,hit)->{
+        com.terminaldetector.drmd.forge.event.player.UseBlockCallback.EVENT.register((player,world,hand,hit)->{
             if(!world.isClient&&playerId!=null&&playerId.equals(player.getUuid())&&herald!=null&&herald.equals(hit.getBlockPos())&&hand==net.minecraft.util.Hand.MAIN_HAND)heraldUses++;
             return net.minecraft.util.ActionResult.PASS;
         });
-        net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents.AFTER.register((world,player,pos,state,entity)->{
+        com.terminaldetector.drmd.forge.event.player.PlayerBlockBreakEvents.AFTER.register((world,player,pos,state,entity)->{
             if(playerId!=null&&playerId.equals(player.getUuid())&&state.isOf(net.minecraft.block.Blocks.STONE)&&(pos.equals(panel(0))||pos.equals(panel(1))))mined++;
         });
         ServerTickEvents.END_SERVER_TICK.register(NativeOrbitalMissionCheck::server);
@@ -231,7 +231,7 @@ public final class NativeOrbitalMissionCheck {
         if(c.player==null||c.world==null||c.getServer()==null)return;
         DescentClient.markUserFlightChoice();
         if(playerId==null){
-            if(!c.runDirectory.toPath().getFileName().toString().equals("cubic-client-automation")||!FabricLoader.getInstance().isModLoaded("bettercubicchunks")){finish(c,"FAIL","actual isolated BCC client required");return;}
+            if(!c.runDirectory.toPath().getFileName().toString().equals("cubic-client-automation")||!PlatformLoader.getInstance().isModLoaded("bettercubicchunks")){finish(c,"FAIL","actual isolated BCC client required");return;}
             playerId=c.player.getUuid();clearKeys(c);c.setScreen(null);c.getTutorialManager().setStep(net.minecraft.client.tutorial.TutorialStep.NONE);c.options.setPerspective(net.minecraft.client.option.Perspective.FIRST_PERSON);return;
         }
         if(phase<4){clearKeys(c);return;}
@@ -251,14 +251,14 @@ public final class NativeOrbitalMissionCheck {
             if(flightTicks%20==0)stateRow("client",ticks,at,c.player.getVelocity().multiply(20),c.options.forwardKey.isPressed());
             if(missionLeg==0||missionLeg==7||missionLeg==6&&at.distanceTo(home())<.65){
                 clearKeys(c);
-                if(DescentClientState.enabled){if(footRequestLeg!=missionLeg){net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new ModNetworking.ActionPayload("toggle"));footRequestLeg=missionLeg;}return;}
+                if(DescentClientState.enabled){if(footRequestLeg!=missionLeg){com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking.send(new ModNetworking.ActionPayload("toggle"));footRequestLeg=missionLeg;}return;}
                 // Empty hands + ordinary H-off avoid both 6DoF combat RMB ownership and vanilla sneak-item bypass.
                 int empty=-1;for(int slot=0;slot<9;slot++)if(c.player.getInventory().getStack(slot).isEmpty()){empty=slot;break;}require(empty>=0,"real actor retains an empty contact slot without deleting collected loot");c.player.getInventory().selectedSlot=empty;if(!c.player.getMainHandStack().isEmpty()||!c.player.getOffHandStack().isEmpty())return;
                 c.options.sneakKey.setPressed(missionLeg!=6);
                 if(aimAtBlock(c,herald,-.5))c.options.useKey.setPressed(true);
                 return;
             }
-            if(!DescentClientState.enabled){clearKeys(c);if(flightRequestLeg!=missionLeg){net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new ModNetworking.ActionPayload("enable"));flightRequestLeg=missionLeg;}return;}
+            if(!DescentClientState.enabled){clearKeys(c);if(flightRequestLeg!=missionLeg){com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking.send(new ModNetworking.ActionPayload("enable"));flightRequestLeg=missionLeg;}return;}
             c.player.getInventory().selectedSlot=1;if(!c.player.getMainHandStack().isOf(net.minecraft.item.Items.DIAMOND_PICKAXE))return;
             if(missionLeg==3||missionLeg==5){
                 var target=panel(missionLeg==3?0:1);
@@ -269,7 +269,7 @@ public final class NativeOrbitalMissionCheck {
                 miningAimTicks++;
                 if(aimAtBlock(c,target,-.375)){
                     if(!alreadyPressed){
-                        var key=net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper.getBoundKeyOf(c.options.attackKey);
+                        var key=com.terminaldetector.drmd.forge.client.keybinding.v1.KeyBindingHelper.getBoundKeyOf(c.options.attackKey);
                         net.minecraft.client.option.KeyBinding.onKeyPressed(key);miningAttackEdges++;
                     }
                     c.options.attackKey.setPressed(true);
@@ -365,7 +365,7 @@ public final class NativeOrbitalMissionCheck {
             require(WorldAccess.of(c.world).readIfLoaded(c.player.getBlockPos()).isPresent()&&c.world.isSpaceEmpty(c.player,c.player.getBoundingBox()),"actual field view client volume is loaded and empty");
             var at=c.player.getPos();double step=at.distanceTo(viewPrevious);viewPath+=step;require(step<=2,"field view client movement discontinuity>2m");require(lastClientMoveEnd!=null&&at.distanceTo(lastClientMoveEnd)<1e-7,"field view position changed outside actual Entity.move");viewPrevious=at;
             clearKeys(c);
-            if(!DescentClientState.enabled){if(viewFlightEnable!=viewLeg){net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new ModNetworking.ActionPayload("enable"));viewFlightEnable=viewLeg;}return;}
+            if(!DescentClientState.enabled){if(viewFlightEnable!=viewLeg){com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking.send(new ModNetworking.ActionPayload("enable"));viewFlightEnable=viewLeg;}return;}
             var velocity=c.player.getVelocity().multiply(20);var error=fieldViewGoal().subtract(at);
             if(viewReady&&error.length()<=1.15&&velocity.length()<=2){aim(c,new Vec3d(ANCHOR.x()+3.5,ANCHOR.y()+6.5,ANCHOR.z()-3.5));return;}
             double speed=Math.min(20,error.length()*1.8);var wanted=error.lengthSquared()<1e-12?Vec3d.ZERO:error.normalize().multiply(speed);var correction=wanted.subtract(velocity);

@@ -11,7 +11,7 @@ import com.terminaldetector.drmd.world.access.*;
 import com.terminaldetector.drmd.world.gen2.MacroEntry;
 import com.terminaldetector.drmd.world.planet.AuthoredOrbitalCatalogue;
 import com.terminaldetector.drmd.world.planet.OrbitalObjectGeometry;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.CloudRenderMode;
 import net.minecraft.client.option.Perspective;

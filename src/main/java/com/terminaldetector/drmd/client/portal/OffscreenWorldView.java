@@ -6,7 +6,7 @@ import com.terminaldetector.drmd.client.sky.SkyContinuum;
 import com.terminaldetector.drmd.diag.DiagProblems;
 import com.terminaldetector.drmd.diag.DiagTrace;
 import com.terminaldetector.drmd.mixin.client.CameraAccessor;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.Framebuffer;
 import net.minecraft.client.render.Camera;
@@ -32,7 +32,7 @@ public final class OffscreenWorldView {
 
 	/** Keep diagnostic access to the primary camera even while a secondary view is drawn. */
 	public static void register() {
-        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(mc->{
+        com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(mc->{
             if(mc.world!=lastWorld || !DescentConfig.mirrorReflection && !DescentConfig.portalSeeThrough) {
                 if(!busy()) {
                     MirrorFramebuffer.release();
@@ -197,7 +197,7 @@ public final class OffscreenWorldView {
 					frame.gameRenderer(),
 					frame.lightmap(),
 					// Vanilla's own order, which is positionMatrix first and projectionMatrix second —
-					// confirmed against Fabric's own mixin on this method, not from memory. Passing them
+					// passing them
 					// the other way round is what the first live diagnostics report caught.
 					positionMatrix,
 					projection);

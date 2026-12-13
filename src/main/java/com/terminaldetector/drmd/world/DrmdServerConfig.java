@@ -1,7 +1,7 @@
 package com.terminaldetector.drmd.world;
 
 import com.terminaldetector.drmd.DescentMod;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -117,7 +117,7 @@ public final class DrmdServerConfig {
 		if (loaded) return;
 		loaded = true;
         forceFeaturesFor(false); // Applies even on a first launch without a properties file.
-		Path path = FabricLoader.getInstance().getConfigDir().resolve(FILE);
+		Path path = PlatformLoader.getInstance().getConfigDir().resolve(FILE);
 		if (!Files.exists(path)) {
 			saveDefaults(path);
 			return;
@@ -281,7 +281,7 @@ public final class DrmdServerConfig {
 		props.setProperty("orbitJunk", String.valueOf(configuredFeatures.orbitJunk()));
 		props.setProperty("macroWorldgen", String.valueOf(configuredFeatures.macroWorldgen()));
 		props.setProperty("surfaceDistricts", String.valueOf(configuredFeatures.surfaceDistricts()));
-		writeFile(FabricLoader.getInstance().getConfigDir().resolve(FILE), props);
+		writeFile(PlatformLoader.getInstance().getConfigDir().resolve(FILE), props);
 	}
 
 	private static void writeFile(Path path, Properties props) {

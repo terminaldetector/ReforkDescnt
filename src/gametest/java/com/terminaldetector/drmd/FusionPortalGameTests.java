@@ -5,7 +5,7 @@ import com.terminaldetector.drmd.flight.FlightSystem;
 import com.terminaldetector.drmd.weapon.core.*;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.portal.mirror.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
 import net.minecraft.block.Blocks;
 import net.minecraft.item.*;
 import net.minecraft.nbt.NbtCompound;
@@ -15,7 +15,8 @@ import net.minecraft.util.Hand;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.math.*;
 
-public final class FusionPortalGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.fusionportalgametests")
+public final class FusionPortalGameTests {
     @GameTest(templateName="drmd:portal_lab")
     public void mirrorAndPortalFramesUseVisibleBlockModels(TestContext c) {
         for(var block:new net.minecraft.block.Block[]{ModWorldBlocks.MIRROR,ModWorldBlocks.CHARGED_MIRROR,ModWorldBlocks.PORTAL_PANEL})

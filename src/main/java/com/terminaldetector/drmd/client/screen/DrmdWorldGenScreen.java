@@ -2,7 +2,7 @@ package com.terminaldetector.drmd.client.screen;
 
 import com.terminaldetector.drmd.world.level.WorldGenerationProfile.Mode;
 import com.terminaldetector.drmd.world.level.WorldGenerationProfile.Preset;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.screen.world.CreateWorldScreen;
@@ -108,7 +108,7 @@ public final class DrmdWorldGenScreen extends Screen {
         var registry = creator.getGeneratorOptionsHolder().getCombinedRegistryManager().get(RegistryKeys.WORLD_PRESET);
         var entry = registry.getEntry(option.key());
         if (option.mode() == Mode.VANILLA) return entry;
-        if (!FabricLoader.getInstance().isModLoaded("bettercubicchunks")) return Optional.empty();
+        if (!PlatformLoader.getInstance().isModLoaded("bettercubicchunks")) return Optional.empty();
         return entry.filter(preset -> {
             var dimensions = preset.value().createDimensionsRegistryHolder().dimensions();
             var overworld = dimensions.get(DimensionOptions.OVERWORLD);

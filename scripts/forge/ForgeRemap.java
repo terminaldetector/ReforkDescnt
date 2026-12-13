@@ -46,7 +46,10 @@ public final class ForgeRemap {
         } else builder.extension(new MixinExtension());
         var tr = builder.build();
         try (var sink = new OutputConsumerPath.Builder(Path.of(args[3])).build()) {
-            if (!dev) tr.readClassPath(Path.of(args[2]));
+            if (!dev) {
+                for (String root : args[2].split(java.util.regex.Pattern.quote(java.io.File.pathSeparator)))
+                    tr.readClassPath(Path.of(root));
+            }
             for(int i=4;i<args.length;i++) tr.readInputs(Path.of(args[i]));
             tr.apply(sink);
         } finally { tr.finish(); }

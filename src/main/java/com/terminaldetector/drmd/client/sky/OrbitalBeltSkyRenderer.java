@@ -3,8 +3,8 @@ package com.terminaldetector.drmd.client.sky;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.world.level.WorldLevels;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderContext;
+import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.BufferBuilder;
 import net.minecraft.client.render.BufferRenderer;
@@ -58,7 +58,7 @@ public final class OrbitalBeltSkyRenderer {
 	 * far depth, independent of the terrain clipping distance. LEQUAL keeps already drawn real
 	 * terrain in front; later distant terrain, entities and cockpit compose over this background.
 	 */
-    /** Actual caller hook is AFTER native sky and BEFORE setupTerrain's Fabric AFTER_SETUP/DH pass.
+    /** Actual caller hook is AFTER native sky and BEFORE setupTerrain's AFTER_SETUP/DH pass.
      * Same current-view target/matrices; no framebuffer/depth clear, copy or dependency API call. */
     public static void beforeExternalLods(net.minecraft.client.render.RenderTickCounter counter,net.minecraft.client.render.Camera camera,Matrix4f position) {
         if(!com.terminaldetector.drmd.world.compat.DistantHorizonsCompat.isPresent()

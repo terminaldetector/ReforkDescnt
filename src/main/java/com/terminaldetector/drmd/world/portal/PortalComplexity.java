@@ -4,8 +4,8 @@ import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.LegacyGeneration;
 import com.terminaldetector.drmd.world.level.WorldLevels;
-import net.fabricmc.fabric.api.event.player.UseBlockCallback;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.event.player.UseBlockCallback;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.EndPortalFrameBlock;
@@ -64,9 +64,9 @@ public final class PortalComplexity {
 
 	public static boolean hasImmersivePortals() {
 		if (immptlPresent == null) {
-			immptlPresent = FabricLoader.getInstance().isModLoaded("immersive_portals")
-					|| FabricLoader.getInstance().isModLoaded("imm_ptl_core")
-					|| FabricLoader.getInstance().isModLoaded("immersive-portals");
+			immptlPresent = PlatformLoader.getInstance().isModLoaded("immersive_portals")
+					|| PlatformLoader.getInstance().isModLoaded("imm_ptl_core")
+					|| PlatformLoader.getInstance().isModLoaded("immersive-portals");
 		}
 		return immptlPresent;
 	}

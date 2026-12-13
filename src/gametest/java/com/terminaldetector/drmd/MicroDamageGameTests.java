@@ -1,7 +1,8 @@
 package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.world.micro.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.block.Blocks;
@@ -13,7 +14,8 @@ import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.explosion.Explosion;
 import java.util.*;
 
-public class MicroDamageGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.microdamagegametests")
+public class MicroDamageGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE)
     public void vanillaExplosionRefusesUnknownSamplingBeforeCollectingOrWriting(TestContext ctx) {
         var world=ctx.getWorld();var at=ctx.getAbsolutePos(new BlockPos(4,5,4));

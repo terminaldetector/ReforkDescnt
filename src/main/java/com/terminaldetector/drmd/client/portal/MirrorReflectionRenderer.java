@@ -2,7 +2,7 @@ package com.terminaldetector.drmd.client.portal;
 
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.mixin.client.CameraAccessor;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.Camera;
 import net.minecraft.util.hit.BlockHitResult;

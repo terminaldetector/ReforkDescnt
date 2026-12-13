@@ -5,7 +5,8 @@ import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.mechanism.BodyMountedWeapons;
 import com.terminaldetector.drmd.world.contraption.mechanism.MountedWeaponEmitter;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
@@ -16,7 +17,8 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-public final class OrbitalBeltGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.orbitalbeltgametests")
+public final class OrbitalBeltGameTests {
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "orbital-station-laser")
     public void physicalLaserLocksOneLineAcceptsCoverAndStopsOnSabotage(TestContext ctx) {
         var world = ctx.getWorld();

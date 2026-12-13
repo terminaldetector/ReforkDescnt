@@ -1,7 +1,7 @@
 package com.terminaldetector.drmd.client.config;
 
 import com.terminaldetector.drmd.DescentMod;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -115,7 +115,7 @@ public final class DescentConfig {
 	private DescentConfig() {}
 
 	private static Path path() {
-		return FabricLoader.getInstance().getConfigDir().resolve(FILE);
+		return PlatformLoader.getInstance().getConfigDir().resolve(FILE);
 	}
 
 	/** First load at client init — no-op if already loaded. */

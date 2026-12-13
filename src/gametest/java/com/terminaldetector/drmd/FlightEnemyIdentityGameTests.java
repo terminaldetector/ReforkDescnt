@@ -3,7 +3,8 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.ai.AiRole;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.entity.*;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.registry.Registries;
@@ -12,7 +13,8 @@ import net.minecraft.util.Identifier;
 import net.minecraft.util.math.*;
 
 /** Entity registry and actual NBT factory round trip, independent of UFO or role aliases. */
-public final class FlightEnemyIdentityGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.flightenemyidentitygametests")
+public final class FlightEnemyIdentityGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="flight-kind-orb")
     public void orbKeepsItsOwnClassAndSavedState(TestContext c){identity(c,"orb","OrbEntity",AiRole.ASSAULT);}
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="flight-kind-rocket")

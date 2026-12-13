@@ -2,7 +2,8 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.physics.ragdoll.RagdollDebrisGroups;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.ItemEntity;
@@ -10,7 +11,8 @@ import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 import java.util.*;
 
-public final class RagdollLifecycleGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.ragdolllifecyclegametests")
+public final class RagdollLifecycleGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="ragdoll-articulated-rest",tickLimit=220)
     public void actualLimitedArticulatedStateSleepsInFiniteWindowsAndGroupImpactWakesWithoutExtraImpulse(TestContext c){
         var f=new RagdollLifecycleFixture(c,12,0,0);var group=UUID.randomUUID();var a=f.supportedJet(0,group);var b=f.supportedJet(12,group);

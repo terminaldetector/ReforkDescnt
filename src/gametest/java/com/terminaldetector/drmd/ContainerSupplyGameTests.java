@@ -2,7 +2,8 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.level.WorldGenerationProfile;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.entity.ChestBlockEntity;
 import net.minecraft.item.Item;
@@ -19,7 +20,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 
-public class ContainerSupplyGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.containersupplygametests")
+public class ContainerSupplyGameTests {
     @GameTest(templateName = EMPTY_STRUCTURE)
     public void freshChestUsesItsPresetAndKeepsContentsOnSecondOpen(TestContext ctx) {
         var world = ctx.getWorld();

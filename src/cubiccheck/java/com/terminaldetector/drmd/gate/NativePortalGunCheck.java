@@ -7,7 +7,7 @@ import com.terminaldetector.drmd.client.portal.*;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.gate.mixin.ProjectorInputAccess;
 import com.terminaldetector.drmd.mixin.client.CameraAccessor;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.block.*;
 import net.minecraft.client.*;
 import net.minecraft.client.render.Camera;
@@ -34,8 +34,8 @@ public final class NativePortalGunCheck {
     public static void register(){
         ClientTickEvents.END_CLIENT_TICK.register(NativePortalGunCheck::tick);
         if(TRAVERSAL!=null){
-            net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(TRAVERSAL::observe);
-            net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents.START.register(context->{
+            com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(TRAVERSAL::observe);
+            com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents.START.register(context->{
                 if(phase==2&&!finished&&!OffscreenWorldView.busy())TRAVERSAL.beforeWorldRender(context.camera());
             });
         }

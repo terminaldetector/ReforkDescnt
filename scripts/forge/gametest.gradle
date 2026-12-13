@@ -1,0 +1,48 @@
+import java.nio.file.Files
+
+// Forge 52 registers tests only in development launches. GameTests share packages
+// and package-private helpers with drmd, so give FML one combined module in the
+// disposable test profile. The player's mod never contains these observers.
+def gameTests = sourceSets.create('gametest') {
+    compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    runtimeClasspath += sourceSets.main.runtimeClasspath
+}
+tasks.named('check') { dependsOn gameTests.classesTaskName }
+dependencies { gametestCompileOnly "com.google.code.findbugs:jsr305:3.0.2" }
+
+def forgeCache = file(findProperty('forgeWorkDir') ?: new File(gradle.gradleUserHomeDir, 'caches/ungravity/forge-52.1.2'))
+def mapped = layout.buildDirectory.file('forge-checks/gametest/classes.jar').get().asFile
+def remap = tasks.register('remapGametestClasses', JavaExec) {
+    dependsOn gameTests.classesTaskName, 'prepareForge'
+    inputs.files(gameTests.output.classesDirs, sourceSets.main.output.classesDirs,
+            file('scripts/forge/ForgeRemap.java'), file('scripts/forge/map_join.py'))
+    outputs.file(mapped)
+    mainClass = 'ForgeRemap'
+    maxHeapSize = '1000m'
+    classpath = files(providers.provider { new File(forgeCache, 'tool.cp').readLines() })
+    args 'prod', new File(forgeCache, 'dev.tiny'), new File(forgeCache, 'game.jar'), mapped,
+            sourceSets.main.output.classesDirs.singleFile, gameTests.output.classesDirs.singleFile
+    doFirst {
+        mapped.parentFile.mkdirs()
+        Files.deleteIfExists(mapped.toPath())
+    }
+}
+
+def playable = tasks.named('packageForge')
+tasks.register('packageForgeGameTests', Jar) {
+    group = 'verification'
+    description = 'Create one drmd module for a disposable Forge GameTest development server.'
+    dependsOn remap, playable
+    archiveClassifier = 'gametest'
+    destinationDirectory = layout.buildDirectory.dir('forge-checks')
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    from(zipTree(mapped)) { include '**/*.class' }
+    from(zipTree(playable.map { it.outputs.files.singleFile })) {
+        exclude '**/*.class', 'META-INF/MANIFEST.MF'
+    }
+    from(gameTests.output.resourcesDir)
+    manifest.attributes('Implementation-Version': project.version,
+        'MixinConfigs': ['drmd.mixins.json', 'generic-assembly-gametest.mixins.json',
+            'drmd.aerisprofilecheck.mixins.json', 'drmd.surface_stock_fixture.mixins.json',
+            'drmd.legacy_retirement_test.mixins.json'].join(','))
+}

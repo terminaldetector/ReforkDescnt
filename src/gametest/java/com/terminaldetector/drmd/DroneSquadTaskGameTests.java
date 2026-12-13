@@ -2,7 +2,8 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.ai.HostileEnvironment;
 import com.terminaldetector.drmd.entity.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.attribute.EntityAttributes;
@@ -13,7 +14,8 @@ import java.util.*;
 
 /** Natural scout/wingman behavior, before adding the missing squad-task layer.
  * No target assignment, mailbox injection, manual entity tick or following teleport. */
-public final class DroneSquadTaskGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.dronesquadtaskgametests")
+public final class DroneSquadTaskGameTests {
     static final class Rig implements AutoCloseable {
         final TestContext c;
         final AiFixtureChunks chunks;

@@ -2,14 +2,16 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.world.mega.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 import java.util.*;
 
-public final class UfoAiGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.ufoaigametests")
+public final class UfoAiGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="ufo-ai-mount-choice",tickLimit=140)
     public void anObstructedFirstBarrelCannotStarveItsUnobstructedPartner(TestContext c){admitted(c,f->{
         var left=SkyUfoWeapons.LASERS.getFirst();var right=SkyUfoWeapons.LASERS.getLast();var from=SkyUfoWeapons.muzzle(f.body,left);var at=BlockPos.ofFloored(from.add(0,0,12));var old=c.getWorld().getBlockState(at);f.body.setAutopilot(true);

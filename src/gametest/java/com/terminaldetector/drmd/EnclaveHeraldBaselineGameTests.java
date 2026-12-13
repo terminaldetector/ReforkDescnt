@@ -5,7 +5,8 @@ import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.world.enclave.EnclaveSite;
 import com.terminaldetector.drmd.world.enclave.FactionMemory;
 import io.netty.channel.embedded.EmbeddedChannel;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.item.ItemStack;
 import net.minecraft.network.*;
@@ -20,7 +21,8 @@ import net.minecraft.world.GameMode;
 import java.util.*;
 
 /** First baseline: actual ordinary Survival interaction, no future mission APIs. */
-public final class EnclaveHeraldBaselineGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.enclaveheraldbaselinegametests")
+public final class EnclaveHeraldBaselineGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="enclave-herald-acceptance-baseline",tickLimit=120)
     public void threeActualSurvivalAcceptancesCannotGrantReputation(TestContext context){
         var driver=new Driver(context);

@@ -1,7 +1,8 @@
 package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.ai.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.test.*;
 import net.minecraft.util.math.BlockPos;
@@ -10,7 +11,8 @@ import java.util.*;
 import java.util.function.Consumer;
 
 /** Guards start from an actual naturally published observation; never inject mail or targets. */
-public final class DroneSquadGuardGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.dronesquadguardgametests")
+public final class DroneSquadGuardGameTests {
     private static final class State implements AutoCloseable {
         final TestContext c;
         final DroneSquadTaskGameTests.Rig rig;

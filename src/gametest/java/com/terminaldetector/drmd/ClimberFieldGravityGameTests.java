@@ -6,7 +6,8 @@ import com.terminaldetector.drmd.world.gravity.ActorFrames;
 import com.terminaldetector.drmd.world.gravity.EntityGravitySystem;
 import com.terminaldetector.drmd.world.gravity.FieldShape;
 import com.terminaldetector.drmd.world.gravity.GravityFields;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
@@ -27,7 +28,8 @@ import java.util.*;
 import java.util.function.BooleanSupplier;
 
 /** Native climber and ground-mob gravity, targeting and locomotion. */
-public final class ClimberFieldGravityGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.climberfieldgravitygametests")
+public final class ClimberFieldGravityGameTests {
     private static final EntityType<?>[] TYPES={EntityType.SPIDER,EntityType.CAVE_SPIDER};
     private static final Direction[] AXES={Direction.EAST,Direction.UP,Direction.DOWN,Direction.NORTH,Direction.SOUTH,Direction.WEST};
     private static final int ORDINARY_TICKS=60;

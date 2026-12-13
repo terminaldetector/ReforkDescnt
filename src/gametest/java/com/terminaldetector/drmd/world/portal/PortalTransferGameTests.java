@@ -5,7 +5,8 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.d6.D6PortalTransform;
 import com.terminaldetector.drmd.physics.collision.BodyJointConstraint;
 import com.terminaldetector.drmd.world.contraption.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.*;
 import net.minecraft.item.*;
@@ -14,7 +15,8 @@ import net.minecraft.util.math.*;
 import java.util.*;
 
 /** Actual server entities/physics; no fake availability, physics stepping or packet injection. */
-public final class PortalTransferGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.portaltransfergametests")
+public final class PortalTransferGameTests {
     private static final Vec3 ZERO=new Vec3(0,0,0);
     private BlockPos origin(TestContext c){return c.getAbsolutePos(new BlockPos(8,130,8));}
     private void room(TestContext c,BlockPos at,int rx,int ry,int rz){

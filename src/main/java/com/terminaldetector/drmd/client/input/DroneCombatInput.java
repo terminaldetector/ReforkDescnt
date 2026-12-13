@@ -4,7 +4,7 @@ import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
 import com.terminaldetector.drmd.world.portal.gun.PortalProjectorItem;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
 import com.terminaldetector.drmd.network.ModNetworking;
 public final class DroneCombatInput {
  private static int last,age;

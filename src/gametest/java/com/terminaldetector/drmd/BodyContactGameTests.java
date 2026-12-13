@@ -4,13 +4,15 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.d6.*;
 import com.terminaldetector.drmd.physics.collision.*;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 
 /** Server geometry/impulse integration; these are not player-boarding acceptance tests. */
-public final class BodyContactGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.bodycontactgametests")
+public final class BodyContactGameTests {
     private BlockBodyEntity floor(TestContext c) {
         var p=c.getAbsolutePos(new BlockPos(8,140,8));var w=c.getWorld();
         for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)w.getChunk((p.getX()>>4)+x,(p.getZ()>>4)+z);

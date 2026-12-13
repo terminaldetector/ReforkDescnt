@@ -1,13 +1,15 @@
 package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.world.contraption.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 import java.util.*;
 
-public final class BodyVolumeGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.bodyvolumegametests")
+public final class BodyVolumeGameTests {
     private BlockBodyEntity body(TestContext c,int x,int z) {
         var w=c.getWorld();w.getChunk(x>>4,z>>4);
         return BlockBodyEntity.createLocal(w,List.of(new BlockBodyEntity.Cell(BlockPos.ORIGIN,Blocks.IRON_BLOCK.getDefaultState()),

@@ -9,7 +9,8 @@ import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import com.terminaldetector.drmd.world.contraption.boarding.DynamicBodyAttachment;
 import com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem;
 import com.terminaldetector.drmd.world.gravity.ActorFrames;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EntityType;
@@ -25,7 +26,8 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 /** Actual native Cow ticks on material; no passenger registration, forced pose or manual solver. */
-public final class LivingBodyContactGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.livingbodycontactgametests")
+public final class LivingBodyContactGameTests {
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "living-body-deck", tickLimit = 180)
     public void nativeEnabledCowReceivesContactsFromTranslatingYawingDeck(TestContext c) {
         var f = new Fixture(c, 0, true, false);

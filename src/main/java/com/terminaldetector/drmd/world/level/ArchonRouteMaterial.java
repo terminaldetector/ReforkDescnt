@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.world.level;
 
+import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
+
 import com.mojang.serialization.MapCodec;
 import com.terminaldetector.drmd.DescentMod;
 import net.minecraft.block.BlockState;
@@ -19,7 +21,7 @@ public final class ArchonRouteMaterial extends MaterialRules implements Material
     private ArchonRouteMaterial() {}
 
     static void register() {
-        Registry.register(Registries.MATERIAL_RULE, Identifier.of(DescentMod.MOD_ID, "archon_route"), CODEC);
+        ForgeRegistries.register(Registries.MATERIAL_RULE, Identifier.of(DescentMod.MOD_ID, "archon_route"), CODEC);
     }
 
     @Override public CodecHolder<ArchonRouteMaterial> codec() { return HOLDER; }

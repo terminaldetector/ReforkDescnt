@@ -1,14 +1,16 @@
 package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.world.access.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
 import java.util.concurrent.CompletableFuture;
 
-public final class WorldAccessReadGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.worldaccessreadgametests")
+public final class WorldAccessReadGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE)
     public void availableAirAndUnavailableVolumeAreDistinct(TestContext context) {
         var world=context.getWorld();var access=WorldAccess.of(world);

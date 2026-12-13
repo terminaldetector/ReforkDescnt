@@ -7,7 +7,7 @@ import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.terminaldetector.drmd.world.geometry.BoundedHybridShape;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
-import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
+import com.terminaldetector.drmd.forge.event.player.PlayerBlockBreakEvents;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;

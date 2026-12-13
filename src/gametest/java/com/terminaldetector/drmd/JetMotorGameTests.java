@@ -2,14 +2,16 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.ai.*;
 import com.terminaldetector.drmd.entity.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.entity.EntityType;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 import java.util.*;
 
 /** Real autonomous goal and vanilla collision/movement ticks, not a manually ticked motor. */
-public final class JetMotorGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.jetmotorgametests")
+public final class JetMotorGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="jet-accelerate",tickLimit=180)
     public void jetAcceleratesFromRestInsteadOfJumpingToCruiseSpeed(TestContext c){check(c,false);}
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="jet-reverse",tickLimit=180)

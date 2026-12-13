@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.world.portal.PortalTravel;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
@@ -12,7 +13,8 @@ import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlockEntity;
 import com.terminaldetector.drmd.world.portal.mirror.ChargedMirrorBlockEntity;
 
-public final class PortalExitSafetyGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.portalexitsafetygametests")
+public final class PortalExitSafetyGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE)
     public void panelLinkSurvivesNbtReloadAndExplicitUnlink(TestContext context) {
         var at=context.getAbsolutePos(new BlockPos(3,3,3));

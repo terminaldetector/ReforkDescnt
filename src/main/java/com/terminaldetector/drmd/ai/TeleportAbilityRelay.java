@@ -1,7 +1,7 @@
 package com.terminaldetector.drmd.ai;
 
 import com.terminaldetector.drmd.entity.TeleportFlyerEntity;
-import net.fabricmc.fabric.api.event.lifecycle.v1.*;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.Vec3d;
 import java.util.*;

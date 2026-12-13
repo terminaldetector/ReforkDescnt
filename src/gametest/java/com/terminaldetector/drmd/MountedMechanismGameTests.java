@@ -5,7 +5,8 @@ import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.mechanism.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.block.enums.BlockFace;
 import net.minecraft.entity.EntityType;
@@ -21,7 +22,8 @@ import java.util.*;
 import java.util.function.Function;
 
 /** Existing physical barrels, real lever material and the production post-contact schedule. */
-public final class MountedMechanismGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.mountedmechanismgametests")
+public final class MountedMechanismGameTests {
     private static final BlockPos GUN=BlockPos.ORIGIN;
     private Vec3 pure(Vec3d v){return new Vec3(v.x,v.y,v.z);}
     private BlockState gun(boolean rocket,Direction facing){return (rocket?ModWorldBlocks.SHIP_ROCKET:ModWorldBlocks.SHIP_LASER).getDefaultState().with(Properties.FACING,facing);}

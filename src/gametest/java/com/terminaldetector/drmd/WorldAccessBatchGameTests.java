@@ -1,7 +1,8 @@
 package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.world.access.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.entity.ChestBlockEntity;
 import net.minecraft.entity.ItemEntity;
@@ -15,7 +16,8 @@ import net.minecraft.util.math.Box;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
-public final class WorldAccessBatchGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.worldaccessbatchgametests")
+public final class WorldAccessBatchGameTests {
     private static ServerBlockEdits.Cell air(){return new ServerBlockEdits.Cell(Blocks.AIR.getDefaultState(),null);}
     private static ServerBlockEdits.Cell iron(){return new ServerBlockEdits.Cell(Blocks.IRON_BLOCK.getDefaultState(),null);}
     @GameTest(templateName=EMPTY_STRUCTURE)

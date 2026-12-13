@@ -15,7 +15,7 @@ import com.terminaldetector.drmd.diag.DiagTrace;
 import com.terminaldetector.drmd.world.level.LevelBuilder;
 import com.terminaldetector.drmd.world.level.WorldLevels;
 import com.terminaldetector.drmd.world.portal.PortalComplexity;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.entity.player.PlayerEntity;
 
@@ -48,7 +48,7 @@ public final class DiagnosticsExport {
 
 	/** Mods worth naming individually, because their presence or version changes how DRMD behaves. */
 	private static final String[] MODS_OF_INTEREST = {
-			"drmd", "minecraft", "fabricloader", "fabric-api",
+			"drmd", "minecraft", "forge",
 			"immersive_portals", "imm_ptl_core", "dimlib", "q_misc_util",
 			"sodium", "iris", "indium", "modmenu",
 	};
@@ -62,7 +62,7 @@ public final class DiagnosticsExport {
 	 */
 	public static Path write() {
 		try {
-			Path path = FabricLoader.getInstance().getGameDir().resolve(FILE_NAME);
+			Path path = PlatformLoader.getInstance().getGameDir().resolve(FILE_NAME);
 			Files.writeString(path, gather());
 			DescentMod.LOGGER.info("[drmd diag] wrote {}", path);
 			return path;
@@ -98,8 +98,8 @@ public final class DiagnosticsExport {
 				.row("java", System.getProperty("java.version") + " (" + System.getProperty("java.vendor") + ")")
 				.row("os", System.getProperty("os.name") + " " + System.getProperty("os.version")
 						+ " " + System.getProperty("os.arch"))
-				.row("mods loaded", FabricLoader.getInstance().getAllMods().size())
-				.row("dev environment", FabricLoader.getInstance().isDevelopmentEnvironment());
+				.row("mods loaded", PlatformLoader.getInstance().getAllMods().size())
+				.row("dev environment", PlatformLoader.getInstance().isDevelopmentEnvironment());
 
 		// The access-widener check, kept because this exact failure once cost an evening: without DRMD's
 		// own widener, loading a class that overrides a final vanilla method dies at link time with an
@@ -108,18 +108,18 @@ public final class DiagnosticsExport {
 		// class of failure out in one line instead of costing a round trip to ask.
 		try {
 			Class.forName("com.terminaldetector.drmd.world.mega.SkyUfoEntity");
-			report.row("access widener", "applied (SkyUfoEntity links)");
+			report.row("access transformer", "applied (SkyUfoEntity links)");
 		} catch (Throwable failure) {
-			report.row("access widener", "NOT APPLIED — " + failure);
-			DiagProblems.record("startup", "access widener not applied: " + failure);
+			report.row("access transformer", "NOT APPLIED — " + failure);
+			DiagProblems.record("startup", "access transformer not applied: " + failure);
 		}
 	}
 
 	private static void mods(DiagReport report) {
 		report.section("Mods");
 		for (String id : MODS_OF_INTEREST) {
-			report.row(id, FabricLoader.getInstance().getModContainer(id)
-					.map(container -> container.getMetadata().getVersion().getFriendlyString())
+			report.row(id, PlatformLoader.getInstance().getModContainer(id)
+					.map(container -> container.version())
 					.orElse("— not installed"));
 		}
 		report.note("ImmPtl detected by DRMD: " + PortalComplexity.hasImmersivePortals());

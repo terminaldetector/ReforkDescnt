@@ -7,7 +7,8 @@ import com.terminaldetector.drmd.world.geometry.HybridMesh;
 import com.terminaldetector.drmd.world.geometry.HybridTerrain;
 import com.terminaldetector.drmd.world.geometry.OrganicMaterials;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.block.Blocks;
@@ -20,7 +21,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-public class BlockBodyGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.blockbodygametests")
+public class BlockBodyGameTests {
     @GameTest(templateName = EMPTY_STRUCTURE)
     public void movementStopsAtSolidTerrain(TestContext ctx) {
         var world=ctx.getWorld();BlockPos p=ctx.getAbsolutePos(new BlockPos(2,3,2));

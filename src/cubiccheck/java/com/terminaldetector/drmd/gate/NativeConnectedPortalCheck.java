@@ -19,9 +19,9 @@ import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.boarding.*;
 import com.terminaldetector.drmd.world.portal.mirror.*;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.Perspective;
@@ -188,7 +188,7 @@ public final class NativeConnectedPortalCheck {
         if(c.currentScreen instanceof net.minecraft.client.gui.screen.world.BackupPromptScreen p)for(var node:p.children())if(node instanceof net.minecraft.client.gui.widget.ButtonWidget b&&b.getMessage().getString().equals("I know what I'm doing!"))b.onPress();
         if(failure!=null){finish(c,"FAIL",failure);return;}if(c.player==null||c.world==null||c.getServer()==null)return;
         DescentClient.markUserFlightChoice();
-        if(playerId==null){require(c.runDirectory.getName().equals("cubic-client-automation")&&FabricLoader.getInstance().isModLoaded("bettercubicchunks"),"disposable actual native runtime required");playerId=c.player.getUuid();c.setScreen(null);c.options.setPerspective(Perspective.THIRD_PERSON_BACK);c.getTutorialManager().setStep(net.minecraft.client.tutorial.TutorialStep.NONE);}
+        if(playerId==null){require(c.runDirectory.getName().equals("cubic-client-automation")&&PlatformLoader.getInstance().isModLoaded("bettercubicchunks"),"disposable actual native runtime required");playerId=c.player.getUuid();c.setScreen(null);c.options.setPerspective(Perspective.THIRD_PERSON_BACK);c.getTutorialManager().setStep(net.minecraft.client.tutorial.TutorialStep.NONE);}
         var state=BoardingClient.state();var authority=live;
         if(CLIENT.size()>=2048){finish(c,"FAIL","bounded client journal exhausted");return;}
         var sample=new LinkedHashMap<String,Object>();sample.put("tick",ticks);sample.put("phase",phase);sample.put("p",p(c.player.getPos()));sample.put("attachment",state);sample.put("epoch",BoardingClient.epoch());sample.put("forwardHeld",c.options.forwardKey.isPressed());sample.put("hulls",clientHulls(c));CLIENT.add(sample);

@@ -2,12 +2,14 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.ai.AiRole;
 import com.terminaldetector.drmd.entity.ModEntities;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 
-public final class DroneLoadoutGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.droneloadoutgametests")
+public final class DroneLoadoutGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="drone-combat-roundtrip")
     public void savedCombatStateRetainsBankEnergyPhaseAndReloadDelay(TestContext c) {
         var w=c.getWorld();var at=Vec3d.ofCenter(c.getAbsolutePos(new BlockPos(7,8,7)));var area=new Box(at.add(-16,-16,-16),at.add(16,16,16));

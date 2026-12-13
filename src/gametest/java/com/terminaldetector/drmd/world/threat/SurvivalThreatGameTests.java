@@ -4,7 +4,8 @@ import com.mojang.authlib.GameProfile;
 import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.entity.*;
 import io.netty.channel.embedded.EmbeddedChannel;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.datafixer.Schemas;
@@ -28,7 +29,8 @@ import static com.terminaldetector.drmd.world.threat.ThreatProgress.*;
 
 /** Real server events, real Survival connection, natural target acquisition and disk persistence.
  * No setTarget, manual entity ticks, production clock jumps or global forced-chunk flags. */
-public final class SurvivalThreatGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.survivalthreatgametests")
+public final class SurvivalThreatGameTests {
     private static Point point(Vec3d p){return new Point(p.x,p.y,p.z);}
     private static ThreatProgress ready(Vec3d at){return new ThreatProgress(new Snapshot(Phase.QUIET,GRACE_TICKS,0,0,0,-1,-1,false,0,point(at),point(at)));}
     private static ThreatProgress warning(Vec3d at,long now,long until){return new ThreatProgress(new Snapshot(Phase.WARNING,GRACE_TICKS,now,until,0,now,-1,false,0,point(at),point(at)));}

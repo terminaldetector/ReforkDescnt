@@ -2,7 +2,8 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.ai.DroneSwarmAi;
 import com.terminaldetector.drmd.entity.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.attribute.EntityAttributes;
@@ -13,7 +14,8 @@ import net.minecraft.world.RaycastContext;
 import java.util.*;
 
 /** Six real combat goals share one aperture; no supplied route, velocity or manual entity ticks. */
-public final class SharedCombatPassageGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.sharedcombatpassagegametests")
+public final class SharedCombatPassageGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="shared-combat-wall",tickLimit=700)
     public void sixOrbsShareAnOffsetWallOpening(TestContext c){check(c,false);}
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="shared-combat-ceiling",tickLimit=700)

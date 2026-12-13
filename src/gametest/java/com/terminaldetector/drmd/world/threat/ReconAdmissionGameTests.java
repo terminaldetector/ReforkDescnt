@@ -1,11 +1,13 @@
 package com.terminaldetector.drmd.world.threat;
 
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 
 /** Three real default12000-online-tick scenarios; accelerated ticks, never DTO maturity. */
-public final class ReconAdmissionGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.reconadmissiongametests")
+public final class ReconAdmissionGameTests {
     private static void run(TestContext c,ReconAdmissionFixture.Scenario scenario){
         var fixture=new ReconAdmissionFixture(c,scenario);
         // Register exactly once, before task-map iteration; no nested scheduling.

@@ -1,12 +1,12 @@
 package com.terminaldetector.drmd.weapon.items;
 
+import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
+
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
 import com.terminaldetector.drmd.weapon.registry.ArsenalCatalog;
 import com.terminaldetector.drmd.weapon.registry.WeaponDef;
 import com.terminaldetector.drmd.weapon.registry.WeaponRegistry;
-import net.fabricmc.fabric.api.itemgroup.v1.FabricItemGroup;
-import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemGroup;
 import net.minecraft.item.ItemGroups;
@@ -137,7 +137,7 @@ public final class ModItems {
 	private ModItems() {}
 
 	private static Item register(String id, Item item) {
-		return Registry.register(Registries.ITEM, Identifier.of(DescentMod.MOD_ID, id), item);
+		return ForgeRegistries.register(Registries.ITEM, Identifier.of(DescentMod.MOD_ID, id), item);
 	}
 
 	private static Item wep(String itemId, WeaponDef def) {
@@ -294,7 +294,7 @@ public final class ModItems {
 		EGG_OBLIVION_SEEKER = register("spawn_egg_oblivion_seeker", new net.minecraft.item.SpawnEggItem(
 				com.terminaldetector.drmd.entity.ModEntities.OBLIVION_SEEKER, 0x1A1420, 0xC040FF, new Item.Settings()));
 
-		Registry.register(Registries.ITEM_GROUP, GROUP_KEY, FabricItemGroup.builder()
+		ForgeRegistries.register(Registries.ITEM_GROUP, GROUP_KEY, ItemGroup.builder()
 				.icon(() -> new ItemStack(PYRO_GX))
 				.displayName(Text.translatable("itemGroup.drmd.weapons"))
 				.entries((ctx, entries) -> {
@@ -319,10 +319,10 @@ public final class ModItems {
 				.build());
 
 		// Also surface in vanilla tabs — players look there first when "eggs/weapons fell off".
-		ItemGroupEvents.modifyEntriesEvent(ItemGroups.SPAWN_EGGS).register(entries -> {
+		ForgeRegistries.contents(ItemGroups.SPAWN_EGGS, entries -> {
 			for (Item egg : creativeSpawnEggs()) entries.add(egg);
 		});
-		ItemGroupEvents.modifyEntriesEvent(ItemGroups.COMBAT).register(entries -> {
+		ForgeRegistries.contents(ItemGroups.COMBAT, entries -> {
 			entries.add(PYRO_GX);
 			entries.add(SOL_GLIDER);
 			for (Item w : ArsenalCatalog.creativeWeapons()) entries.add(w);

@@ -6,8 +6,8 @@ import com.terminaldetector.drmd.energy.EnergyPreset;
 import com.terminaldetector.drmd.energy.EnergySystem;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.flight.FlightSystem;
-import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import com.terminaldetector.drmd.forge.networking.v1.PayloadTypeRegistry;
+import com.terminaldetector.drmd.forge.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
 import net.minecraft.network.codec.PacketCodecs;
@@ -487,7 +487,7 @@ public final class ModNetworking {
     }
     public static void weaponLoad(ServerPlayerEntity player,float load) {
         var event=new WeaponLoadPayload(player.getId(),load);
-        for(var watcher:net.fabricmc.fabric.api.networking.v1.PlayerLookup.around(player.getServerWorld(),player.getPos(),128))
+        for(var watcher:com.terminaldetector.drmd.forge.networking.v1.PlayerLookup.around(player.getServerWorld(),player.getPos(),128))
             ServerPlayNetworking.send(watcher,event);
     }
 
@@ -504,7 +504,7 @@ public final class ModNetworking {
 	public static void shotFx(net.minecraft.server.world.ServerWorld world, net.minecraft.util.math.Vec3d pos,
 			int rgb, float scale, boolean impact) {
 		var event = new ShotFxPayload(pos.x, pos.y, pos.z, rgb, scale, impact);
-		for (var player : net.fabricmc.fabric.api.networking.v1.PlayerLookup.around(world, pos, 128))
+		for (var player : com.terminaldetector.drmd.forge.networking.v1.PlayerLookup.around(world, pos, 128))
 			ServerPlayNetworking.send(player, event);
 	}
 

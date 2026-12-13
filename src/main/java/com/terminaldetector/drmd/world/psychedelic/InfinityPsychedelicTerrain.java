@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.world.psychedelic;
 
+import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
+
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
@@ -33,7 +35,7 @@ public final class InfinityPsychedelicTerrain implements DensityFunction.Base {
 	}
 
 	public static void register() {
-		Registry.register(Registries.DENSITY_FUNCTION_TYPE, Identifier.of(DescentMod.MOD_ID, "infinity_psychedelic"), CODEC);
+		ForgeRegistries.register(Registries.DENSITY_FUNCTION_TYPE, Identifier.of(DescentMod.MOD_ID, "infinity_psychedelic"), CODEC);
 	}
 
 	@Override

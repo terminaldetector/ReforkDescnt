@@ -2,8 +2,8 @@ package com.terminaldetector.drmd.world.end.space;
 
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.world.end.EndReactorSession;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerChunkEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
 import net.minecraft.server.MinecraftServer;

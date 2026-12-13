@@ -3,7 +3,8 @@ import com.terminaldetector.drmd.world.level.WorldLevels;
 import com.terminaldetector.drmd.world.smoke.SmokeSystem;
 import com.terminaldetector.drmd.world.geometry.*;
 import com.terminaldetector.drmd.world.micro.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.fluid.*;
 import net.minecraft.state.property.Properties;
@@ -11,7 +12,8 @@ import net.minecraft.test.*;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import java.util.List;
-public class HybridWaterGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.hybridwatergametests")
+public class HybridWaterGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="lava-heat-contact")
     public void lavaQuenchesNormallyAndOnlyVaporizesItsContactStreamInUngravity(TestContext ctx) {
         var world = ctx.getWorld();

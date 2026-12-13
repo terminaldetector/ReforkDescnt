@@ -4,7 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.flight.ShipAttitudeClient;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.BufferBuilder;
 import net.minecraft.client.render.BufferRenderer;
@@ -35,7 +35,7 @@ public final class CockpitRenderer {
 	public static void register() {
         WorldRenderEvents.AFTER_TRANSLUCENT.register(CockpitRenderer::render);
     }
-    private static void render(net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext context) {
+    private static void render(com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderContext context) {
             if(com.terminaldetector.drmd.client.portal.OffscreenWorldView.busy())return;
 			MinecraftClient mc = MinecraftClient.getInstance();
 			if (mc.player == null || mc.options == null) return;

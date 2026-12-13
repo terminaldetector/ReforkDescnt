@@ -3,8 +3,8 @@ import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.input.DroneCombatInput;
 import com.terminaldetector.drmd.world.contraption.BodyBlockInteraction;
 import com.terminaldetector.drmd.world.portal.gun.PortalProjectorItem;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.Hand;
 public final class BodyEditClient {

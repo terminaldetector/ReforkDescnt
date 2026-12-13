@@ -7,7 +7,8 @@ import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import io.netty.channel.embedded.EmbeddedChannel;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.item.ItemStack;
@@ -22,7 +23,8 @@ import net.minecraft.world.GameMode;
 import java.util.*;
 
 /** Candidate existing-collapse->registered RAIL integration, not direct gun world-ripping. */
-public final class GravityWorldMaterialProofGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.gravityworldmaterialproofgametests")
+public final class GravityWorldMaterialProofGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="tree-rail-material",tickLimit=180)
     public void realTrunkCanopyCutThenRegisteredRailLaunchesIntoSolidTarget(TestContext c){drive(c,true,0);}
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="column-rail-material",tickLimit=180)

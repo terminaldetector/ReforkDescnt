@@ -12,7 +12,7 @@ import com.terminaldetector.drmd.flight.FlightSystem;
 import com.terminaldetector.drmd.inventory.DroneInventoryHandler;
 import com.terminaldetector.drmd.inventory.DroneLoadout;
 import com.terminaldetector.drmd.network.ModNetworking;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.Perspective;
 import net.minecraft.client.util.ScreenshotRecorder;

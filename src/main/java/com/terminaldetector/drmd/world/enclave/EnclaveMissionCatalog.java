@@ -1,7 +1,7 @@
 package com.terminaldetector.drmd.world.enclave;
 
-import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
-import net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener;
+import com.terminaldetector.drmd.forge.resource.ResourceManagerHelper;
+import com.terminaldetector.drmd.forge.resource.SimpleSynchronousResourceReloadListener;
 import net.minecraft.resource.*;
 import net.minecraft.util.Identifier;
 import java.io.IOException;
@@ -27,7 +27,7 @@ public final class EnclaveMissionCatalog {
     public static synchronized void register(){
         if(registered)return;
         ResourceManagerHelper.get(ResourceType.SERVER_DATA).registerReloadListener(new SimpleSynchronousResourceReloadListener(){
-            @Override public Identifier getFabricId(){return Identifier.of("drmd","enclave_missions");}
+            @Override public Identifier getReloadId(){return Identifier.of("drmd","enclave_missions");}
             @Override public void reload(ResourceManager resources){CURRENT.set(read(resources));}
         });
         registered=true;

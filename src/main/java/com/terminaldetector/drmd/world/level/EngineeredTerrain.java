@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.world.level;
 
+import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
+
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import com.terminaldetector.drmd.DescentMod;
@@ -20,8 +22,8 @@ public record EngineeredTerrain(EngineeredLandscape profile, DensityFunction ter
 
     public static void register() {
         var id = Identifier.of(DescentMod.MOD_ID, "engineered_landscape");
-        Registry.register(Registries.DENSITY_FUNCTION_TYPE, id, CODEC);
-        Registry.register(Registries.MATERIAL_RULE, id, Cladding.CODEC);
+        ForgeRegistries.register(Registries.DENSITY_FUNCTION_TYPE, id, CODEC);
+        ForgeRegistries.register(Registries.MATERIAL_RULE, id, Cladding.CODEC);
     }
 
     @Override public double sample(NoisePos pos) {

@@ -9,7 +9,7 @@ import com.terminaldetector.drmd.world.atmosphere.AtmosphereColumn;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.store.SurfaceSection;
 import com.mojang.blaze3d.systems.RenderSystem;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.client.render.Camera;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.util.math.MathHelper;
@@ -83,7 +83,7 @@ public final class SkyContinuum {
     public static boolean shaderPackActive() {
         if (!irisChecked) {
             irisChecked = true;
-            if (FabricLoader.getInstance().isModLoaded("iris")) {
+            if (PlatformLoader.getInstance().isModLoaded("iris")) {
                 try {
                     var api = Class.forName("net.irisshaders.iris.api.v0.IrisApi");
                     irisApi = api.getMethod("getInstance").invoke(null);

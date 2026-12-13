@@ -1,0 +1,22 @@
+modLoader="javafml"
+loaderVersion="[52,53)"
+license="MIT"
+
+[[mods]]
+modId="drmd_cubiccheck"
+version="0.0.1"
+displayName="DRMD cubic production gate"
+
+[[dependencies.drmd_cubiccheck]]
+modId="drmd"
+mandatory=true
+versionRange="[1,)"
+ordering="AFTER"
+side="BOTH"
+
+[[dependencies.drmd_cubiccheck]]
+modId="bettercubicchunks"
+mandatory=true
+versionRange="[0,)"
+ordering="AFTER"
+side="BOTH"

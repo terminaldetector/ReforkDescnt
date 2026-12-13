@@ -3,7 +3,7 @@ package com.terminaldetector.drmd.client.screen;
 import com.terminaldetector.drmd.client.DescentClient;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.network.ModNetworking;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;

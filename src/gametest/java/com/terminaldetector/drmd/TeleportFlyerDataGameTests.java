@@ -3,7 +3,8 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.ai.*;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.weapon.items.ModItems;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.entity.*;
 import net.minecraft.nbt.*;
 import net.minecraft.test.*;
@@ -14,7 +15,8 @@ import java.util.*;
 import java.util.function.BooleanSupplier;
 
 /** Protocol/storage layer only. These tests never manufacture a gameplay teleport or damage hit. */
-public final class TeleportFlyerDataGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.teleportflyerdatagametests")
+public final class TeleportFlyerDataGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="u07-saved-identity")
     public void independentDefaultAndCompressedPendingFutureStateNeverGrantLoadTeleport(TestContext c)throws Exception{
         var actor=ModEntities.TELEPORT_FLYER.create(c.getWorld());var owned=new ArrayList<Entity>();owned.add(actor);

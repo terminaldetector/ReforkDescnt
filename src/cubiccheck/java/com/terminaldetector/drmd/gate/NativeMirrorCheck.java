@@ -5,7 +5,7 @@ import com.terminaldetector.drmd.client.portal.*;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.mixin.client.CameraAccessor;
 import com.terminaldetector.drmd.world.portal.mirror.*;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.block.*;
 import net.minecraft.client.*;
 import net.minecraft.client.render.Camera;

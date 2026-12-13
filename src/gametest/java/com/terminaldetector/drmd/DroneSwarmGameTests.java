@@ -4,7 +4,8 @@ import com.terminaldetector.drmd.ai.AiRole;
 import com.terminaldetector.drmd.ai.DroneSwarmAi;
 import com.terminaldetector.drmd.entity.DroneEntity;
 import com.terminaldetector.drmd.entity.ModEntities;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
@@ -13,7 +14,8 @@ import net.minecraft.util.math.Vec3d;
 import java.util.ArrayList;
 import java.util.List;
 
-public final class DroneSwarmGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.droneswarmgametests")
+public final class DroneSwarmGameTests {
 	@GameTest(templateName = EMPTY_STRUCTURE, tickLimit = 120)
 	public void denseDroneCloudUsesOneBoundedSnapshotPerTick(TestContext context) {
 		var world = context.getWorld();

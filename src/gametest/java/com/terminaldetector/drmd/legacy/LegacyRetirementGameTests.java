@@ -5,8 +5,9 @@ import com.terminaldetector.drmd.world.LegacyGeneration;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.end.EndReactorState;
 import com.terminaldetector.drmd.world.level.WorldLevels;
-import net.fabricmc.fabric.api.event.player.UseBlockCallback;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.event.ForgeEventFactory;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.EndPortalFrameBlock;
 import net.minecraft.entity.EntityType;
@@ -29,7 +30,12 @@ import java.util.Optional;
 import java.util.Set;
 
 /** Registered only by legacy_retirement_focus.init.gradle with real tall registry data. */
-public final class LegacyRetirementGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.legacyretirementgametests")
+public final class LegacyRetirementGameTests {
+    private static ActionResult interact(net.minecraft.server.network.ServerPlayerEntity player,BlockHitResult hit){
+        var event=ForgeEventFactory.onRightClickBlock(player,Hand.MAIN_HAND,hit.getBlockPos(),hit);
+        return event.isCanceled()?event.getCancellationResult():ActionResult.PASS;
+    }
     private static void fixture(TestContext c){
         var world=c.getWorld();var overworld=world.getServer().getOverworld();
         c.assertTrue(LegacyRetirementObservation.ENABLED,"explicit disposable legacy fixture required");
@@ -63,7 +69,7 @@ public final class LegacyRetirementGameTests implements FabricGameTest {
             world.setBlockState(at.up(),Blocks.AIR.getDefaultState(),3);
             player.setPosition(Vec3d.ofCenter(at).add(0,1,1));
             var hit=new BlockHitResult(Vec3d.ofCenter(at).add(0,.5,0),Direction.UP,at,false);
-            var result=UseBlockCallback.EVENT.invoker().interact(player,world,Hand.MAIN_HAND,hit);
+            var result=interact(player,hit);
             int remaining=player.getInventory().getStack(1).getCount();
             System.out.println("LEGACY_RETIREMENT_CALLBACK nether="+nether+" catalyst="+catalyst+" result="+result+" remaining="+remaining);
             c.assertTrue(result==ActionResult.PASS,"retired legacy callback must delegate ordinary item use, got "+result);
@@ -82,7 +88,7 @@ public final class LegacyRetirementGameTests implements FabricGameTest {
             player.changeGameMode(GameMode.SURVIVAL);player.getInventory().selectedSlot=0;
             player.getInventory().setStack(0,new ItemStack(Items.STICK,2));player.getInventory().setStack(1,new ItemStack(ModItems.END_GATE_CATALYST,3));
             var at=c.getAbsolutePos(new BlockPos(4,3,4));c.getWorld().setBlockState(at,Blocks.STONE.getDefaultState(),3);
-            var result=UseBlockCallback.EVENT.invoker().interact(player,c.getWorld(),Hand.MAIN_HAND,new BlockHitResult(Vec3d.ofCenter(at),Direction.UP,at,false));
+            var result=interact(player,new BlockHitResult(Vec3d.ofCenter(at),Direction.UP,at,false));
             c.assertTrue(result==ActionResult.PASS&&player.getInventory().getStack(0).getCount()==2&&player.getInventory().getStack(1).getCount()==3,"ordinary unrelated item callback stays inert");
         }finally{player.discard();}
         c.complete();

@@ -6,7 +6,8 @@ import com.terminaldetector.drmd.physics.PhysicsProfileState;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.event.WorldEventState;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.test.GameTest;
@@ -16,7 +17,8 @@ import net.minecraft.util.math.Direction;
 
 import java.util.ArrayList;
 
-public final class ArchonShellGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.archonshellgametests")
+public final class ArchonShellGameTests {
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "archon-shell-spall")
     public void currentLunarStoneBecomesOneEditableBodyWithARealImpact(TestContext c) {
         var world = c.getWorld();

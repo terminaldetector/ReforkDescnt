@@ -6,7 +6,8 @@ import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.mechanism.*;
 import com.terminaldetector.drmd.world.mega.UfoControlSystem;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.block.enums.BlockFace;
 import net.minecraft.item.ItemStack;
@@ -20,7 +21,8 @@ import java.util.function.Predicate;
 
 /** Unregistered first scheduler contracts. Actual world callbacks only: no direct
  * mounted tick/emitter/drive/body tick, no clock advance or authority injection. */
-public final class GenericControlFireGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.genericcontrolfiregametests")
+public final class GenericControlFireGameTests {
     private static final BlockPos LASER=new BlockPos(1,1,4),ROCKET=new BlockPos(3,1,4);
     private static final BlockPos ORIGIN=new BlockPos(8,190,8),SECOND=new BlockPos(24,190,8);
     private static Map<BlockPos,BlockState> parts(boolean lever) {

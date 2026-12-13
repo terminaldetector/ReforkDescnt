@@ -6,9 +6,9 @@ import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.Vec3d;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerEntityEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerWorldEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerLifecycleEvents;
 
 import java.lang.ref.WeakReference;
 import java.util.LinkedHashMap;

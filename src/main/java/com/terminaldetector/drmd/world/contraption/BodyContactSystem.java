@@ -3,7 +3,7 @@ package com.terminaldetector.drmd.world.contraption;
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.d6.D6PhysicsBody;
 import com.terminaldetector.drmd.physics.collision.*;
-import net.fabricmc.fabric.api.event.lifecycle.v1.*;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
 import net.minecraft.server.world.ServerWorld;
 import java.util.*;
 

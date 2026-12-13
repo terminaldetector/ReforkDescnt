@@ -4,8 +4,8 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderContext;
+import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.BufferBuilder;
 import net.minecraft.client.render.BufferRenderer;
@@ -27,7 +27,7 @@ public final class MegaBeamViewRenderer {
 	public static void register() {
 		WorldRenderEvents.AFTER_TRANSLUCENT.register(MegaBeamViewRenderer::render);
 		// Clear sticky flag if player stops holding without onStoppedUsing.
-		net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(client -> {
+		com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(client -> {
 			if (com.terminaldetector.drmd.client.input.DroneCombatInput.megaActive(client)){DescentClientState.megaBeamActive=true;return;}
             if (client.player == null || !client.player.isUsingItem()
 					|| !(client.player.getActiveItem().getItem() instanceof DescentWeaponItem wep)

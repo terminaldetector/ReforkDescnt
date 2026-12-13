@@ -11,7 +11,8 @@ import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import net.minecraft.nbt.NbtCompound;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
 import com.terminaldetector.drmd.world.micro.MicroStore;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.server.world.ServerWorld;
@@ -23,7 +24,8 @@ import net.minecraft.util.math.Vec3d;
 
 import java.util.List;
 
-public final class OrbitalImpactGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.orbitalimpactgametests")
+public final class OrbitalImpactGameTests {
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "orbital-impact")
     public void anIncomingOrbitalBodyCarvesItsActualContactOnce(TestContext ctx) {
         var world = ctx.getWorld();

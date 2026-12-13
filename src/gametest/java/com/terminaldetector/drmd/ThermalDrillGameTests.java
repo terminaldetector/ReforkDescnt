@@ -2,7 +2,8 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.world.micro.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.item.*;
@@ -16,7 +17,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntConsumer;
 
 /** Registered-item callback + ordinary-world-clock coverage; native buttons/images and cold restart are separate. */
-public final class ThermalDrillGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.thermaldrillgametests")
+public final class ThermalDrillGameTests {
     private static final AtomicInteger IDS=new AtomicInteger();
     private static final class Rig implements AutoCloseable {
         final TestContext c;final net.minecraft.server.world.ServerWorld w;final BlockPos at;final ServerPlayerEntity p;final AiFixtureChunks tickets;final io.netty.channel.embedded.EmbeddedChannel channel;boolean closed;

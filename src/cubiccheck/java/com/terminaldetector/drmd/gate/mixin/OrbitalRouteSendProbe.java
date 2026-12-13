@@ -1,6 +1,6 @@
 package com.terminaldetector.drmd.gate.mixin;
 import com.terminaldetector.drmd.gate.NativeOrbitalRouteCheck;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.network.packet.CustomPayload;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.*;

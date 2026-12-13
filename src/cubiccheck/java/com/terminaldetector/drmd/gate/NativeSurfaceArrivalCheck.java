@@ -10,9 +10,9 @@ import com.terminaldetector.drmd.flight.FlightSystem;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.store.*;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerChunkEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
@@ -70,7 +70,7 @@ public final class NativeSurfaceArrivalCheck {
         runtime=MinecraftClient.getInstance().runDirectory.toPath();
         if(!runtime.getFileName().toString().equals("cubic-surface-arrival-automation"))throw new IllegalStateException("dedicated disposable arrival runtime required");
         ServerChunkEvents.CHUNK_LOAD.register((world,chunk)->{
-            if(target(world,chunk))event("fabric-parent-load",world,Map.of());
+            if(target(world,chunk))event("forge-parent-load",world,Map.of());
         });
         ClientTickEvents.END_CLIENT_TICK.register(NativeSurfaceArrivalCheck::tick);
         ServerTickEvents.END_SERVER_TICK.register(server->{

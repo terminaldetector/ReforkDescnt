@@ -93,9 +93,13 @@
     "client.BodyEditInputMixin",
     "client.BoardingClientTeleportMixin",
     "client.UfoWeaponInputMixin",
-    "client.FlightRollKeyOwnershipMixin"
+    "client.FlightRollKeyOwnershipMixin",
+    "forge.ForgeRenderMixin",
+    "forge.ForgeCloseMixin",
+    "client.CarvedFluidForgeMixin"
   ],
   "injectors": {
     "defaultRequire": 1
-  }
+  },
+  "minVersion": "0.8.7"
 }

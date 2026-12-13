@@ -12,7 +12,7 @@ import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.terminaldetector.drmd.world.end.EndReactorBossEntity;
 import com.terminaldetector.drmd.world.mega.ReactorKeeperEntity;
-import net.fabricmc.fabric.api.event.lifecycle.v1.*;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
 import net.minecraft.entity.*;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.attribute.EntityAttributes;

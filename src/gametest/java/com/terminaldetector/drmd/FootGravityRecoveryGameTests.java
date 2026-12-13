@@ -1,14 +1,16 @@
 package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.world.gravity.FootGravitySystem;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import java.util.UUID;
 
-public final class FootGravityRecoveryGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.footgravityrecoverygametests")
+public final class FootGravityRecoveryGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE)
     public void malformedLegacyGeneratorValuesCannotPoisonOrCrashTheFieldIndex(TestContext context) {
         var world=context.getWorld();var pos=context.getAbsolutePos(new BlockPos(2,4,2));

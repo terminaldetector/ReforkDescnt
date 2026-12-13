@@ -1,0 +1,56 @@
+"""Build Forge's optional cubic modules in the runtime namespace. Never package the provider."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+from toolchain import fetch
+
+LIBRARY = 'bettercubicchunks-neoforge-0.1.1+mc1.21.1.jar'
+URL = 'https://mediafilez.forgecdn.net/files/9091/779/' + LIBRARY.replace('+', '%2B')
+SHA = '75cfdea5ee7316c02eecbe803947a1f53254f4020115282f0c2c2f0fbe21e1ab'
+CONFIG = dict(positionPacking='HUGE', verticalViewDistance=8, verticalLoadDistance=8,
+              maxConcurrentCubeGeneration=1, verticalGenerationLookahead=2)
+MODULES = {
+    'cubicLocator': ('ungravity-cubic-locator.jar', 'Automatic-Module-Name: ungravity.cubic.locator'),
+    'cubicForge': ('ungravity/ungravity-cubic-platform.jar', 'MixinConfigs: bettercubicchunks.mixins.json')
+}
+
+
+def build(work, artifact, target, offline):
+    library = work / 'bcc.jar'
+    fetch(library, URL, SHA, offline)
+    cp = os.pathsep.join([str(library), *(work/'moj.cp').read_text().splitlines()])
+    with TemporaryDirectory(dir=work) as temp:
+        root = Path(temp)
+        entries = {'mods/' + artifact.name: artifact}
+        for module, (path, manifest) in MODULES.items():
+            folder = Path('src') / module
+            classes = root / module
+            subprocess.run(['javac', '-proc:none', '-encoding', 'UTF-8', '--release', '21', '-cp', cp,
+                            '-d', classes, *sorted((folder/'java').rglob('*.java'))], check=True)
+            mf = root / (module + '.mf')
+            mf.write_text(manifest + '\n')
+            output = root / Path(path).name
+            subprocess.run(['jar', '--create', '--file', output, '--date=2026-01-01T00:00:00Z',
+                            '--manifest', mf, '-C', classes, '.', '-C', folder/'resources', '.'], check=True)
+            entries['mods/' + path] = output
+        checksums = {path: hashlib.sha256(file.read_bytes()).hexdigest() for path, file in entries.items()}
+        with ZipFile(target, 'w', compression=ZIP_DEFLATED) as archive:
+            for path, file in entries.items():
+                archive.write(file, path)
+            archive.write('FORGE.md', 'README.md')
+            archive.writestr('checksums.sha256', ''.join(f'{value}  {path}\n' for path, value in checksums.items()))
+            archive.writestr('templates/bettercubicchunks.json', json.dumps(CONFIG, indent=2) + '\n')
+            installer = Path('scripts/forge/install-cubic.ps1').read_text()
+            archive.writestr('install-cubic.ps1', installer.replace('@URL@', URL).replace('@SHA@', SHA)
+                             .replace('@LIBRARY@', LIBRARY).replace('@ARTIFACT@', artifact.name))
+    print(target, hashlib.sha256(target.read_bytes()).hexdigest())
+
+
+if __name__ == '__main__':
+    build(*map(Path, sys.argv[1:4]), sys.argv[4].lower() == 'true')

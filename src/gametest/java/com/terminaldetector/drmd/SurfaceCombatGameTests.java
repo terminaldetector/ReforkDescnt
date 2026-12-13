@@ -2,7 +2,8 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.world.gravity.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.mob.MobEntity;
@@ -11,7 +12,8 @@ import net.minecraft.util.math.*;
 import java.util.*;
 
 /** Actual ordinary AI ticks, rather than invoking the steering helper directly. */
-public final class SurfaceCombatGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.surfacecombatgametests")
+public final class SurfaceCombatGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="surface-combat-live",tickLimit=300)
     public void defaultTripodPursuesAndFiresFromAWallWithLocalEyes(TestContext context) {
         var world=context.getWorld();BlockPos centre=context.getAbsolutePos(new BlockPos(6,80,6));

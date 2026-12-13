@@ -6,14 +6,16 @@ import com.terminaldetector.drmd.world.contraption.boarding.*;
 import com.terminaldetector.drmd.network.BoardingNetworking;
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 import net.minecraft.nbt.NbtCompound;
 
-public final class ShipGravityGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.shipgravitygametests")
+public final class ShipGravityGameTests {
     private static final Vec3 UP=new Vec3(0,1,0),ZERO=new Vec3(0,0,0);
     private record Fixture(TestContext c,ServerPlayerEntity p,BlockBodyEntity body) implements AutoCloseable {
         void step(){body.tick();BoardingSystem.tick(c.getWorld());}

@@ -6,7 +6,8 @@ import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.weapon.core.*;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.*;
 import net.minecraft.test.*;
@@ -14,7 +15,8 @@ import net.minecraft.util.math.*;
 import java.util.*;
 
 /** Natural production relay behavior and real physical counterplay. No target/state/commit/tick injection. */
-public final class TeleportFlyerGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.teleportflyergametests")
+public final class TeleportFlyerGameTests {
     private static boolean warning(TeleportFlyerFixture r){
         if(r.actor.ability().phase()==TeleportAbilityState.Phase.WARN&&r.record().warningTick!=Long.MIN_VALUE)return true;
         r.c.assertTrue(r.ticks<80,"natural full-loadout flyer acquires own target and publishes actual admitted warning: "+r.state());return false;

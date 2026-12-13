@@ -1,6 +1,6 @@
 package com.terminaldetector.drmd.shootcheck;
 
-import com.terminaldetector.drmd.AuditRenderCheck;
+import com.terminaldetector.drmd.shotfixture.AuditRenderCheck;
 import net.minecraft.client.render.Camera;
 import net.minecraft.entity.Entity;
 import net.minecraft.world.BlockView;
@@ -13,13 +13,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class AuditCameraProbe {
     @Inject(method="update",at=@At("HEAD"))
     private void horizonInput(BlockView area,Entity focused,boolean third,boolean inverse,float delta,CallbackInfo ci) {
-        com.terminaldetector.drmd.HorizonAnchorCheck.prepareView((Camera)(Object)this);
+        com.terminaldetector.drmd.shotfixture.HorizonAnchorCheck.prepareView((Camera)(Object)this);
     }
     @Inject(method="update",at=@At("RETURN"))
     private void auditCamera(BlockView area,Entity focused,boolean third,boolean inverse,float delta,CallbackInfo ci) {
         AuditRenderCheck.overrideCamera((Camera)(Object)this);
-        com.terminaldetector.drmd.HorizonAnchorCheck.overrideCamera((Camera)(Object)this);
-        com.terminaldetector.drmd.RepairVisualCheck.overrideCamera((Camera)(Object)this);
-        com.terminaldetector.drmd.MirrorJoinCheck.overrideCamera((Camera)(Object)this);
+        com.terminaldetector.drmd.shotfixture.HorizonAnchorCheck.overrideCamera((Camera)(Object)this);
+        com.terminaldetector.drmd.shotfixture.RepairVisualCheck.overrideCamera((Camera)(Object)this);
+        com.terminaldetector.drmd.shotfixture.MirrorJoinCheck.overrideCamera((Camera)(Object)this);
     }
 }

@@ -1,7 +1,7 @@
 package com.terminaldetector.drmd.network;
 
 import com.terminaldetector.drmd.world.contraption.boarding.FlightBodySystem;
-import net.fabricmc.fabric.api.networking.v1.*;
+import com.terminaldetector.drmd.forge.networking.v1.*;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
 import net.minecraft.network.packet.CustomPayload;

@@ -1,6 +1,6 @@
 package com.terminaldetector.drmd.shootcheck;
 
-import com.terminaldetector.drmd.WeaponRenderCheck;
+import com.terminaldetector.drmd.shotfixture.WeaponRenderCheck;
 import com.terminaldetector.drmd.client.render.ProjectileRenderer;
 import com.terminaldetector.drmd.entity.ProjectileEntity;
 import net.minecraft.client.render.VertexConsumerProvider;

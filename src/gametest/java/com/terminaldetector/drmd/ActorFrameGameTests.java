@@ -1,7 +1,8 @@
 package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.world.gravity.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.passive.CowEntity;
@@ -11,7 +12,8 @@ import net.minecraft.test.TestContext;
 import net.minecraft.util.math.*;
 import java.util.UUID;
 
-public final class ActorFrameGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.actorframegametests")
+public final class ActorFrameGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="actor-frames")
     public void unspawnedNbtCopyCannotAcquireAReleaseLease(TestContext context) {
         var cow=actor(context);var copy=EntityType.COW.create(context.getWorld());

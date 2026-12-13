@@ -4,7 +4,7 @@ import com.terminaldetector.drmd.world.micro.BlockDamage;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
-import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import com.terminaldetector.drmd.forge.command.v2.CommandRegistrationCallback;
 import net.minecraft.block.Block;
 import net.minecraft.command.argument.BlockPosArgumentType;
 import net.minecraft.registry.RegistryKeys;

@@ -12,7 +12,7 @@ import com.terminaldetector.drmd.entity.RagdollEntity;
 import com.terminaldetector.drmd.world.bombardment.AerialBombEntity;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.util.ReferenceCountUtil;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
+import com.terminaldetector.drmd.FixtureEvents;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
@@ -118,7 +118,7 @@ final class ReconAdmissionFixture implements AutoCloseable {
     }
     private static void installObserver(){
         if(observerInstalled)return;observerInstalled=true;
-        ServerEntityEvents.ENTITY_LOAD.register((entity,world)->{
+        FixtureEvents.observeTracking((entity,world)->{
             var owners=ACTIVE.get(world);if(owners==null)return;
             for(var f:owners.values())try{f.loaded(entity);}catch(RuntimeException error){f.observerFailure=error.getClass().getSimpleName()+":"+error.getMessage();}
         });

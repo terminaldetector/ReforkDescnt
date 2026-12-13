@@ -2,7 +2,8 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
@@ -18,7 +19,8 @@ import java.nio.file.Files;
 import java.util.List;
 
 /** Enumerate the real registry, including retired saved IDs, rather than guessing IDs from JSON. */
-public final class ItemResourceGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.itemresourcegametests")
+public final class ItemResourceGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE)
     public void blockBodyGuideAndControlCoreCanBeCrafted(TestContext context) {
         var world = context.getWorld();
@@ -63,7 +65,7 @@ public final class ItemResourceGameTests implements FabricGameTest {
                 .append(item instanceof DescentWeaponItem weapon?weapon.getDef().id:"").append('\t').append(model).append("\tNOT RUN: native model binding only\n");count++;
         }
         context.assertTrue(count>0,"empty runtime registry is not an asset pass");
-        Files.writeString(net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("item-resource-inventory.tsv"),table);
+        Files.writeString(com.terminaldetector.drmd.forge.loader.PlatformLoader.getInstance().getGameDir().resolve("item-resource-inventory.tsv"),table);
         context.complete();
     }
 

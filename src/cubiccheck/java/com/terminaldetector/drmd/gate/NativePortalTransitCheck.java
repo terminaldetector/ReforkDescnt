@@ -12,9 +12,9 @@ import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.portal.mirror.*;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.Perspective;
@@ -78,7 +78,7 @@ public final class NativePortalTransitCheck {
         if(serverFailure!=null){finish(c,"FAIL",serverFailure);return;}
         if(c.player==null||c.world==null||c.getServer()==null)return;
         if(playerId==null){
-            if(!c.runDirectory.toPath().getFileName().toString().equals("cubic-client-automation")||!FabricLoader.getInstance().isModLoaded("bettercubicchunks")){finish(c,"FAIL","disposable actual native runtime required");return;}
+            if(!c.runDirectory.toPath().getFileName().toString().equals("cubic-client-automation")||!PlatformLoader.getInstance().isModLoaded("bettercubicchunks")){finish(c,"FAIL","disposable actual native runtime required");return;}
             playerId=c.player.getUuid();c.setScreen(null);c.getTutorialManager().setStep(net.minecraft.client.tutorial.TutorialStep.NONE);c.options.setPerspective(Perspective.FIRST_PERSON);
         }
         DescentClient.markUserFlightChoice();var authority=live;

@@ -9,7 +9,7 @@ package com.terminaldetector.drmd.aeris;
  * {@code >= 0} is solid, {@code < 0} is air. Being dependency-free means {@link AerisDensityTest} calls
  * this exact production code directly instead of mirroring a copy of the formula, unlike every other
  * pure-logic test in this project (those mirror because the real code depends on classes only the
- * Minecraft/Fabric classpath provides).
+ * Minecraft/Forge classpath provides).
  *
  * <p>Two independent fields, unioned ({@code max}):
  * <ul>

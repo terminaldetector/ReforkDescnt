@@ -6,7 +6,8 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.physics.collision.BodyPairQuery;
 import com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingSystem;
 import com.terminaldetector.drmd.world.contraption.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.nbt.*;
 import net.minecraft.state.property.Properties;
@@ -15,7 +16,8 @@ import net.minecraft.util.math.*;
 import java.util.*;
 
 /** Native-recoil failure replay; all physical state comes from the retained real client world. */
-public final class ArmedContactGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.armedcontactgametests")
+public final class ArmedContactGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="armed-contact-native",tickLimit=80)
     public void collidingConnectedBodiesRecoverMaterialAnchorsWithoutLosingPhysicalTime(TestContext c)throws Exception{
         var bodies=new ArrayList<BlockBodyEntity>();var registry=BodyJointRegistry.get(c.getWorld());

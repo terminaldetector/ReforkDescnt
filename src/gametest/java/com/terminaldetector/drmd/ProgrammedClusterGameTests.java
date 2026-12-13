@@ -7,7 +7,8 @@ import com.terminaldetector.drmd.inventory.*;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.bombardment.*;
 import com.terminaldetector.drmd.world.portal.PortalTravel;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.component.*;
 import net.minecraft.component.type.NbtComponent;
@@ -22,7 +23,8 @@ import java.util.*;
 import java.util.function.IntConsumer;
 
 /** Registered server item/control routes and ordinary entity clocks. Native keys/images/cold process are separate. */
-public final class ProgrammedClusterGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.programmedclustergametests")
+public final class ProgrammedClusterGameTests {
     private static final class Rig implements AutoCloseable {
         final TestContext c;final net.minecraft.server.world.ServerWorld w;final BlockPos at;final ServerPlayerEntity p;final AiFixtureChunks tickets;final io.netty.channel.embedded.EmbeddedChannel channel;final net.minecraft.network.ClientConnection connection;
         final List<Entity> extra=new ArrayList<>();final List<Runnable> cleanup=new ArrayList<>();

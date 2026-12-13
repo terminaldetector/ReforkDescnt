@@ -1,13 +1,15 @@
 package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 import java.util.*;
 
-public final class OrientedBodyGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.orientedbodygametests")
+public final class OrientedBodyGameTests {
     private BlockPos arena(TestContext c) {
         BlockPos p=c.getAbsolutePos(new BlockPos(8,140,8));var w=c.getWorld();
         for(int x=(p.getX()>>4)-1;x<=(p.getX()>>4)+1;x++)for(int z=(p.getZ()>>4)-1;z<=(p.getZ()>>4)+1;z++)w.getChunk(x,z);

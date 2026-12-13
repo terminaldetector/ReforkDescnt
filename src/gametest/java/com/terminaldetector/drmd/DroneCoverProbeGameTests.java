@@ -6,7 +6,8 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EntityType;
 import net.minecraft.server.world.ServerWorld;
@@ -15,7 +16,8 @@ import net.minecraft.util.math.*;
 import java.util.*;
 
 /** Loaded-only critical-health cover queries, then one actual ordinary-goal flee observation. */
-public final class DroneCoverProbeGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.dronecoverprobegametests")
+public final class DroneCoverProbeGameTests {
     private static Vec3d cover(DroneEntity drone,Vec3d from,Vec3d away)throws Exception{
         var method=DroneAi.CombatGoal.class.getDeclaredMethod("nearestCoverDirection",Vec3d.class,Vec3d.class);
         method.setAccessible(true);

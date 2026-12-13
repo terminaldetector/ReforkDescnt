@@ -3,8 +3,11 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.world.portal.gun.*;
 import com.terminaldetector.drmd.world.portal.mirror.*;
-import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.level.BlockEvent;
+import java.util.function.Consumer;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.TallPlantBlock;
 import net.minecraft.entity.ItemEntity;
@@ -15,7 +18,8 @@ import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.math.*;
 import java.util.*;
 
-public final class PortalProjectorGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.portalprojectorgametests")
+public final class PortalProjectorGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-projector-gunaperturecannotteleportabodylargerthanitsvisibleopening")
     public void gunApertureCannotTeleportABodyLargerThanItsVisibleOpening(TestContext c) {
         var p=player(c);BlockPos a=at(c,8,8),b=at(c,24,8);var large=com.terminaldetector.drmd.entity.ModEntities.TRIPOD.create(c.getWorld());
@@ -243,12 +247,16 @@ public final class PortalProjectorGameTests implements FabricGameTest {
             BlockPos protectedHalf=next.up();
             c.assertTrue(world.getBlockState(next).isOf(Blocks.LARGE_FERN) && world.getBlockState(protectedHalf).isOf(Blocks.LARGE_FERN),"both halves survive vanilla placement on soil before firing");
             boolean[] vetoCalled={false};
-            PlayerBlockBreakEvents.BEFORE.register((w,p,pos,state,be)->{
-                if(!p.getUuid().equals(owner) || !pos.equals(protectedHalf) || !state.isOf(Blocks.LARGE_FERN))return true;
+            Consumer<BlockEvent.BreakEvent> veto = event -> {
+                if(!event.getPlayer().getUuid().equals(owner) || !event.getPos().equals(protectedHalf)
+                        || !event.getState().isOf(Blocks.LARGE_FERN))return;
                 vetoCalled[0]=true;
-                return false;
-            });
-            var result=PortalProjector.place(player,1,floor);
+                event.setCanceled(true);
+            };
+            MinecraftForge.EVENT_BUS.addListener(veto);
+            PortalProjector.Result result;
+            try { result=PortalProjector.place(player,1,floor); }
+            finally { MinecraftForge.EVENT_BUS.unregister(veto); }
             c.assertTrue(result==PortalProjector.Result.DENIED && vetoCalled[0],"claim veto on out-of-plane plant half is visible, received "+result+" and listener invoked="+vetoCalled[0]);
             c.assertTrue(world.getBlockState(next).isOf(Blocks.LARGE_FERN) && world.getBlockState(protectedHalf).isOf(Blocks.LARGE_FERN),"veto preserves both halves");
             c.assertTrue(PortalGunState.get(world).pair(owner).equals(new PortalGunState.Pair(a,b)),"persistent pair remains at the old anchors");
@@ -304,12 +312,14 @@ public final class PortalProjectorGameTests implements FabricGameTest {
             var owner=p.getUuid();
             // The callback changes only block-entity geometry; the vanilla block state stays identical.
             var brokenFace=com.terminaldetector.drmd.world.micro.MicroGrid.build((x,y,z)->y==0);
-            PlayerBlockBreakEvents.BEFORE.register((w,actor,pos,state,be)->{
-                if(actor.getUuid().equals(owner)&&pos.equals(plant)&&state.isOf(Blocks.SHORT_GRASS))
-                    ((com.terminaldetector.drmd.world.micro.CarvedBlockEntity)w.getBlockEntity(support)).setMask(brokenFace);
-                return true;
-            });
-            var failed=PortalProjector.place(p,1,hit);
+            Consumer<BlockEvent.BreakEvent> breach = event -> {
+                if(event.getPlayer().getUuid().equals(owner)&&event.getPos().equals(plant)&&event.getState().isOf(Blocks.SHORT_GRASS))
+                    ((com.terminaldetector.drmd.world.micro.CarvedBlockEntity)event.getLevel().getBlockEntity(support)).setMask(brokenFace);
+            };
+            MinecraftForge.EVENT_BUS.addListener(breach);
+            PortalProjector.Result failed;
+            try { failed=PortalProjector.place(p,1,hit); }
+            finally { MinecraftForge.EVENT_BUS.unregister(breach); }
             c.assertTrue(failed==PortalProjector.Result.CONFLICT && carved.mask()==brokenFace,
                     "a new hole under the aperture invalidates the plan despite unchanged block state: "+failed);
             c.assertTrue(world.getBlockState(plant).isOf(Blocks.SHORT_GRASS)&&world.getBlockState(anchor).isAir(),

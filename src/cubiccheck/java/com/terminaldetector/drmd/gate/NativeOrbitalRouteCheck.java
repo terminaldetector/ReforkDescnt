@@ -13,10 +13,10 @@ import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.contraption.BodyVolumeLeases;
 import com.terminaldetector.drmd.world.contraption.BodyVolumePlan;
 import com.terminaldetector.drmd.world.fixture.city.*;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerLifecycleEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.util.ScreenshotRecorder;
 import net.minecraft.entity.Entity;
@@ -171,7 +171,7 @@ public final class NativeOrbitalRouteCheck {
         if(c.player==null||c.world==null||c.getServer()==null)return;
         DescentClient.markUserFlightChoice();
         if(playerId==null){
-            if(!c.runDirectory.toPath().getFileName().toString().equals("cubic-client-automation")||!FabricLoader.getInstance().isModLoaded("bettercubicchunks")){finish(c,"FAIL","actual isolated BCC client required");return;}
+            if(!c.runDirectory.toPath().getFileName().toString().equals("cubic-client-automation")||!PlatformLoader.getInstance().isModLoaded("bettercubicchunks")){finish(c,"FAIL","actual isolated BCC client required");return;}
             playerId=c.player.getUuid();clearKeys(c);c.setScreen(null);c.getTutorialManager().setStep(net.minecraft.client.tutorial.TutorialStep.NONE);c.options.setPerspective(net.minecraft.client.option.Perspective.FIRST_PERSON);return;
         }
         if(phase<4){clearKeys(c);return;}

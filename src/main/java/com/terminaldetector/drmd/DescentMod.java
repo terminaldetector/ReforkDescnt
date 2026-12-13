@@ -14,28 +14,26 @@ import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.weapon.registry.WeaponRegistry;
 import com.terminaldetector.drmd.workshop.ClusterModule;
 import com.terminaldetector.drmd.workshop.ConstructionRegistry;
-import net.fabricmc.api.ModInitializer;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerLifecycleEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
+import com.terminaldetector.drmd.forge.networking.v1.ServerPlayConnectionEvents;
+import com.terminaldetector.drmd.forge.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.world.ServerWorld;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * DRMD 6DOF — Minecraft Fabric port of the Garry's Mod Descent addon.
+ * DRMD 6DOF — Minecraft Forge port of the Garry's Mod Descent addon.
  * Preserves: 6DOF flight, energy presets, shields, weapon core, AI roles,
  * map entities, HUD, and Weapon Workshop.
  */
-public class DescentMod implements ModInitializer {
+public class DescentMod {
 	public static final String MOD_ID = "drmd";
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
 	/** Source-engine units → Minecraft blocks (tuned for playable feel). */
 	public static final double UNIT_SCALE = 1.0 / 80.0;
 
-	@Override
 	public void onInitialize() {
 		LOGGER.info("DRMD 6DOF initializing — 6DoF world mode (volume-first)");
 		// First, so these facts are in the log even if something below this line takes the game down.
@@ -267,7 +265,7 @@ public class DescentMod implements ModInitializer {
 			com.terminaldetector.drmd.diag.DiagServerTick.end("systems.players", playerStart);
 		});
 
-		net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents.CHUNK_LOAD.register(
+		com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerChunkEvents.CHUNK_LOAD.register(
 				(world, chunk) -> {
 					com.terminaldetector.drmd.world.scar.ScarApplier.onChunkLoad(world, chunk);
 					com.terminaldetector.drmd.world.compat.NativeCubicSkylight.loaded(chunk);
@@ -296,14 +294,14 @@ public class DescentMod implements ModInitializer {
 			});
 		});
 
-        net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+        com.terminaldetector.drmd.forge.entity.event.v1.ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
             if(entity instanceof net.minecraft.server.network.ServerPlayerEntity player) {
                 com.terminaldetector.drmd.world.build.ConstructionMode.clear(player.getUuid());
                 FlightSystem.forceDisable(player,DescentPlayerData.get(player));
                 com.terminaldetector.drmd.physics.GravyPhysics.release(player);
             }
         });
-        net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+        com.terminaldetector.drmd.forge.entity.event.v1.ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
             com.terminaldetector.drmd.world.build.ConstructionMode.clear(newPlayer.getUuid());
             com.terminaldetector.drmd.world.build.ConstructScaffold.sync(newPlayer);
             // A new player entity must not inherit a dead entity's thrust, roll or mount intent.
@@ -313,7 +311,7 @@ public class DescentMod implements ModInitializer {
             if(resume) FlightSystem.enableWithoutMount(newPlayer,data);
         });
 
-        net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((player,origin,destination)->{
+        com.terminaldetector.drmd.forge.entity.event.v1.ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((player,origin,destination)->{
             if (com.terminaldetector.drmd.physics.GravyPhysics.isHolding(player))
                 com.terminaldetector.drmd.physics.GravyPhysics.release(player);
             com.terminaldetector.drmd.world.build.ConstructionMode.clear(player.getUuid());

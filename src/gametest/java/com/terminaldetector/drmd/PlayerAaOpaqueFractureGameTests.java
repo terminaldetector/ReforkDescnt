@@ -1,10 +1,12 @@
 package com.terminaldetector.drmd;
 
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.test.*;
 
 /** Natural material cut, real child emission and a same-cut ordinary control. */
-public final class PlayerAaOpaqueFractureGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.playeraaopaquefracturegametests")
+public final class PlayerAaOpaqueFractureGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="aa-material-opaque-fracture",tickLimit=300)
     public void continuousOpaqueGunMaterialRetainsItsRefusalAfterActualFracture(TestContext c){PlayerAaMaterialFixture.run(c,PlayerAaMaterialFixture.Kind.FUTURE_FRAGMENT);}
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="aa-material-ordinary-fracture",tickLimit=300)

@@ -4,7 +4,8 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.weapon.core.*;
 import com.terminaldetector.drmd.world.contraption.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EntityType;
 import net.minecraft.nbt.NbtCompound;
@@ -13,7 +14,8 @@ import net.minecraft.util.math.*;
 import java.util.*;
 
 /** Actual weapon entry points, not a second damage implementation in the tests. */
-public final class BodyCombatGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.bodycombatgametests")
+public final class BodyCombatGameTests {
     private BlockBodyEntity line(TestContext c,int count) {
         var cells=new ArrayList<BlockBodyEntity.Cell>();for(int x=0;x<count;x++)cells.add(new BlockBodyEntity.Cell(new BlockPos(x,0,0),Blocks.IRON_BLOCK.getDefaultState()));
         for(int x=1249;x<=1258;x++)for(int z=1249;z<=1251;z++)c.getWorld().getChunk(x,z);

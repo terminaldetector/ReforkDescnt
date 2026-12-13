@@ -2,12 +2,14 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.world.layer.WorldLayer;
 import com.terminaldetector.drmd.world.planet.PlanetaryZones;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 
 /** Real server-world metadata/HUD integration only; no terrain/navigation acceptance. */
-public final class PlanetaryZoneContextGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.planetaryzonecontextgametests")
+public final class PlanetaryZoneContextGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="orbital-manual-admission")
     public void actualOrbitalCommandsRequireAuthorityAndCannotAdvanceBeforePlacement(TestContext context){
         var world=context.getWorld();var server=world.getServer();var manager=server.getPlayerManager();

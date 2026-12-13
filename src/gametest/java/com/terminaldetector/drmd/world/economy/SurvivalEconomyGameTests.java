@@ -7,7 +7,8 @@ import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.micro.*;
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.*;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.item.*;
@@ -22,7 +23,8 @@ import java.util.*;
 
 /** Actual Survival recipe/result-slot acquisition precedes use. No product grants,
  * injected weapon targets, manual entity ticks, invented fuel costs or production changes. */
-public final class SurvivalEconomyGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.survivaleconomygametests")
+public final class SurvivalEconomyGameTests {
     private static Item item(String path){return Registries.ITEM.get(Identifier.of("drmd",path));}
     private static BlockPos cell(BlockBodyEntity b,Block block){return b.cells().stream().filter(c->c.state().isOf(block)).findFirst().orElseThrow().pos();}
 

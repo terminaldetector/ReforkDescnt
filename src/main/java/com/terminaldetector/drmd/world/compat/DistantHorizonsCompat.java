@@ -2,7 +2,7 @@ package com.terminaldetector.drmd.world.compat;
 
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
-import net.fabricmc.loader.api.FabricLoader;
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.world.World;
 
 import java.lang.ref.WeakReference;
@@ -28,7 +28,7 @@ public final class DistantHorizonsCompat {
 
     public static boolean isPresent() {
         if (present == null) {
-            var loader = FabricLoader.getInstance();
+            var loader = PlatformLoader.getInstance();
             present = loader.isModLoaded("distanthorizons") || loader.isModLoaded("distant_horizons");
         }
         return present;

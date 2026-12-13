@@ -1,6 +1,6 @@
 package com.terminaldetector.drmd.shootcheck;
 
-import com.terminaldetector.drmd.HybridWeaponCheck;
+import com.terminaldetector.drmd.shotfixture.HybridWeaponCheck;
 import com.terminaldetector.drmd.client.render.HybridWeaponRenderer;
 import com.terminaldetector.drmd.workshop.ClusterModule;
 import net.minecraft.client.render.VertexConsumerProvider;

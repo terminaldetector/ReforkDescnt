@@ -76,8 +76,8 @@ public final class PortalTravel {
     /** Final phase is installed after body contacts, loose drops, flight and boarding motors. */
     public static void register(){
         // Registered after body contacts, loose drops, flight and boarding motors.
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_WORLD_TICK.register(PortalTravel::drain);
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents.UNLOAD.register((server,world)->{FACES.remove(world);COMPLETED.remove(world);WAITING.remove(world);});
+        com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents.END_WORLD_TICK.register(PortalTravel::drain);
+        com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerWorldEvents.UNLOAD.register((server,world)->{FACES.remove(world);COMPLETED.remove(world);WAITING.remove(world);});
     }
     /** A real ticking source may record crossings while its destination is still warming. */
     public static void noteSource(ServerWorld world,BlockPos source,Direction facing,BlockPos partner,double span){

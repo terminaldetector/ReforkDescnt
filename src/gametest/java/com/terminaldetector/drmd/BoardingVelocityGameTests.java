@@ -6,7 +6,8 @@ import com.terminaldetector.drmd.network.BoardingNetworking;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem;
 import io.netty.channel.embedded.EmbeddedChannel;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EntityType;
 import net.minecraft.network.*;
@@ -17,7 +18,8 @@ import net.minecraft.world.GameMode;
 import java.util.*;
 
 /** Ordinary world ticks exercise the real LivingEntity cleanup before the boarding motor. */
-public final class BoardingVelocityGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.boardingvelocitygametests")
+public final class BoardingVelocityGameTests {
     private record User(ServerPlayerEntity player,EmbeddedChannel channel,ClientConnection connection) implements AutoCloseable {
         public void close(){player.getServer().getNetworkIo().getConnections().remove(connection);BoardingSystem.externalTeleport(player);player.getServer().getPlayerManager().remove(player);player.discard();channel.finishAndReleaseAll();}
     }

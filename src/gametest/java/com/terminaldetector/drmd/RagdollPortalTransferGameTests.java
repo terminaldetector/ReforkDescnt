@@ -3,7 +3,8 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.d6.D6PortalTransform;
 import com.terminaldetector.drmd.entity.RagdollEntity;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.test.GameTest;
@@ -14,7 +15,8 @@ import net.minecraft.util.math.Vec3d;
 import java.util.List;
 
 /** Real existing entity state and normal world clocks; helper arithmetic has its own unit cases. */
-public final class RagdollPortalTransferGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.ragdollportaltransfergametests")
+public final class RagdollPortalTransferGameTests {
 	@GameTest(templateName=EMPTY_STRUCTURE,batchId="ragdoll-portal-real-state",tickLimit=180)
 	public void articulatedTransferCommitsOnceAndContinuesOnOrdinaryTicks(TestContext context){
 		var world=context.getWorld();var base=context.getAbsolutePos(new BlockPos(7,80,7));

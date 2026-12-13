@@ -11,6 +11,7 @@ import zipfile
 
 import map_join
 from package import package
+from toolchain import prepare, verified, fetch
 
 VERSION = '1.21.1-52.1.2'
 BASE = 'https://maven.minecraftforge.net/net/minecraftforge/forge/' + VERSION
@@ -19,35 +20,9 @@ EXTRAS = '9d48cb0a40299d283248fdad8b02c6d175c45b27f9bec48ef63d7ee8a4ee3066'
 CENTRAL = 'https://repo.maven.apache.org/maven2/'
 
 
-def verified(path, digest):
-    return path.is_file() and hashlib.new('sha1' if len(digest) == 40 else 'sha256', path.read_bytes()).hexdigest() == digest
-
-
-def fetch(path, url, digest, offline):
-    if verified(path, digest):
-        return
-    if offline:
-        raise RuntimeError(f'Missing or corrupt offline dependency {path}')
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(path.suffix + '.download')
-    subprocess.run(['curl', '-fsSL', '--retry', '3', '--max-time', '150', '-o', temp, url], check=True)
-    if not verified(temp, digest):
-        raise RuntimeError(f'Checksum mismatch for {url}')
-    temp.replace(path)
-
-
-def tool(cache, group, name, version):
-    hits = sorted((cache / group / name / version).glob(f'*/{name}-{version}.jar'))
-    if not hits:
-        raise RuntimeError(f'Loom build tool missing: {group}:{name}:{version}')
-    return hits[0]
-
-
-def build(work, home, resources, output, edition, offline):
+def prepare_forge(work, home, offline):
     work.mkdir(exist_ok=True, parents=True)
-    output.parent.mkdir(exist_ok=True, parents=True)
-    mc = home/'caches/fabric-loom/1.21.1'
-    yarn = mc/'net.fabricmc.yarn.1_21_1.1.21.1+build.3-v2/mappings.tiny'
+    mc, yarn, remapper, mapping_io, annotations = prepare(work, home, offline)
     vanilla = json.loads((mc/'mojang_minecraft_info.json').read_bytes())
     installer = work/'installer.jar'
     extras = work/'mixinextras.jar'
@@ -57,7 +32,6 @@ def build(work, home, resources, output, edition, offline):
         version = json.loads(archive.read('version.json'))
         profile = json.loads(archive.read('install_profile.json'))
     libraries = work/'libraries'
-    modules = home/'caches/modules-2/files-2.1'
     deps = {}
     cp = []
     for lib in version['libraries'] + vanilla['libraries'] + profile['libraries']:
@@ -74,9 +48,7 @@ def build(work, home, resources, output, edition, offline):
         for future in futures:
             future.result()
 
-    tools = [tool(modules, 'net.fabricmc', 'tiny-remapper', '0.11.1'),
-             tool(modules, 'net.fabricmc', 'mapping-io', '0.7.1'),
-             libraries/'net/minecraftforge/srgutils/0.5.10/srgutils-0.5.10.jar']
+    tools = [remapper, mapping_io, libraries/'net/minecraftforge/srgutils/0.5.10/srgutils-0.5.10.jar']
     tools.extend((libraries/'org/ow2/asm').glob('*/9.7.1/*.jar'))
     toolcp = os.pathsep.join(map(str, [work, *tools]))
     source = Path('scripts/forge/ForgeRemap.java')
@@ -109,7 +81,7 @@ def build(work, home, resources, output, edition, offline):
 
     universal = directory/f'forge-{VERSION}-universal.jar'
     csv = next((libraries/'de/oceanlabs/mcp/mcp_config').glob('*/*-srg2off.jar'))
-    access = Path('src/forge/resources/META-INF/accesstransformer.cfg')
+    access = Path('src/main/resources/META-INF/accesstransformer.cfg')
     tiny, rules, game = work/'dev.tiny', work/'at.cfg', work/'game.jar'
     key = hashlib.sha256()
     for file in [source, Path(map_join.__file__), yarn, access, installer]:
@@ -124,19 +96,17 @@ def build(work, home, resources, output, edition, offline):
 
     with zipfile.ZipFile(extras) as archive:
         (work/'extras.jar').write_bytes(archive.read('META-INF/jars/MixinExtras-0.4.1.jar'))
-    cp = [game, work/'extras.jar', tool(modules, 'org.jetbrains', 'annotations', '25.0.0'), *cp]
-    generated, classes = work/'shared-src', work/'forge-classes'
-    for directory in (generated, classes):
-        if directory.exists():
-            shutil.rmtree(directory)
-        directory.mkdir()
-    subprocess.run([sys.executable, 'scripts/forge_sources.py', generated], check=True)
-    sources = sorted([*generated.rglob('*.java'), *Path('src/forge/java').rglob('*.java')])
-    args = work/'javac.args'
-    args.write_text(''.join('"' + name.as_posix() + '"\n' for name in sources))
-    subprocess.run(['javac', '-J-Xmx1800m', '-J-XX:ActiveProcessorCount=2', '--release', '21', '-proc:none',
-                    '-encoding', 'UTF-8', '-cp', os.pathsep.join(map(str, dict.fromkeys(cp))), '-d', classes,
-                    '@' + str(args)], check=True)
+    for name, paths in [('tool', [work, *tools]), ('compile', [game, work/'extras.jar', annotations, *cp]),
+                        ('moj', [patched, universal, work/'extras.jar', annotations, *cp])]:
+        (work/f'{name}.cp').write_text('\n'.join(map(str, dict.fromkeys(paths))))
+
+
+def release(work, resources, output, classes, edition):
+    output.parent.mkdir(exist_ok=True, parents=True)
+    tiny, game = work/'dev.tiny', work/'game.jar'
+    extras = work/'mixinextras.jar'
+    toolcp = os.pathsep.join((work/'tool.cp').read_text().splitlines())
+    remap = ['java', '-Xmx1200m', '-cp', toolcp, 'ForgeRemap']
     prod = work/'forge-mojmap.jar'
     prod.unlink(missing_ok=True)
     subprocess.run([*remap, 'prod', tiny, game, prod, classes], check=True)
@@ -147,4 +117,9 @@ def build(work, home, resources, output, edition, offline):
 
 
 if __name__ == '__main__':
-    build(*map(Path, sys.argv[1:5]), sys.argv[5], sys.argv[6].lower() == 'true')
+    if sys.argv[1] == 'prepare':
+        prepare_forge(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4].lower() == 'true')
+    elif sys.argv[1] == 'package':
+        release(*map(Path, sys.argv[2:6]), sys.argv[6])
+    else:
+        sys.exit('Expected prepare or package')

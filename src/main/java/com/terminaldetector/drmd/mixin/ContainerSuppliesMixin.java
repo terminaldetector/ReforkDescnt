@@ -19,12 +19,10 @@ import java.util.function.Consumer;
 abstract class ContainerSuppliesMixin {
     @Shadow public abstract LootContextType getType();
 
-    @WrapOperation(method = {
-            "generateLoot(Lnet/minecraft/loot/context/LootContextParameterSet;JLjava/util/function/Consumer;)V",
-            "generateLoot(Lnet/minecraft/loot/context/LootContextParameterSet;Ljava/util/function/Consumer;)V",
-            "generateLoot(Lnet/minecraft/loot/context/LootContext;Ljava/util/function/Consumer;)V"
-    }, at = @At(value = "INVOKE", target =
-            "Lnet/minecraft/loot/LootTable;processStacks(Lnet/minecraft/server/world/ServerWorld;Ljava/util/function/Consumer;)Ljava/util/function/Consumer;"), require = 3)
+    // Forge funnels every overload through this one splitter before global loot modifiers.
+    @WrapOperation(method = "generateLoot(Lnet/minecraft/loot/context/LootContext;)Lit/unimi/dsi/fastutil/objects/ObjectArrayList;",
+            at = @At(value = "INVOKE", target =
+            "Lnet/minecraft/loot/LootTable;processStacks(Lnet/minecraft/server/world/ServerWorld;Ljava/util/function/Consumer;)Ljava/util/function/Consumer;"), require = 1, allow = 1)
     private Consumer<ItemStack> drmd$rollSupplies(ServerWorld world, Consumer<ItemStack> output,
                                                   Operation<Consumer<ItemStack>> original) {
         Consumer<ItemStack> splitAndDeliver = original.call(world, output);

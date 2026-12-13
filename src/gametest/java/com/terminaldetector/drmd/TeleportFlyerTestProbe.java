@@ -3,8 +3,8 @@ package com.terminaldetector.drmd;
 import com.google.gson.*;
 import com.terminaldetector.drmd.ai.*;
 import com.terminaldetector.drmd.entity.*;
-import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.*;
+import com.terminaldetector.drmd.forge.entity.event.v1.ServerLivingEntityEvents;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
 import net.minecraft.entity.*;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.math.*;
@@ -33,13 +33,12 @@ final class TeleportFlyerTestProbe {
             for(var entry:ACTIVE.entrySet())if(entity==entry.getKey().actor){var a=entry.getKey().actor;
                 entry.getValue().death=new Death(a.getPos(),a.getBoundingBox().getCenter(),a.getVelocity(),a.getYaw(),a.getPitch(),a.getFlightRoll(),source.getSource()==null?null:source.getSource().getPos(),a.getWorld().getTime());}
         });
-        ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity,source,amount)->{
+        FixtureEvents.observeAttempt((entity,source,amount)->{
             for(var entry:ACTIVE.entrySet())if(entry.getKey().diagnostic&&entity==entry.getKey().enemy&&source.getAttacker()==entry.getKey().actor){
                 var r=entry.getValue();r.targetHitAttempts++;r.lastIncomingDamage=amount;r.lastHitTick=entity.getWorld().getTime();
             }
-            return true; // Strictly passive; never alter actual physical damage permission.
         });
-        ServerLivingEntityEvents.AFTER_DAMAGE.register((entity,source,base,amount,blocked)->{
+        FixtureEvents.observeDamage((entity,source,base,amount,blocked)->{
             for(var entry:ACTIVE.entrySet())if(entry.getKey().diagnostic&&entity==entry.getKey().enemy&&source.getAttacker()==entry.getKey().actor){
                 var r=entry.getValue();r.targetAppliedEvents++;r.lastAppliedDamage=amount;r.lastBlocked=blocked;r.lastHitTick=entity.getWorld().getTime();
             }

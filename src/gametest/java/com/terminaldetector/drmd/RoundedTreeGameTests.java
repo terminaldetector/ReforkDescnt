@@ -10,7 +10,8 @@ import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import com.terminaldetector.drmd.world.geometry.HybridMesh;
 import com.terminaldetector.drmd.world.geometry.HybridTerrain;
 import com.terminaldetector.drmd.world.geometry.NaturalGeometry;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.PillarBlock;
 import net.minecraft.nbt.NbtCompound;
@@ -24,7 +25,8 @@ import net.minecraft.util.math.Vec3d;
 import java.util.List;
 
 /** Paired near/body geometry and existing real-explosion extraction; no demonstration footage. */
-public final class RoundedTreeGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.roundedtreegametests")
+public final class RoundedTreeGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="rounded-log-axis-pair")
     public void originalAxisSurvivesWorldMeshPhysicalColliderAndBodyNbt(TestContext c) {
         var world=c.getWorld();var at=c.getAbsolutePos(new BlockPos(3,24,3));

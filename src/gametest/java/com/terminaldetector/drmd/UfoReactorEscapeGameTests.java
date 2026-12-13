@@ -3,7 +3,8 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.mega.*;
-import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraftforge.gametest.GameTestPrefix;
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.nbt.*;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -12,7 +13,8 @@ import net.minecraft.util.math.*;
 import java.util.*;
 
 /** Ordinary entity ticks only. No direct tick/detonate/clock setter or diagnostic-only main hooks. */
-public final class UfoReactorEscapeGameTests implements FabricGameTest {
+@GameTestPrefix("drmd.uforeactorescapegametests")
+public final class UfoReactorEscapeGameTests {
     private static final BlockPos CORE=new BlockPos(0,1,0);
     private static final class Fixture implements AutoCloseable {
         final TestContext c;final AiFixtureChunks chunks;final BlockPos at;final Set<UUID> preexisting;
