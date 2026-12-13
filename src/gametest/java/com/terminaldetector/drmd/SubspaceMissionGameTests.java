@@ -1,0 +1,230 @@
+package com.terminaldetector.drmd;
+
+import com.mojang.authlib.GameProfile;
+import com.terminaldetector.drmd.entity.ModBlocks;
+import com.terminaldetector.drmd.entity.mob.SubspaceFormEntity;
+import com.terminaldetector.drmd.weapon.items.ModItems;
+import com.terminaldetector.drmd.world.subspace.SubspaceSystem;
+import io.netty.channel.embedded.EmbeddedChannel;
+import net.minecraft.block.Block;
+import net.minecraft.block.Blocks;
+import net.minecraft.entity.ItemEntity;
+import net.minecraft.inventory.Inventory;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
+import net.minecraft.network.ClientConnection;
+import net.minecraft.network.NetworkSide;
+import net.minecraft.server.network.ConnectedClientData;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.test.GameTest;
+import net.minecraft.test.TestContext;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.GameMode;
+import net.minecraftforge.gametest.GameTestPrefix;
+
+import java.util.UUID;
+
+import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
+
+@GameTestPrefix("drmd.supportlossgametests")
+public final class SubspaceMissionGameTests {
+    private static final BlockPos ENTRY = new BlockPos(1428000,128,1428000);
+    private static final BlockPos EXIT = ENTRY.east(32);
+    private static final BlockPos ENERGY = EXIT.add(-12,6,17);
+    private static final BlockPos CACHE = EXIT.add(12,-5,17);
+    private static final BlockPos VAULT = EXIT.add(0,1,46);
+    private static final Box ARENA = new Box(EXIT.south(36)).expand(17,14,13);
+
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "subspace-mission", tickLimit = 550)
+    public void survivalExpeditionRequiresEntryBossVaultAndReturn(TestContext c) {
+        var world = c.getWorld();
+        c.assertTrue(world.getDifficulty()!=Difficulty.PEACEFUL,"the boss requires a non-Peaceful world");
+        var chunks = new AiFixtureChunks(world,EXIT.south(20),3);
+        c.runAtEveryTick(new Runnable() {
+            Participant visitor;
+            int ticks;
+            boolean entered;
+            int retries;
+            SubspaceFormEntity interrupted;
+            java.util.Set<UUID> guards;
+
+            @Override public void run() {
+                world.resetIdleTimeout();
+                try {
+                    if (++ticks >= 540) c.assertTrue(false,"expedition timed out at " +
+                            (visitor==null ? "admission" : SubspaceSystem.view(visitor.player)));
+                    if (visitor==null) {
+                        if (!chunks.entityTicking(ENTRY,EXIT,ENERGY,CACHE,VAULT)) return;
+                        c.assertTrue(SubspaceSystem.start(world,ENTRY,EXIT),"build the actual expedition route");
+                        visitor = connect(world);
+                        return;
+                    }
+                    var player = visitor.player;
+                    c.assertTrue(player.isAlive() && !player.isCreative() && !player.isSpectator(),"Survival visitor");
+                    if (!SubspaceSystem.view(player).available()) return;
+                    if (!entered) {
+                        enterAndActivate(c,player);
+                        entered = true;
+                        return;
+                    }
+                    if(interrupted!=null){
+                        if(!interrupted.isRemoved())return;
+                        interact(c,player,ENERGY,Direction.EAST,ModBlocks.SUBSPACE_ENERGY);
+                        interrupted=null;
+                        return;
+                    }
+                    var bosses = world.getEntitiesByClass(SubspaceFormEntity.class,ARENA,f->f.boss() && f.isAlive());
+                    if (bosses.isEmpty()) return;
+                    c.assertTrue(bosses.size()==1,"a repeated energy interaction must not duplicate the boss");
+                    var group=world.getEntitiesByClass(SubspaceFormEntity.class,ARENA.expand(12),f->!f.boss()&&f.isAlive())
+                            .stream().map(SubspaceFormEntity::getUuid).collect(java.util.stream.Collectors.toSet());
+                    if(guards==null)guards=group;
+                    c.assertTrue(guards.size()==2 && group.equals(guards),"retries must keep exactly the two original guards");
+                    if(retries<2){
+                        interrupted=bosses.getFirst();
+                        var cause=retries++==0 ? world.getDamageSources().genericKill() : world.getDamageSources().outOfWorld();
+                        c.assertTrue(interrupted.damage(cause,Float.MAX_VALUE) && !interrupted.isAlive(),"interruption death");
+                        var pending=SubspaceSystem.view(player);
+                        c.assertTrue(!pending.defeated() && !pending.energy() && pending.objective()==2
+                                && ENERGY.equals(pending.target()),"interruption must re-arm the node without victory");
+                        interact(c,player,VAULT,Direction.NORTH,ModBlocks.SUBSPACE_VAULT);
+                        c.assertTrue(artifacts(player)==0,"no artifact from an interrupted encounter");
+                        return;
+                    }
+                    finishMission(c,player,bosses.getFirst());
+                } catch (Throwable failure) {
+                    close();
+                    throw failure;
+                }
+                close();
+                System.out.println("SUBSPACE_MISSION_PASS survival=1 cache=true boss=1 retries=2 guards=2 repair=true artifacts=1 returned=true ticks="+ticks);
+                c.complete();
+            }
+
+            private void close() {
+                try { if (visitor!=null) visitor.close(); }
+                finally { chunks.close(); }
+            }
+        });
+    }
+
+    private static void enterAndActivate(TestContext c,ServerPlayerEntity player) {
+        var initial = SubspaceSystem.view(player);
+        c.assertTrue(initial.objective()==1 && ENTRY.equals(initial.target()) && !initial.entered()
+                && !initial.energy() && !initial.claimed() && artifacts(player)==0,
+                "building a gate is not entering it and does not require the artifact");
+        c.assertTrue(c.getWorld().getBlockState(CACHE).isOf(Blocks.BARREL)
+                && c.getWorld().getBlockEntity(CACHE) instanceof Inventory stock && !stock.isEmpty(),
+                "the lower branch has a physical supply cache");
+        interact(c,player,ENERGY,Direction.EAST,ModBlocks.SUBSPACE_ENERGY);
+        c.assertTrue(initial.equals(SubspaceSystem.view(player))
+                        && c.getWorld().getEntitiesByClass(SubspaceFormEntity.class,ARENA,SubspaceFormEntity::boss).isEmpty(),
+                "reaching the energy panel without using the gate must not start the encounter");
+        // Native portal traversal is exercised separately. Start at its committed arrival position.
+        player.setPosition(Vec3d.ofBottomCenter(EXIT.south(2)));
+        SubspaceSystem.crossed(player,ENTRY,EXIT);
+        var arrival = SubspaceSystem.view(player);
+        c.assertTrue(arrival.objective()==2 && ENERGY.equals(arrival.target()) && arrival.entered()
+                && !arrival.energy() && !arrival.claimed(),"entry alone gives no reward");
+        interact(c,player,ENERGY,Direction.EAST,ModBlocks.SUBSPACE_ENERGY);
+        var active = SubspaceSystem.view(player);
+        c.assertTrue(active.objective()==3 && active.energy() && !active.defeated() && !active.claimed(),
+                "energy enables the encounter");
+        interact(c,player,ENERGY,Direction.EAST,ModBlocks.SUBSPACE_ENERGY);
+        interact(c,player,VAULT,Direction.NORTH,ModBlocks.SUBSPACE_VAULT);
+        c.assertTrue(!SubspaceSystem.view(player).claimed() && artifacts(player)==0,"locked vault until the boss dies");
+    }
+
+    private static void finishMission(TestContext c,ServerPlayerEntity player,SubspaceFormEntity boss) {
+        var world = c.getWorld();
+        player.setPosition(boss.getPos().add(0,0,-2));
+        c.assertTrue(boss.damage(world.getDamageSources().playerAttack(player),1000f) && !boss.isAlive(),
+                "real combat death of the assigned final Form");
+        var victory = SubspaceSystem.view(player);
+        c.assertTrue(victory.objective()==4 && VAULT.equals(victory.target())
+                && victory.defeated() && !victory.claimed() && artifacts(player)==0,
+                "boss death unlocks the vault without granting the artifact");
+        var bag=player.getInventory();
+        for (int i=0;i<bag.main.size();i++) bag.setStack(i,new ItemStack(Items.STONE,64));
+        interact(c,player,VAULT,Direction.NORTH,ModBlocks.SUBSPACE_VAULT);
+        c.assertTrue(!SubspaceSystem.view(player).claimed() && artifacts(player)==0,
+                "a full bag defers the claim without consuming the reward");
+        bag.setStack(5,ItemStack.EMPTY);
+        interact(c,player,VAULT,Direction.NORTH,ModBlocks.SUBSPACE_VAULT);
+        var claim = SubspaceSystem.view(player);
+        c.assertTrue(claim.objective()==5 && EXIT.equals(claim.target()) && claim.claimed()
+                && !claim.returned() && artifacts(player)==1,"one artifact on personal vault use");
+        interact(c,player,VAULT,Direction.NORTH,ModBlocks.SUBSPACE_VAULT);
+        c.assertTrue(artifacts(player)==1 && world.getEntitiesByClass(ItemEntity.class,ARENA,
+                e -> e.getStack().isOf(ModItems.SECOND_ARTIFACT)).isEmpty(),"no duplicate items in the bag or arena");
+        var cache=(Inventory)world.getBlockEntity(CACHE);
+        cache.clear();
+        world.setBlockState(ENERGY,Blocks.STONE.getDefaultState(),Block.NOTIFY_LISTENERS);
+        world.setBlockState(VAULT,Blocks.AIR.getDefaultState(),Block.NOTIFY_LISTENERS);
+        c.assertTrue(!SubspaceSystem.repair(world) && world.getBlockState(ENERGY).isOf(Blocks.STONE)
+                && world.getBlockState(VAULT).isAir(),"repair must preserve other builds");
+        world.setBlockState(ENERGY,Blocks.AIR.getDefaultState(),Block.NOTIFY_LISTENERS);
+        world.setBlockState(EXIT,Blocks.AIR.getDefaultState(),Block.NOTIFY_LISTENERS);
+        c.assertTrue(SubspaceSystem.view(player).objective()==7 && !SubspaceSystem.repair(world)
+                && !world.getBlockState(ENTRY).isAir(),"a remaining panel blocks replacement");
+        world.setBlockState(ENTRY,Blocks.AIR.getDefaultState(),Block.NOTIFY_LISTENERS);
+        c.assertTrue(SubspaceSystem.repair(world) && SubspaceSystem.repair(world)
+                && world.getBlockState(ENERGY).isOf(ModBlocks.SUBSPACE_ENERGY)
+                && world.getBlockState(VAULT).isOf(ModBlocks.SUBSPACE_VAULT)
+                && SubspaceSystem.view(player).equals(claim),"repair restores both panels and nodes without a reset");
+        interact(c,player,VAULT,Direction.NORTH,ModBlocks.SUBSPACE_VAULT);
+        c.assertTrue(artifacts(player)==1 && world.getBlockEntity(CACHE)==cache && cache.isEmpty(),
+                "repair cannot duplicate artifacts or restock the cache");
+        player.setPosition(Vec3d.ofBottomCenter(ENTRY.north(2)));
+        SubspaceSystem.crossed(player,EXIT,ENTRY);
+        var ended = SubspaceSystem.view(player);
+        c.assertTrue(ended.objective()==6 && ended.returned() && ended.claimed() && artifacts(player)==1,
+                "the return preserves both inventory and completion");
+    }
+
+    private static int artifacts(ServerPlayerEntity player) {
+        return player.getInventory().count(ModItems.SECOND_ARTIFACT);
+    }
+
+    private static void interact(TestContext c,ServerPlayerEntity player,BlockPos pos,Direction face,Block expected) {
+        var world=player.getServerWorld();
+        var state=world.getBlockState(pos);
+        c.assertTrue(state.isOf(expected),"expected the generated interaction block at "+pos);
+        player.setPosition(Vec3d.ofBottomCenter(pos.offset(face)));
+        var point=Vec3d.ofCenter(pos).add(Vec3d.of(face.getVector()).multiply(.5));
+        state.onUse(world,player,new BlockHitResult(point,face,pos,false));
+    }
+
+    private record Participant(ServerPlayerEntity player,EmbeddedChannel channel) implements AutoCloseable {
+        @Override public void close() {
+            try { player.getServer().getPlayerManager().remove(player); }
+            finally { player.discard(); channel.finishAndReleaseAll(); }
+        }
+    }
+
+    // TestContext's creative mock overrides isCreative even after a Survival mode switch.
+    private static Participant connect(ServerWorld world) {
+        var data=ConnectedClientData.createDefault(new GameProfile(UUID.randomUUID(),"subspace-visitor"),false);
+        var player=new ServerPlayerEntity(world.getServer(),world,data.gameProfile(),data.syncedOptions());
+        var connection=new ClientConnection(NetworkSide.SERVERBOUND);
+        var participant=new Participant(player,new EmbeddedChannel(connection));
+        try {
+            world.getServer().getPlayerManager().onPlayerConnect(connection,player,data);
+            player.changeGameMode(GameMode.SURVIVAL);
+            player.getInventory().clear();
+            DescentPlayerData.get(player).setEnabled(false);
+            player.setNoGravity(true);
+            player.setPosition(Vec3d.ofBottomCenter(ENTRY.north(6)));
+            return participant;
+        } catch (Throwable failure) {
+            participant.close();
+            throw failure;
+        }
+    }
+}

@@ -1,0 +1,370 @@
+package com.terminaldetector.drmd.world.subspace;
+
+import com.terminaldetector.drmd.DescentPlayerData;
+import com.terminaldetector.drmd.entity.ModBlocks;
+import com.terminaldetector.drmd.entity.ModEntities;
+import com.terminaldetector.drmd.entity.mob.SubspaceFormEntity;
+import com.terminaldetector.drmd.forge.command.v2.CommandRegistrationCallback;
+import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
+import com.terminaldetector.drmd.network.ModNetworking;
+import com.terminaldetector.drmd.network.SubspaceSync;
+import com.terminaldetector.drmd.weapon.items.ModItems;
+import com.terminaldetector.drmd.world.access.WorldAccess;
+import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlockEntity;
+import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
+import net.minecraft.block.Block;
+import net.minecraft.util.math.Box;
+import net.minecraft.command.argument.BlockPosArgumentType;
+import net.minecraft.item.ItemStack;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.nbt.NbtElement;
+import net.minecraft.registry.RegistryWrapper;
+import net.minecraft.server.command.CommandManager;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.text.Text;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.PersistentState;
+import net.minecraft.world.World;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+import static com.terminaldetector.drmd.world.subspace.SubspaceLayout.*;
+
+/** Explicit, non-canonical expedition profile. Neither an inventory read nor loading the arena starts a fight. */
+public final class SubspaceSystem extends PersistentState {
+    private static final Type<SubspaceSystem> TYPE=new Type<>(SubspaceSystem::new,SubspaceSystem::read,null);
+    private enum Stage { EMPTY, INSPECT, BUILD, LINK, OPEN }
+    private Stage stage=Stage.EMPTY;
+    private BlockPos entry, exit;
+    private int cursor;
+    private UUID boss;
+    private boolean defeated, guardsDeployed;
+    private long victoryTime;
+    private static final int ENTERED=1, INSIDE=2, ENERGY=4, CLAIMED=8, RETURNED=16;
+    private final Map<UUID,Integer> members=new HashMap<>();
+    private NbtCompound unsupported;
+    private long retryAt;
+
+    private static SubspaceSystem get(ServerWorld world) {
+        return world.getPersistentStateManager().getOrCreate(TYPE,"drmd_subspace");
+    }
+
+    private static BlockPos position(NbtCompound tag,String key) {
+        int[] v=tag.getIntArray(key);
+        if(v.length!=3 || Math.abs((long)v[0])>30000000 || Math.abs((long)v[2])>30000000
+                || Math.abs((long)v[1])>1048576) throw new IllegalArgumentException(key);
+        return new BlockPos(v[0],v[1],v[2]);
+    }
+
+    private static SubspaceSystem read(NbtCompound tag, RegistryWrapper.WrapperLookup lookup) {
+        var s=new SubspaceSystem();
+        try {
+            if(tag.getInt("schema")!=1 || !tag.contains("members",NbtElement.COMPOUND_TYPE))
+                throw new IllegalArgumentException("schema");
+            s.stage=Stage.valueOf(tag.getString("stage"));
+            if(s.stage!=Stage.EMPTY) {
+                s.entry=position(tag,"entry");
+                s.exit=position(tag,"exit");
+                if(!SubspaceScene.separate(s.entry,s.exit))throw new IllegalArgumentException("overlap");
+            }
+            s.cursor=tag.getInt("cursor");
+            if(s.cursor<0 || s.cursor>(s.stage==Stage.INSPECT?SubspaceScene.VOLUME:cells().size()))
+                throw new IllegalArgumentException("cursor");
+            // An interrupted preflight restarts from the beginning, without editing blocks.
+            if(s.stage==Stage.INSPECT)s.cursor=0;
+            if(tag.containsUuid("boss"))s.boss=tag.getUuid("boss");
+            s.guardsDeployed=s.boss!=null || tag.getBoolean("guardsDeployed");
+            s.defeated=tag.getBoolean("defeated");
+            s.victoryTime=tag.getLong("victoryTime");
+            var rows=tag.getCompound("members");
+            if(rows.getSize()!=tag.getInt("count") || rows.getSize()>32768 || (s.defeated && s.boss==null))
+                throw new IllegalArgumentException("mission");
+            for(String key:rows.getKeys()){
+                UUID player=UUID.fromString(key);
+                int flags=rows.getByte(key);
+                if(!player.toString().equals(key) || (flags&ENTERED)==0 || (flags&~31)!=0
+                        || ((flags&CLAIMED)!=0 && (!s.defeated || (flags&ENERGY)==0))
+                        || ((flags&RETURNED)!=0 && (flags&CLAIMED)==0))
+                    throw new IllegalArgumentException("progress");
+                s.members.put(player,flags);
+            }
+            return s;
+        } catch(IllegalArgumentException malformed) {
+            var closed=new SubspaceSystem();
+            closed.unsupported=tag.copy();
+            com.terminaldetector.drmd.DescentMod.LOGGER.error("Subspace progress is unreadable, preserving original data",malformed);
+            return closed;
+        }
+    }
+
+    private static int[] xyz(BlockPos p){return new int[]{p.getX(),p.getY(),p.getZ()};}
+    @Override public NbtCompound writeNbt(NbtCompound tag,RegistryWrapper.WrapperLookup lookup) {
+        if(unsupported!=null)return unsupported.copy();
+        tag.putInt("schema",1);
+        tag.putString("stage",stage.name());
+        if(stage!=Stage.EMPTY){
+            tag.putIntArray("entry",xyz(entry));
+            tag.putIntArray("exit",xyz(exit));
+        }
+        tag.putInt("cursor",cursor);
+        if(boss!=null)tag.putUuid("boss",boss);
+        tag.putBoolean("guardsDeployed",guardsDeployed);
+        tag.putBoolean("defeated",defeated);
+        tag.putLong("victoryTime",victoryTime);
+        var rows=new NbtCompound();
+        members.forEach((id,flags)->rows.putByte(id.toString(),flags.byteValue()));
+        tag.put("members",rows);
+        tag.putInt("count",members.size());
+        return tag;
+    }
+
+    public static void register(){
+        SubspaceSync.register();
+        ServerTickEvents.END_WORLD_TICK.register(SubspaceSystem::tick);
+        CommandRegistrationCallback.EVENT.register((dispatcher,access,environment)->
+            dispatcher.register(CommandManager.literal("ugsubspace")
+                .executes(ctx->{
+                    var source=ctx.getSource();
+                    var s=get(source.getWorld());
+                    source.sendFeedback(()->Text.translatable("message.drmd.subspace.status",
+                        s.stage.name(),s.entry==null?"—":s.entry.toShortString(),s.exit==null?"—":s.exit.toShortString(),s.cursor),false);
+                    return 1;
+                })
+                .then(CommandManager.literal("repair").requires(src->src.hasPermissionLevel(2))
+                    .executes(ctx->{
+                        var source=ctx.getSource();
+                        if(!repair(source.getWorld())){
+                            source.sendError(Text.translatable("message.drmd.subspace.repair_blocked"));
+                            return 0;
+                        }
+                        source.sendFeedback(()->Text.translatable("message.drmd.subspace.repaired"),true);
+                        return 1;
+                    }))
+                .then(CommandManager.literal("expedition").requires(src->src.hasPermissionLevel(2))
+                    .then(CommandManager.argument("entry",BlockPosArgumentType.blockPos())
+                        .then(CommandManager.argument("exit",BlockPosArgumentType.blockPos()).executes(ctx->{
+                            var source=ctx.getSource();
+                            if(!start(source.getWorld(),BlockPosArgumentType.getBlockPos(ctx,"entry"),
+                                    BlockPosArgumentType.getBlockPos(ctx,"exit"))){
+                                source.sendError(Text.translatable("message.drmd.subspace.rejected"));
+                                return 0;
+                            }
+                            source.sendFeedback(()->Text.translatable("message.drmd.subspace.started"),true);
+                            return 1;
+                        }))))));
+    }
+
+    public static boolean start(ServerWorld world,BlockPos entry,BlockPos exit){
+        if(!world.getServer().isOnThread() || !World.OVERWORLD.equals(world.getRegistryKey()))return false;
+        var s=get(world);
+        if(s.unsupported!=null || s.stage!=Stage.EMPTY || !SubspaceScene.separate(entry,exit)
+                || !SubspaceGate.ready(world,entry,exit) || !SubspaceScene.loaded(world,exit))return false;
+        s.entry=entry.toImmutable();
+        s.exit=exit.toImmutable();
+        s.cursor=0;
+        s.stage=Stage.INSPECT;
+        s.markDirty();
+        return true;
+    }
+
+    /** Operator service only. Never replay a build, refill the cache, or touch player progress. */
+    public static boolean repair(ServerWorld world){
+        if(!world.getServer().isOnThread() || !World.OVERWORLD.equals(world.getRegistryKey()))return false;
+        var s=get(world);
+        if(s.stage!=Stage.OPEN)return false;
+        var access=WorldAccess.of(world);
+        if(access.readIfLoaded(s.entry).isEmpty() || access.readIfLoaded(s.exit).isEmpty()
+                || !repairable(world,s.energy(),ModBlocks.SUBSPACE_ENERGY)
+                || !repairable(world,s.vault(),ModBlocks.SUBSPACE_VAULT))return false;
+        // The native installer refuses either occupied anchor, including an orphan panel.
+        if((broken(world,s.entry,s.exit) || broken(world,s.exit,s.entry))
+                && !SubspaceGate.install(world,s.entry,s.exit))return false;
+        return restore(world,s.energy(),ModBlocks.SUBSPACE_ENERGY)
+                && restore(world,s.vault(),ModBlocks.SUBSPACE_VAULT);
+    }
+
+    private static boolean repairable(ServerWorld world,BlockPos pos,Block block){
+        var state=WorldAccess.of(world).readIfLoaded(pos).orElse(null);
+        return state!=null && (state.isOf(block)
+                || state.isAir() && state.getFluidState().isEmpty() && !state.hasBlockEntity()
+                && world.getWorldBorder().contains(pos) && world.getBlockEntity(pos)==null
+                && BodySpatialIndex.otherEntities(world,null,new Box(pos),e->!e.isRemoved()).isEmpty());
+    }
+
+    private static boolean restore(ServerWorld world,BlockPos pos,Block block){
+        // Recheck after every edit, including panel callbacks.
+        if(!repairable(world,pos,block))return false;
+        return world.getBlockState(pos).isOf(block)
+                || world.setBlockState(pos,block.getDefaultState(),Block.NOTIFY_LISTENERS);
+    }
+
+    private void assemble(ServerWorld world){
+        if(world.getTime()<retryAt)return;
+        if(!SubspaceScene.loaded(world,exit)){retryAt=world.getTime()+20;return;}
+        if(stage==Stage.INSPECT){
+            cursor=SubspaceScene.inspect(world,exit,cursor);
+            if(cursor<0){
+                stage=Stage.EMPTY;
+                entry=exit=null;
+                cursor=0;
+                notifyOperators(world,"occupied");
+            }else if(cursor==SubspaceScene.VOLUME){
+                cursor=0;
+                stage=Stage.BUILD;
+            }
+        }else if(stage==Stage.BUILD){
+            int next=SubspaceScene.place(world,exit,cursor);
+            if(next==cursor){retryAt=world.getTime()+20;return;}
+            cursor=next;
+            if(cursor==cells().size())stage=Stage.LINK;
+        }else if(stage==Stage.LINK){
+            if(!SubspaceGate.install(world,entry,exit)){retryAt=world.getTime()+20;return;}
+            stage=Stage.OPEN;
+            notifyOperators(world,"opened");
+        }
+        markDirty();
+    }
+
+    private static void notifyOperators(ServerWorld world,String message){
+        var text=Text.translatable("message.drmd.subspace."+message);
+        world.getServer().sendMessage(text);
+        for(var player:world.getPlayers())if(player.hasPermissionLevel(2))player.sendMessage(text,false);
+    }
+
+    private static void tick(ServerWorld world){
+        if(!world.getRegistryKey().equals(World.OVERWORLD))return;
+        var s=get(world);
+        if(s.stage!=Stage.EMPTY && s.stage!=Stage.OPEN)s.assemble(world);
+        if(s.stage==Stage.OPEN && world.getTime()%10==0)
+            for(var player:world.getPlayers())SubspaceSync.send(player,view(player));
+    }
+
+    private BlockPos energy(){return exit.add(ENERGY_X,ENERGY_Y,ENERGY_Z);}
+    private BlockPos vault(){return exit.add(VAULT_X,VAULT_Y,VAULT_Z);}
+    private BlockPos arena(){return exit.add(BOSS_X,BOSS_Y,BOSS_Z);}
+    private int flags(ServerPlayerEntity p){return members.getOrDefault(p.getUuid(),0);}
+    private void update(ServerPlayerEntity p,int next){
+        members.put(p.getUuid(),next);
+        markDirty();
+        SubspaceSync.send(p,view(p));
+    }
+    private static void hint(ServerPlayerEntity player,String message){
+        player.sendMessage(Text.translatable("message.drmd.subspace."+message),false);
+    }
+
+    /** Only called after PortalTransfer has committed all members of the crossing. */
+    public static void crossed(ServerPlayerEntity player,BlockPos source,BlockPos destination){
+        if(player.isSpectator() || !player.isAlive())return;
+        var world=player.getServerWorld();
+        var s=get(world);
+        if(s.stage!=Stage.OPEN)return;
+        int flags=s.flags(player);
+        if(source.equals(s.entry) && destination.equals(s.exit)){
+            if(flags==0 && s.members.size()>=32768)return;
+            s.update(player,flags|ENTERED|INSIDE);
+            hint(player,"enter");
+        }else if(source.equals(s.exit) && destination.equals(s.entry) && (flags&INSIDE)!=0){
+            s.update(player,(flags&~INSIDE)|((flags&CLAIMED)!=0?RETURNED:0));
+            hint(player,(flags&CLAIMED)!=0?"complete":"leave");
+        }
+    }
+
+    private static boolean broken(ServerWorld world,BlockPos at,BlockPos far){
+        if(WorldAccess.of(world).readIfLoaded(at).isEmpty())return false;
+        return !(world.getBlockEntity(at) instanceof PortalPanelBlockEntity panel)
+                || !panel.isLinked() || !far.equals(panel.getLinkPartnerPos());
+    }
+
+    public static SubspaceSync.View view(ServerPlayerEntity player){
+        var world=player.getServerWorld();
+        var s=get(world);
+        if(s.stage!=Stage.OPEN)return SubspaceSync.NONE;
+        int flags=s.flags(player);
+        boolean entered=(flags&ENTERED)!=0, inside=(flags&INSIDE)!=0, energy=(flags&ENERGY)!=0;
+        boolean won=entered&&s.defeated, claimed=(flags&CLAIMED)!=0, returned=(flags&RETURNED)!=0;
+        int goal=!inside ? (returned?6:1) : !energy?2 : !won?3 : !claimed?4:5;
+        BlockPos target=switch(goal){
+            case 2 -> s.energy();
+            case 3 -> world.getEntity(s.boss) instanceof SubspaceFormEntity form ? form.getBlockPos() : s.arena();
+            case 4 -> s.vault();
+            case 5 -> s.exit;
+            default -> s.entry;
+        };
+        if(goal==1 && broken(world,s.entry,s.exit) || goal==5 && broken(world,s.exit,s.entry)
+                || goal==2 && WorldAccess.of(world).readIfLoaded(target).filter(b->!b.isOf(ModBlocks.SUBSPACE_ENERGY)).isPresent()
+                || goal==4 && WorldAccess.of(world).readIfLoaded(target).filter(b->!b.isOf(ModBlocks.SUBSPACE_VAULT)).isPresent())goal=7;
+        return new SubspaceSync.View(true,entered,energy,won,claimed,returned,target,goal);
+    }
+
+    private static SubspaceFormEntity spawn(ServerWorld world,BlockPos home,boolean boss){
+        if(world.getDifficulty()==Difficulty.PEACEFUL || WorldAccess.of(world).readIfLoaded(home).isEmpty())return null;
+        var form=ModEntities.SUBSPACE_FORM.create(world);
+        if(form==null)return null;
+        form.setPosition(Vec3d.ofBottomCenter(home));
+        form.configure(home,boss);
+        if(!world.isSpaceEmpty(form,form.getBoundingBox()) || !world.spawnEntity(form))return null;
+        return form;
+    }
+
+    public static void use(ServerPlayerEntity player,BlockPos pos){
+        var world=player.getServerWorld();
+        var s=get(world);
+        if(s.stage!=Stage.OPEN || !player.isAlive() || player.isSpectator()
+                ||!player.canInteractWithBlockAt(pos,0))return;
+        int flags=s.flags(player);
+        if((flags&INSIDE)==0){hint(player,"gate");return;}
+        var state=WorldAccess.of(world).readIfLoaded(pos).orElse(null);
+        if(state==null)return;
+        if(pos.equals(s.energy()) && state.isOf(ModBlocks.SUBSPACE_ENERGY)){
+            if(s.boss==null){
+                var form=spawn(world,s.arena(),true);
+                if(form==null){hint(player,"blocked");return;}
+                s.boss=form.getUuid();
+                s.markDirty();
+                if(!s.guardsDeployed){
+                    s.guardsDeployed=true;
+                    spawn(world,s.exit.add(7,-5,21),false);
+                    spawn(world,s.exit.add(-7,6,22),false);
+                }
+            }
+            var data=DescentPlayerData.get(player);
+            data.setEnergy(data.getEnergyMax());
+            ModNetworking.syncPlayer(player,data);
+            s.update(player,flags|ENERGY);
+            hint(player,"charged");
+        }else if(pos.equals(s.vault()) && state.isOf(ModBlocks.SUBSPACE_VAULT)){
+            if((flags&CLAIMED)!=0){hint(player,"already");return;}
+            if(!s.defeated || (flags&ENERGY)==0){hint(player,"locked");return;}
+            var inv=player.getInventory();
+            int slot=inv.getEmptySlot();
+            if(slot<0){hint(player,"full");return;}
+            inv.setStack(slot,new ItemStack(ModItems.SECOND_ARTIFACT));
+            s.update(player,flags|CLAIMED);
+            hint(player,"claimed");
+        }
+    }
+
+    public static void bossDied(ServerWorld world,SubspaceFormEntity form,boolean victory){
+        var s=get(world);
+        if(s.stage!=Stage.OPEN || s.defeated || !form.boss() || !form.isDead()
+                || form.getWorld()!=world || !form.getUuid().equals(s.boss))return;
+        if(victory){
+            s.defeated=true;
+            s.victoryTime=world.getTime();
+        }else{
+            // Only a confirmed non-rewarding death can re-arm the encounter. An unloaded UUID is valid.
+            s.boss=null;
+            s.members.replaceAll((id,flags)->flags&~ENERGY);
+        }
+        s.markDirty();
+        for(var player:world.getPlayers())if((s.flags(player)&INSIDE)!=0){
+            hint(player,victory?"victory":"retry");
+            SubspaceSync.send(player,view(player));
+        }
+    }
+}

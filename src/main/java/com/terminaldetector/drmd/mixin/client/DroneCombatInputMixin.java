@@ -11,5 +11,5 @@ public class DroneCombatInputMixin {
  @Inject(method="handleBlockBreaking",at=@At("HEAD"),cancellable=true)
  private void breaking(boolean b,CallbackInfo ci){if(DroneCombatInput.ownsMouse((MinecraftClient)(Object)this))ci.cancel();}
  @Inject(method="doItemUse",at=@At("HEAD"),cancellable=true)
- private void use(CallbackInfo ci){if(DroneCombatInput.ownsMouse((MinecraftClient)(Object)this))ci.cancel();}
+ private void use(CallbackInfo ci){if(DroneCombatInput.ownsUse((MinecraftClient)(Object)this))ci.cancel();}
 }

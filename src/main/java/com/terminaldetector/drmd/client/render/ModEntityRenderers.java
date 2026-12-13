@@ -46,6 +46,7 @@ public final class ModEntityRenderers {
 		EntityRendererRegistry.register(ModEntities.TRIPOD, TripodRenderer::new);
         EntityRendererRegistry.register(ModEntities.SHAPES_INFANTRY, ShapesInfantryRenderer::new);
 		EntityRendererRegistry.register(ModEntities.SUPPORTER, SupporterRenderer::new);
+        EntityRendererRegistry.register(ModEntities.SUBSPACE_FORM, SubspaceFormRenderer::new);
 		EntityRendererRegistry.register(ModEntities.SCANNER, ScannerRenderer::new);
 		EntityRendererRegistry.register(ModEntities.SPIDER_TURRET, SpiderTurretRenderer::new);
 		EntityRendererRegistry.register(ModEntities.OBLIVION_SEEKER, OblivionSeekerRenderer::new);

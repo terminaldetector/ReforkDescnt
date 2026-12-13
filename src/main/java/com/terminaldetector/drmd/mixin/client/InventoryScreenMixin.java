@@ -5,6 +5,8 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.terminaldetector.drmd.client.screen.DroneInventoryPanel;
 import com.terminaldetector.drmd.client.screen.WireMapScreen;
 import com.terminaldetector.drmd.client.screen.BabelJournalScreen;
+import com.terminaldetector.drmd.client.screen.SubspaceScreen;
+import com.terminaldetector.drmd.network.SubspaceSync;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import com.terminaldetector.drmd.client.screen.UnifiedInventoryScreen;
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
@@ -29,7 +31,7 @@ public abstract class InventoryScreenMixin extends AbstractInventoryScreen<Playe
     @Shadow private boolean narrow;
     @Unique private boolean drmd$announced;
     @Unique private boolean drmd$openingChild;
-    @Unique private ButtonWidget drmd$map,drmd$journal;
+    @Unique private ButtonWidget drmd$map,drmd$journal,drmd$expedition;
     @Unique private DroneInventoryPanel drmd$panel;
     @Unique private TexturedButtonWidget drmd$bookToggle;
 
@@ -64,20 +66,26 @@ public abstract class InventoryScreenMixin extends AbstractInventoryScreen<Playe
             ClientPlayNetworking.send(new ModNetworking.ActionPayload("drone_inventory"));
             drmd$announced=true;
         }
-        drmd$map=addDrawableChild(ButtonWidget.builder(Text.translatable("drmd.map.title"),b->drmd$openChild(false))
+        drmd$map=addDrawableChild(ButtonWidget.builder(Text.translatable("drmd.map.title"),this::drmd$openChild)
             .dimensions(x,y-23,112,19).build());
-        drmd$journal=addDrawableChild(ButtonWidget.builder(Text.translatable("drmd.babel.journal.open"),b->drmd$openChild(true))
+        drmd$journal=addDrawableChild(ButtonWidget.builder(Text.translatable("drmd.babel.journal.open"),this::drmd$openChild)
             .dimensions(x+114,y-23,62,19).build());
+        drmd$expedition=addDrawableChild(ButtonWidget.builder(Text.translatable("drmd.expedition.open"),this::drmd$openChild)
+            .dimensions(x+104,y-23,72,19).build());
         drmd$panel=new DroneInventoryPanel(handler,textRenderer);
         for(var button:drmd$panel.buttons())addDrawableChild(button);
         drmd$layout();
     }
 
-    @Unique private void drmd$openChild(boolean journal){
+    @Unique private void drmd$openChild(ButtonWidget button){
         if(client.world==null || !handler.getCursorStack().isEmpty())return;
         var parent=(InventoryScreen)(Object)this;
         drmd$openingChild=true;
-        try{client.setScreen(journal?new BabelJournalScreen(parent,client.world):new WireMapScreen(parent,client.world));}
+        try{
+            if(button==drmd$journal)client.setScreen(new BabelJournalScreen(parent,client.world));
+            else if(button==drmd$expedition)client.setScreen(new SubspaceScreen(parent,client.world));
+            else client.setScreen(new WireMapScreen(parent,client.world));
+        }
         finally{drmd$openingChild=false;}
     }
 
@@ -97,7 +105,17 @@ public abstract class InventoryScreenMixin extends AbstractInventoryScreen<Playe
         x=recipeBook.findLeftEdge(width,open&&!narrow?176:DroneInventoryPanel.WIDTH);
         if(drmd$bookToggle!=null)drmd$bookToggle.setX(x+104);
         drmd$map.setPosition(x,y-23);
-        drmd$journal.setPosition(x+114,y-23);
+        boolean expedition=client.world!=null&&SubspaceSync.current(client.world.getRegistryKey().getValue()).available();
+        // Keep all three within the vanilla 176-pixel header. The drone pane owns the space to its right.
+        if(drmd$map.getWidth()!=(expedition?46:112)){
+            drmd$map.setWidth(expedition?46:112);
+            drmd$map.setMessage(Text.translatable(expedition?"drmd.expedition.map":"drmd.map.title"));
+            drmd$journal.setWidth(expedition?54:62);
+        }
+        drmd$journal.setPosition(x+(expedition?48:114),y-23);
+        drmd$expedition.setPosition(x+104,y-23);
+        drmd$expedition.visible=expedition&&(!open||!narrow);
+        drmd$expedition.active=expedition&&handler.getCursorStack().isEmpty();
         drmd$journal.visible=drmd$map.visible=!open || !narrow;
         drmd$journal.active=drmd$map.active=handler.getCursorStack().isEmpty();
         drmd$panel.layout(x,y,!open||!narrow);

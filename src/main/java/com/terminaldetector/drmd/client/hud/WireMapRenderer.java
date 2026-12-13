@@ -35,8 +35,9 @@ public final class WireMapRenderer {
     private Vec3d contactOrigin;
 
     /** The server nominates a destination. Its presence does not imply a loaded terrain sample. */
-    public record Waypoint(Vec3d target,int objective) {
-        public int color(){return objective==5?0xffab98c5:objective==6?0xffff8cdb:0xffdc9dff;}
+    public record Waypoint(Vec3d target,int objective,boolean expedition) {
+        public Waypoint(Vec3d target,int objective){this(target,objective,false);}
+        public int color(){return expedition?0xffff78c4:objective==5?0xffab98c5:objective==6?0xffff8cdb:0xffdc9dff;}
     }
 
     public WireMapRenderer() {}
@@ -255,8 +256,8 @@ public final class WireMapRenderer {
             if(local){
                 // Connect the POI to the pilot's horizontal plane, not to an invented surface.
                 float base=sy(x,(float)pilot.y,z);
-                line(tx,base,tx,ty,.85f,0x985e3f85);
-                if(Math.abs(ty-base)>10)line(tx-2,base,tx+2,base,1,0x9bdc9dff);
+                line(tx,base,tx,ty,.85f,mark.expedition()?0x98b54280:0x985e3f85);
+                if(Math.abs(ty-base)>10)line(tx-2,base,tx+2,base,1,0x9b000000|(color&0xffffff));
                 boolean overlap=Math.hypot(tx-px,ty-py)<13;
                 float r=overlap?9:5;
                 for(int sign=-1;sign<=1;sign+=2){
@@ -267,10 +268,10 @@ public final class WireMapRenderer {
                     }
                 }
                 if(!overlap) {
-                    if(mark.objective()==5){
+                    if(!mark.expedition()&&mark.objective()==5){
                         outline(tx-2,ty,tx-.6f,ty+1.6f,color);
                         outline(tx-.6f,ty+1.6f,tx+2,ty-1.6f,color);
-                    } else if(mark.objective()==6){
+                    } else if(!mark.expedition()&&mark.objective()==6){
                         outline(tx-2,ty-2,tx+2,ty+2,color);
                         outline(tx-2,ty+2,tx+2,ty-2,color);
                     } else line(tx-1,ty,tx+1,ty,2,color);

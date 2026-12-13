@@ -66,6 +66,13 @@ public class DescentClient {
                     com.terminaldetector.drmd.network.BabelSync.receive(payload);
             });
         });
+        ClientPlayNetworking.registerGlobalReceiver(com.terminaldetector.drmd.network.SubspaceSync.Snapshot.ID,(payload,ctx)->{
+            var connection=ctx.client().getNetworkHandler();
+            ctx.client().execute(()->{
+                if(connection!=null && connection==ctx.client().getNetworkHandler())
+                    com.terminaldetector.drmd.network.SubspaceSync.receive(payload);
+            });
+        });
         com.terminaldetector.drmd.client.flight.BodyEditClient.register();
         com.terminaldetector.drmd.world.contraption.StemCollision.bindClient(
                 () -> DescentClientState.physicsProfile == com.terminaldetector.drmd.physics.PhysicsProfile.EXPANDED);
@@ -210,6 +217,7 @@ public class DescentClient {
 					WorldModeAuthority.setClientProfile(null);
 					com.terminaldetector.drmd.client.hud.TerrainMap3d.close();
                     com.terminaldetector.drmd.network.BabelSync.receive(null);
+                    com.terminaldetector.drmd.network.SubspaceSync.receive(null);
 					DescentClientState.resetSession();
 					com.terminaldetector.drmd.client.planet.PlanetClientState.INSTANCE.clear();
 					userFlightChoice = false;

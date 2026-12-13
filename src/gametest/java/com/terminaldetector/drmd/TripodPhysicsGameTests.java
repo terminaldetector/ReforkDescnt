@@ -85,10 +85,12 @@ public final class TripodPhysicsGameTests {
         var chunks=new AiFixtureChunks(world,at,2);
         c.runAtEveryTick(new Runnable(){
             BlockBodyEntity platform;
+            net.minecraft.scoreboard.Team crew;
             final ArrayList<MobEntity> actors=new ArrayList<>();
             long started;
             int samples;
             final int[] contacts=new int[4];
+            final double[] peakUp=new double[4];
             public void run(){
                 world.resetIdleTimeout();
                 if(platform==null){
@@ -100,10 +102,14 @@ public final class TripodPhysicsGameTests {
                         new Vec3d(1.5,0,0),new Vec3d(0,.07,0));
                     actors.add(ModEntities.TRIPOD.create(world));actors.add(EntityType.STRIDER.create(world));
                     actors.add(ModEntities.SPIDER_TURRET.create(world));actors.add(EntityType.PIG.create(world));
+                    // Both machines hunt AnimalEntity on a random cadence. Keep native
+                    // AI, damage and travel enabled, but put the test crew on one team.
+                    crew=world.getScoreboard().addTeam("deck_"+platform.getUuid().toString().substring(0,8));
                     for(int i=0;i<actors.size();i++){
                         var mob=actors.get(i);mob.setPersistent();mob.getAttributeInstance(EntityAttributes.GENERIC_MOVEMENT_SPEED).setBaseValue(0);
                         mob.setPosition(Vec3d.of(at).add(-9+6*i,1.2,.5));
                         c.assertTrue(world.spawnEntity(mob),"spawn "+mob.getType());
+                        c.assertTrue(world.getScoreboard().addScoreHolderToTeam(mob.getNameForScoreboard(),crew),"crew "+i);
                     }
                     started=world.getTime();return;
                 }
@@ -113,6 +119,9 @@ public final class TripodPhysicsGameTests {
                 // manifold instead of assuming the centre of a wide box touches.
                 for(int i=0;i<actors.size();i++){
                     var a=actors.get(i);
+                    peakUp[i]=Math.max(peakUp[i],a.getVelocity().y);
+                    c.assertTrue(a.getTarget()==null && a.hurtTime==0,
+                        "deck interference actor="+i+" age="+a.age+" target="+a.getTarget()+" attacker="+a.getAttacker()+" health="+a.getHealth());
                     var box=DynamicBodyAttachment.box(BoardingSystem.pure(a.getPos()),a.getWidth(),a.getHeight());
                     if(platform.collisionQuery().contacts(box,.012).stream()
                         .anyMatch(h->h.normal().y()>.95&&h.penetration()<=.012))contacts[i]++;
@@ -121,10 +130,12 @@ public final class TripodPhysicsGameTests {
                 for(int i=0;i<actors.size();i++){
                     var a=actors.get(i);var local=platform.worldToLocal(a.getPos());
                     c.assertTrue(a.isAlive()&&a.age>=18&&local.y>.985&&contacts[i]>=9&&a.getX()>at.getX()-9+6*i+.25,
-                        "supported actor "+i+" contacts="+contacts[i]+" age="+a.age+" local="+local+" x="+(a.getX()-at.getX()));
+                        "supported actor "+i+" contacts="+contacts[i]+" age="+a.age+" local="+local+" x="+(a.getX()-at.getX())
+                            +" peakUp="+peakUp[i]+" velocity="+a.getVelocity()+" health="+a.getHealth()+" attacker="+a.getAttacker());
                 }
                 c.assertTrue(samples>8,"three moving contacts "+samples);
                 System.out.println("TRIPOD_DECK_PASS actors=4 samples="+samples);
+                world.getScoreboard().removeTeam(crew);
                 actors.forEach(MobEntity::discard);platform.discard();chunks.close();c.complete();
             }
         });

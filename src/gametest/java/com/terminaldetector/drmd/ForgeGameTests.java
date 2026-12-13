@@ -55,6 +55,8 @@ public final class ForgeGameTests {
         event.register(DoorGuideGameTests.class);
         event.register(BabelLiftGameTests.class);
         event.register(BabelMissionGameTests.class);
+        event.register(SubspaceGateGameTests.class);
+        event.register(SubspaceMissionGameTests.class);
     }
 
     private static void registerDefault(RegisterGameTestsEvent event) {

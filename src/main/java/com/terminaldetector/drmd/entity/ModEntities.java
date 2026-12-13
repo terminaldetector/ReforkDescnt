@@ -14,6 +14,12 @@ import net.minecraft.registry.Registry;
 import net.minecraft.util.Identifier;
 
 public final class ModEntities {
+    public static final EntityType<com.terminaldetector.drmd.entity.mob.SubspaceFormEntity> SUBSPACE_FORM =
+        ForgeRegistries.entity(Registries.ENTITY_TYPE,Identifier.of(DescentMod.MOD_ID, "subspace_form"),
+            EntityType.Builder.<com.terminaldetector.drmd.entity.mob.SubspaceFormEntity>create(
+                com.terminaldetector.drmd.entity.mob.SubspaceFormEntity::new, SpawnGroup.MONSTER)
+                .dimensions(1.5f,1.5f).maxTrackingRange(80).trackingTickInterval(2));
+
     public static final EntityType<SupporterEntity> SUPPORTER = ForgeRegistries.entity(Registries.ENTITY_TYPE,
         Identifier.of(DescentMod.MOD_ID,"supporter"),
         EntityType.Builder.<SupporterEntity>create(SupporterEntity::new,SpawnGroup.MISC)
@@ -170,6 +176,7 @@ public final class ModEntities {
 
 	public static void register() {
 		ForgeRegistries.attributes(SUPPORTER,SupporterEntity::attributes);
+        ForgeRegistries.attributes(SUBSPACE_FORM,com.terminaldetector.drmd.entity.mob.SubspaceFormEntity::attributes);
         ForgeRegistries.attributes(DRONE, () ->  DroneEntity.createDroneAttributes());
         for(var kind:FlightEnemyKind.values())ForgeRegistries.attributes(kind.entityType(), () -> DroneEntity.createDroneAttributes());
         ForgeRegistries.attributes(SHAPES_INFANTRY, () ->

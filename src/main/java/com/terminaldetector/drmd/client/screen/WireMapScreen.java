@@ -4,6 +4,7 @@ import com.terminaldetector.drmd.client.hud.WireMapRenderer;
 import com.terminaldetector.drmd.client.hud.WireMapSurvey;
 import com.terminaldetector.drmd.client.input.DescentKeybinds;
 import com.terminaldetector.drmd.network.BabelSync;
+import com.terminaldetector.drmd.network.SubspaceSync;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
@@ -131,13 +132,17 @@ public final class WireMapScreen extends Screen {
         var p=client.player.getBlockPos();
         String coords="X "+p.getX()+"   Y "+p.getY()+"   Z "+p.getZ();
         right(ctx,coords,width-9,9,0xacccd2);
-        var story=BabelSync.current(client.world.getRegistryKey().getValue());
+        var world=client.world.getRegistryKey().getValue();
+        var story=BabelSync.current(world);
+        var expedition=SubspaceSync.current(world);
         WireMapRenderer.Waypoint waypoint=null;
         int mapTop=46;
-        if(story.available() && story.target()!=null && story.objective()>0){
+        if(SubspaceScreen.hasRoute(expedition)){
+            waypoint=new WireMapRenderer.Waypoint(Vec3d.ofBottomCenter(expedition.target()),expedition.objective(),true);
+        }else if(story.available() && story.target()!=null && story.objective()>0){
             waypoint=new WireMapRenderer.Waypoint(Vec3d.ofBottomCenter(story.target()),story.objective());
-            mapTop+=missionStrip(ctx,waypoint);
         }
+        if(waypoint!=null)mapTop+=missionStrip(ctx,waypoint);
         int mapHeight=height-46-mapTop;
         if(survey.origin()!=null)
             renderer.draw(ctx,client,survey,9,mapTop,width-18,mapHeight,yaw,pitch,zoom,slice,mode,waypoint);
@@ -160,7 +165,7 @@ public final class WireMapScreen extends Screen {
     private int missionStrip(DrawContext ctx,WireMapRenderer.Waypoint waypoint){
         Vec3d delta=waypoint.target().subtract(client.player.getPos());
         long altitude=Math.round(delta.y);
-        var name=label("babel."+waypoint.objective());
+        var name=waypoint.expedition()?Text.translatable("drmd.expedition.stage."+waypoint.objective()):label("babel."+waypoint.objective());
         var range=label("babel.range",Math.round(delta.length()),Math.round(Math.hypot(delta.x,delta.z)),
                 altitude>0?"+"+altitude:Long.toString(altitude));
         int rangeWidth=textRenderer.getWidth(range);

@@ -1,5 +1,10 @@
 package com.terminaldetector.drmd.client.input;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.block.BarrelBlock;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.hit.HitResult;
+import com.terminaldetector.drmd.world.babel.BabelPanel;
+import com.terminaldetector.drmd.world.subspace.SubspaceNode;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
@@ -13,6 +18,15 @@ public final class DroneCombatInput {
   var stack=c.player.getMainHandStack();
   if(stack.getItem() instanceof PortalProjectorItem)return false;
   return stack.getItem() instanceof DescentWeaponItem || stack.getItem() instanceof com.terminaldetector.drmd.world.bombardment.BombardmentItems.BombBayItem bomb&&bomb.programmable() || DescentClientState.enabled && (stack.isEmpty() || com.terminaldetector.drmd.inventory.DroneArsenal.supported(stack));
+ }
+ /** Leave the vanilla use path open for an empty hand at a reachable mission control. */
+ public static boolean ownsUse(MinecraftClient c){
+  if(!ownsMouse(c))return false;
+  if(!c.player.getMainHandStack().isEmpty() || c.world==null ||
+    !(c.crosshairTarget instanceof BlockHitResult hit) || hit.getType()!=HitResult.Type.BLOCK ||
+    !c.player.canInteractWithBlockAt(hit.getBlockPos(),0))return true;
+  var block=c.world.getBlockState(hit.getBlockPos()).getBlock();
+  return !(block instanceof SubspaceNode || block instanceof BabelPanel || block instanceof BarrelBlock);
  }
  /** Same supported socket/fallback selection used by the server; no inventory mutation. */
  public static net.minecraft.item.ItemStack weapon(MinecraftClient c,int channel){
@@ -29,11 +43,11 @@ public final class DroneCombatInput {
   if(!ownsMouse(c))return false;
   var primary=weapon(c,0);var secondary=weapon(c,1);
   return c.options.attackKey.isPressed() && primary.getItem() instanceof DescentWeaponItem a && "mega_laser".equals(a.getDef().behavior)
-   || c.options.useKey.isPressed() && secondary.getItem() instanceof DescentWeaponItem b && "mega_laser".equals(b.getDef().behavior);
+   || c.options.useKey.isPressed() && ownsUse(c) && secondary.getItem() instanceof DescentWeaponItem b && "mega_laser".equals(b.getDef().behavior);
  }
  public static void tick(MinecraftClient c){
   if(c.player==null){last=age=0;return;}
-  int mask=ownsMouse(c)?(c.options.attackKey.isPressed()?1:0)|(c.options.useKey.isPressed()?2:0):0;
+  int mask=ownsMouse(c)?(c.options.attackKey.isPressed()?1:0)|(c.options.useKey.isPressed()&&ownsUse(c)?2:0):0;
   if(c.currentScreen==null && DescentClientState.enabled && DescentKeybinds.auxiliary.isPressed())mask|=4;
   if(c.currentScreen==null && DescentClientState.enabled && !c.player.isSpectator()
     && com.terminaldetector.drmd.inventory.DroneArsenal.hasRightWeapon(c.player) && DescentKeybinds.solRightWeapon.isPressed())mask|=8;

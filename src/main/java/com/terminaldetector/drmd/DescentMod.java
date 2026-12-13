@@ -75,6 +75,7 @@ public class DescentMod {
 		ModEntities.register();
 		ModBlocks.register();
         com.terminaldetector.drmd.world.babel.BabelSystem.register();
+        com.terminaldetector.drmd.world.subspace.SubspaceSystem.register();
 		ModItems.register();
 		com.terminaldetector.drmd.entity.ModWorldBlocks.register();
         com.terminaldetector.drmd.entity.SupporterFlare.register();

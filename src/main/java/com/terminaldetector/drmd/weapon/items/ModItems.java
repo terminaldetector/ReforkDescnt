@@ -129,6 +129,7 @@ public final class ModItems {
 	public static Item SKY_UFO_BEACON;
 	public static Item SUPPORTER_DEFENSE_MODULE;
 	public static Item SURVEY_MAP_MODULE;
+    public static Item SECOND_ARTIFACT;
 	public static Item TACTICAL_MAP_MODULE;
 	public static Item EGG_TRIPOD;
 	public static Item EGG_SCANNER;
@@ -291,6 +292,7 @@ public final class ModItems {
         EGG_SHAPES_INFANTRY = register("spawn_egg_shapes_infantry",new net.minecraft.item.SpawnEggItem(
             com.terminaldetector.drmd.entity.ModEntities.SHAPES_INFANTRY,0x161616,0xCC33CC,new Item.Settings()));
 		SUPPORTER_DEFENSE_MODULE = register("supporter_defense_module",new Item(new Item.Settings().maxCount(1)));
+        SECOND_ARTIFACT = register("second_artifact", new Item(new Item.Settings().maxCount(1)));
 		SURVEY_MAP_MODULE = register("survey_map_module", new Item(new Item.Settings().maxCount(1)));
 		TACTICAL_MAP_MODULE = register("tactical_map_module", new Item(new Item.Settings().maxCount(1)));
         SKY_UFO_BEACON = register("sky_ufo_beacon", new SkyUfoBeaconItem(new Item.Settings().maxCount(1)));

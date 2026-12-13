@@ -45,6 +45,11 @@ public final class ModBlocks {
     public static final Block BABEL_RELAY=register("babel_relay",new BabelPanel.Relay(
             AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).luminance(s->s.get(Properties.POWERED)?11:2)));
 
+    public static final Block SUBSPACE_ENERGY=register("subspace_energy",
+            new com.terminaldetector.drmd.world.subspace.SubspaceNode(AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).luminance(s->14)));
+    public static final Block SUBSPACE_VAULT=register("subspace_vault",
+            new com.terminaldetector.drmd.world.subspace.SubspaceNode(AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).luminance(s->10)));
+
     private ModBlocks() {}
 
 	private static Block register(String id, Block block) {

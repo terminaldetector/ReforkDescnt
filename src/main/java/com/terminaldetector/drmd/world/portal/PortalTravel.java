@@ -294,6 +294,8 @@ public final class PortalTravel {
         var waiting = WAITING.get(world);
         for (var member : attempt.members()) {
             markArrived(member.getUuid(), face.tick);
+            if (member instanceof ServerPlayerEntity player)
+                com.terminaldetector.drmd.world.subspace.SubspaceSystem.crossed(player, face.source, face.partner);
             if (waiting != null) waiting.remove(member.getUuid());
         }
         DiagTrace.record("portal","carried group of "+attempt.members().size()+" through "+face.source+" to "+face.partner);
