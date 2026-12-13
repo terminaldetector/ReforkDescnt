@@ -6,6 +6,7 @@ import com.terminaldetector.drmd.world.portal.mirror.MirrorBlock;
 import com.terminaldetector.drmd.world.portal.mirror.MirrorReflection;
 import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
 import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlockEntity;
+import com.terminaldetector.drmd.world.portal.mirror.MirrorCubeBlock;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.entity.BlockEntity;
@@ -38,6 +39,12 @@ import java.util.UUID;
  */
 public final class MirrorScanner {
 	private MirrorScanner() {}
+    private static final Direction[] SIDES = Direction.values();
+
+    private static void addSide(List<MirrorFace> out, BlockPos pos, Direction dir, Block kind) {
+        Vec3d normal=MirrorReflection.normalFor(dir);
+        out.add(new MirrorFace(pos.toImmutable(),dir,Vec3d.ofCenter(pos).add(normal.multiply(.5)),normal,kind));
+    }
 
 	/**
 	 * @param planePoint the mirror's own face centre, in world space — {@link PortalTransform#reflectPoint}/
@@ -56,11 +63,24 @@ public final class MirrorScanner {
 				if (!world.isChunkLoaded(cx, cz)) continue;
 				WorldChunk chunk = world.getChunk(cx, cz);
 				for (BlockPos pos : chunk.getBlockEntities().keySet()) {
-					Direction facing = mirrorFacing(world.getBlockState(pos));
-					if (facing == null) continue;
-					Vec3d normal = MirrorReflection.normalFor(facing);
-					Vec3d planePoint = Vec3d.ofCenter(pos).add(normal.multiply(0.5));
-					found.add(new MirrorFace(pos.toImmutable(), facing, planePoint, normal, world.getBlockState(pos).getBlock()));
+                    var state=world.getBlockState(pos);
+                    if (state.getBlock() instanceof MirrorCubeBlock) {
+                        // Reject buried faces before allocating geometry. A chunk boundary
+                        // is re-evaluated on the next scan and never forces a neighbour load.
+                        for (var dir:SIDES) {
+                            if (!MirrorCubeBlock.reflects(state,dir)) continue;
+                            var next=pos.offset(dir);
+                            if (world.isChunkLoaded(next)) {
+                                var neighbour=world.getBlockState(next);
+                                if (neighbour.getBlock() instanceof MirrorCubeBlock ||
+                                        neighbour.isOpaqueFullCube(world,next)) continue;
+                            }
+                            addSide(found,pos,dir,state.getBlock());
+                        }
+                    } else {
+                        var facing=mirrorFacing(state);
+                        if (facing!=null) addSide(found,pos,facing,state.getBlock());
+                    }
 				}
 			}
 		}

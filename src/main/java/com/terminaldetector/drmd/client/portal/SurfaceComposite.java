@@ -27,11 +27,11 @@ public final class SurfaceComposite {
 
     public static boolean draw(Framebuffer target,Matrix4f projection,Matrix4f view,Vec3d camera,
             List<PortalTransform.Vec3[]> apertures) {
-        return draw(target,projection,view,camera,apertures,0);
+        return draw(target,projection,view,camera,apertures,0,false);
     }
 
     static boolean draw(Framebuffer target,Matrix4f projection,Matrix4f view,Vec3d camera,
-            List<PortalTransform.Vec3[]> apertures,int sceneDepth) {
+            List<PortalTransform.Vec3[]> apertures,int sceneDepth,boolean prism) {
         var program = sceneDepth == 0 ? shader : depthShader;
         if (program == null || apertures.isEmpty()) return false;
         boolean depth=GL11.glIsEnabled(GL11.GL_DEPTH_TEST),cull=GL11.glIsEnabled(GL11.GL_CULL_FACE),
@@ -45,6 +45,7 @@ public final class SurfaceComposite {
             RenderSystem.depthMask(sceneDepth == 0);RenderSystem.disableCull();RenderSystem.disableBlend();
             RenderSystem.setShader(()->program);
             if (sceneDepth != 0) RenderSystem.setShaderTexture(1,sceneDepth);
+            program.getUniform("Prism").set(prism?1f:0f);
             program.getUniform("SurfaceMatrix").set(new Matrix4f(projection).mul(view));
             program.getUniform("SurfaceSize").set((float)target.textureWidth,(float)target.textureHeight);
             RenderSystem.setShaderTexture(0,target.getColorAttachment());

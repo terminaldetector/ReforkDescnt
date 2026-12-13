@@ -109,7 +109,7 @@ final class SubspaceScene {
     }
 
     /** Each saved cursor covers only finished writes. An interruption must never refill a cache. */
-    static int place(ServerWorld world,BlockPos origin,int cursor,List<SubspaceLayout.Cell> plan) {
+    static int place(ServerWorld world,BlockPos origin,int cursor,List<SubspaceLayout.Cell> plan,boolean cubeWalls) {
         int end=Math.min(cursor+PLACE,plan.size());
         var scene=bounds(origin);
         var actors=BodySpatialIndex.otherEntities(world,null,scene,e->!e.isRemoved() && !e.isSpectator());
@@ -118,7 +118,10 @@ final class SubspaceScene {
             var pos=origin.add(cell.x(),cell.y(),cell.z());
             BlockState next=material(cell.kind());
             var old=world.getBlockState(pos);
-            if(cell.kind().mirror()) {
+            if(cubeWalls && cell.kind().mirror()) {
+                next=(cell.kind()==SubspaceLayout.Kind.MIRROR_NORTH
+                        ?ModWorldBlocks.MIRROR_PRISM:ModWorldBlocks.MIRROR_CUBE).getDefaultState();
+            } else if(cell.kind().mirror()) {
                 // The frame properties change as neighbours arrive. On resume a joined
                 // pane is already complete even when its initial frame no longer matches.
                 if(MirrorEdges.joins(old,next))continue;

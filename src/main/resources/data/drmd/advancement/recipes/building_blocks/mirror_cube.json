@@ -1,0 +1,15 @@
+{
+  "parent": "minecraft:recipes/root",
+  "criteria": {
+    "has_alloy_plate": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": { "items": [{ "items": "drmd:alloy_plate" }] }
+    },
+    "has_the_recipe": {
+      "trigger": "minecraft:recipe_unlocked",
+      "conditions": { "recipe": "drmd:mirror_cube" }
+    }
+  },
+  "requirements": [["has_alloy_plate", "has_the_recipe"]],
+  "rewards": { "recipes": ["drmd:mirror_cube"] }
+}

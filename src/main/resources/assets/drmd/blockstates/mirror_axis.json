@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "axis=x": { "model": "drmd:block/mirror_axis", "x": 90, "y": 90 },
+    "axis=y": { "model": "drmd:block/mirror_axis" },
+    "axis=z": { "model": "drmd:block/mirror_axis", "x": 90 }
+  }
+}

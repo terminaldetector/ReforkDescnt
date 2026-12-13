@@ -32,6 +32,9 @@
     "drmd:mechanical_bearing",
     "drmd:rotary_drive",
     "drmd:sliding_bearing",
-    "drmd:linear_drive"
+    "drmd:linear_drive",
+    "drmd:mirror_cube",
+    "drmd:mirror_prism",
+    "drmd:mirror_axis"
   ]
 }

@@ -1,0 +1,9 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "building",
+  "ingredients": [
+    { "item": "drmd:mirror_cube" },
+    { "item": "minecraft:amethyst_shard" }
+  ],
+  "result": { "id": "drmd:mirror_prism", "count": 1 }
+}

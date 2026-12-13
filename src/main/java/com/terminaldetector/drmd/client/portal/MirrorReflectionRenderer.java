@@ -79,16 +79,18 @@ public final class MirrorReflectionRenderer {
 
 	    // Project once. A pair of nearby side walls must not starve the mirror under the reticle.
         Vec3d cameraPos = camera.getPos();
-        int inRange = 0;
+        int inRange = 0, facing = 0;
         record Candidate(MirrorSurface surface, MirrorScreenBounds.Box box, double distance) {}
         List<Candidate> visible = new ArrayList<>();
         for (var mirror : cachedMirrors) {
+            if (mirror.cube() && !mirror.faces(cameraPos)) continue;
+            facing++;
             double distance = Math.sqrt(mirror.squaredDistance(cameraPos));
             if (!MirrorRenderGate.shouldRender(OffscreenWorldView.depth(), MirrorRenderGate.DEFAULT_MAX_RECURSION_DEPTH,
                     distance, BASE_RENDER_RANGE)) continue;
             inRange++;
             var box = screenBox(outerProjection, outerPosition, mirror, cameraPos);
-            if (box.valid() && hasLineOfSight(camera, mirror)) visible.add(new Candidate(mirror,box,distance));
+            if (box.valid()) visible.add(new Candidate(mirror,box,distance));
         }
         int w=MirrorFramebuffer.width(),h=MirrorFramebuffer.height();
         visible.sort(Comparator.<Candidate>comparingLong(c->c.box().priority(w,h)).reversed()
@@ -96,16 +98,15 @@ public final class MirrorReflectionRenderer {
         int drawn = 0;
         for (var candidate : visible) {
             if (drawn >= MAX_MIRRORS_PER_FRAME) break;
+            if (!hasLineOfSight(camera,candidate.surface())) continue;
             if (renderReflection(frame, accessor, camera, outerProjection, outerPosition,
                     candidate.surface(), candidate.box())) drawn++;
         }
 
-		// A mirror is seen from either side, so the facing stage does not apply here and is reported as
-		// passed rather than invented: the found count is handed in for it.
 		PortalViewDiagnostics.report("mirror", drawn > 0
 				? "drawing " + drawn + " of " + cachedMirrors.size()
 				: PortalViewDiagnostics.whyNothingDrawn(
-						cachedMirrors.size(), cachedMirrors.size(), inRange, visible.size()));
+						cachedMirrors.size(), facing, inRange, visible.size()));
 	}
 
 	/** @return true when the reflection actually reached the screen, false when it was skipped. */
@@ -131,7 +132,7 @@ public final class MirrorReflectionRenderer {
 		// side the normal points at keeps the room and discards the mirror block and everything behind.
 		return OffscreenWorldView.render(frame, accessor, fromPure(reflectedPos),
 				(float) reflectedAngles.yawDegrees(), (float) reflectedAngles.pitchDegrees(),
-				mirror.planePoint(), mirror.normal(), box, PortalViewMatrix.reflected(outerPosition, normal), true, surface.apertures());
+				mirror.planePoint(), mirror.normal(), box, PortalViewMatrix.reflected(outerPosition, normal), true, surface.apertures(),surface.prism());
 	}
 
 	/**

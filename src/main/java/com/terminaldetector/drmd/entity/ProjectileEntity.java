@@ -560,9 +560,10 @@ public class ProjectileEntity extends Entity {
 		}
 		boolean explosive = worldBlast || (splashRadius > 0 && dmgClass == DamageClass.EXPLOSIVE);
 		BlockState hitState = getWorld().getBlockState(hit.getBlockPos());
-		if (!explosive && bounceCount < maxBounces && hitState.getBlock() instanceof ReflectiveBlock rb) {
+		Vec3d normal = !explosive && bounceCount < maxBounces && hitState.getBlock() instanceof ReflectiveBlock rb
+				? rb.getReflectionNormal(hitState, hit.getSide()) : null;
+		if (normal != null) {
 			bounceCount++;
-			Vec3d normal = rb.getReflectionNormal(hitState);
 			setVelocity(MirrorReflection.reflect(getVelocity(), normal));
 			synchronizeVisualVelocity();
 			// Nudge off the surface so this tick doesn't immediately re-resolve the same face at zero

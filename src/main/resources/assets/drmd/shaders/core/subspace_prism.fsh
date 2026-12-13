@@ -1,5 +1,6 @@
 #version 150
 uniform sampler2D Sampler0;
+uniform float Prism;
 uniform vec4 Dynamics; // loop angle, personal progress, mirror proximity, motion
 uniform vec3 Scene;
 in vec3 ray;
@@ -62,5 +63,6 @@ void main() {
     colour=mix(colour,night,mesh);
     colour+=mirror*vec3(.22,.16,.1)*stroke(folded*24.0/TAU,.009);
     colour=mix(colour,colour.brg,.38*tear);
+    if (Prism>.5) colour=colour*vec3(.92,.70,1.0)+vec3(.12,.028,.15);
     fragColor=vec4(clamp(colour,0.0,1.0),1.0);
 }

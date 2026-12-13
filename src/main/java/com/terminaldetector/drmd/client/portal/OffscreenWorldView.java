@@ -159,14 +159,14 @@ public final class OffscreenWorldView {
     /** Draw a transformed world and composite its depth-tested apertures. */
     static boolean render(Frame frame, CameraAccessor accessor, Vec3d viewPos, float viewYaw, float viewPitch,
                           Vec3d clipPoint, Vec3d clipNormal, MirrorScreenBounds.Box box, Matrix4f viewMatrix,
-                          boolean reflected, java.util.List<PortalTransform.Vec3[]> apertures) {
+                          boolean reflected, java.util.List<PortalTransform.Vec3[]> apertures, boolean prism) {
 		if (!box.valid() || apertures.isEmpty()) return false;
         if (!SurfaceComposite.ready()) {
             DiagProblems.record("portal", "surface composite shader is unavailable");
             return false;
         }
         Matrix4f clipped = clipped(frame.projection(),viewMatrix,viewPos,clipPoint,clipNormal);
-        if (packView) return PortalShaderBridge.draw(frame,viewPos,clipPoint,clipNormal,viewMatrix,clipped,apertures);
+        if (packView) return PortalShaderBridge.draw(frame,viewPos,clipPoint,clipNormal,viewMatrix,clipped,apertures,prism);
 		Framebuffer target = MirrorFramebuffer.get();
 		if (target == null) {
 			// Ordinarily a minimised window, but it is also one of the ways a mirror shows nothing at
@@ -182,7 +182,7 @@ public final class OffscreenWorldView {
         } finally {
             destinationPlane=null;
         }
-        boolean composited = SurfaceComposite.draw(target,frame.projection(),frame.position(),originalPos,apertures);
+        boolean composited = SurfaceComposite.draw(target,frame.projection(),frame.position(),originalPos,apertures,0,prism);
         if (composited) DiagTrace.count("view.drawn");
         RenderSystem.enableDepthTest();
         return composited;

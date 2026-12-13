@@ -69,7 +69,7 @@ public final class PortalShaderBridge {
     }
 
     static boolean draw(OffscreenWorldView.Frame frame, Vec3d eye, Vec3d plane, Vec3d normal, Matrix4f view,
-                        Matrix4f clipped, List<PortalTransform.Vec3[]> apertures) {
+                        Matrix4f clipped, List<PortalTransform.Vec3[]> apertures, boolean prism) {
         if (used || suspended || sceneShader == null || plane == null || normal == null) return false;
         var mc = MinecraftClient.getInstance();
         if (mc.world == null) return false;
@@ -87,7 +87,7 @@ public final class PortalShaderBridge {
             drawTerrain(state, frame, target, scene, eye, plane, view, clipped);
             state.restoreTargets();
             if (frame.sceneDepth() != 0) state.plainSampler(1);
-            boolean drawn = SurfaceComposite.draw(target,frame.projection(),frame.position(),frame.camera().getPos(),apertures,frame.sceneDepth());
+            boolean drawn = SurfaceComposite.draw(target,frame.projection(),frame.position(),frame.camera().getPos(),apertures,frame.sceneDepth(),prism);
             if (drawn) {
                 DiagTrace.count("view.drawn");
                 DiagTrace.count("view.shader.loadedTerrain");

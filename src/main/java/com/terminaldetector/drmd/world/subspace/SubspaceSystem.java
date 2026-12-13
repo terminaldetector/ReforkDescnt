@@ -45,6 +45,8 @@ public final class SubspaceSystem extends PersistentState {
     private int cursor;
     // Schema 1 always uses the original skin. Schema 2 records an immutable route variant.
     private int variant=-1;
+    // Keep the material of interrupted Sol 24 builds, including walls already half built.
+    private boolean cubeWalls;
     private boolean shortcutInstalled;
 
     private List<Cell> plan(){return variant<0?legacyCells():cells();}
@@ -112,10 +114,11 @@ public final class SubspaceSystem extends PersistentState {
         var s=new SubspaceSystem();
         try {
             int schema=tag.getInt("schema");
-            if((schema!=1 && schema!=2) || !tag.contains("members",NbtElement.COMPOUND_TYPE))
+            if((schema<1 || schema>3) || !tag.contains("members",NbtElement.COMPOUND_TYPE))
                 throw new IllegalArgumentException("schema");
             s.stage=Stage.valueOf(tag.getString("stage"));
-            if(schema==2) {
+            if(schema>=2) {
+                s.cubeWalls=schema==3;
                 if(!tag.contains("variant",NbtElement.INT_TYPE))throw new IllegalArgumentException("variant");
                 s.variant=tag.getInt("variant");
                 s.shortcutInstalled=tag.getBoolean("shortcut");
@@ -130,7 +133,7 @@ public final class SubspaceSystem extends PersistentState {
             s.cursor=tag.getInt("cursor");
             if(tag.contains("coating",NbtElement.INT_TYPE)){
                 s.coating=tag.getInt("coating");
-                if(s.coating< -1||s.coating>s.plan().size() || schema==2 && s.coating!=s.plan().size())throw new IllegalArgumentException("coating");
+                if(s.coating< -1||s.coating>s.plan().size() || schema>=2 && s.coating!=s.plan().size())throw new IllegalArgumentException("coating");
             }
             if(s.cursor<0 || s.cursor>(s.stage==Stage.INSPECT?SubspaceScene.VOLUME:s.plan().size()))
                 throw new IllegalArgumentException("cursor");
@@ -164,7 +167,7 @@ public final class SubspaceSystem extends PersistentState {
     private static int[] xyz(BlockPos p){return new int[]{p.getX(),p.getY(),p.getZ()};}
     @Override public NbtCompound writeNbt(NbtCompound tag,RegistryWrapper.WrapperLookup lookup) {
         if(unsupported!=null)return unsupported.copy();
-        tag.putInt("schema",variant<0?1:2);
+        tag.putInt("schema",variant<0?1:cubeWalls?3:2);
         if(variant>=0) {
             tag.putInt("variant",variant);
             tag.putBoolean("shortcut",shortcutInstalled);
@@ -258,6 +261,7 @@ public final class SubspaceSystem extends PersistentState {
         s.exit=exit.toImmutable();
         s.cursor=0;
         s.variant=variant(world,s.exit);
+        s.cubeWalls=true;
         s.shortcutInstalled=false;
         s.coating=s.plan().size();
         s.stage=Stage.INSPECT;
@@ -311,7 +315,7 @@ public final class SubspaceSystem extends PersistentState {
                 stage=Stage.BUILD;
             }
         }else if(stage==Stage.BUILD){
-            int next=SubspaceScene.place(world,exit,cursor,plan());
+            int next=SubspaceScene.place(world,exit,cursor,plan(),cubeWalls);
             if(next==cursor){retryAt=world.getTime()+20;return;}
             cursor=next;
             if(cursor==plan().size())stage=Stage.LINK;

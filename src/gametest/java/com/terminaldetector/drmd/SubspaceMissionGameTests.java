@@ -2,11 +2,15 @@ package com.terminaldetector.drmd;
 
 import com.mojang.authlib.GameProfile;
 import com.terminaldetector.drmd.entity.ModBlocks;
+import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.flight.FlightSystem;
 import com.terminaldetector.drmd.entity.mob.SubspaceFormEntity;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.portal.PortalTravel;
+import com.terminaldetector.drmd.world.portal.mirror.MirrorBlockEntity;
+import com.terminaldetector.drmd.world.portal.mirror.MirrorCubeBlock;
 import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
+import com.terminaldetector.drmd.world.subspace.SubspaceLayout;
 import com.terminaldetector.drmd.world.subspace.SubspaceSystem;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.block.Block;
@@ -21,6 +25,7 @@ import net.minecraft.network.NetworkSide;
 import net.minecraft.server.network.ConnectedClientData;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.state.property.Properties;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.hit.BlockHitResult;
@@ -112,15 +117,7 @@ public final class SubspaceMissionGameTests {
                                 && world.getBlockState(shortcut.getFirst()).get(PortalPanelBlock.FACING)==Direction.NORTH
                                 && world.getBlockState(shortcut.getLast()).get(PortalPanelBlock.FACING)==Direction.SOUTH,
                                 "native shortcut is independent and reciprocal");
-                        for(var cell:com.terminaldetector.drmd.world.subspace.SubspaceLayout.cells()){
-                            var state=world.getBlockState(EXIT.add(cell.x(),cell.y(),cell.z()));
-                            var id=net.minecraft.registry.Registries.BLOCK.getId(state.getBlock());
-                            if(cell.kind().mirror()) {
-                                c.assertTrue(state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.MIRROR),
-                                        "mirror wall uses real reflective blocks");
-                            } else c.assertTrue(id.getNamespace().equals("drmd") && id.getPath().startsWith("subspace_"),
-                                    "unexpected material "+id);
-                        }
+                        checkMirrors(c,player);
                         enterAndActivate(c,player);
                         entered = true;
                         c.assertTrue(SubspaceSystem.freeFlightInside(player),"departing in free flight");
@@ -174,7 +171,7 @@ public final class SubspaceMissionGameTests {
                     throw failure;
                 }
                 close();
-                System.out.println("SUBSPACE_MISSION_PASS survival=1 calibrator=true edgeFlight=true lattice=true sparse=true shortcut=true idleZeroG=true rejoin=flight,walk cache=true boss=1 retries=2 guards=2 repair=true artifacts=1 returned=true ticks="+ticks);
+                System.out.println("SUBSPACE_MISSION_PASS survival=1 calibrator=true edgeFlight=true lattice=true sparse=true shortcut=true idleZeroG=true mirrorCubes=50 prisms=25 mirrorAxes=3 rejoin=flight,walk cache=true boss=1 retries=2 guards=2 repair=true artifacts=1 returned=true ticks="+ticks);
                 c.complete();
             }
 
@@ -195,6 +192,49 @@ public final class SubspaceMissionGameTests {
                 }
             }
         });
+    }
+
+    private static void checkMirrors(TestContext c,ServerPlayerEntity player) {
+        var world=c.getWorld();
+        var initial=SubspaceSystem.view(player);
+        int cubes=0, prisms=0;
+        for(var cell:SubspaceLayout.cells()) {
+            var pos=EXIT.add(cell.x(),cell.y(),cell.z());
+            var state=world.getBlockState(pos);
+            if(!cell.kind().mirror()) {
+                var id=net.minecraft.registry.Registries.BLOCK.getId(state.getBlock());
+                c.assertTrue(id.getNamespace().equals("drmd") && id.getPath().startsWith("subspace_"),
+                        "unexpected material "+id);
+                continue;
+            }
+            boolean rear=cell.z()==31;
+            if(rear)prisms++;else cubes++;
+            c.assertTrue(state.isOf(rear?ModWorldBlocks.MIRROR_PRISM:ModWorldBlocks.MIRROR_CUBE)
+                            && world.getBlockEntity(pos) instanceof MirrorBlockEntity,
+                    "incorrect mirror material or missing native block entity at "+pos);
+            for(var side:Direction.values())c.assertTrue(MirrorCubeBlock.reflects(state,side),
+                    "missing reflective face "+side+" at "+pos);
+        }
+        c.assertTrue(cubes==50 && prisms==25,"three complete 5x5 mirror walls");
+
+        var probe=EXIT.south(16);
+        var before=world.getBlockState(probe);
+        c.assertTrue(before.isAir(),"free test cell in central flight lane");
+        try {
+            for(var axis:Direction.Axis.values()) {
+                var desired=ModWorldBlocks.MIRROR_AXIS.getDefaultState().with(Properties.AXIS,axis);
+                world.setBlockState(probe,desired,Block.NOTIFY_LISTENERS);
+                var placed=world.getBlockState(probe);
+                c.assertTrue(placed.equals(desired) && world.getBlockEntity(probe) instanceof MirrorBlockEntity,
+                        "missing axial mirror or block entity for "+axis);
+                for(var face:Direction.values())c.assertTrue(MirrorCubeBlock.reflects(placed,face)==(face.getAxis()==axis),
+                        "axial mirror "+axis+" has wrong response on "+face);
+            }
+        } finally {
+            world.setBlockState(probe,before,Block.NOTIFY_LISTENERS);
+        }
+        c.assertTrue(world.getBlockEntity(probe)==null && initial.equals(SubspaceSystem.view(player)),
+                "mirror edits must leave the flight lane clear and preserve mission progress");
     }
 
     private static void enterAndActivate(TestContext c,ServerPlayerEntity player) {

@@ -97,6 +97,7 @@ public final class SubspacePrism {
             RenderSystem.depthMask(sceneDepth==0 && !preview);
             RenderSystem.setShader(()->shader);
             RenderSystem.setShaderTexture(0,sceneDepth);
+            shader.getUniform("Prism").set(0f);
             shader.getUniform("RayScale").set(1f,1f,1f);
             shader.getUniform("SkyMatrix").set(new Matrix4f(projection).mul(view));
             shader.getUniform("Dynamics").set(clock,phase,fold,calm?0f:1f);
@@ -111,18 +112,27 @@ public final class SubspacePrism {
             // composite over it later. No recursive world render or additional FBO.
             if (!preview && DescentConfig.mirrorReflection) {
                 RenderSystem.depthMask(false);
-                for (var surface : MirrorReflectionRenderer.surfaces()) {
-                    var face=surface.anchor();
-                    var pos=face.pos();
-                    if (!SubspaceSkyState.chamber(pos.getX()-o.getX(),pos.getY()-o.getY(),pos.getZ()-o.getZ())) continue;
-                    var normal=face.normal();
-                    if (eye.subtract(face.planePoint()).dotProduct(normal)<=0) continue;
-                    // Vanilla block normals are axial, so reflection flips exactly one coordinate.
-                    shader.getUniform("RayScale").set(normal.x==0?1f:-1f,normal.y==0?1f:-1f,normal.z==0?1f:-1f);
-                    var panes=Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS,VertexFormats.POSITION);
-                    for (var polygon:surface.apertures()) for (var p:polygon)
-                        panes.vertex((float)(p.x()-eye.x),(float)(p.y()-eye.y),(float)(p.z()-eye.z));
-                    BufferRenderer.drawWithGlobalProgram(panes.end());
+                // One batch per normal axis and coating, even for islands of split cubes.
+                var surfaces=MirrorReflectionRenderer.surfaces();
+                for (int batch=0;batch<6;batch++) {
+                    BufferBuilder panes=null;
+                    for (var surface : surfaces) {
+                        var face=surface.anchor();
+                        var axis=face.facing().getAxis();
+                        if (axis.ordinal()+(surface.prism()?3:0)!=batch || !surface.faces(eye)) continue;
+                        var pos=face.pos();
+                        int dx=pos.getX()-o.getX(),dy=pos.getY()-o.getY(),dz=pos.getZ()-o.getZ();
+                        if (surface.cube() ? !SubspaceLayout.contains(dx,dy,dz) : !SubspaceSkyState.chamber(dx,dy,dz)) continue;
+                        if (panes==null) {
+                            var normal=face.normal();
+                            shader.getUniform("Prism").set(surface.prism()?1f:0f);
+                            shader.getUniform("RayScale").set(normal.x==0?1f:-1f,normal.y==0?1f:-1f,normal.z==0?1f:-1f);
+                            panes=Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS,VertexFormats.POSITION);
+                        }
+                        for (var polygon:surface.apertures()) for (var p:polygon)
+                            panes.vertex((float)(p.x()-eye.x),(float)(p.y()-eye.y),(float)(p.z()-eye.z));
+                    }
+                    if (panes!=null) BufferRenderer.drawWithGlobalProgram(panes.end());
                 }
             }
         } finally {

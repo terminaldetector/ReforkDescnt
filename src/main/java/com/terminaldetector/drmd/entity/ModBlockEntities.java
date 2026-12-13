@@ -47,7 +47,8 @@ public final class ModBlockEntities {
 				Identifier.of(DescentMod.MOD_ID, "mirror"),
 				BlockEntityType.Builder.create(
 						com.terminaldetector.drmd.world.portal.mirror.MirrorBlockEntity::new,
-						ModWorldBlocks.MIRROR).build(null));
+						ModWorldBlocks.MIRROR, ModWorldBlocks.MIRROR_CUBE,
+						ModWorldBlocks.MIRROR_PRISM, ModWorldBlocks.MIRROR_AXIS).build(null));
 		CHARGED_MIRROR = ForgeRegistries.register(Registries.BLOCK_ENTITY_TYPE,
 				Identifier.of(DescentMod.MOD_ID, "charged_mirror"),
 				BlockEntityType.Builder.create(

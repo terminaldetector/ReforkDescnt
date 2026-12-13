@@ -7,6 +7,7 @@ import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.build.BuildToolItem;
 import com.terminaldetector.drmd.world.engineer.EngineerTools;
 import com.terminaldetector.drmd.world.soil.SixDSoilBlock;
+import com.terminaldetector.drmd.world.portal.mirror.MirrorCubeBlock;
 import com.terminaldetector.drmd.world.trap.DefenseTurrets;
 import com.terminaldetector.drmd.world.trap.TrapBlocks;
 import net.minecraft.block.AbstractBlock;
@@ -101,6 +102,16 @@ public final class ModWorldBlocks {
 			new com.terminaldetector.drmd.world.portal.mirror.MirrorBlock(
 					AbstractBlock.Settings.copy(Blocks.GLASS).nonOpaque().strength(3f)
 							.sounds(net.minecraft.sound.BlockSoundGroup.GLASS)));
+
+	public static final Block MIRROR_CUBE = registerBlock("mirror_cube",
+			new MirrorCubeBlock(AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).strength(3f)
+					.sounds(net.minecraft.sound.BlockSoundGroup.GLASS)));
+	public static final Block MIRROR_PRISM = registerBlock("mirror_prism",
+			new MirrorCubeBlock.Prism(AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).strength(3f)
+					.luminance(s -> 5).sounds(net.minecraft.sound.BlockSoundGroup.AMETHYST_BLOCK)));
+	public static final Block MIRROR_AXIS = registerBlock("mirror_axis",
+			new MirrorCubeBlock.Axial(AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).strength(3f)
+					.sounds(net.minecraft.sound.BlockSoundGroup.GLASS)));
 
 	/** A Fusion impact activates a loaded pair of these reflective portal surfaces. */
 	public static final Block CHARGED_MIRROR = registerBlock("charged_mirror",
@@ -254,6 +265,9 @@ public final class ModWorldBlocks {
 			entries.add(SHIP_CONTROL_CORE);entries.add(SHIP_THRUSTER);
             entries.add(SHIP_LASER);entries.add(SHIP_ROCKET);entries.add(SHIP_TURRET_KIT);
 			entries.add(MIRROR);
+			entries.add(MIRROR_CUBE);
+			entries.add(MIRROR_PRISM);
+			entries.add(MIRROR_AXIS);
 			entries.add(CHARGED_MIRROR);
 			entries.add(PORTAL_PANEL);
 			entries.add(PORTAL_GUN);
