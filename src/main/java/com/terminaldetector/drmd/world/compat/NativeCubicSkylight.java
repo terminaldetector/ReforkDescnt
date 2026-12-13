@@ -3,6 +3,8 @@ package com.terminaldetector.drmd.world.compat;
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import net.minecraft.server.MinecraftServer;
+import com.terminaldetector.drmd.world.level.PlanetScale;
+import net.minecraft.world.LightType;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkSectionPos;
@@ -67,6 +69,7 @@ public final class NativeCubicSkylight {
         for (ServerWorld world : server.getWorlds()) {
             var watches = WORLDS.get(world);
             if (watches == null) continue;
+            var relight = new HashMap<WorldChunk, int[]>();
             // At most one reopened column is scanned per tick. Native cube loading can
             // call this repeatedly for one X/Z column; the queue deduplicates those calls.
             if (!watches.scans.isEmpty()) {
@@ -74,11 +77,10 @@ public final class NativeCubicSkylight {
                 var pos = new ChunkPos(key);
                 var full = com.terminaldetector.drmd.world.access.CubicAvailability.loadedColumn(world, pos.x, pos.z);
                 if (full != null) {
-                    scan(world, full, watches);
+                    scan(world, full, watches, relight);
                 }
             }
             if (api == null) return;
-            var relight = new HashMap<WorldChunk, int[]>();
             int urgentCount = Math.min(COLUMNS_PER_TICK, watches.urgent.size());
             for (int n = 0; n < urgentCount; n++) {
                 long key = watches.urgent.removeFirst();watches.urgentKeys.remove(key);
@@ -118,12 +120,33 @@ public final class NativeCubicSkylight {
 
     public static void close() { WORLDS.clear(); }
 
-    private static void scan(ServerWorld world, WorldChunk chunk, Watches watches) {
+    private static void scan(ServerWorld world, WorldChunk chunk, Watches watches, Map<WorldChunk, int[]> relight) {
         var sky = chunk.getChunkSkyLight();
         if (!api.ext.isInstance(sky)) return;
         try {
             Object state = api.column.invoke(sky);
             if (state == null) return;
+            // Saved BCC cubes may retain a shadow from a previously visited orbital layer.
+            // Only inspect resident source cells, at most one 16x16 chunk per tick.
+            if (PlanetScale.of(world) != null && sky.getMaxSurfaceY() >= EarthSkySources.CEILING) {
+                var atmosphere = new EarthSkySources(chunk);
+                var light = world.getChunkManager().getLightingProvider();
+                var skyView = light.get(LightType.SKY);
+                int first = Integer.MAX_VALUE, last = Integer.MIN_VALUE;
+                for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+                    if (sky.get(x, z) < EarthSkySources.CEILING) continue;
+                    int y = atmosphere.get(x, z);
+                    if (y >= EarthSkySources.CEILING || !isFull(state, world.getSectionIndex(y - 1))
+                            || !isFull(state, world.getSectionIndex(y))) continue;
+                    var pos = new BlockPos(chunk.getPos().getStartX() + x, y, chunk.getPos().getStartZ() + z);
+                    if (skyView.getLightLevel(pos) == 15 || chunk.getBlockState(pos.down()).isAir()) continue;
+                    light.checkBlock(pos);
+                    first = Math.min(first, world.getSectionIndex(y - 1));
+                    last = Math.max(last, world.getSectionIndex(y));
+                }
+                if (first <= last) relight.put(chunk, new int[]{first, Math.min(last + 8,
+                        world.getSectionIndex(EarthSkySources.CEILING - 1))});
+            }
             for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) {
                 int cached = (Integer) api.occlusion.invoke(state, x, z);
                 if (cached <= world.getBottomY() || cached > world.getTopY()
