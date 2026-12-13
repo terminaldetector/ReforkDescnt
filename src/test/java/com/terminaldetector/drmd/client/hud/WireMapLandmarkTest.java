@@ -27,6 +27,12 @@ class WireMapLandmarkTest {
         for(var mark:Landmark.values())assertNull(mark.at(chart));
     }
 
+    @Test void pilotAndContactUseTheSameBlockAltitudeAsMissionWaypoints() {
+        var delta=WireMapRenderer.destination(new BlockPos(-7,204,-8)).subtract(12.5,11,-56.5);
+        assertEquals(193,Math.round(delta.y));
+        assertEquals(200,Math.round(delta.length()));
+    }
+
     @Test void distantReportAtFullAltitudeKeepsItsBearingInTopView(){
         var up=WireMapRenderer.bearing(new Vec3d(0,523287,0),160,50,0,1,1,0,9,311,9,91);
         var down=WireMapRenderer.bearing(new Vec3d(0,-523287,0),160,50,0,1,1,0,9,311,9,91);

@@ -37,6 +37,11 @@ public final class WireMapRenderer {
     private long contactTick=Long.MIN_VALUE;
     private Vec3d contactOrigin;
 
+    /** Both mission and contact coordinates use the pilot's foot plane. */
+    public static Vec3d destination(BlockPos target) {
+        return Vec3d.ofBottomCenter(target);
+    }
+
     /** The server nominates a destination. Its presence does not imply a loaded terrain sample. */
     public record Waypoint(Vec3d target,int objective,boolean expedition) {
         public Waypoint(Vec3d target,int objective){this(target,objective,false);}
@@ -120,7 +125,7 @@ public final class WireMapRenderer {
             }
             // Place the optional report last so it can never evict a live marker.
             if(intel!=null && width>=64 && height>=48)
-                view.landmark(Landmark.INTEL,Vec3d.ofCenter(intel).subtract(origin),pilot,pins);
+                view.landmark(Landmark.INTEL,destination(intel).subtract(origin),pilot,pins);
             view.pilot(pilot,aim);
             ctx.draw();
             // Text switches render layers. Finish all line vertices before painting badges.

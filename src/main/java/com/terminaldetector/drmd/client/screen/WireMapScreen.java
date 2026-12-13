@@ -140,9 +140,9 @@ public final class WireMapScreen extends Screen {
         WireMapRenderer.Waypoint waypoint=null;
         int mapTop=46;
         if(SubspaceScreen.hasRoute(expedition)){
-            waypoint=new WireMapRenderer.Waypoint(Vec3d.ofBottomCenter(expedition.target()),expedition.objective(),true);
+            waypoint=new WireMapRenderer.Waypoint(WireMapRenderer.destination(expedition.target()),expedition.objective(),true);
         }else if(story.available() && story.target()!=null && story.objective()>0){
-            waypoint=new WireMapRenderer.Waypoint(Vec3d.ofBottomCenter(story.target()),story.objective());
+            waypoint=new WireMapRenderer.Waypoint(WireMapRenderer.destination(story.target()),story.objective());
         }
         if(waypoint!=null)mapTop+=missionStrip(ctx,waypoint);
         var pilot=client.player;
@@ -171,7 +171,7 @@ public final class WireMapScreen extends Screen {
             if(mark!=null){
                 var pos=mark==Landmark.INTEL && intel!=null?intel.pos():chart==null?null:mark.at(chart);
                 if(pos!=null)ctx.drawTooltip(textRenderer,label("chart.position",mark.code,pos.getX(),pos.getY(),pos.getZ(),
-                        Math.round(pilot.getPos().distanceTo(Vec3d.ofCenter(pos)))),mx,my);
+                        Math.round(pilot.getPos().distanceTo(mark==Landmark.INTEL?WireMapRenderer.destination(pos):Vec3d.ofCenter(pos)))),mx,my);
             }
         }
     }
@@ -198,7 +198,7 @@ public final class WireMapScreen extends Screen {
         var pos=pin.pos();
         var name=label(pin.source()?"report.source":"report.target");
         String coords="X "+pos.getX()+"  Y "+pos.getY()+"  Z "+pos.getZ();
-        var delta=Vec3d.ofCenter(pos).subtract(client.player.getPos());
+        var delta=WireMapRenderer.destination(pos).subtract(client.player.getPos());
         long dy=Math.round(delta.y);
         var range=label("report.range",Math.round(delta.length()),dy>0?"+"+dy:Long.toString(dy));
         int x=14+textRenderer.getWidth(name)+11;
