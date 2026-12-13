@@ -91,6 +91,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         return surface == null ? List.of() : surface.clientFaces();
     }
     private Map<BlockPos,BodyBounds> cellBounds=Map.of();
+    private BodyBounds gravityHull;
     private CompoundCollider collider=new CompoundCollider(List.of());
     private Map<Long,CompoundCollider> colliderSections=Map.of();
     private final AabbTree<BlockPos> blockIndex=new AabbTree<>();
@@ -396,6 +397,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             perCell.put(cell.pos(),bounds);blockIndex.update(cell.pos(),bounds);
         }
         cellBounds=Collections.unmodifiableMap(perCell);
+        gravityHull=perCell.size()<256?null:perCell.values().stream().reduce(BodyBounds::union).orElse(null);
         orbitalHull = null; // Material edits change the silhouette and can shift the mass centre.
         localAim=cellBounds.values().stream().min(Comparator.comparingDouble(b->b.centre().minus(centre).lengthSquared())).map(BodyBounds::centre).orElse(centre);
         var sections=dirty==null?new HashMap<Long,CompoundCollider>():new HashMap<>(colliderSections);
@@ -1207,6 +1209,22 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                     result.add(rotation.rotate(new Vec3(x,y,z).minus(centre)).plus(position));
         return result;
     }
+    // A compact tower touching a floor needs no terrain queries for its upper storeys.
+    // Use the highest possible contact plane in the signed world support direction.
+    // Sparse volumes or unloaded corners retain the per-cell path without loading chunks.
+    private double supportPlane(int axis,double sign) {
+        if(gravityHull==null)return Double.POSITIVE_INFINITY;
+        Box broad=minecraft(OrientedBox.local(gravityHull,body.position(),centre,body.rotation()).bounds()).expand(1e-6);
+        double volume=broad.getLengthX()*broad.getLengthY()*broad.getLengthZ();
+        if(volume>Math.min(65536,8*cells.size())||!collisionRegionAvailable(broad))return Double.POSITIVE_INFINITY;
+        double highest=Double.NEGATIVE_INFINITY;
+        for(var shape:getWorld().getBlockCollisions(this,broad)) {
+            Box obstacle=shape.getBoundingBox();
+            highest=Math.max(highest,sign>0?boxMax(obstacle,axis):-boxMin(obstacle,axis));
+        }
+        return highest;
+    }
+
     /**
      * The local-gravity floor may be a world floor, wall or ceiling. Resolve against the cardinal
      * face most aligned with local UP, transfer point impulses there and keep tangential motion.
@@ -1218,15 +1236,22 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         int axis=dominantAxis(up);double sign=component(up,axis)>=0?1:-1;
         Vec3 normal=axisVector(axis,sign);
         List<Vec3> contacts=new ArrayList<>();double lift=0;
+        double plane=supportPlane(axis,sign);
+        if(plane==Double.NEGATIVE_INFINITY)return false;
+        boolean bounded=Double.isFinite(plane);
+        Vec3 localNormal=body.rotation().inverse().rotate(normal);
+        double localPlane=plane-normal.dot(body.position())+localNormal.dot(centre)+1e-6;
+        Vec3 oldNormal=previous.inverse().rotate(normal);
+        double oldOrigin=normal.dot(before)-oldNormal.dot(centre);
         for(Cell cell:cells) {
+            var local=cellBounds.get(cell.pos());
+            if(bounded&&local.nearestProjection(localNormal)>localPlane)continue;
             Box bounds=box(cell);
-            if(!collisionRegionAvailable(bounds))return false;
-            List<Vec3> oldCorners=corners(cell,before,previous);
-            double previousNear=sign>0
-                ? oldCorners.stream().mapToDouble(p->component(p,axis)).min().orElseThrow()
-                : oldCorners.stream().mapToDouble(p->component(p,axis)).max().orElseThrow();
-            List<Vec3> currentCorners=corners(cell,body.position(),body.rotation());
+            if(!bounded&&!collisionRegionAvailable(bounds))return false;
+            double previousNear=sign*(oldOrigin+local.nearestProjection(oldNormal));
+            List<Vec3> currentCorners=null;
             for(var shape:getWorld().getBlockCollisions(this,bounds.contract(1e-6))) {
+                if(currentCorners==null)currentCorners=corners(cell,body.position(),body.rotation());
                 Box obstacle=shape.getBoundingBox();
                 double surface=sign>0?boxMax(obstacle,axis):boxMin(obstacle,axis);
                 double currentNear=sign>0?boxMin(bounds,axis):boxMax(bounds,axis);

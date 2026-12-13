@@ -11,6 +11,14 @@ public record BodyBounds(Vec3 min,Vec3 max) {
     }
     public Vec3 centre(){return min.plus(max.minus(min).scaled(.5));}
     public Vec3 half(){return max.minus(min).scaled(.5);}
+    /** Minimum dot product on the rotated cell along the support normal. */
+    public double nearestProjection(Vec3 localNormal) {
+        var lo=min;var hi=max;
+        return localNormal.x()*(localNormal.x()>=0?lo.x():hi.x())
+             + localNormal.y()*(localNormal.y()>=0?lo.y():hi.y())
+             + localNormal.z()*(localNormal.z()>=0?lo.z():hi.z());
+    }
+
     public boolean intersects(BodyBounds b) {
         return intersects(b.min.x(),b.min.y(),b.min.z(),b.max.x(),b.max.y(),b.max.z());
     }

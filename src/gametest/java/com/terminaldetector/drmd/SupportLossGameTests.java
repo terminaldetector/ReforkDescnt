@@ -98,7 +98,8 @@ public final class SupportLossGameTests {
             if(start[0]<0) {
                 if(!chunks.entityTicking(floor.add(-10,0,-10),floor.add(10,0,10),bamboo))return;
                 start[0]=world.getTime();
-                world.setBlockState(floor.down(2),Blocks.BEDROCK.getDefaultState(),2);
+                for (int x=-10;x<=10;x++) for (int z=-10;z<=10;z++)
+                    world.setBlockState(floor.add(x,-2,z),Blocks.BEDROCK.getDefaultState(),2);
                 world.setBlockState(floor.down(),Blocks.BRICKS.getDefaultState(),2);
                 // Eight storeys with slabs at each level and a hollow interior.
                 for (int y=0;y<32;y++) for(int x=-10;x<=10;x++) for(int z=-10;z<=10;z++) {
@@ -119,7 +120,7 @@ public final class SupportLossGameTests {
                 world.breakBlock(floor.down(),false);
                 return;
             }
-            if(world.getTime()-start[0]<36)return;
+            if(world.getTime()-start[0]<45)return;
             var bodies=BodySpatialIndex.query(world,new Box(floor).expand(64)).stream()
                     .filter(BlockBodyEntity::physicsGravity).toList();
             var blocks=bodies.stream().flatMap(b->b.cells().stream()).toList();
@@ -134,7 +135,12 @@ public final class SupportLossGameTests {
                     && b.canUseLocalBlock(p.pos()))),"working trapdoor"+detail);
             c.assertTrue(world.getBlockState(floor).isAir()&&world.getBlockState(floor.east(10).up(31)).isAir(),
                     "a full column was transferred"+detail);
-            System.out.println("HIGH_RISE_PASS"+detail);
+            var building=bodies.stream().filter(b->b.cells().size()==count[0]+1).findFirst().orElseThrow();
+            // Use the centre rather than a particular local cell: the assembly origin may vary.
+            double initialY=floor.getY()+(8*441*14.5+8*3*80*16.5+32.5)/5449.0;
+            double drop=initialY-building.physicsCentre().y;
+            c.assertTrue(drop>.8 && drop<1.2,"large body lands on its floor without tunneling, drop="+drop);
+            System.out.println("HIGH_RISE_PASS"+detail+" drop="+drop);
             bodies.forEach(BlockBodyEntity::discard);
             chunks.close();
             c.complete();
