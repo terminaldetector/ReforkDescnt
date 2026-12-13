@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.world.threat;
 
+import com.terminaldetector.drmd.world.level.PlanetGeology.Zone;
 import net.minecraft.nbt.*;
 import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.server.world.ServerWorld;
@@ -16,6 +17,7 @@ public final class SurvivalThreatState extends PersistentState {
     private final Map<UUID,Long> victims=new HashMap<>();
     private SiegePlans siegePlans=new SiegePlans();
     private ReconAdmissions recon=new ReconAdmissions();
+    private DistrictLedger districts=new DistrictLedger();
     private NbtCompound opaqueRoot;
     /** Unknown whole-state versions retain all original fields and cannot mint authority. */
     public boolean available(){return opaqueRoot==null;}
@@ -37,6 +39,22 @@ public final class SurvivalThreatState extends PersistentState {
     boolean hasActor(UUID id){return actors.containsKey(id);}
     Actor actor(UUID id){return actors.get(id);}
     boolean matches(UUID id,UUID owner,long expires){return Objects.equals(actors.get(id),new Actor(owner,expires));}
+    DistrictLedger.Power power(Zone zone){return districts.power(zone);}
+    void observePower(Zone zone,DistrictLedger.Power power){
+        if(available() && districts.observe(zone,power))markDirty();
+    }
+    /** Claim first, then report an intrusion to the existing finite alarm machine. A depot
+     * is not a dead victim, does not overwrite a pending alarm and grants no extra patrol slots. */
+    boolean openDepot(Zone zone,UUID owner,ThreatProgress.Point at,long now,boolean alarmsEnabled) {
+        if(!available() || now<0 || !districts.claim(zone))return false;
+        markDirty();
+        if(alarmsEnabled && reconAvailable() && power(zone)==DistrictLedger.Power.ONLINE
+                && rosterSize(owner)==0 && !timed(owner)){
+            var progress=player(owner);
+            if(progress!=null && !progress.snapshot().pending())progress.alarm(now,at);
+        }
+        return true;
+    }
     public boolean alarm(UUID owner,UUID victim,ThreatProgress.Point at,long now){
         if(!reconAvailable())return false;
         if(now<0)throw new IllegalArgumentException("negative world clock");
@@ -121,6 +139,7 @@ public final class SurvivalThreatState extends PersistentState {
             var a=roster.getCompound(id);var owner=a.getUuid("owner");if(result.players.containsKey(owner)&&result.rosterSize(owner)<ThreatProgress.PATROL_SIZE)result.actors.put(UUID.fromString(id),new Actor(owner,a.getLong("expires")));
         }catch(RuntimeException ignored){}
         var seen=n.getCompound("victims");if(seen.getKeys().size()<=MAX_VICTIMS)for(var id:seen.getKeys())try{long expiry=seen.getLong(id);if(expiry>=0)result.victims.put(UUID.fromString(id),expiry);}catch(RuntimeException ignored){}
+        result.districts=DistrictLedger.read(n.get("earthDistricts"));
         result.siegePlans=SiegePlans.read(n.get("siegePlans"),result.actors.keySet());
         result.recon=ReconAdmissions.read(n.get("recon"),result.players.keySet(),result.actors);
         return result;
@@ -133,6 +152,7 @@ public final class SurvivalThreatState extends PersistentState {
         for(var e:new TreeMap<>(players).entrySet()){var p=e.getValue().snapshot();var tag=new NbtCompound();tag.putString("phase",p.phase().name());tag.putLong("played",p.played());tag.putLong("since",p.since());tag.putLong("until",p.until());tag.putLong("encounterEnds",p.encounterEnds());tag.putLong("alarmAt",p.alarmAt());tag.putLong("lastSeen",p.lastSeen());tag.putBoolean("pending",p.pending());tag.putInt("spawned",p.spawned());tag.put("origin",point(p.origin()));tag.put("known",point(p.known()));data.put(e.getKey().toString(),tag);}n.put("players",data);
         var roster=new NbtCompound();for(var e:new TreeMap<>(actors).entrySet()){var tag=new NbtCompound();tag.putUuid("owner",e.getValue().owner);tag.putLong("expires",e.getValue().expires);roster.put(e.getKey().toString(),tag);}n.put("actors",roster);
         var seen=new NbtCompound();for(var e:new TreeMap<>(victims).entrySet())seen.putLong(e.getKey().toString(),e.getValue());n.put("victims",seen);
+        var districtData=districts.write();if(districtData==null)n.remove("earthDistricts");else n.put("earthDistricts",districtData);
         var extension=siegePlans.write();if(extension==null)n.remove("siegePlans");else n.put("siegePlans",extension);
         var reconExtension=recon.write();if(reconExtension==null)n.remove("recon");else n.put("recon",reconExtension);return n;
     }

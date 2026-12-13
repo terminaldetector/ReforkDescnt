@@ -31,6 +31,23 @@ class EarthReliefTest {
         }
     }
 
+    @Test void scaledOceansFollowTheSphereAndPreserveTheWaterDepthOnTheWire() {
+        for (var scale : com.terminaldetector.drmd.world.level.PlanetScale.values()) {
+            var coast = EarthRelief.coast(scale, 3123);
+            byte[] data = coast.encode();
+            assertEquals(EarthRelief.BYTES, data.length);
+            var copy = EarthRelief.decode(data);
+            assertTrue(copy.spherical());
+            assertArrayEquals(data, copy.encode());
+            assertTrue(copy.elevation(8,-128) < -10);
+            assertEquals(63, copy.height(8,-128));
+            assertTrue(copy.height(8192,-8192) < 0);
+            assertEquals(SurfaceSection.NO_HEIGHT, copy.height(8193, 0));
+            data[2] = 0;
+            assertThrows(IllegalArgumentException.class, () -> EarthRelief.decode(data));
+        }
+    }
+
     @Test void rejectInvalidHeightsAndLengths() {
         assertThrows(IllegalArgumentException.class, () -> EarthRelief.decode(new byte[EarthRelief.BYTES-1]));
         byte[] invalid = new byte[EarthRelief.BYTES];

@@ -29,6 +29,28 @@ public record FlightEnvironment(float accelerationMultiplier,float dragCoefficie
         return pull == Vec3d.ZERO ? pull : pull.multiply(nominalGravity * seconds);
     }
 
+    public static FlightEnvironment resolve(World world, Vec3d position, float accelerator, float speed, float drag) {
+        if (!ContinuumAltitudeProfile.applies(world)) return resolve(world, position.y, accelerator, speed, drag);
+        var air = AtmosphereColumn.sampleContinuum(world, position.x, position.y, position.z);
+        return resolve(accelerator, speed, drag, air.thrustScale(), air.airDrag());
+    }
+
+    public static Vec3d windImpulse(World world, Vec3d position, Vec3d velocity, double seconds) {
+        var wind = com.terminaldetector.drmd.world.atmosphere.RegionalWeather.sample(world, position).wind();
+        if (wind == Vec3d.ZERO) return Vec3d.ZERO;
+        return windImpulse(velocity, wind, seconds);
+    }
+
+    // Subtract still-air loading already applied by the flight integrator. Only the
+    // incremental crosswind pressure acts here. Retain acceleration and inertia limits.
+    static Vec3d windImpulse(Vec3d velocity, Vec3d wind, double seconds) {
+        if (!(seconds > 0) || !Double.isFinite(seconds) || wind.lengthSquared() < 1e-10) return Vec3d.ZERO;
+        var relative = velocity.subtract(wind);
+        var pressure = velocity.multiply(velocity.length()).subtract(relative.multiply(relative.length()));
+        double rate = Math.min(.009, 4 / Math.max(1, pressure.length()));
+        return pressure.multiply(rate * seconds);
+    }
+
     public static FlightEnvironment resolve(World world, double y, float accelerator, float speed, float drag) {
         if (ContinuumAltitudeProfile.applies(world)) {
             var air = AtmosphereColumn.sampleContinuum(y, world.getTopY());

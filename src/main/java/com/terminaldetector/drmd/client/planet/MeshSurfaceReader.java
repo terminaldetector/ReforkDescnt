@@ -40,7 +40,7 @@ final class MeshSurfaceReader {
                 : section.height(SectionKey.cellInSection(x, level), SectionKey.cellInSection(z, level));
         if (h != SurfaceSection.NO_HEIGHT || relief == null) return h;
         short estimate = relief.height(x, z);
-        return estimate == SurfaceSection.NO_HEIGHT ? estimate : (short) Math.max(PlanetMap.SEA_LEVEL, estimate);
+        return relief.spherical() || estimate == SurfaceSection.NO_HEIGHT ? estimate : (short) Math.max(PlanetMap.SEA_LEVEL, estimate);
     }
 
     int colour(double worldX, double worldZ, int level) {
@@ -49,8 +49,14 @@ final class MeshSurfaceReader {
         int col = SectionKey.cellInSection(x, level), row = SectionKey.cellInSection(z, level);
         if (section != null && section.known(col, row)) return section.colour(col, row);
         if (relief == null) return 0;
-        short h = relief.height(x, z);
+        short h = relief.elevation(x, z);
         if (h == SurfaceSection.NO_HEIGHT) return 0;
+        if (relief.spherical()) {
+            if (h < -12) return 0x123e68;
+            if (h < -1) return 0x24638a;
+            if (h <= 2) return 0xbfa978;
+            return h > 27 ? 0x77756b : 0x49773e;
+        }
         if (h < 49) return 0x123e68;
         if (h < PlanetMap.SEA_LEVEL) return 0x24638a;
         if (h < 66) return 0xac9e6d;

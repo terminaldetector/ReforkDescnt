@@ -1,5 +1,6 @@
 """Optional NeoForge / Create target. Share the Forge pipeline's verified vanilla, mappings and tools."""
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 import hashlib
@@ -15,6 +16,29 @@ VERSION = '21.1.219'
 INSTALLER = '140df0fa17fd438848051ecfa3d091081515ad12bfe34fa126405037ba01de44'
 CREATE = 'ef87fe5709f1ba1f5b8bb20a2925b5afb4669e178fd6d8bf10c167759eefe37a'
 CREATE_URL = 'https://cdn.modrinth.com/data/LNytGWDc/versions/UjX6dr61/create-1.21.1-6.0.10.jar'
+
+
+# Pinned compile-only types and their Java supertypes. Neither Create nor Ponder
+# is copied into the mod. Changing this list invalidates the remapped classpath.
+CREATE_TYPES = (
+    'api/contraption/BlockMovementChecks', 'content/equipment/wrench/IWrenchable',
+    'content/kinetics/base/IRotate', 'content/kinetics/base/KineticBlockEntity',
+    'foundation/blockEntity/SmartBlockEntity', 'foundation/blockEntity/CachedRenderBBBlockEntity',
+    'foundation/blockEntity/SyncedBlockEntity', 'foundation/utility/IInteractionChecker',
+    'api/equipment/goggles/IHaveGoggleInformation', 'api/equipment/goggles/IHaveHoveringInformation',
+    'api/equipment/goggles/IHaveCustomOverlayIcon', 'api/schematic/nbt/PartialSafeNBT',
+    'api/schematic/requirement/SpecialBlockEntityItemRequirement',
+)
+PONDER_TYPE = 'net/createmod/ponder/api/VirtualBlockEntity.class'
+
+
+def create_api(create, target):
+    with ZipFile(create) as src, ZipFile(target, 'w') as api:
+        for name in src.namelist():
+            if name.endswith('.class') and name.removeprefix('com/simibubi/create/')[:-6].split('$')[0] in CREATE_TYPES:
+                api.writestr(name, src.read(name))
+        with ZipFile(BytesIO(src.read('META-INF/jarjar/ponder-neoforge-1.0.82+mc1.21.1.jar'))) as ponder:
+            api.writestr(PONDER_TYPE, ponder.read(PONDER_TYPE))
 
 
 def cp(paths):
@@ -51,7 +75,8 @@ def prepare(forge, work, offline):
                   if 'natives-' not in a['downloads']['artifact']['path']]
     (work/'compile.cp').write_text('\n'.join(map(str, classpath)))
     stamp = work/'game.sha256'
-    key = hashlib.sha256((INSTALLER+CREATE+(forge/'game.sha256').read_text()).encode()).hexdigest()
+    inputs = (INSTALLER, CREATE, (forge/'game.sha256').read_text(), *CREATE_TYPES, PONDER_TYPE)
+    key = hashlib.sha256('\n'.join(inputs).encode()).hexdigest()
     if (work/'game.jar').exists() and stamp.is_file() and stamp.read_text() == key:
         return
     # Apply the pinned installer's client processors. Use local, hash-checked Mojang mappings.
@@ -90,11 +115,7 @@ def prepare(forge, work, offline):
                     ('net/minecraft/world/entity/animal/horse/AbstractHorse', 'getBodyArmorAccess')}:
                 continue
             out.write(line)
-    # Restrict compile-time references to the public movement API. No Create code ships.
-    with ZipFile(create) as src, ZipFile(work/'movement.jar', 'w') as api:
-        for name in src.namelist():
-            if name.startswith('com/simibubi/create/api/contraption/BlockMovementChecks'):
-                api.writestr(name, src.read(name))
+    create_api(create, work/'movement.jar')
     # NeoForge's patched archive contains changed classes only. Overlay on renamed vanilla.
     with ZipFile(args['PATCHED']) as patched, ZipFile(args['MC_SRG']) as base, ZipFile(work/'client.jar','w',ZIP_DEFLATED) as client:
         for name in sorted(set(patched.namelist()) | set(base.namelist())):

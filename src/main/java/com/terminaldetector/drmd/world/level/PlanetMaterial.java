@@ -9,6 +9,7 @@ import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.registry.Registries;
+import net.minecraft.state.property.Properties;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.dynamic.CodecHolder;
 import net.minecraft.world.gen.surfacebuilder.MaterialRules;
@@ -29,19 +30,19 @@ final class PlanetMaterial extends MaterialRules implements MaterialRules.Materi
         ForgeRegistries.register(Registries.MATERIAL_RULE, Identifier.of(DescentMod.MOD_ID, "planet_material"), CODEC);
     }
     @Override public CodecHolder<PlanetMaterial> codec() { return HOLDER; }
-    @Override public BlockStateRule apply(MaterialRuleContext context) { return this::material; }
+    @Override public BlockStateRule apply(MaterialRuleContext context) {
+        long coastSeed=PlanetCoast.seed(context);
+        return (x,y,z) -> material(x,y,z,coastSeed);
+    }
 
-    private BlockState material(int x,int y,int z) {
+    private BlockState material(int x,int y,int z,long coastSeed) {
         if (y >= ContinuumAltitudeProfile.MOON_BASE_Y) return lunar(x,y,z);
         if (y >= ContinuumTerrain.SURFACE_LIMIT_Y) return null;
         double wall = PlanetGeology.passage(scale,x,y,z);
-        if (wall >= -4 && wall <= 4) {
-            if (Math.floorMod(y,64)<3 && (Math.abs(x-ContinuumTerrain.SHAFT_X)<2 || Math.abs(z)<2))
-                return Blocks.SEA_LANTERN.getDefaultState();
-            return (Math.floorMod(y,32)<4 ? Blocks.CUT_COPPER : Blocks.DEEPSLATE_TILES).getDefaultState();
-        }
-        if (y > -64 && Math.abs(x) <= 512 && Math.abs(z) <= 512) return null;
+        if (wall >= -4 && wall <= 4) return lining(scale,x,y,z);
         double depth = scale.depth(x,y,z);
+        if (depth >= -48 && depth < 54) return PlanetCoast.material(scale,x,y,z,depth,coastSeed);
+        if (y > -64 && Math.abs(x) <= 512 && Math.abs(z) <= 512) return null;
         return switch (PlanetGeology.zone(scale,depth)) {
             case SURFACE -> (depth < 6 ? Blocks.ANDESITE : Blocks.STONE).getDefaultState();
             case INDUSTRY -> Blocks.TUFF.getDefaultState();
@@ -49,6 +50,27 @@ final class PlanetMaterial extends MaterialRules implements MaterialRules.Materi
             case FORTRESS -> Blocks.BLACKSTONE.getDefaultState();
             case ENERGY -> Blocks.SMOOTH_BASALT.getDefaultState();
             case CORE -> Blocks.OBSIDIAN.getDefaultState();
+        };
+    }
+
+    static BlockState lining(PlanetScale scale,int x,int y,int z) {
+        return switch (PlanetInfrastructure.marking(scale,x,y,z)) {
+            case POWER_CELL -> Blocks.REDSTONE_BLOCK.getDefaultState();
+            // Noise generation writes quietly. Adjacent lamps start powered, then
+            // vanilla redstone handles removing or repairing the physical source.
+            case INDICATOR -> Blocks.REDSTONE_LAMP.getDefaultState().with(Properties.LIT,true);
+            case CACHE -> Blocks.WAXED_CUT_COPPER.getDefaultState();
+            case BEZEL -> Blocks.IRON_BLOCK.getDefaultState();
+            case LAMP -> Blocks.SEA_LANTERN.getDefaultState();
+            case CABLE -> Blocks.WAXED_COPPER_BLOCK.getDefaultState();
+            case RIB -> Blocks.CHISELED_DEEPSLATE.getDefaultState();
+            case WALL -> Blocks.DEEPSLATE_TILES.getDefaultState();
+            case GREEN -> Blocks.LIME_CONCRETE.getDefaultState();
+            case ORANGE -> Blocks.ORANGE_CONCRETE.getDefaultState();
+            case CYAN -> Blocks.CYAN_CONCRETE.getDefaultState();
+            case RED -> Blocks.RED_CONCRETE.getDefaultState();
+            case YELLOW, HAZARD -> Blocks.YELLOW_CONCRETE.getDefaultState();
+            case PURPLE -> Blocks.PURPLE_CONCRETE.getDefaultState();
         };
     }
 

@@ -1043,10 +1043,22 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         body.integrateForces(seconds);
         body.limitMotion();
     }
+    private long windTick = Long.MIN_VALUE;
+    private Vec3 windVelocity = NO_GRAVITY;
+
     private void accumulateOrbitalDrag(double seconds) {
-        if (!continuumOrbitalBody()) return;
-        double density = AtmosphereColumn.sampleContinuum(body.position().y(), getWorld().getTopY()).density();
-        if (density > 0 && !cellBounds.isEmpty() && body.linearVelocity().lengthSquared() > 1e-18)
+        if (!continuumOrbitalBody() || cellBounds.isEmpty()) return;
+        var position = body.position();
+        double density = AtmosphereColumn.sampleContinuum(getWorld(), position.x(), position.y(), position.z()).density();
+        if (density <= 0) return;
+        if (windTick != getWorld().getTime()) {
+            windTick = getWorld().getTime();
+            var flow = com.terminaldetector.drmd.world.atmosphere.RegionalWeather.sample(getWorld(), minecraft(position)).wind();
+            windVelocity = flow == Vec3d.ZERO ? NO_GRAVITY : pure(flow);
+        }
+        if (windVelocity != NO_GRAVITY)
+            BlockBodyAirDrag.accumulate(body, orbitalHull(), density, seconds, windVelocity);
+        else if (body.linearVelocity().lengthSquared() > 1e-18)
             BlockBodyAirDrag.accumulate(body, orbitalHull(), density, seconds);
     }
 
@@ -1062,7 +1074,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         boolean spinning = body.angularMomentum().lengthSquared() > 0;
         boolean moving = spinning || OrbitalReentryThermal.canHeat(velocity.lengthSquared());
         double density = moving && !cellBounds.isEmpty()
-                ? AtmosphereColumn.sampleContinuum(body.position().y(), getWorld().getTopY()).density() : 0;
+                ? AtmosphereColumn.sampleContinuum(getWorld(), body.position().x(), body.position().y(), body.position().z()).density() : 0;
         double exposure = 0;
         if (density > 0) {
             var inverse = body.rotation().inverse();

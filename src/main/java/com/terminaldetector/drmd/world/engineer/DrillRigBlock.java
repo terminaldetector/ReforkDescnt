@@ -77,6 +77,8 @@ public class DrillRigBlock extends Block {
 	protected void scheduledTick(BlockState state, ServerWorld world, BlockPos pos, Random random) {
 		if (!state.get(ACTIVE)) return;
 		world.scheduleBlockTick(pos, this, PULSE_TICKS);
+		// A passing lightning pulse briefly trips an exposed motor. Its next tick is already scheduled.
+		if (com.terminaldetector.drmd.world.atmosphere.RegionalWeather.interference(world, pos)) return;
 
 		BlockPos target = findCutFace(world, pos);
 		if (target == null) {

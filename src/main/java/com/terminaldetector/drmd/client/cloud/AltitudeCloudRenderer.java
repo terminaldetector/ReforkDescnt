@@ -7,6 +7,7 @@ import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.world.level.WorldModeAuthority;
 import com.terminaldetector.drmd.world.compat.DistantHorizonsCompat;
 import com.terminaldetector.drmd.client.sky.SkyContinuum;
+import com.terminaldetector.drmd.client.sky.RegionalCloudRenderer;
 import com.terminaldetector.drmd.client.presentation.Ps1WorldFog;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.config.DescentConfig;
@@ -56,6 +57,7 @@ public final class AltitudeCloudRenderer {
     public static Stats stats(){return new Stats(epoch,target==null?0:target.framebuffer,target==null?0:target.texture,target==null?0:target.width,target==null?0:target.height,ownerMain,valid,hasFarSource,farDraws,replacements,fallbacks,lastFallback,viewerAltitude,eyeAltitude,selectedWeight,focusedEntityId,thirdPerson,focusStatus,selectedDepthCeiling);}
     public static void register(){
         AltitudeCloudShaders.register();
+        RegionalCloudRenderer.register();
         WorldRenderEvents.START.register(ctx->{
             if (OffscreenWorldView.busy()) return;
             epoch++;valid=false;hasFarSource=false;scopeDepth=0;failed=false;
@@ -99,7 +101,8 @@ public final class AltitudeCloudRenderer {
     }
 
     public static boolean hideCloudLayer() {
-        return visibility(MinecraftClient.getInstance()) <= 0f;
+        var client = MinecraftClient.getInstance();
+        return RegionalCloudRenderer.active(client.world) || visibility(client) <= 0f;
     }
 
     public static boolean suppressExternalClouds() {

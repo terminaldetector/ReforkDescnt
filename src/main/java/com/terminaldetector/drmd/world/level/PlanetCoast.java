@@ -1,0 +1,100 @@
+package com.terminaldetector.drmd.world.level;
+
+import com.terminaldetector.drmd.mixin.CoastNoiseAccessor;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
+import net.minecraft.registry.RegistryKey;
+import net.minecraft.registry.RegistryKeys;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.math.noise.DoublePerlinNoiseSampler;
+import net.minecraft.world.gen.densityfunction.DensityFunction;
+import net.minecraft.world.gen.noise.NoiseConfig;
+
+/** Seeded, three-dimensional coastline. Sampling a direction on the reference sphere
+ * makes the bottom of each sea independent of the radial sample depth. */
+public final class PlanetCoast {
+    private static final RegistryKey<DoublePerlinNoiseSampler.NoiseParameters> FAULT =
+            RegistryKey.of(RegistryKeys.NOISE_PARAMETERS, Identifier.of("drmd", "continuum_faults"));
+    private static final DensityFunction.NoisePos ORIGIN = new DensityFunction.UnblendedNoisePos(0,0,0);
+    static final int SEA_DEPTH = 1;
+    static final int MAX_BASIN = 34;
+    private PlanetCoast() {}
+
+    // (0,0,0) is invariant under the router's XZ/Y multipliers. No global seed,
+    // generator thread state or full-sized climate map is retained.
+    static long seed(DensityFunction fault) {
+        return Double.doubleToLongBits(fault.sample(ORIGIN));
+    }
+
+    static long seed(Object context) {
+        return seed(((CoastNoiseAccessor) context).drmd$coastNoise());
+    }
+
+    public static long seed(NoiseConfig config) {
+        return Double.doubleToLongBits(config.getOrCreateSampler(FAULT).sample(0,0,0));
+    }
+
+    private static final long X = 0x9e3779b97f4a7c15L, Y = 0xbf58476d1ce4e5b9L, Z = 0x94d049bb133111ebL;
+    private static double value(long h) {
+        h = (h ^ (h >>> 30)) * Y;
+        h = (h ^ (h >>> 27)) * Z;
+        return ((h ^ (h >>> 31)) >>> 11) * 0x1.0p-52 - 1;
+    }
+
+    private static double fade(double t) { return t * t * (3 - 2*t); }
+    private static double lerp(double a, double b, double f) { return a + (b-a)*f; }
+
+    private static double noise(long seed, double x, double y, double z) {
+        int i = (int)Math.floor(x), j = (int)Math.floor(y), k = (int)Math.floor(z);
+        double u = fade(x-i), v = fade(y-j), w = fade(z-k);
+        long h = seed + i*X + j*Y + k*Z;
+        return lerp(lerp(lerp(value(h),value(h+X),u),lerp(value(h+Y),value(h+Y+X),u),v),
+                lerp(lerp(value(h+Z),value(h+Z+X),u),lerp(value(h+Y+Z),value(h+Y+Z+X),u),v),w);
+    }
+
+    /** Height relative to the geological surface. The sea lies one block below it. */
+    public static double height(PlanetScale scale, double x, double y, double z, double depth, long seed) {
+        double radius = scale.earthRadius();
+        double inv = 1 / (radius - depth);
+        double u = x*inv, v = (y-scale.earthCenterY())*inv, w = z*inv;
+        double macro = noise(seed, u*11, v*11, w*11);
+        double shelves = noise(seed+X, u*53, v*53, w*53);
+        double detail = noise(seed+Y,u*radius/128,v*radius/128,w*radius/128);
+        double height = Math.clamp(54*macro + 20*shelves + 6*detail - 13, -MAX_BASIN, 36);
+        // A dry landing headland leads east to both entrances. The northern bay is
+        // present even on continental seeds. Blend into the native coast over 160 m.
+        if (v > 0 && Math.abs(x)<640 && Math.abs(z)<640) {
+            double east = u*radius, south = w*radius;
+            double edge = Math.max(Math.abs(east-112), Math.abs(south-8));
+            double weight = fade(Math.clamp((432-edge)/160,0,1));
+            double shore = south + 56 + 10*detail + 5*noise(seed+Z,east/60,0,south/60);
+            double cape = lerp(-21 + 6*detail, 5 + 3*detail, fade(Math.clamp((shore+52)/92,0,1)));
+            double landing = Math.max(Math.abs(east-8),Math.abs(south-8));
+            cape = lerp(4.5,cape,fade(Math.clamp((landing-22)/28,0,1)));
+            height = lerp(height,cape,weight);
+        }
+        return height;
+    }
+
+    static BlockState material(PlanetScale scale, int x, int y, int z, double depth, long seed) {
+        if (depth > MAX_BASIN + 5) return Blocks.STONE.getDefaultState();
+        double relief = height(scale,x,y,z,depth,seed);
+        double cover = depth + relief;
+        if (cover < 0 && depth >= SEA_DEPTH) return Blocks.WATER.getDefaultState();
+        if (cover > 4) return Blocks.STONE.getDefaultState();
+        if (relief <= 1.5) {
+            // Sandstone stays attached on the lower hemisphere, unlike falling sand.
+            return (relief < -12 ? Blocks.CLAY : Blocks.SANDSTONE).getDefaultState();
+        }
+        if (relief > 27) return Blocks.ANDESITE.getDefaultState();
+        if (cover < 1.2 && y > scale.earthCenterY()) return Blocks.GRASS_BLOCK.getDefaultState();
+        return Blocks.DIRT.getDefaultState();
+    }
+
+    /** Beyond the sea surface ordinary -Y gravity would drain water into space. */
+    public static boolean crossesSea(PlanetScale scale, int x, int y, int z, int tx, int ty, int tz) {
+        double r = scale.earthRadius() - SEA_DEPTH;
+        double a = y - scale.earthCenterY(), b = ty - scale.earthCenterY();
+        return (double)x*x + a*a + (double)z*z <= r*r && (double)tx*tx + b*b + (double)tz*tz > r*r;
+    }
+}

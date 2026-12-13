@@ -55,3 +55,7 @@ Terrarium License v1 defines files under `resources/data` as Code and licenses t
 
 ## Cubism
 PlanetScale uses the north-pole reference height and centre convention of CubePlanetMath from [Cubism](https://github.com/CoolpickB/Cubism/tree/9fd9a0b30a1a357697ca39ea376d9e1293aef815), Copyright (c) 2026 Coolpick. The MIT license is included in META-INF/LICENSE-Cubism.
+
+## Regional weather
+
+StormFront adapts the oriented footprint, smooth falloff and lifecycle of StormSystem from [Stormcell](https://github.com/Romoslayer/Stormcell/tree/a5f6d5db3dcd00b340c70e1b0b3a3c41d968ad9d), Copyright (c) 2026 Romoslayer. The MIT license of this snapshot is included in META-INF/LICENSE-Stormcell. Ungravity supplies the spherical front placement, shared clock, local exposure, renderer and physical response.

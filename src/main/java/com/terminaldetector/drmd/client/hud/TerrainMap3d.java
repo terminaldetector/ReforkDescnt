@@ -8,6 +8,7 @@ import com.terminaldetector.drmd.network.TerrainImpactSync;
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
 import com.terminaldetector.drmd.world.WorldRules;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.layer.WorldLayer;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
@@ -46,6 +47,10 @@ public final class TerrainMap3d {
 	public static boolean isOpen() { return open; }
 
 	public static void toggle() {
+		if (InfrastructureNavigation.openPicker(MinecraftClient.getInstance())) {
+			open = false;
+			return;
+		}
 		open = !open;
 		if (open) {
 			scanAge = 999;
@@ -61,7 +66,7 @@ public final class TerrainMap3d {
 		}
 	}
 
-	public static void close() { open = false; SECTIONS.clear(); impactMap = null; }
+	public static void close() { open = false; SECTIONS.clear(); impactMap = null; InfrastructureNavigation.reset(); }
 
 	public static void registerImpactMarkers() {
 		ClientPlayNetworking.registerGlobalReceiver(TerrainImpactSync.Snapshot.ID, (payload, context) -> {
@@ -81,11 +86,11 @@ public final class TerrainMap3d {
 		return SECTIONS;
 	}
 
-	/** Allowed when piloting Pyro GX, or 6DoF enabled (ship systems online). */
+	/** On foot the same chord opens the Continuum route picker only. */
 	public static boolean canUse(ClientPlayerEntity player) {
 		if (player == null) return false;
 		if (player.getVehicle() instanceof PyroShipEntity) return true;
-		return DescentClientState.enabled;
+		return DescentClientState.enabled || PlanetScale.of(player.getWorld()) != null;
 	}
 
 	public static void tick(MinecraftClient mc) {
@@ -93,8 +98,9 @@ public final class TerrainMap3d {
 			close();
 			return;
 		}
+		InfrastructureNavigation.tick(mc);
 		if (!open) return;
-		if (!canUse(mc.player)) {
+		if (!DescentClientState.enabled && !(mc.player.getVehicle() instanceof PyroShipEntity)) {
 			open = false;
 			return;
 		}

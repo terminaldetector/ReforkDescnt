@@ -107,6 +107,7 @@ public final class DescentHud {
 		if (mc.player == null || mc.world == null || mc.options.hudHidden || mc.currentScreen != null) return;
 
 		int top = renderReactorSyncStrip(ctx, mc) ? 22 : SIDE_MARGIN;
+        top = InfrastructureNavigation.draw(ctx, mc, top, tickDelta);
 
 		if (!DescentClientState.enabled) return;
 		// 2D canopy always when flying — 3D frame can fail under some pipelines; this never does.

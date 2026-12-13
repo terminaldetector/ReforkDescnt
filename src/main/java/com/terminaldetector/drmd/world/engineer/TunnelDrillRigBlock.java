@@ -78,6 +78,8 @@ public class TunnelDrillRigBlock extends Block {
 	protected void scheduledTick(BlockState state, ServerWorld world, BlockPos pos, Random random) {
 		world.scheduleBlockTick(pos, this, PULSE_TICKS);
 		if (!state.get(ACTIVE)) return;
+		// A passing lightning pulse briefly trips an exposed motor. Its next tick is already scheduled.
+		if (com.terminaldetector.drmd.world.atmosphere.RegionalWeather.interference(world, pos)) return;
 
 		Direction face = state.get(FACING);
 		// Scan ahead for the next solid face within MAX_LENGTH.

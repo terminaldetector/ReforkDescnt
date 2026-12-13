@@ -7,7 +7,6 @@ import com.terminaldetector.drmd.client.planet.PlanetClientState;
 import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
 import com.terminaldetector.drmd.world.atmosphere.AtmosphereColumn;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
-import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.store.SurfaceSection;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.forge.loader.PlatformLoader;
@@ -33,10 +32,7 @@ public final class SkyContinuum {
 
     public static AtmosphereColumn.Sample sample(ClientWorld world, Vec3d position) {
         if (ContinuumAltitudeProfile.applies(world)) {
-            var scale = PlanetScale.of(world);
-            if (scale != null) return AtmosphereColumn.sample(-scale.depth(position.x, position.y, position.z),
-                    0, world.getTopY());
-            return AtmosphereColumn.sampleContinuum(position.y, world.getTopY());
+            return AtmosphereColumn.sampleContinuum(world, position.x, position.y, position.z);
         }
         return AtmosphereColumn.sample(position.y, observedGroundHeight(world, position.x, position.z), world.getTopY());
     }
@@ -46,7 +42,9 @@ public final class SkyContinuum {
         var air = sample(world, position);
         double daylight = Math.max(vanilla.x, Math.max(vanilla.y, vanilla.z));
         var upperSky = new Vec3d(0.10, 0.26, 0.63).multiply(daylight);
-        return vanilla.lerp(upperSky, air.thinning()).multiply(1 - air.vacuum());
+        var weather = RegionalCloudRenderer.local(world);
+        return vanilla.lerp(upperSky, air.thinning()).multiply(1 - air.vacuum())
+                .multiply(1 - .38 * weather.cloud()).add(.32*weather.flash(), .37*weather.flash(), .47*weather.flash());
     }
 
     /** Samples the received ground field. Unknown ground has the generator sea level as a fallback. */
@@ -76,11 +74,12 @@ public final class SkyContinuum {
     public static void applyNativeFog(ClientWorld world, Camera camera, boolean protectedView, float viewDistance) {
         if (!active(world) || protectedView || OffscreenWorldView.busy() || shaderPackActive()) return;
         float clear = 1 - sample(world, camera.getPos()).density();
-        if (clear <= 0 || !Float.isFinite(viewDistance)) return;
+        float rain = RegionalCloudRenderer.local(world).rain();
+        if ((clear <= 0 && rain <= 0) || !Float.isFinite(viewDistance)) return;
         float start = RenderSystem.getShaderFogStart();
         float end = RenderSystem.getShaderFogEnd();
-        RenderSystem.setShaderFogStart(MathHelper.lerp(clear, start, Math.max(start, viewDistance)));
-        RenderSystem.setShaderFogEnd(MathHelper.lerp(clear, end, Math.max(end, viewDistance * 1.75f)));
+        RenderSystem.setShaderFogStart(MathHelper.lerp(clear, start, Math.max(start, viewDistance)) * (1 - .75f * rain));
+        RenderSystem.setShaderFogEnd(MathHelper.lerp(clear, end, Math.max(end, viewDistance * 1.75f)) * (1 - .46f * rain));
     }
 
     /** Missing or incompatible Iris API leaves custom GL draws disabled for that installation. */

@@ -5,6 +5,7 @@ import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.input.DescentKeybinds;
 import com.terminaldetector.drmd.flight.FlightSystem;
+import com.terminaldetector.drmd.flight.ShaftTransit;
 import com.terminaldetector.drmd.flight.FlightEnvironment;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.entity.MovementType;
@@ -124,6 +125,7 @@ public final class DescentFlightMotion {
 			if (!DescentClientState.attitudeValid || !ShipAttitudeClient.isPrimed()) return vel;
 		}
 
+		Vec3d previous = vel;
 		var att = ShipAttitudeClient.get();
 		Vec3d look = att.forward();
 		Vec3d up = att.up();
@@ -134,6 +136,8 @@ public final class DescentFlightMotion {
 		float strafe = DescentKeybinds.inputStrafe();
 		float vert = DescentKeybinds.inputVertical();
 		boolean afterburner = DescentClientState.alwaysRun;
+		int shaft = afterburner && DescentKeybinds.alwaysRun.isPressed() && FlightBodyClient.active()
+				? ShaftTransit.direction(fwd, strafe, vert, look.y, up.y) : 0;
 		int abTier = com.terminaldetector.drmd.flight.AfterburnerTiers.clamp(DescentClientState.afterburnerTier);
 		// Descent afterburner cruise: hold R with idle stick still drives nose-forward.
 		if (afterburner && Math.abs(fwd) < 0.01f && Math.abs(strafe) < 0.01f && Math.abs(vert) < 0.01f) {
@@ -148,7 +152,7 @@ public final class DescentFlightMotion {
 				? com.terminaldetector.drmd.flight.AfterburnerTiers.speedMult(abTier, engAlloc) : 1f;
 		MinecraftClient mc = MinecraftClient.getInstance();
 		if(mc==null||mc.world==null||mc.player==null)return vel;
-		var environment=FlightEnvironment.resolve(mc.world,mc.player.getY(),accelMult,speedMult,DescentClientState.drag);
+		var environment=FlightEnvironment.resolve(mc.world,mc.player.getPos(),accelMult,speedMult,DescentClientState.drag);
 		accelMult=environment.accelerationMultiplier();
 		speedMult=environment.speedMultiplier();
 
@@ -172,6 +176,8 @@ public final class DescentFlightMotion {
 		}
 		Vec3d lunarImpulse = FlightEnvironment.lunarImpulse(mc.world, mc.player.getPos(), dt);
 		if (lunarImpulse != Vec3d.ZERO) vel = vel.add(lunarImpulse);
+		Vec3d wind = FlightEnvironment.windImpulse(mc.world, mc.player.getPos(), vel, dt);
+		if (wind != Vec3d.ZERO) vel = vel.add(wind);
 
 		double speed = vel.length();
 		if (speed > 1e-4) {
@@ -185,7 +191,7 @@ public final class DescentFlightMotion {
 
 		double maxSpd = DescentMod.su(DescentClientState.maxSpeed) * speedMult;
 		if (vel.length() > maxSpd) vel = vel.normalize().multiply(maxSpd);
-		return vel;
+		return shaft == 0 ? vel : ShaftTransit.apply(mc.player, previous, vel, maxSpd, shaft);
 	}
 
 	/** Hard snap after seam teleport / large authority jump — blend would lurch for seconds. */

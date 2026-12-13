@@ -152,14 +152,25 @@ public final class SmokeSystem {
             if (!source.conceals) freshDecorations[decorationCount++] = cloud;
         }
 
-        void tick() {
-            advance(plumes);
-            advance(puffs);
+        void tick() { tick(null); }
+
+        private void tick(ServerWorld world) {
+            var weather = com.terminaldetector.drmd.world.level.PlanetScale.of(world) == null ? null : world;
+            advance(plumes, weather);
+            advance(puffs, weather);
         }
 
-        private void advance(ArrayDeque<Cloud> active) {
+        private void advance(ArrayDeque<Cloud> active, ServerWorld weather) {
             for (int remaining = active.size(); remaining > 0; remaining--) {
                 var cloud = active.removeFirst();
+                // Stagger samples across the existing smoke snapshot interval. No extra particles.
+                if (weather != null && (weather.getTime() + cloud.id) % SNAPSHOT_INTERVAL == 0) {
+                    var wind = com.terminaldetector.drmd.world.atmosphere.RegionalWeather.sample(
+                            weather, new Vec3d(cloud.x, cloud.y, cloud.z)).wind();
+                    cloud.driftX += wind.x * .009;
+                    cloud.driftY += wind.y * .009;
+                    cloud.driftZ += wind.z * .009;
+                }
                 if (cloud.tick()) {
                     cloud.snapshot = null;
                     recycled.addLast(cloud);
@@ -255,7 +266,7 @@ public final class SmokeSystem {
     public static void tick(MinecraftServer server) {
         for (ServerWorld world : server.getWorlds()) {
             var clouds = WORLDS.get(world);
-            if (clouds != null) clouds.tick();
+            if (clouds != null) clouds.tick(world);
         }
     }
 

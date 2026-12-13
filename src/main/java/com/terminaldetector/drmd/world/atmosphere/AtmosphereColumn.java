@@ -21,6 +21,12 @@ public final class AtmosphereColumn {
                 || WorldLevels.isLunarColumn(world));
     }
 
+    public static Sample sampleContinuum(World world, double x, double y, double z) {
+        var scale = com.terminaldetector.drmd.world.level.PlanetScale.of(world);
+        return scale == null ? sampleContinuum(y, world.getTopY())
+                : sample(-scale.depth(x, y, z), 0, world.getTopY());
+    }
+
     public static Sample sampleContinuum(double y, int topY) {
         return sample(y, ContinuumAltitudeProfile.EARTH_REFERENCE_Y, topY);
     }

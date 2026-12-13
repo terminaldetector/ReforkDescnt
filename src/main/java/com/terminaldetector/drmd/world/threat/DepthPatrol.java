@@ -16,6 +16,15 @@ import net.minecraft.world.GameRules;
  * clock, actor caps, save-owned recon roles, damage or health of any chassis. */
 final class DepthPatrol {
     private static final String BAND = "drmd.earth.band=";
+    private static final Zone[] ZONES = Zone.values();
+    private static final String[] ZONE_TAGS = java.util.Arrays.stream(ZONES)
+            .map(zone -> BAND + zone.name()).toArray(String[]::new);
+
+    static Zone origin(DroneEntity drone) {
+        for (var zone : ZONES) if (drone.getCommandTags().contains(ZONE_TAGS[zone.ordinal()])) return zone;
+        return null;
+    }
+
     enum Unit { ORB, REPAIR, INTERCEPTOR, JET }
     private DepthPatrol() {}
 
@@ -70,33 +79,33 @@ final class DepthPatrol {
         };
     }
 
-    static DroneEntity create(ServerWorld world, Zone zone, Unit unit) {
+    static DroneEntity create(ServerWorld world, Zone zone, Unit unit, int sensorRadius) {
         DroneEntity drone = unit == Unit.JET ? ModEntities.JET.create(world) : ModEntities.ORB.create(world);
         if (drone == null) return null;
         if (unit == Unit.REPAIR) drone.applyRole(AiRole.SUPPORT);
         if (unit == Unit.INTERCEPTOR) drone.applyRole(AiRole.INTERCEPTOR);
-        drone.getAttributeInstance(EntityAttributes.GENERIC_FOLLOW_RANGE).setBaseValue(sensorRange(zone));
+        drone.getAttributeInstance(EntityAttributes.GENERIC_FOLLOW_RANGE).setBaseValue(sensorRadius);
         // Persist the origin with the actor. Moving it down a shaft cannot upgrade the salvage.
-        drone.addCommandTag(BAND + zone.name());
+        drone.addCommandTag(ZONE_TAGS[zone.ordinal()]);
         return drone;
     }
 
     /** One bonus stack at most, only on real patrol deaths. Keep the ordinary drone drops. */
     static void salvage(ServerWorld world, DroneEntity drone) {
         if (!world.getGameRules().getBoolean(GameRules.DO_MOB_LOOT)) return;
-        for (var zone : Zone.values()) {
-            if (!drone.getCommandTags().contains(BAND + zone.name())) continue;
-            int roll = drone.getRandom().nextInt(100);
-            if (roll < salvageChance(zone)) drone.dropStack(switch (zone) {
-                case SURFACE -> new ItemStack(ModItems.ENERGY_CELL);
-                case INDUSTRY -> new ItemStack(ModWorldBlocks.DRILL_RIG);
-                case RESEARCH -> new ItemStack(ModWorldBlocks.GRAVITY_SCANNER);
-                case FORTRESS -> new ItemStack(ModWorldBlocks.TUNNEL_DRILL_RIG);
-                case ENERGY -> new ItemStack(ModWorldBlocks.GRAVITY_GENERATOR);
-                case CORE -> new ItemStack(ModItems.ACCELERATOR_MODULE_RED);
-            });
-            return;
-        }
+        var zone = origin(drone);
+        if (zone != null && drone.getRandom().nextInt(100) < salvageChance(zone)) drone.dropStack(supplies(zone));
+    }
+
+    static ItemStack supplies(Zone zone) {
+        return switch (zone) {
+            case SURFACE -> new ItemStack(ModItems.ENERGY_CELL);
+            case INDUSTRY -> new ItemStack(ModWorldBlocks.DRILL_RIG);
+            case RESEARCH -> new ItemStack(ModWorldBlocks.GRAVITY_SCANNER);
+            case FORTRESS -> new ItemStack(ModWorldBlocks.TUNNEL_DRILL_RIG);
+            case ENERGY -> new ItemStack(ModWorldBlocks.GRAVITY_GENERATOR);
+            case CORE -> new ItemStack(ModItems.ACCELERATOR_MODULE_RED);
+        };
     }
 
     static int salvageChance(Zone zone) {

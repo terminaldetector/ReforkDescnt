@@ -65,9 +65,22 @@ public final class MechanicalBearingSystem {
         if(!eligible(player)||!editable(player,body,cell))return false;
         var state=body.getLocalBlock(cell);if(!usable(state))return false;
         if(isDrive(state)){
-            var updated=player.isSneaking()?state.cycle(Properties.INVERTED):state.with(Properties.POWER,((state.get(Properties.POWER)/5+1)%4)*5);
+            BlockState updated;
+            String feedback = "drive";
+            if (player.isSneaking()) updated = state.cycle(Properties.INVERTED);
+            else if (state.get(ShaftDrive.INPUT)) {
+                updated = state.with(ShaftDrive.INPUT, false).with(Properties.POWER, 0);
+                feedback = "shaft_off";
+            } else if (ShaftDrive.selected(player.getOffHandStack())) {
+                if (!Double.isFinite(ShaftDrive.sample(body, cell, state.get(MechanicalBearingBlock.FACING)))) {
+                    message(player, "shaft_missing");
+                    return false;
+                }
+                updated = state.with(ShaftDrive.INPUT, true).with(Properties.POWER, 0);
+                feedback = "shaft_on";
+            } else updated = state.with(Properties.POWER, ((state.get(Properties.POWER) / 5 + 1) % 4) * 5);
             if(!body.setLocalBlock(cell,updated))return false;
-            refreshBody(body);message(player,"drive");return true;
+            refreshBody(body);message(player,feedback);return true;
         }
         var registry=BodyJointRegistry.get(player.getServerWorld());
         if(player.isSneaking()){
@@ -144,10 +157,29 @@ public final class MechanicalBearingSystem {
         var da=drive(a,link.a(),link.kind());var db=drive(b,link.b(),link.kind());
         // Two sources on one axle are ambiguous: coast rather than grant extra torque.
         var source=da==null?db:db==null?da:null;
-        double speed=source==null?0:source.get(Properties.POWER)*(link.kind()==BodyJointConstraint.Kind.SLIDER?MAX_LINEAR_SPEED:MAX_SPEED)/15*(source.get(Properties.INVERTED)?-1:1);
-        double force=speed==0?0:link.kind()==BodyJointConstraint.Kind.SLIDER?MAX_LINEAR_FORCE:MAX_TORQUE;
+        boolean linear = link.kind() == BodyJointConstraint.Kind.SLIDER;
+        boolean coupled = source != null && source.get(ShaftDrive.INPUT);
+        double speed = 0;
+        if (coupled) {
+            var endpoint = da != null ? link.a() : link.b();
+            var facing = source.get(MechanicalBearingBlock.FACING);
+            var cell = endpoint.cell().offset(facing.getOpposite());
+            double rpm = ShaftDrive.sample(da != null ? a : b, cell, facing);
+            speed = ShaftDrive.targetSpeed(rpm, linear, source.get(Properties.INVERTED));
+        } else if (source != null) {
+            speed = source.get(Properties.POWER) * (linear ? MAX_LINEAR_SPEED : MAX_SPEED) / 15
+                    * (source.get(Properties.INVERTED) ? -1 : 1);
+        }
+        double force = driveForce(speed, linear, coupled);
+        if (link.speed() == speed && link.motorForce() == force) return link;
         registry.configure(link.id(),speed,force,link.breakForce(),link.breakTorque());return registry.find(link.id()).orElse(null);
     }
+    // Loss of an opted-in input brakes the joint with its normal force budget.
+    // Manual zero, conflicting actuators and destroyed drives still coast.
+    static double driveForce(double speed, boolean linear, boolean coupled) {
+        return speed == 0 && !coupled ? 0 : linear ? MAX_LINEAR_FORCE : MAX_TORQUE;
+    }
+
     private static void refreshBody(BlockBodyEntity body){
         var world=(ServerWorld)body.getWorld();var loaded=new HashMap<UUID,BlockBodyEntity>();for(var b:BodySpatialIndex.loaded(world))loaded.put(b.getUuid(),b);
         for(var link:BodyJointRegistry.get(world).forBody(body.getUuid())){

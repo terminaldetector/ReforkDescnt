@@ -52,3 +52,7 @@ The base of the laser drill rig uses the 16×16 steel machine casing texture by 
 The Orbital Ruins salvage store adapts the block arrangement from Ad Astra 1.16.26 for Minecraft 1.21.1. Ad Astra credits Alex Nijjar and the Ad Astra contributors. The adapted template preserves the original room layout and substitutes vanilla materials, a resolved doorway and Ungravity supplies. The source commit is `45abf0ec05ea837c3df457f42ae440b6675e9cf0`. [Source template](https://github.com/terrarium-earth/Ad-Astra/blob/45abf0ec05ea837c3df457f42ae440b6675e9cf0/src/main/resources/data/ad_astra/structure/dungeon/moon/storage.nbt)
 
 Terrarium License v1 defines files under `resources/data` as Code and licenses them under MIT. Its complete original notice is included in `META-INF/licenses/Ad-Astra-Terrarium-v1.md`. [Upstream license](https://github.com/terrarium-earth/Ad-Astra/blob/45abf0ec05ea837c3df457f42ae440b6675e9cf0/LICENSE)
+
+## Regional weather
+
+StormFront adapts the oriented footprint, smooth falloff and lifecycle of StormSystem from [Stormcell](https://github.com/Romoslayer/Stormcell/tree/a5f6d5db3dcd00b340c70e1b0b3a3c41d968ad9d), Copyright (c) 2026 Romoslayer. The MIT license of this snapshot is included in META-INF/LICENSE-Stormcell. Ungravity supplies the spherical front placement, shared clock, local exposure, renderer and physical response.

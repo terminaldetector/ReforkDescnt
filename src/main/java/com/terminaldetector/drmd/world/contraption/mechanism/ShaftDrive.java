@@ -1,0 +1,72 @@
+package com.terminaldetector.drmd.world.contraption.mechanism;
+
+import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
+import net.minecraft.item.ItemStack;
+import net.minecraft.registry.Registries;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.state.property.BooleanProperty;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
+
+import java.util.Objects;
+
+/** A rear shaft socket on an existing BlockBody drive, sampled on the server before joint solve. */
+public final class ShaftDrive {
+    static final BooleanProperty INPUT = BooleanProperty.of("shaft_input");
+    private static final Identifier WRENCH = Identifier.of("create", "wrench");
+    private static final double SOCKET_TOLERANCE = .0625;
+    private static final double MAX_CONTACT_SPEED = .125;
+    private static volatile Reader reader;
+
+    private ShaftDrive() {}
+
+    /** Signed RPM towards the drive. NaN denotes an absent shaft, zero a stopped network. */
+    @FunctionalInterface
+    public interface Reader {
+        double rpm(ServerWorld world, BlockPos shaft, Direction towardsDrive);
+    }
+
+    public static void install(Reader extension) {
+        reader = Objects.requireNonNull(extension);
+    }
+
+    static boolean available() { return reader != null; }
+
+    static boolean selected(ItemStack offHand) {
+        return available() && !offHand.isEmpty() && WRENCH.equals(Registries.ITEM.getId(offHand.getItem()));
+    }
+
+    static double sample(BlockBodyEntity body, BlockPos drive, Direction facing) {
+        var source = reader;
+        if (source == null || !(body.getWorld() instanceof ServerWorld world) || !world.getServer().isOnThread())
+            return Double.NaN;
+        var center = body.localToWorld(Vec3d.ofCenter(drive));
+        var axis = center.subtract(body.localToWorld(Vec3d.ofCenter(drive.offset(facing.getOpposite()))));
+        var rear = center.subtract(axis.multiply(.5));
+        var socket = socket(rear, axis, body.surfaceVelocityAt(rear));
+        return socket == null ? Double.NaN : source.rpm(world, socket.shaft(), socket.towardsDrive());
+    }
+
+    record Socket(BlockPos shaft, Direction towardsDrive) {}
+
+    /** Validate the actual contact plane after body rotation, including off-centre motion. */
+    static Socket socket(Vec3d rear, Vec3d axis, Vec3d velocity) {
+        if (!(velocity.lengthSquared() <= MAX_CONTACT_SPEED * MAX_CONTACT_SPEED)) return null;
+        var toward = Direction.getFacing(axis);
+        var normal = Vec3d.of(toward.getVector());
+        if (!(normal.dotProduct(axis) >= .999)) return null;
+        var shaft = BlockPos.ofFloored(rear.subtract(normal.multiply(.5)));
+        var port = Vec3d.ofCenter(shaft).add(normal.multiply(.5));
+        return rear.squaredDistanceTo(port) <= SOCKET_TOLERANCE * SOCKET_TOLERANCE ? new Socket(shaft, toward) : null;
+    }
+
+    /** Rotary reducer 24:1 or lead screw advancing a quarter block per revolution. */
+    static double targetSpeed(double rpm, boolean linear, boolean inverted) {
+        if (!Double.isFinite(rpm) || rpm == 0) return 0;
+        double speed = rpm / 60 * (linear ? .25 : 2 * Math.PI / 24);
+        double limit = linear ? MechanicalBearingSystem.MAX_LINEAR_SPEED : MechanicalBearingSystem.MAX_SPEED;
+        return Math.clamp(inverted ? -speed : speed, -limit, limit);
+    }
+}

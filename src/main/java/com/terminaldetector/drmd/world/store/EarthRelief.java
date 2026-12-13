@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.world.store;
 
+import com.terminaldetector.drmd.world.level.PlanetCoast;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import java.nio.ByteBuffer;
 import java.util.concurrent.CancellationException;
 
@@ -16,7 +18,30 @@ public final class EarthRelief {
     public static final int BYTES = SIDE * SIDE * Short.BYTES;
     private final short[] heights = new short[SIDE * SIDE];
 
-    private EarthRelief() {}
+    // Older grids store absolute Y. For spherical worlds use radial elevations:
+    // an ocean at a large X/Z can be kilometres below Y=0 even near the pole.
+    private final PlanetScale scale;
+    private EarthRelief() { this(null); }
+    private EarthRelief(PlanetScale scale) { this.scale = scale; }
+    public boolean spherical() { return scale != null; }
+
+    static EarthRelief coast(PlanetScale scale, long salt) {
+        var relief = new EarthRelief(scale);
+        for (int row = 0; row < SIDE; row++) {
+            if (Thread.currentThread().isInterrupted()) throw new CancellationException();
+            for (int col = 0; col < SIDE; col++) {
+                int x = coordinate(col), z = coordinate(row);
+                double y = relief.project(x,z,0);
+                relief.heights[row * SIDE + col] = (short) Math.round(PlanetCoast.height(scale,x,y,z,0,salt));
+            }
+        }
+        return relief;
+    }
+
+    private double project(int x, int z, double offset) {
+        double r = scale.earthRadius() + offset;
+        return scale.earthCenterY() + Math.sqrt(r*r - (double)x*x - (double)z*z);
+    }
 
     @FunctionalInterface
     interface Density { double at(int x, int y, int z); }
@@ -55,6 +80,12 @@ public final class EarthRelief {
     }
 
     public short height(int x, int z) {
+        short h = elevation(x,z);
+        if (scale == null || h == SurfaceSection.NO_HEIGHT) return h;
+        return (short)Math.round(project(x,z,Math.max(-1,h)));
+    }
+
+    public short elevation(int x, int z) {
         if (x < -RADIUS || x > RADIUS || z < -RADIUS || z > RADIUS) return SurfaceSection.NO_HEIGHT;
         int i = lower(x), j = lower(z), k = j * SIDE + i;
         double u = weight(x, i), v = weight(z, j);
@@ -65,14 +96,39 @@ public final class EarthRelief {
 
     public byte[] encode() {
         ByteBuffer b = ByteBuffer.allocate(BYTES);
-        b.asShortBuffer().put(heights);
+        if (scale == null) b.asShortBuffer().put(heights);
+        else {
+            // Same 8450-byte packet. Use an explicit scale tag, independent of enum order.
+            int tag = 0x8000 | (scale.earthDiameter()/64000 << 8);
+            for (short h : heights) b.putShort((short)(tag | (h+64)));
+        }
         return b.array();
     }
 
     public static EarthRelief decode(byte[] bytes) {
         if (bytes.length != BYTES) throw new IllegalArgumentException("Invalid relief size");
+        var buf = ByteBuffer.wrap(bytes);
+        if (bytes[0] < 0) {
+            int tag = bytes[0] & 255;
+            PlanetScale scale = switch (tag) {
+                case 0x81 -> PlanetScale.LIGHT;
+                case 0x82 -> PlanetScale.MEDIUM;
+                case 0x84 -> PlanetScale.REALISM;
+                case 0x88 -> PlanetScale.EXTREME;
+                default -> throw new IllegalArgumentException("Unknown coast profile");
+            };
+            var coast = new EarthRelief(scale);
+            for (int i = 0; i < coast.heights.length; i++) {
+                int word = buf.getShort() & 65535;
+                int h = (word & 255) - 64;
+                if ((word >>> 8) != tag || h < -34 || h > 36)
+                    throw new IllegalArgumentException("Invalid coast sample");
+                coast.heights[i] = (short)h;
+            }
+            return coast;
+        }
         var relief = new EarthRelief();
-        ByteBuffer.wrap(bytes).asShortBuffer().get(relief.heights);
+        buf.asShortBuffer().get(relief.heights);
         for (short h : relief.heights)
             if (h < 0 || h > 320) throw new IllegalArgumentException("Invalid ground height");
         return relief;

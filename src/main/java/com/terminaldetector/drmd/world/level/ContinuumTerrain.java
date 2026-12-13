@@ -117,15 +117,11 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 		double wall = PlanetGeology.passage(profile, x, y, z);
 		if (wall <= -6) return -1;
 		double density = 1;
-		if (depth < 64) {
-			// XYZ noise avoids both polar seams and vanilla's absolute-Y gradient on the far side.
-			double relief = 28 * fault.sample(pos) + 12 * gallery.sample(pos);
-			density = (depth + Math.clamp(relief,-32,36)) / 8;
-			if (y > -64 && Math.abs(x) <= 512 && Math.abs(z) <= 512) {
-				double blend = Math.clamp((512.0 - Math.max(Math.abs(x),Math.abs(z))) / 320,0,1);
-				double north = Math.max(ground.sample(pos),spawnLanding(x,y,z));
-				density = MathHelper.lerp(blend, density, Math.max(north,(depth-48)/16));
-			}
+		if (depth < 48) {
+			// Fill the union of crust and sea. The surface rule chooses the actual
+			// material, so neither vacuum nor buried galleries use a global aquifer.
+			double relief = PlanetCoast.height(profile,x,y,z,depth,PlanetCoast.seed(fault));
+			density = (depth + Math.max(relief,-PlanetCoast.SEA_DEPTH)) / 8;
 		} else if (depth > 80 && wall > 6) {
 			double ratio = depth / profile.earthRadius();
 			double width = .105 + .06 * ratio;

@@ -17,8 +17,8 @@ public enum PlanetScale {
     LIGHT(64_000, 17_500), MEDIUM(128_000, 35_000),
     REALISM(256_000, 70_000), EXTREME(512_000, 140_000);
 
-    public static final int GENERATOR_VERSION = 5;
-    public static final int CONTENT_VERSION = 1;
+    public static final int GENERATOR_VERSION = 6;
+    public static final int CONTENT_VERSION = 2;
     private static final PlanetScale[] ALL = values();
     private final int diameter;
     private final int edge;

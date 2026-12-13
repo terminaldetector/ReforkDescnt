@@ -317,7 +317,7 @@ public final class HeavyOperatorSystem {
     }
     private static void drive(BlockBodyEntity body,BlockPos cell,Direction facing,double desiredSpeed,double angularSpeed,Frame f){
         var state=body.getLocalBlock(cell);if(!state.isOf(ModWorldBlocks.ROTARY_DRIVE)||state.get(MechanicalBearingBlock.FACING)!=facing)return;
-        if(!Double.isFinite(desiredSpeed)||!Double.isFinite(angularSpeed))return;
+        if(state.get(ShaftDrive.INPUT)||!Double.isFinite(desiredSpeed)||!Double.isFinite(angularSpeed))return;
         double speed=MathHelper.clamp(desiredSpeed,-MechanicalBearingSystem.MAX_SPEED,MechanicalBearingSystem.MAX_SPEED);
         // Zero POWER is unpowered coasting, not a zero-speed servo. A physical
         // minimum reverse request brakes the existing momentum near the goal.

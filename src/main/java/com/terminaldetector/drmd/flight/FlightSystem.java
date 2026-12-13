@@ -139,6 +139,7 @@ public final class FlightSystem {
 			}
 		}
 		data.setAlwaysRun(afterburner);
+		float pilotForward = forward; // Exclude the idle afterburner cruise from shaft commands.
 		if (afterburner && Math.abs(forward) < 0.01f
 				&& Math.abs(strafe) < 0.01f && Math.abs(vertical) < 0.01f) {
 			// Corridor cruise — afterburner alone pushes forward like original Descent.
@@ -186,7 +187,7 @@ public final class FlightSystem {
 		// Atmospheric bands: thin air / near-space / End vacuum → less drag, more thrust
 		double ambientGravity = FlightEnvironment.ambientGravity(player.getWorld(), player.getY());
 		boolean endVacuum = ambientGravity == 0;
-		var environment=FlightEnvironment.resolve(player.getWorld(),player.getY(),accelMult,speedMult,effDrag);
+		var environment=FlightEnvironment.resolve(player.getWorld(),player.getPos(),accelMult,speedMult,effDrag);
 		accelMult=environment.accelerationMultiplier();
 		speedMult=environment.speedMultiplier();
 		boolean psychedelicVoid = com.terminaldetector.drmd.world.DescentWorldState
@@ -229,6 +230,8 @@ public final class FlightSystem {
 		if (g > 0) vel = vel.add(gravDir.multiply(g * dt));
 		Vec3d lunarImpulse = FlightEnvironment.lunarImpulse(player.getWorld(), player.getPos(), dt);
 		if (lunarImpulse != Vec3d.ZERO) vel = vel.add(lunarImpulse);
+		Vec3d wind = FlightEnvironment.windImpulse(player.getWorld(), player.getPos(), vel, dt);
+		if (wind != Vec3d.ZERO) vel = vel.add(wind);
 
 		// Dash
 		if (in.dash && data.getDashCooldown() <= 0 && EnergySystem.tryConsume(data, "engines", EnergySystem.DASH_COST)) {
@@ -283,6 +286,10 @@ public final class FlightSystem {
 		// Soft speed cap
 		double maxSpd = DescentMod.su(effMaxSpeed) * speedMult;
 		if (vel.length() > maxSpd) vel = vel.normalize().multiply(maxSpd);
+		if (afterburner && steering != null && anchor == null && data.getDashTimer() <= 0) {
+			int shaft = ShaftTransit.direction(pilotForward, strafe, vertical, look.y, rolledUp.y);
+			if (shaft != 0) vel = ShaftTransit.apply(player, data.getFlightVelocity(), vel, maxSpd, shaft);
+		}
 
 		data.setFlightVelocity(vel);
 

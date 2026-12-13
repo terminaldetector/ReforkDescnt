@@ -46,6 +46,7 @@ public final class SurvivalThreatDirector {
     private static final Map<ServerWorld,Frame> FRAMES=new WeakHashMap<>();
     private SurvivalThreatDirector(){}
     public static void register(){
+        DistrictPatrol.register();
         ServerTickEvents.END_WORLD_TICK.register(SurvivalThreatDirector::tick);
         ServerEntityEvents.ENTITY_LOAD.register(SurvivalThreatDirector::loaded);
         ServerLivingEntityEvents.AFTER_DEATH.register((entity,source)->{
@@ -164,6 +165,10 @@ public final class SurvivalThreatDirector {
         if(frame.sight>=SIGHT_CHECKS||drone.getTarget()!=player||!drone.isAlive()||drone.isRemoved()||drone.isAiDisabled()
             ||drone.getWorld()!=world||world.getEntity(drone.getUuid())!=drone||!eligible(world,player)
             ||!HostileEnvironment.isHostileTarget(drone,player)||drone.isTeammate(player)||!drone.canTarget(player)||drone.squaredDistanceTo(player)>96*96)return false;
+        if(DepthPatrol.origin(drone)!=null){
+            double range=drone.getAttributeValue(net.minecraft.entity.attribute.EntityAttributes.GENERIC_FOLLOW_RANGE);
+            if(!Double.isFinite(range)||range<=0||drone.squaredDistanceTo(player)>range*range)return false;
+        }
         frame.sight++;var from=drone.getEyePos();var to=player.getEyePos();
         if(!WorldEditSafety.loadedSegment(world,from,to)||world.raycast(new RaycastContext(from,to,RaycastContext.ShapeType.COLLIDER,RaycastContext.FluidHandling.NONE,drone)).getType()!=HitResult.Type.MISS)return false;
         var bodies=BodySpatialIndex.query(world,new Box(from,to).expand(.01));if(bodies.size()>16)return false;
@@ -202,6 +207,7 @@ public final class SurvivalThreatDirector {
         long tick=world.getServer().getTicks();if(tick%INTERVAL!=0)return;
         var frame=FRAMES.computeIfAbsent(world,w->new Frame());if(frame.tick==tick)return;frame.tick=tick;
         frame.candidates=frame.sight=frame.spawned=frame.roster=0;var state=SurvivalThreatState.get(world);long now=world.getTime();
+        if(tick%20==0)DistrictPatrol.refresh(world,state);
         RocketSiegeRuntime.tick(world);
         if(!state.reconAvailable()){frame.last=new Stats(0,0,0,0,0);return;}
         cleanup(world,state,frame,now);var players=world.getPlayers();int checked=0;
@@ -266,7 +272,12 @@ public final class SurvivalThreatDirector {
                               boolean scout,ReconAdmission.Context actualContext){
         if(state.actorCount()+RocketSiegeRuntime.actorCount(world)>=SurvivalThreatState.MAX_ACTORS)return;
         int cursor=frame.sites.getOrDefault(owner.getUuid(),0);var origin=scout?owner.getPos():vector(progress.origin());
-        var zone=PlanetDepth.at(PlanetScale.of(world),origin.x,origin.y,origin.z);
+        var scale=PlanetScale.of(world);
+        var zone=PlanetDepth.at(scale,origin.x,origin.y,origin.z);
+        var conditions=DistrictPatrol.at(scale,state,origin,progress.phase());
+        // Power loss stops fresh autonomous recon in this district. Existing actors keep their
+        // finite leases, and an actual player-triggered alarm can still bring a local patrol.
+        if(scout && conditions.power()==DistrictLedger.Power.OFFLINE)return;
         boolean timed=!scout&&state.timed(owner.getUuid());
         Vec3d leader=null;
         if(zone!=null&&!scout&&(timed||progress.spawned()>0)){
@@ -293,10 +304,10 @@ public final class SurvivalThreatDirector {
                 drone=ModEntities.ORB.create(world);
                 if(drone!=null&&scout)drone.applyRole(AiRole.SUPPORT);
             }else{
-                var unit=DepthPatrol.choose(zone,scout,timed,progress.spawned(),true);
+                var unit=conditions.unit(zone,scout,timed,progress.spawned(),true);
                 if(unit==DepthPatrol.Unit.JET&&!hangar(world,at))
-                    unit=DepthPatrol.choose(zone,scout,timed,progress.spawned(),false);
-                drone=DepthPatrol.create(world,zone,unit);
+                    unit=conditions.unit(zone,scout,timed,progress.spawned(),false);
+                drone=DepthPatrol.create(world,zone,unit,conditions.sensors(zone));
             }
             if(drone==null)continue;
             drone.refreshPositionAndAngles(at.x,at.y,at.z,0,0);

@@ -8,6 +8,8 @@
     "LazyChunkUpdatesMixin",
     "SkySectionIndexMixin",
     "HighWorldSkylightMixin",
+    "CoastNoiseAccessor",
+    "WeatherSeedAccessor",
     "EarthSkyLightMixin",
     "LazyPostProcessingMixin",
     "ProtoPostProcessingMixin",

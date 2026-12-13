@@ -9,7 +9,7 @@ import net.minecraft.state.property.Properties;
 /** Separate linear actuator; zero power coasts and reversal retracts the stage. */
 public final class LinearDriveBlock extends MechanicalBearingBlock {
     public static final MapCodec<LinearDriveBlock> CODEC=createCodec(LinearDriveBlock::new);
-    public LinearDriveBlock(Settings settings){super(settings);setDefaultState(getDefaultState().with(Properties.POWER,0).with(Properties.INVERTED,false));}
+    public LinearDriveBlock(Settings settings){super(settings);setDefaultState(getDefaultState().with(Properties.POWER,0).with(Properties.INVERTED,false).with(ShaftDrive.INPUT,false));}
     @Override protected MapCodec<? extends Block> getCodec(){return CODEC;}
-    @Override protected void appendProperties(StateManager.Builder<Block,BlockState> builder){super.appendProperties(builder);builder.add(Properties.POWER,Properties.INVERTED);}
+    @Override protected void appendProperties(StateManager.Builder<Block,BlockState> builder){super.appendProperties(builder);builder.add(Properties.POWER,Properties.INVERTED,ShaftDrive.INPUT);}
 }
