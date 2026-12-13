@@ -42,7 +42,7 @@ import java.util.Map;
 public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
     private static final Direction[] DIRECTIONS = {Direction.DOWN, Direction.UP, Direction.NORTH,
             Direction.SOUTH, Direction.WEST, Direction.EAST};
-    private static final int[] QUAD = {0,1,2,3}, TRIANGLE_A = {0,1,2,2}, TRIANGLE_B = {0,2,3,3};
+    private static final int[] QUAD = {0,1,2,3}, TRIANGLE_A = {0,1,2}, TRIANGLE_B = {0,2,3};
     private static final int STRIDE = VertexFormats.POSITION_COLOR_TEXTURE_LIGHT_NORMAL.getVertexSizeByte() / 4;
     private record Batch(ChunkRenderTypeSet layers, Map<RenderLayer, List<BakedQuad>> quads) {}
     private static final ModelProperty<Batch> GEOMETRY = new ModelProperty<>();
@@ -99,8 +99,14 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         var layers = source.getRenderTypes(data.source(), random, extra);
         var iterator = layers.iterator();
         if (!iterator.hasNext()) return BURIED;
+        HybridLighting lighting=null;
+        if (DescentConfig.hybridRender && data.organic() && data.heat()==0 && data.mask()==MicroGrid.FULL) {
+            var probe = new BlockPos.Mutable();
+            lighting = new HybridLighting((x,y,z) -> WorldRenderer.getLightmapCoordinates(world,
+                    probe.set(pos.getX()+x,pos.getY()+y,pos.getZ()+z)));
+        }
         var base = iterator.next();
-        var baseQuads = bake(world, pos, data, faces, source, extra, base, random, true);
+        var baseQuads = bake(world, pos, data, faces, source, extra, base, random, true, lighting);
         Map<RenderLayer, List<BakedQuad>> batches;
         if (!iterator.hasNext()) {
             batches = Map.of(base, baseQuads);
@@ -109,7 +115,7 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
             all.put(base, baseQuads);
             while (iterator.hasNext()) {
                 var layer = iterator.next();
-                all.put(layer, bake(world, pos, data, faces, source, extra, layer, random, false));
+                all.put(layer, bake(world, pos, data, faces, source, extra, layer, random, false, lighting));
             }
             batches = java.util.Collections.unmodifiableMap(all);
         }
@@ -179,21 +185,16 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
 
     private static List<BakedQuad> bake(BlockRenderView world, BlockPos pos, HybridTerrain.Data data,
                                         List<HybridMesh.Face> faces, BakedModel source, ModelData extra,
-                                        RenderLayer layer, Random random, boolean baseLayer) {
+                                        RenderLayer layer, Random random, boolean baseLayer, HybridLighting lighting) {
         long seed = data.source().getRenderingSeed(pos);
         random.setSeed(seed);
         var unculled = source.getQuads(data.source(), null, random, extra, layer);
         var out = new ArrayList<BakedQuad>(faces.size() * 2);
         var client = MinecraftClient.getInstance();
-        HybridLighting lighting=null;
-        if (DescentConfig.hybridRender && data.organic() && data.heat()==0 && data.mask()==MicroGrid.FULL) {
-            var probe = new BlockPos.Mutable();
-            lighting = new HybridLighting((x,y,z) -> WorldRenderer.getLightmapCoordinates(world,
-                    probe.set(pos.getX()+x,pos.getY()+y,pos.getZ()+z)));
-        }
         // HybridMesh groups faces by direction. Resolve template quads only for visible sides.
         int last = -1;
-        var templates = new ArrayList<BakedQuad>();
+        var templates = new ArrayList<BakedQuad>(2);
+        int[] colours = new int[2];
         for (var face : faces) {
             if (face.direction() != last) {
                 last = face.direction();
@@ -212,11 +213,19 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
                     for (var quad : unculled) if (quad.getFace() == direction) templates.add(quad);
                 }
                 if (templates.isEmpty() && baseLayer) templates.add(null);
+                // Tint lookup may sample an entire biome blend radius. Fragments on
+                // the same side share the source block, template, position and heat.
+                if (templates.size()>colours.length) colours=new int[templates.size()];
+                for (int i=0;i<templates.size();i++) {
+                    var template=templates.get(i);
+                    int tint=template!=null && template.hasColor()
+                            ? client.getBlockColors().getColor(data.source(),world,pos,template.getColorIndex()) : -1;
+                    colours[i]=ThermalDrillCell.tint(tint,data.heat());
+                }
             }
-            for (var template : templates) {
-                int colour = template != null && template.hasColor()
-                        ? client.getBlockColors().getColor(data.source(), world, pos, template.getColorIndex()) : -1;
-                colour = ThermalDrillCell.tint(colour, data.heat());
+            for (int index=0;index<templates.size();index++) {
+                var template=templates.get(index);
+                int colour=colours[index];
                 if (data.organic() || data.mask() != MicroGrid.FULL) {
                     emit(out, face, TRIANGLE_A, template, colour, source, data.heat() > 0, lighting);
                     emit(out, face, TRIANGLE_B, template, colour, source, data.heat() > 0, lighting);
@@ -240,7 +249,8 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         if (length < 1e-10) return;
         var sprite = template != null ? template.getSprite() : source.getParticleSprite();
         int[] packed = new int[STRIDE * 4];
-        for (int i = 0; i < 4; i++) {
+        int count=order.length;
+        for (int i = 0; i < count; i++) {
             var vertex = face.vertices().get(order[i]);
             var p = vertex.position();
             var t = vertex.texturePosition();
@@ -279,6 +289,8 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
             packed[offset+6] = emissive ? 0x00f000f0 : lighting==null ? 0 : lighting.light(t);
             packed[offset+7] = normal(ax,ay,az);
         }
+        // BakedQuad stores a triangle with its final vertex repeated.
+        if (count==3) System.arraycopy(packed,2*STRIDE,packed,3*STRIDE,STRIDE);
         out.add(new BakedQuad(packed, -1, DIRECTIONS[face.direction()], sprite, !emissive && lighting==null, !emissive && lighting==null));
     }
 

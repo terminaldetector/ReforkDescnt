@@ -4,5 +4,5 @@
   "package": "com.terminaldetector.drmd.cubic.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": ["SparseRenderChunkMixin", "ViewAreaAccess", "NearbySectionMixin"],
-  "mixins": ["CubicSaveCompletionMixin", "SparseColumnFlagsMixin"]
+  "mixins": ["CubicSaveCompletionMixin", "SparseColumnFlagsMixin", "ScratchHeightMixin", "CubeSenderAccess", "SectionUpdateAccess", "CubeBroadcastMixin"]
 }

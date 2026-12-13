@@ -46,6 +46,24 @@ class HybridMeshTest {
             assertEquals(new HybridMesh.Point(1,y*.25,z*.25),m.vertex(4,y,z));
         assertTrue(m.faces().stream().noneMatch(f->f.direction()==5));
     }
+    @Test void wholeFaceShortcutKeepsTheExactApertureAgainstAPartialNeighbour() {
+        long cut=MicroGrid.build((x,y,z)->x!=0 || y!=1 || z!=2);
+        var neighbour=new HybridMesh.Block(cut,true,false,true);
+        var m=mesh((x,y,z)->y==0 && z==0 && x==0?SOFT:
+                y==0 && z==0 && x==1?neighbour:HybridMesh.Block.AIR,0,0,0);
+        var face=m.faces().stream().filter(f->f.direction()==5).toList();
+        assertEquals(1,face.size());
+        var corners=face.getFirst().vertices();
+        for (var v:corners) {
+            var t=v.texturePosition();
+            assertEquals(1,t.x());
+            assertTrue(t.y()==.25 || t.y()==.5);
+            assertTrue(t.z()==.5 || t.z()==.75);
+            assertEquals(m.vertex(4,(int)(4*t.y()),(int)(4*t.z())),v.position());
+        }
+        assertOutward(face.getFirst());
+    }
+
     @Test void quarterCellTunnelSurvivesInMeshAndCollision() {
         long mask=MicroGrid.FULL;
         for(int x=0;x<4;x++) mask=MicroGrid.clear(mask,x,1,1);

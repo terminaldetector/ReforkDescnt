@@ -12,6 +12,8 @@ import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.geometry.NaturalGeometry;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
+import net.minecraft.block.Block;
+import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.Perspective;
 import net.minecraft.client.util.ScreenshotRecorder;
@@ -73,6 +75,10 @@ final class SkyPhaseRoute {
     private float yaw, pitch;
     private boolean done;
     private BlockPos slope;
+    private static final boolean CHECK_DELTAS = Boolean.getBoolean("drmd.test.deltaSync");
+    private static final BlockPos FIRST = new BlockPos(11, 74, 8), SECOND = FIRST.east();
+    private int deltaStep;
+    private volatile int deltaApplied;
 
     void register() {
         ClientTickEvents.START_CLIENT_TICK.register(this::tick);
@@ -93,7 +99,7 @@ final class SkyPhaseRoute {
             client.inGameHud.getChatHud().clear(false);
             client.getToastManager().clear();
             DescentConfig.hud = DescentConfig.cockpit = DescentConfig.weaponView = false;
-            record("SKY_PHASE_START|staged|no block edits|no forced cubes");
+            record("SKY_PHASE_START|staged|no forced cubes|" + (CHECK_DELTAS ? "temporary block markers" : "no block edits"));
         }
         if (client.world != origin || client.player == null || client.getServer() == null) {
             finish(client, "disconnected");
@@ -133,6 +139,13 @@ final class SkyPhaseRoute {
                 player.changeGameMode(GameMode.SPECTATOR);
                 world.getGameRules().get(GameRules.DO_DAYLIGHT_CYCLE).set(false, server);
                 world.setWeather(6000, 0, false, false);
+            }
+            if (CHECK_DELTAS && shot.name.equals("orbit-night")) {
+                // After the climb, ask vanilla to broadcast a section update in
+                // the same column at the old Y. No edits or tickets are needed.
+                world.getChunkManager().markForUpdate(FIRST);
+                world.getChunkManager().markForUpdate(SECOND);
+                System.out.println("SKY_PHASE_REBROADCAST|ground section 0,4,0");
             }
             world.setTimeOfDay(shot.time());
             player.networkHandler.sendPacket(new WorldTimeUpdateS2CPacket(world.getTime(), shot.time(), false));
@@ -176,6 +189,39 @@ final class SkyPhaseRoute {
         return best;
     }
 
+    // Run only after request() has verified the disposable save and the client
+    // is receiving its spawn cube. Require the remote change before the next edit.
+    private boolean checkDeltas(MinecraftClient client) {
+        if (deltaStep == 4) return true;
+        if (deltaApplied != deltaStep) return false;
+        var a = client.world.getBlockState(FIRST);
+        var b = client.world.getBlockState(SECOND);
+        if (deltaStep == 1 && !(a.isOf(Blocks.GOLD_BLOCK) && b.isOf(Blocks.DIAMOND_BLOCK))) return false;
+        if (deltaStep == 2 && !(a.isOf(Blocks.EMERALD_BLOCK) && b.isOf(Blocks.DIAMOND_BLOCK))) return false;
+        if (deltaStep == 3 && !(a.isOf(Blocks.AIR) && b.isOf(Blocks.AIR))) return false;
+        if (deltaStep > 0) record("SKY_PHASE_DELTA|" + deltaStep + "|" + a + "|" + b);
+        int step = ++deltaStep;
+        if (step == 4) return true;
+        var server = client.getServer();
+        server.execute(() -> {
+            var world = server.getOverworld();
+            if (!server.getSavePath(WorldSavePath.ROOT).normalize().endsWith("ProbeMoon")
+                    || !CubicAvailability.available(world, com.terminaldetector.drmd.d6.D6ChunkPos.ofBlock(
+                            FIRST.getX(), FIRST.getY(), FIRST.getZ()))
+                    || step == 1 && (!world.getBlockState(FIRST).isOf(Blocks.AIR)
+                            || !world.getBlockState(SECOND).isOf(Blocks.AIR))) {
+                error = "delta-fixture-unavailable";
+                return;
+            }
+            var next = step == 1 ? Blocks.GOLD_BLOCK : step == 2 ? Blocks.EMERALD_BLOCK : Blocks.AIR;
+            world.setBlockState(FIRST, next.getDefaultState(), Block.NOTIFY_LISTENERS);
+            if (step != 2) world.setBlockState(SECOND, (step == 1 ? Blocks.DIAMOND_BLOCK : Blocks.AIR).getDefaultState(),
+                    Block.NOTIFY_LISTENERS);
+            deltaApplied = step;
+        });
+        return false;
+    }
+
     private void render(WorldRenderContext context) {
         if (OffscreenWorldView.busy()) return;
         var earth = EarthDrawWitness.finishFrame();
@@ -191,6 +237,7 @@ final class SkyPhaseRoute {
                 && eye.squaredDistanceTo(8.5, shot.y + 1.62, 8.5) < .1
                 && client.world.getTimeOfDay() == shot.time() && client.world.getMoonPhase() == shot.phase
                 && AltitudeSkyRoute.resident(client.world, eye);
+        if (ready && CHECK_DELTAS && shot.name.equals("ground-night") && !checkDeltas(client)) return;
         if (ready && index == 0) {
             if (slope == null) {
                 slope = locateSlope(client);

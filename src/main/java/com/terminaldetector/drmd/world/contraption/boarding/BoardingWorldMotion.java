@@ -107,7 +107,7 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
             int index=available.index(x,y,z);
             // Only reuse these columns during this owner-thread capture. Replaying a saved
             // snapshot retains the resulting shapes, never the mutable chunk references.
-            if(within&&access.isVolumeAvailable(cube))available.columns()[index]=CubicAvailability.loadedColumn(world,x,z);
+            if(within)available.columns()[index]=CubicAvailability.fullColumnAt(world,cube);
             boolean full=within?available.columns()[index]!=null:!nativeFlight;
             available.known()[index]=full;
             // One-block halo protects collision-shape neighbour reads. This is a temporary

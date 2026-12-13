@@ -47,6 +47,14 @@ public final class HybridMesh {
     }
     private static final Point ZERO = new Point(0,0,0);
     private static final int[][] STEPS = {{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}};
+    // Original texture lattice is immutable and independent of material, world and damage.
+    private static final Point[] LATTICE = lattice();
+    private static Point[] lattice() {
+        var points = new Point[125];
+        for (int y=0;y<=4;y++) for (int z=0;z<=4;z++) for (int x=0;x<=4;x++)
+            points[index(x,y,z)] = new Point(x*.25,y*.25,z*.25);
+        return points;
+    }
     private final Neighbourhood neighbours;
     private final Block self;
     private final boolean thermal, axisAware, fracture;
@@ -299,7 +307,7 @@ public final class HybridMesh {
         Point point = vertices[index];
         if (point != null) return point;
         prepareCorners();
-        var grid = new Point(x*.25,y*.25,z*.25);
+        var grid = LATTICE[index];
         point = grid.plus(interpolate(cornerOffsets,grid.x,grid.y,grid.z));
         if (bendCount != 0) point = curved(point,grid);
         var rounded = axisAware ? logVertex(grid,x,y,z) : null;
@@ -328,21 +336,28 @@ public final class HybridMesh {
         prepareCorners();
         boolean featureAware=axisAware||thermal||fracture||bendCount!=0;
         List<Face> out=new ArrayList<>();
+        Vertex[] shared=null;
         for (int d=0;d<6;d++) for (int slice=0;slice<4;slice++) {
             int plane=slice+(d%2==1?1:0);
+            int visible=0;
             if (self.mask==MicroGrid.FULL) {
                 if (plane!=0 && plane!=4) continue;
                 var side = neighbours.at(STEPS[d][0],STEPS[d][1],STEPS[d][2]);
                 if (side.occludes && side.mask==MicroGrid.FULL) continue;
+                if (!side.occludes || side.mask==0) visible=0xffff;
             }
-            int visible=0;
-            for (int v=0;v<4;v++) for (int u=0;u<4;u++) {
+            if (visible==0) for (int v=0;v<4;v++) for (int u=0;u<4;u++) {
                 int x=d<4?u:slice, y=d<2?slice:v, z=d<2?v:d<4?slice:u;
                 if (MicroGrid.get(self.mask,x,y,z) && !occupied(x+STEPS[d][0],y+STEPS[d][1],z+STEPS[d][2]))
                     visible |= 1 << (v*4+u);
             }
             if (visible==0) continue;
             boolean merge = featureAware || !self.organic || planar(d,slice);
+            if (visible==0xffff && merge && !featureAware) {
+                out.add(face(d,plane,0,0,4,4,null));
+                continue;
+            }
+            if (shared==null) shared=new Vertex[125];
             while (visible!=0) {
                 int first=Integer.numberOfTrailingZeros(visible);
                 int u=first&3,v=first>>2,width=1,height=1;
@@ -358,23 +373,34 @@ public final class HybridMesh {
                     }
                 }
                 for (int j=0;j<height;j++) visible &= ~(((1 << width)-1) << (first+j*4));
-                int[][] p=switch(d) {
-                    case 0 -> new int[][]{{u,plane,v+height},{u,plane,v},{u+width,plane,v},{u+width,plane,v+height}};
-                    case 1 -> new int[][]{{u,plane,v},{u,plane,v+height},{u+width,plane,v+height},{u+width,plane,v}};
-                    case 2 -> new int[][]{{u+width,v+height,plane},{u+width,v,plane},{u,v,plane},{u,v+height,plane}};
-                    case 3 -> new int[][]{{u,v+height,plane},{u,v,plane},{u+width,v,plane},{u+width,v+height,plane}};
-                    case 4 -> new int[][]{{plane,v+height,u},{plane,v,u},{plane,v,u+width},{plane,v+height,u+width}};
-                    default -> new int[][]{{plane,v+height,u+width},{plane,v,u+width},{plane,v,u},{plane,v+height,u}};
-                };
-                List<Vertex> q=new ArrayList<>(4);
-                for (int[] c:p) {
-                    var tex = new Point(c[0]*.25, c[1]*.25, c[2]*.25);
-                    q.add(new Vertex(vertex(c[0],c[1],c[2]), tex, smoothNormal(tex)));
-                }
-                out.add(new Face(d,q));
+                out.add(face(d,plane,u,v,width,height,shared));
             }
         }
         return List.copyOf(out);
+    }
+
+    /** Every incident patch has the same texture coordinate, position and gradient at
+     * a lattice site. Keep per-triangle fallback normals in the renderer, not here. */
+    private Vertex faceVertex(int d,int plane,int u,int v,Vertex[] shared) {
+        int x=d<4?u:plane, y=d<2?plane:v, z=d<2?v:d<4?plane:u;
+        int key=index(x,y,z);
+        if (shared!=null && shared[key]!=null) return shared[key];
+        Point tex=LATTICE[key];
+        Vertex vertex=new Vertex(vertex(x,y,z),tex,smoothNormal(tex));
+        if (shared!=null) shared[key]=vertex;
+        return vertex;
+    }
+
+    private Face face(int d,int plane,int u,int v,int width,int height,Vertex[] shared) {
+        var a=faceVertex(d,plane,u,v,shared);
+        var b=faceVertex(d,plane,u+width,v,shared);
+        var c=faceVertex(d,plane,u,v+height,shared);
+        var e=faceVertex(d,plane,u+width,v+height,shared);
+        return new Face(d,switch(d) {
+            case 1 -> List.of(a,c,e,b);
+            case 2,5 -> List.of(e,b,a,c);
+            default -> List.of(c,a,b,e);
+        });
     }
 
     /** Merge only a genuinely planar patch whose intermediate points lie on the same quad.
@@ -385,6 +411,7 @@ public final class HybridMesh {
         double nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;
         if(nx*nx+ny*ny+nz*nz<1e-16||Math.abs(nx*(e.x-a.x)+ny*(e.y-a.y)+nz*(e.z-a.z))>1e-10)return false;
         for(int j=0;j<=height;j++)for(int i=0;i<=width;i++) {
+            if ((i==0 || i==width) && (j==0 || j==height)) continue;
             double s=(double)i/width,t=(double)j/height;
             Point p=facePoint(d,plane,u+i,v+j);
             double wa=(1-s)*(1-t),wb=s*(1-t),wc=(1-s)*t,we=s*t;
@@ -403,11 +430,11 @@ public final class HybridMesh {
         double ux=b.x-a.x,uy=b.y-a.y,uz=b.z-a.z,vx=c.x-a.x,vy=c.y-a.y,vz=c.z-a.z;
         double nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;
         if(nx*nx+ny*ny+nz*nz<1e-16)return false;
-        for(int v=0;v<=4;v++)for(int u=0;u<=4;u++) {
-            Point p=facePoint(direction,plane,u,v);
-            if(Math.abs(nx*(p.x-a.x)+ny*(p.y-a.y)+nz*(p.z-a.z))>1e-10)return false;
-        }
-        return true;
+        // Only called for an unmodified trilinear field. Its restriction to this slice
+        // is bilinear, so every interior point lies in the span of its four corners.
+        // Nonlinear bends, bores, logs and fractures still use mergePatch above.
+        Point p=facePoint(direction,plane,4,4);
+        return Math.abs(nx*(p.x-a.x)+ny*(p.y-a.y)+nz*(p.z-a.z))<=1e-10;
     }
     private Point facePoint(int d,int plane,int u,int v) {
         return d<2?vertex(u,plane,v):d<4?vertex(u,v,plane):vertex(plane,v,u);

@@ -31,16 +31,32 @@ final class HybridLighting {
         return packed;
     }
 
-    int light(Point p) {
-        double sky=0,block=0;
-        for (int i=0;i<8;i++) {
-            double w=((i&1)==0?1-p.x():p.x())*((i&4)==0?1-p.y():p.y())*((i&2)==0?1-p.z():p.z());
-            if (w==0) continue;
-            int value=corner(i);
-            sky+=w*(value>>16);
-            block+=w*(value&255);
+    // Texture coordinates are exact multiples of 1/4 even when world vertices are
+    // displaced. Store only the contributing corners so a flat face reads just four.
+    private static final int[][] WEIGHTS = weights();
+    private static int[][] weights() {
+        int[][] weights=new int[125][];
+        for (int y=0;y<=4;y++) for (int z=0;z<=4;z++) for (int x=0;x<=4;x++) {
+            int[] row=new int[8];
+            int count=0;
+            for (int i=0;i<8;i++) {
+                int w=((i&1)==0?4-x:x)*((i&4)==0?4-y:y)*((i&2)==0?4-z:z);
+                if (w!=0) row[count++]=(w<<3)|i;
+            }
+            weights[(y*5+z)*5+x]=java.util.Arrays.copyOf(row,count);
         }
-        return (int)Math.round(sky)<<16 | (int)Math.round(block);
+        return weights;
+    }
+
+    int light(Point p) {
+        int key=((int)(p.y()*4)*5+(int)(p.z()*4))*5+(int)(p.x()*4);
+        int[] row=WEIGHTS[key];
+        if (row.length==1) return corner(row[0]&7);
+        // Sum of weights is 64. Each independent 16-bit lane stays below
+        // 255*64+32, allowing both light channels to be rounded together.
+        int sum=0x00200020;
+        for (int entry:row) sum+=corner(entry&7)*(entry>>3);
+        return (sum>>>6)&0x00ff00ff;
     }
 
     /** Continuous form of Minecraft directional shading, without a face-enum discontinuity. */

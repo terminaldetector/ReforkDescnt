@@ -49,7 +49,7 @@ def prepare(root):
     (run / "config").mkdir()
     (run / "config/bettercubicchunks.json").write_text(json.dumps({
         "positionPacking": "HUGE", "maxConcurrentCubeGeneration": 1,
-        "verticalLoadDistance": 8, "verticalGenerationLookahead": 2
+        "verticalLoadDistance": 8, "verticalGenerationLookahead": 2, "debugLogging": True
     }) + "\n")
     (run / "server.properties").write_text("""server-ip=127.0.0.1
 server-port=0

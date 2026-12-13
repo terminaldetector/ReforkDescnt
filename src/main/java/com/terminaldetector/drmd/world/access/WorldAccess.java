@@ -6,8 +6,6 @@ import net.minecraft.block.BlockState;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
-import net.minecraft.world.chunk.ChunkStatus;
-import net.minecraft.world.chunk.WorldChunk;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.List;
@@ -26,8 +24,8 @@ public final class WorldAccess implements CubicWorldAccess {
     @Override public CubeState cubeState(D6ChunkPos cube){return CubicAvailability.state(world,cube);}
     @Override public boolean isVolumeAvailable(D6ChunkPos cube){return CubicAvailability.available(world,cube);}
     @Override public Optional<BlockState> readIfLoaded(BlockPos pos) {
-        if(world.isOutOfHeightLimit(pos) || !isVolumeAvailable(D6ChunkPos.ofBlock(pos.getX(),pos.getY(),pos.getZ())))return Optional.empty();
-        var chunk=CubicAvailability.loadedColumn(world,pos.getX()>>4,pos.getZ()>>4);
+        if(world.isOutOfHeightLimit(pos))return Optional.empty();
+        var chunk=CubicAvailability.fullColumnAt(world,cubeAt(pos));
         return chunk!=null?Optional.of(chunk.getBlockState(pos)):Optional.empty();
     }
     @Override public Optional<GravityFields.Sample> getGravityAt(Vec3d point) {

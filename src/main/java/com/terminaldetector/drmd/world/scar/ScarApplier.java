@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.world.scar;
 import net.minecraft.block.Blocks;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.Heightmap;
 import net.minecraft.world.World;
 import net.minecraft.world.chunk.WorldChunk;
@@ -25,18 +26,23 @@ public final class ScarApplier {
 		for (int cx = minCx; cx <= maxCx; cx++) {
 			for (int cz = minCz; cz <= maxCz; cz++) {
 				if (!map.scarred(cx, cz)) continue;
-				scarTerrain(world, cx, cz);
+				scarTerrain(world, chunk.getPos(), cx, cz);
 			}
 		}
 	}
 
-	private static void scarTerrain(ServerWorld world, int cx, int cz) {
+	private static void scarTerrain(ServerWorld world, ChunkPos chunk, int cx, int cz) {
 		int x0 = cx * ScarMapState.CELL;
 		int z0 = cz * ScarMapState.CELL;
 		// Shallow crater + scorched ring — readable, not a nuke.
 		int mid = ScarMapState.CELL / 2;
-		for (int dx = mid - 4; dx <= mid + 4; dx++) {
-			for (int dz = mid - 4; dz <= mid + 4; dz++) {
+		// A scar straddles four chunks. Only visit the part owned by this load event:
+		// probing the entire crater here would synchronously access three neighbours
+		// and repeat every write when each of them is promoted.
+		int maxDx = Math.min(mid + 4, chunk.getEndX() - x0);
+		int maxDz = Math.min(mid + 4, chunk.getEndZ() - z0);
+		for (int dx = Math.max(mid - 4, chunk.getStartX() - x0); dx <= maxDx; dx++) {
+			for (int dz = Math.max(mid - 4, chunk.getStartZ() - z0); dz <= maxDz; dz++) {
 				int x = x0 + dx;
 				int z = z0 + dz;
 				int d2 = (dx - mid) * (dx - mid) + (dz - mid) * (dz - mid);
