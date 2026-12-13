@@ -6,6 +6,8 @@
     "PlayerEntityMixin",
     "CubicChunkMixin",
     "LazyChunkUpdatesMixin",
+    "SkySectionIndexMixin",
+    "HighWorldSkylightMixin",
     "LazyPostProcessingMixin",
     "ProtoPostProcessingMixin",
     "NativeCubicCubeLoadMixin",
