@@ -30,7 +30,7 @@ public final class LootField {
 		if (!(player instanceof ServerPlayerEntity pilot) || !data.isEnabled() || player.isSpectator()) return;
 		var world = pilot.getServerWorld();
 		Box box = player.getBoundingBox().expand(RADIUS);
-		Vec3d pullPoint = player.getPos().add(0, 0.6, 0);
+		Vec3d pilotPos = player.getPos();
 		Predicate<ItemEntity> eligible = item -> item.isAlive() && !item.cannotPickup()
 			&& item.squaredDistanceTo(player) < RADIUS * RADIUS
 			&& (!(item instanceof LooseItemBodyAccess access) || access.drmd$canPickUpAs(player.getUuid()));
@@ -58,17 +58,23 @@ public final class LootField {
 					continue;
 				}
 			}
-			// Soft pull toward the ship
-			Vec3d to = pullPoint.subtract(entity.getPos());
-			double length = to.lengthSquared();
-			if (length > 1e-6) {
-				Vec3d pull = to.multiply(PULL * (1.0 - Math.sqrt(dist) / RADIUS) / Math.sqrt(length));
-				Vec3d current = entity.getVelocity();
-				Vec3d next = current.multiply(0.85).add(pull);
-				if (next.squaredDistanceTo(current) < 1e-8) continue;
-				entity.setVelocity(next);
-				entity.velocityModified = true;
-			}
+			Vec3d current = entity.getVelocity();
+			Vec3d next = pull(pilotPos, entity.getPos(), current, dist);
+			if (next == current) continue;
+			entity.setVelocity(next);
+			entity.velocityModified = true;
 		}
+	}
+
+	/** One published velocity per moving item, no intermediate displacement or damping vectors. */
+	static Vec3d pull(Vec3d pilot, Vec3d item, Vec3d current, double distanceSquared) {
+		double dx = pilot.x - item.x, dy = pilot.y + .6 - item.y, dz = pilot.z - item.z;
+		double length = dx * dx + dy * dy + dz * dz;
+		if (!(length > 1e-6)) return current;
+		double force = PULL * (1.0 - Math.sqrt(distanceSquared) / RADIUS) / Math.sqrt(length);
+		double x = current.x * .85 + dx * force;
+		double y = current.y * .85 + dy * force;
+		double z = current.z * .85 + dz * force;
+		return current.squaredDistanceTo(x, y, z) < 1e-8 ? current : new Vec3d(x, y, z);
 	}
 }

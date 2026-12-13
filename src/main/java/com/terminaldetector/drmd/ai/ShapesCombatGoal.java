@@ -43,7 +43,7 @@ public final class ShapesCombatGoal extends Goal {
             if(destination!=null&&(needsCover||!visible||mob.getPos().squaredDistanceTo(remembered)>32*32))mob.navigateInfantry(destination);
             else mob.getNavigation().stop();
         }
-        if(visible&&!needsCover)mob.tryFireAt(target);
+        if(visible&&!needsCover)DroneSquadCoordinator.attack(mob, target);
     }
     /** Keep a valid physical destination while the native navigator works around its cover.
      * Rebuilding an actor-relative point every five ticks changes the quantized goal and

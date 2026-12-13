@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.store;
 
 import com.terminaldetector.drmd.network.ModNetworking;
+import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.forge.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -63,7 +64,13 @@ public final class SurfaceStreamer {
 	/** Ticks between passes. */
 	private static final int INTERVAL = 20;
 
-	private static final Map<UUID, Set<Long>> sent = new ConcurrentHashMap<>();
+	private static final class Subscription {
+		final Set<Long> delivered = new HashSet<>();
+		final EarthSurfaceWindow earth = new EarthSurfaceWindow();
+	}
+
+	private static final SurfaceLookupBudget lookup = new SurfaceLookupBudget();
+	private static final Map<UUID, Subscription> sent = new ConcurrentHashMap<>();
 
 	private SurfaceStreamer() {}
 
@@ -73,6 +80,7 @@ public final class SurfaceStreamer {
 
 	public static void clear() {
 		sent.clear();
+		lookup.reset();
 	}
 
 	public static void tick(MinecraftServer server) {
@@ -86,15 +94,23 @@ public final class SurfaceStreamer {
 					&& player.getWorld().getRegistryKey() != World.END) {
 				continue;
 			}
-			pump(player, store);
+			lookup.beginPlayer(store, server.getTicks());
+			pump(player);
 		}
 	}
 
-	private static void pump(ServerPlayerEntity player, SurfaceStore store) {
-		Set<Long> already = sent.computeIfAbsent(player.getUuid(), id -> new HashSet<>());
+	private static void pump(ServerPlayerEntity player) {
+		var subscription = sent.computeIfAbsent(player.getUuid(), id -> new Subscription());
 		int budget = PER_PASS;
 		int px = player.getBlockX();
 		int pz = player.getBlockZ();
+
+		// Share the existing packet budget with the fixed Earth window. This must also work
+		// on dedicated servers, which cannot query the client's active DH renderer.
+		if (ContinuumAltitudeProfile.earthRelativeHeight(player.getY()) >= EarthSurfaceWindow.FADE_START
+				&& ContinuumAltitudeProfile.applies(player.getWorld())) {
+			budget -= subscription.earth.send(2, key -> deliver(player, subscription, key));
+		}
 
 		// Fine levels first: they are what the pilot is closest to and notices missing.
 		for (int level = 0; level <= SectionKey.MAX_LEVEL && budget > 0; level++) {
@@ -103,15 +119,20 @@ public final class SurfaceStreamer {
 			for (int[] offset : OFFSETS) {
 				if (budget <= 0) break;
 				long key = SectionKey.of(level, centreX + offset[0], centreZ + offset[1]);
-				if (already.contains(key)) continue;
-				SurfaceSection section = store.peek(key);
-				// An installed empty section can revoke the last observation a client already received.
-				if (section == null) continue;
-				ServerPlayNetworking.send(player, new ModNetworking.SurfacePayload(key, section.toBytes()));
-				already.add(key);
-				budget--;
+				if (deliver(player, subscription, key)) budget--;
 			}
 		}
+	}
+
+	private static boolean deliver(ServerPlayerEntity player, Subscription subscription, long key) {
+		if (subscription.delivered.contains(key)) return false;
+		SurfaceSection section = lookup.read(key);
+		// Unknown data is never transmitted as air. A known empty section revokes stale observations.
+		if (section == null) return false;
+		if (!ServerPlayNetworking.canSend(player, ModNetworking.SurfacePayload.ID)) return false;
+		ServerPlayNetworking.send(player, new ModNetworking.SurfacePayload(key, section.toBytes()));
+		subscription.delivered.add(key);
+		return true;
 	}
 
 	/**
@@ -121,8 +142,9 @@ public final class SurfaceStreamer {
 	 * after each changed coarser section is ready to send.
 	 */
 	public static void invalidate(long key) {
-		for (Set<Long> keys : sent.values()) {
-			keys.remove(key);
+		lookup.invalidate(key);
+		for (var subscription : sent.values()) {
+			subscription.delivered.remove(key);
 		}
 	}
 }

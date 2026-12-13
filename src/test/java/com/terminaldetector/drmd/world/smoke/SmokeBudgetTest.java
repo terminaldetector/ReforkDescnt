@@ -90,4 +90,25 @@ class SmokeBudgetTest {
         assertTrue(clouds.obscures(from, to));
         assertEquals(2, clouds.visible(ORIGIN).stream().filter(SmokeSystem.Sample::conceals).count());
     }
+
+    @Test
+    void nearestSelectionIsStableAcrossViewersAndRecyclingCannotMutateQueuedSamples() {
+        var clouds = new SmokeSystem.Clouds();
+        for (int i = 0; i < 72; i++) {
+            clouds.emit(i, ORIGIN.add(71 - i, 0, 0), SmokeSystem.Source.FIRE, 4, .5f, 1, null);
+        }
+        clouds.emit(73, ORIGIN.add(23, 0, 0), SmokeSystem.Source.TNT, 4, .5f, 1, null);
+        var first = clouds.visible(ORIGIN);
+        assertEquals(24, first.size());
+        assertEquals(72, first.getFirst().id());
+        assertEquals(73, first.getLast().id(), "Plume wins a tie at the cutoff");
+        assertEquals(1, clouds.visible(ORIGIN.add(71, 0, 0)).getFirst().id());
+        clouds.tick();
+        assertEquals(0, clouds.size());
+        clouds.emit(74, ORIGIN.add(8, 0, 0), SmokeSystem.Source.ENGINE, 2, .3f, 40, null);
+        assertEquals(74, clouds.visible(ORIGIN).getFirst().id());
+        assertEquals(72, first.getFirst().id());
+        assertEquals(ORIGIN, first.getFirst().position());
+        assertTrue(first.getFirst().conceals());
+    }
 }

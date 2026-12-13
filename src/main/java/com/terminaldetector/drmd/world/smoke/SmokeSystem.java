@@ -7,7 +7,6 @@ import net.minecraft.util.math.Vec3d;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -43,16 +42,17 @@ public final class SmokeSystem {
     }
 
     private static final class Cloud {
-        final long id;
-        final Source source;
+        long id;
+        Source source;
         double x, y, z;
         double driftX, driftY, driftZ;
         Sample snapshot;
         float radius;
-        final float density;
+        float density;
         int life;
 
-        Cloud(long id, Source source, Vec3d position, Vec3d drift, float radius, float density, int life) {
+        void reset(long id, Source source, Vec3d position, Vec3d drift, float radius, float density, int life) {
+            snapshot = null;
             this.id = id;
             this.source = source;
             x = position.x;
@@ -111,6 +111,10 @@ public final class SmokeSystem {
 
         private final ArrayDeque<Cloud> plumes = new ArrayDeque<>();
         private final ArrayDeque<Cloud> puffs = new ArrayDeque<>();
+        private final ArrayDeque<Cloud> recycled = new ArrayDeque<>();
+        // Scratch for one server-thread query. Only immutable Samples escape to the network.
+        private final Cloud[] nearest = new Cloud[MAX_VISIBLE];
+        private final double[] distances = new double[MAX_VISIBLE];
         // Cosmetic only: identical exhausts and spray in one small volume need one sprite per tick.
         private final Cloud[] freshDecorations = new Cloud[PUFFS_PER_TICK];
         private int decorationCount;
@@ -140,15 +144,27 @@ public final class SmokeSystem {
             if (plume) plumeBirths++;
             else puffBirths++;
             var clouds = plume ? plumes : puffs;
-            if (clouds.size() >= (plume ? MAX_PLUMES : MAX_PUFFS)) clouds.removeFirst();
-            var cloud = new Cloud(++sequence, source, position, initialDrift, boundedRadius, density, life);
+            var cloud = clouds.size() >= (plume ? MAX_PLUMES : MAX_PUFFS)
+                    ? clouds.removeFirst() : recycled.pollLast();
+            if (cloud == null) cloud = new Cloud();
+            cloud.reset(++sequence, source, position, initialDrift, boundedRadius, density, life);
             clouds.addLast(cloud);
             if (!source.conceals) freshDecorations[decorationCount++] = cloud;
         }
 
         void tick() {
-            plumes.removeIf(Cloud::tick);
-            puffs.removeIf(Cloud::tick);
+            advance(plumes);
+            advance(puffs);
+        }
+
+        private void advance(ArrayDeque<Cloud> active) {
+            for (int remaining = active.size(); remaining > 0; remaining--) {
+                var cloud = active.removeFirst();
+                if (cloud.tick()) {
+                    cloud.snapshot = null;
+                    recycled.addLast(cloud);
+                } else active.addLast(cloud);
+            }
         }
 
         int size() { return plumes.size() + puffs.size(); }
@@ -195,22 +211,36 @@ public final class SmokeSystem {
         }
 
         List<Sample> visible(Vec3d viewer) {
-            var nearby = new ArrayList<Cloud>();
-            collectNearby(plumes, viewer, nearby);
-            collectNearby(puffs, viewer, nearby);
-            if (nearby.isEmpty()) return List.of();
-            nearby.sort(Comparator.comparingDouble(cloud -> viewer.squaredDistanceTo(cloud.x, cloud.y, cloud.z)));
-            int size = Math.min(MAX_VISIBLE, nearby.size());
+            int size = collectNearby(plumes, viewer, 0);
+            size = collectNearby(puffs, viewer, size);
+            if (size == 0) return List.of();
             var samples = new ArrayList<Sample>(size);
-            for (int i = 0; i < size; i++) samples.add(nearby.get(i).sample());
+            for (int i = 0; i < size; i++) samples.add(nearest[i].sample());
             return samples;
         }
 
-        private static void collectNearby(ArrayDeque<Cloud> clouds, Vec3d viewer, List<Cloud> nearby) {
+        // Stable upper-bound insertion retains plume priority on ties, even at the cutoff.
+        private int collectNearby(ArrayDeque<Cloud> clouds, Vec3d viewer, int size) {
             for (Cloud cloud : clouds) {
                 double range = viewDistance(cloud.radius);
-                if (viewer.squaredDistanceTo(cloud.x, cloud.y, cloud.z) <= range * range) nearby.add(cloud);
+                double d = viewer.squaredDistanceTo(cloud.x, cloud.y, cloud.z);
+                if (!(d <= range * range) || (size == MAX_VISIBLE && d >= distances[size - 1])) continue;
+                int low = 0, high = size;
+                while (low < high) {
+                    int mid = (low + high) >>> 1;
+                    if (d < distances[mid]) high = mid;
+                    else low = mid + 1;
+                }
+                if (size < MAX_VISIBLE) size++;
+                int shift = size - low - 1;
+                if (shift > 0) {
+                    System.arraycopy(nearest, low, nearest, low + 1, shift);
+                    System.arraycopy(distances, low, distances, low + 1, shift);
+                }
+                nearest[low] = cloud;
+                distances[low] = d;
             }
+            return size;
         }
     }
 

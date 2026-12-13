@@ -98,13 +98,8 @@ public final class DimensionSync {
 		} else {
 			VIEWERS_WITH_SMOKE.add(player);
 		}
-		var wire = new ArrayList<ModNetworking.SmokePayload.Cloud>(nearby.size());
-		for (var cloud : nearby) {
-			var pos = cloud.position();
-			wire.add(new ModNetworking.SmokePayload.Cloud(cloud.id(), pos.x, pos.y, pos.z,
-					cloud.radius(), cloud.density(), cloud.color(), cloud.conceals()));
-		}
-		ServerPlayNetworking.send(player, new ModNetworking.SmokePayload(world.getRegistryKey().getValue(), wire));
+        // Immutable cloud samples can be shared across viewers until asynchronous packet encoding.
+        ServerPlayNetworking.send(player, new ModNetworking.SmokePayload(world.getRegistryKey().getValue(), nearby));
 	}
 
 	private static ModNetworking.ReactorSyncPayload buildReactorPayload(MinecraftServer server) {

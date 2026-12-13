@@ -8,7 +8,7 @@ def clientChecks = tasks.register('packageForgeClientChecks') {
     description = 'Package isolated Forge diagnostics for boarding, cubic worlds, rendering and projectiles.'
 }
 
-['boardingcheck', 'cubiccheck', 'rendercheck', 'shootcheck'].each { fixture ->
+['boardingcheck', 'cubiccheck', 'rendercheck', 'shootcheck', 'routecheck'].each { fixture ->
     def fixtureSources = sourceSets.create(fixture) {
         compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
         runtimeClasspath += sourceSets.main.runtimeClasspath

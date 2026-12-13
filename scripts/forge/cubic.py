@@ -17,7 +17,7 @@ CONFIG = dict(positionPacking='HUGE', verticalViewDistance=8, verticalLoadDistan
               maxConcurrentCubeGeneration=1, verticalGenerationLookahead=2)
 MODULES = {
     'cubicLocator': ('ungravity-cubic-locator.jar', 'Automatic-Module-Name: ungravity.cubic.locator'),
-    'cubicForge': ('ungravity/ungravity-cubic-platform.jar', 'MixinConfigs: bettercubicchunks.mixins.json')
+    'cubicForge': ('ungravity/ungravity-cubic-platform.jar', 'MixinConfigs: bettercubicchunks.mixins.json,ungravity.cubic.mixins.json')
 }
 
 

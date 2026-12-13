@@ -135,6 +135,22 @@ def probe(console, create):
         for y in CELLS:
             require(f"Changed the block at {X}, {y}, {Z}" in edits, f"Placement failed at Y={y}")
 
+        # Request a second area while the server is still processing the initial generation queue.
+        # A successful command alone cannot prove the completion path ran: require live work too.
+        console.batch(f"{OW} run bcc load {X + 320} 80056 {Z} 2 600")
+        observed = False
+        for attempt in range(4):
+            time.sleep(.25)
+            started = time.monotonic()
+            saved = console.batch("save-all flush")
+            elapsed = time.monotonic() - started
+            require("Saved the game" in saved, "save-all flush did not succeed")
+            print(f"Explicit flush {attempt + 1}: {elapsed:.3f}s", flush=True)
+            if re.search(r"Cubic flush completed before snapshot: initial=[1-9]\d*, remaining=0,", saved):
+                observed = True
+                break
+        require(observed, "No nonempty cubic completion queue observed during explicit flush")
+
     # Check all witnesses after all writes. On the second boot issue no setblock commands.
     checks = console.batch(*(f"{OW} if block {X} {y} {Z} minecraft:{block} run say UG_{y}_{block}"
                              for y, block in CELLS.items()))

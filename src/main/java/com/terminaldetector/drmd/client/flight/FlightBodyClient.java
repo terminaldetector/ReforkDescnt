@@ -96,13 +96,15 @@ public final class FlightBodyClient {
             // Pure replay finds a safe correction against both current hull material and the
             // same loaded-world snapshot, then executes only that checked world displacement.
             var correcting=state(p,fix.scaled(20));
-            var correctionWorld=BoardingWorldMotion.captureFlight(p,correcting,false);
-            var safe=DynamicBodyAttachment.freeFlight(correcting,motions(p,correcting,0),p.getWidth(),p.getHeight(),.05,correctionWorld.preview());
+            var correctionHulls=motions(p,correcting,0);
+            var correctionWorld=BoardingWorldMotion.captureFlight(p,correcting,correctionHulls);
+            var safe=DynamicBodyAttachment.freeFlight(correcting,correctionHulls,p.getWidth(),p.getHeight(),.05,correctionWorld.preview());
             var actual=correctionWorld.move(correcting.feet(),Quat.IDENTITY,safe.feet().minus(correcting.feet()));
             correction=correction.minus(actual.displacement());start=state(p,BoardingSystem.pure(integrated));
         }
         Vec3 impulse=lastVelocity==null?new Vec3(0,0,0):start.velocity().minus(lastVelocity);
-        var after=DynamicBodyAttachment.freeFlight(start,motions(p,start,0),p.getWidth(),p.getHeight(),.05,BoardingWorldMotion.captureFlight(p,start,false));
+        var hulls=motions(p,start,0);
+        var after=DynamicBodyAttachment.freeFlight(start,hulls,p.getWidth(),p.getHeight(),.05,BoardingWorldMotion.captureFlight(p,start,hulls));
         p.setVelocity(BoardingSystem.mc(after.velocity().scaled(.05)));p.setOnGround(false);p.fallDistance=0;
         if(active()) {
             int seq=sequence++;HISTORY.put(seq,new Prediction(impulse,after));
@@ -166,7 +168,7 @@ public final class FlightBodyClient {
             var v=replay.velocity().plus(entry.getValue().impulse());
             var from=new DynamicBodyAttachment.State(replay.feet(),v,false,-1);
             var hulls=motions(p,from,lead++);
-            replayWorld=BoardingWorldMotion.captureFlightReplay(p,from,replayWorld);
+            replayWorld=BoardingWorldMotion.captureFlightReplay(p,from,hulls,replayWorld);
             replay=DynamicBodyAttachment.freeFlight(from,hulls,p.getWidth(),p.getHeight(),.05,replayWorld);
             entry.setValue(new Prediction(entry.getValue().impulse(),replay));
         }

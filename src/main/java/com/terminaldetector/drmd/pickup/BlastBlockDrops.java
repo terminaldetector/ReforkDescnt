@@ -20,13 +20,31 @@ public final class BlastBlockDrops {
     private static final ThreadLocal<BlastBlockDrops> ACTIVE = new ThreadLocal<>();
     private final ServerWorld world;
     private final Map<BlockPos, List<Drop>> cells = new LinkedHashMap<>();
-    private final int cellShift;
+    private final Grid grid;
+    private final BlockPos.Mutable lookup = new BlockPos.Mutable();
     private BlockPos cutting;
 
-    private BlastBlockDrops(ServerWorld world, int affectedCount) {
+    private BlastBlockDrops(ServerWorld world, List<BlockPos> positions) {
         this.world = world;
-        // A four-block cell can hold a full stack of identical single drops after a large blast.
-        cellShift = affectedCount >= 64 ? 2 : 1;
+        grid = Grid.covering(positions);
+    }
+
+    // Keep the existing maximum displacement per axis (1 or 3 blocks), but align cells to
+    // this blast. A 4x4x4 patch no longer splits into eight entities at a world-grid corner.
+    record Grid(int x, int y, int z, int shift) {
+        static Grid covering(List<BlockPos> positions) {
+            int x = Integer.MAX_VALUE, y = Integer.MAX_VALUE, z = Integer.MAX_VALUE;
+            for (var pos : positions) {
+                x = Math.min(x, pos.getX());
+                y = Math.min(y, pos.getY());
+                z = Math.min(z, pos.getZ());
+            }
+            return new Grid(x, y, z, positions.size() >= 64 ? 2 : 1);
+        }
+
+        void locate(BlockPos pos, BlockPos.Mutable cell) {
+            cell.set((pos.getX() - x) >> shift, (pos.getY() - y) >> shift, (pos.getZ() - z) >> shift);
+        }
     }
 
     public static void breakBlocks(ServerWorld world, List<BlockPos> positions, Entity breaker) {
@@ -34,7 +52,7 @@ public final class BlastBlockDrops {
             for (var pos : positions) world.breakBlock(pos, true, breaker);
             return;
         }
-        var batch = new BlastBlockDrops(world, positions.size());
+        var batch = new BlastBlockDrops(world, positions);
         var previous = ACTIVE.get();
         ACTIVE.set(batch);
         try {
@@ -52,20 +70,25 @@ public final class BlastBlockDrops {
     public static boolean capture(World world, BlockPos pos, ItemStack stack) {
         var batch = ACTIVE.get();
         if (batch == null || batch.world != world || !pos.equals(batch.cutting)
-            || stack.isEmpty() || stack.getMaxCount() <= 1 || stack.getCount() > stack.getMaxCount()
+            || stack.isEmpty() || !stack.isStackable() || stack.getCount() > stack.getMaxCount()
             || !world.getGameRules().getBoolean(GameRules.DO_TILE_DROPS)) return false;
         batch.collect(pos, stack);
         return true;
     }
 
     private void collect(BlockPos pos, ItemStack stack) {
-        var cell = new BlockPos(pos.getX() >> cellShift, pos.getY() >> cellShift, pos.getZ() >> cellShift);
-        var drops = cells.computeIfAbsent(cell, key -> new ArrayList<>());
+        grid.locate(pos, lookup);
+        var drops = cells.get(lookup);
+        if (drops == null) {
+            drops = new ArrayList<>(1);
+            cells.put(lookup.toImmutable(), drops);
+        }
         int count = stack.getCount();
         for (var drop : drops) {
             var existing = drop.stack();
-            if (!ItemStack.areItemsAndComponentsEqual(existing, stack)) continue;
-            int move = Math.min(count, existing.getMaxCount() - existing.getCount());
+            int room = existing.getMaxCount() - existing.getCount();
+            if (room <= 0 || !ItemStack.areItemsAndComponentsEqual(existing, stack)) continue;
+            int move = Math.min(count, room);
             existing.increment(move);
             count -= move;
             if (count == 0) return;

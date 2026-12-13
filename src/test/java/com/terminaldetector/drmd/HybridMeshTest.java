@@ -110,6 +110,49 @@ class HybridMeshTest {
         assertTrue(a.y() > .1 && a.z() < -.1, "The lip shades continuously into the cliff");
     }
 
+    @Test void distantDamageAndBranchesDoNotPutAFlatShadingSeamAcrossTheNextSection() {
+        for (var detail : java.util.List.of(
+                new HybridMesh.Block(MicroGrid.clear(-1,0,0,0), true, false, true),
+                new HybridMesh.Block(-1, true, false, true, java.util.List.of(), HybridMesh.LogAxis.Y))) {
+            Field slope = (x,y,z) -> x == -2 && y == 1 && z == 0 ? detail
+                    : y <= (z < 0 ? 0 : 1) ? SOFT : HybridMesh.Block.AIR;
+            var a = normalAt(mesh(slope, -1,1,0), 1);
+            var b = normalAt(mesh(slope, 0,1,0), 0);
+            assertEquals(b, a);
+            assertTrue(a.y() > .1 && a.z() < -.1);
+        }
+    }
+
+    @Test void aThinCutRimOnlyReceivesQuarterScaleRelaxation() {
+        long rim = MicroGrid.build((x,y,z) -> x == 0 && y == 0);
+        var cut = new HybridMesh.Block(rim, true, false, true);
+        Field ridge = (x,y,z) -> x == 0 && y == 0 ? cut : HybridMesh.Block.AIR;
+        var a = mesh(ridge, 0,0,-1);
+        var b = mesh(ridge, 0,0,0);
+        var edge = b.vertex(0,0,0);
+        assertTrue(edge.x() > 0 && edge.x() < MicroGrid.CELL_SIZE / 2);
+        assertEquals(edge.x(), a.vertex(0,0,4).x(), 1e-12);
+        assertEquals(edge.y(), a.vertex(0,0,4).y(), 1e-12);
+        assertEquals(edge.z() + 1, a.vertex(0,0,4).z(), 1e-12);
+        assertEquals(Long.bitCount(rim), b.collisionCells().size());
+        assertTrue(b.collisionBounds().stream().allMatch(box -> box.maxX() <= MicroGrid.CELL_SIZE));
+    }
+
+    @Test void aConnectedStepUsesItsSharedMaterialProfileAcrossTheSectionPlane() {
+        double previous = Double.POSITIVE_INFINITY;
+        for (var relief : new Relief[]{Relief.SOFT, Relief.DENSE, Relief.HARD}) {
+            var cliff = new HybridMesh.Block(-1, true, false, true, java.util.List.of(), HybridMesh.LogAxis.NONE, relief);
+            Field surface = (x,y,z) -> y <= (z < 0 ? 0 : 1) ? cliff : HybridMesh.Block.AIR;
+            var left = mesh(surface, -1,1,0);
+            var right = mesh(surface, 0,1,0);
+            var top = left.vertex(4,4,0);
+            assertEquals(top.z(), right.vertex(0,4,0).z(), 1e-12);
+            assertEquals(1 - top.y(), top.z(), 1e-12);
+            assertTrue(top.z() > .15 && top.z() < previous, "Hard rock retains a sloped ledge");
+            previous = top.z();
+        }
+    }
+
     private static HybridMesh.Point normalAt(HybridMesh mesh, int x) {
         return mesh.faces().stream().filter(face -> face.direction() == 1)
                 .flatMap(face -> face.vertices().stream())

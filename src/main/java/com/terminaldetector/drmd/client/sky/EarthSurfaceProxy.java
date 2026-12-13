@@ -3,6 +3,8 @@ package com.terminaldetector.drmd.client.sky;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.planet.PlanetClientState;
+import com.terminaldetector.drmd.client.planet.HorizonProjection;
+import com.terminaldetector.drmd.world.store.EarthSurfaceWindow;
 import com.terminaldetector.drmd.diag.DiagProblems;
 import com.terminaldetector.drmd.world.compat.DistantHorizonsCompat;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
@@ -27,8 +29,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** Distant, world-anchored Earth surface around the Continuum ingress site. */
 final class EarthSurfaceProxy {
     private static final int CELL = EarthObservationMesh.CELL_SIZE;
-    private static final int RADIUS = 1_024;
-    private static final double FADE_START = 384;
+    private static final int RADIUS = EarthSurfaceWindow.RADIUS;
+    private static final double FADE_START = EarthSurfaceWindow.FADE_START;
     private static final double FADE_END = 960;
     private static final int REFRESH_TICKS = 20;
     private static final AtomicBoolean BUILDING = new AtomicBoolean();
@@ -62,19 +64,27 @@ final class EarthSurfaceProxy {
         }
         if (!DescentConfig.planetFloor || failed) return;
 
-        // The regular observed horizon covers the no-DH case. With DH, the sky-depth mesh
-        // backs the measured footprint until DH or near terrain actually writes its pixels.
-        if (DistantHorizonsCompat.coverage(world) == DistantHorizonsCompat.Coverage.NONE) return;
         float alpha = exposure * (float) LunarCelestialRenderer.smoothstep(FADE_START, FADE_END, heightAboveEarth);
         if (!Float.isFinite(alpha) || alpha < 1 / 255f || eye.y < ContinuumAltitudeProfile.EARTH_REFERENCE_Y) return;
         if (Math.abs(eye.x) > 65_536 || Math.abs(eye.z) > 65_536) return;
+
+        // Without DH the local horizon already owns this footprint, but only up to its
+        // horizontal limit. Beyond that limit a lunar observer still needs the surveyed patch.
+        if (DistantHorizonsCompat.coverage(world) == DistantHorizonsCompat.Coverage.NONE) {
+            double distance = Math.hypot(Math.max(0, Math.abs(eye.x) - RADIUS),
+                    Math.max(0, Math.abs(eye.z) - RADIUS));
+            double limit = HorizonProjection.MAX_TRUE_RADIUS;
+            alpha *= (float) LunarCelestialRenderer.smoothstep(limit, limit + 256, distance);
+            if (alpha < 1 / 255f) return;
+        }
 
         requestSamples(world.getTime());
         var sampled = ready;
         if (sampled == null && buffer == null) return;
 
         try (var state = new LunarCelestialRenderer.DrawState()) {
-            if (sampled != null && sampled.epoch() == worldEpoch && sampled != displayed) prepare(sampled);
+            if (sampled != null && sampled.epoch() == worldEpoch && sampled != displayed
+                    && sampled.observationRevision() == PlanetClientState.INSTANCE.earthRevision()) prepare(sampled);
             if (buffer == null) return;
             RenderSystem.enableDepthTest();
             RenderSystem.depthFunc(GL11.GL_LEQUAL);
@@ -101,7 +111,7 @@ final class EarthSurfaceProxy {
         var observations = PlanetClientState.INSTANCE;
         var latest = ready;
         long epoch = worldEpoch;
-        int revision = observations.observationRevision();
+        long revision = observations.earthRevision();
         if (latest != null && latest.epoch() == epoch && latest.observationRevision() == revision) return;
         if (!BUILDING.compareAndSet(false, true)) return;
         sampledAt = tick;
@@ -111,7 +121,7 @@ final class EarthSurfaceProxy {
                         LunarTerrain.GROUND_MIN_Y, ContinuumTerrain.SURFACE_LIMIT_Y,
                         (x, z) -> observations.observedHeight(x, z, 0),
                         (x, z) -> observations.observedColour(x, z, 0));
-                if (epoch == worldEpoch && revision == observations.observationRevision()) {
+                if (epoch == worldEpoch && revision == observations.earthRevision()) {
                     ready = new SurfaceTiles(epoch, revision, mesh);
                 }
             } catch (RuntimeException failure) {
@@ -168,5 +178,5 @@ final class EarthSurfaceProxy {
         buffer = null;
     }
 
-    private record SurfaceTiles(long epoch, int observationRevision, EarthObservationMesh mesh) {}
+    private record SurfaceTiles(long epoch, long observationRevision, EarthObservationMesh mesh) {}
 }

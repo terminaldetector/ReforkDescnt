@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.client.planet;
 
 import com.terminaldetector.drmd.diag.DiagProblems;
 import com.terminaldetector.drmd.diag.DiagTrace;
+import com.terminaldetector.drmd.world.store.EarthSurfaceWindow;
 import com.terminaldetector.drmd.world.store.MemorySectionStorage;
 import com.terminaldetector.drmd.world.store.SectionKey;
 import com.terminaldetector.drmd.world.store.SurfaceSection;
@@ -41,6 +42,7 @@ public final class PlanetClientState {
 	 * {@link #dirty} is still set, so the next frame asks again.
 	 */
 	private final AtomicInteger generation = new AtomicInteger();
+	private long earthRevision;
     private final AtomicInteger worldEpoch = new AtomicInteger();
 	private final AtomicBoolean building = new AtomicBoolean();
 
@@ -78,7 +80,10 @@ public final class PlanetClientState {
 			// Sections can arrive before the first seed snapshot of this session.
 			// Disconnect clears the previous session; only a known seed replacement
 			// invalidates observations that have already been accepted here.
-			if (hasSeed) observed = new SurfaceStore(new MemorySectionStorage());
+			if (hasSeed) {
+				observed = new SurfaceStore(new MemorySectionStorage());
+				earthRevision++;
+			}
 			this.seed = seed;
 			this.hasSeed = true;
 			changed = true;
@@ -115,6 +120,7 @@ public final class PlanetClientState {
 		SurfaceSection section = SurfaceSection.fromBytes(data);
 		if (section == null || section.sameData(observed.peek(key))) return;
 		observed.put(key, section);
+		if (EarthSurfaceWindow.contains(key)) earthRevision++;
 		invalidate();
 	}
 
@@ -133,6 +139,11 @@ public final class PlanetClientState {
     /** New reader for one worker build. The revision/epoch check still governs publication. */
     MeshSurfaceReader readForMesh() { return new MeshSurfaceReader(observed); }
 
+	/** Ignore unrelated edits, orbital catalogue packets and coarser tiles when sampling Earth. */
+	public synchronized long earthRevision() {
+		return earthRevision;
+	}
+
 	/** Bracket an asynchronous read of multiple cells to catch concurrent observation updates. */
 	public synchronized int observationRevision() {
 		return generation.get();
@@ -148,6 +159,7 @@ public final class PlanetClientState {
 	public synchronized void clear() {
         worldEpoch.incrementAndGet();
 		hasSeed = false;
+		earthRevision++;
 		seed = 0L;
 		scars.clear();
 		landmarks = List.of();

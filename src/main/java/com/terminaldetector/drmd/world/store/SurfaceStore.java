@@ -17,8 +17,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>Coarser levels are <em>rebuilt</em> from their children rather than accumulated into. Folding
  * each observation upward as it arrives would be cheaper by an order, and wrong the moment the world
  * gets shorter — a mountain dug away, a tower shot down — because a running maximum has no way to
- * come back down. Rebuilding a parent from four children whenever they change costs a pass over
- * 4096 cells on a budget, and survives Stage 10 turning terrain into rubble.
+ * come back down. Only quadrants with changed children need folding into the previous snapshot.
+ * A missing sibling does not invalidate surveyed terrain.
  *
  * <p>The rebuild climbs one level per pass: a section that has just been rebuilt marks its own
  * parent, and so on up. That ordering is not decoration — see the note on {@link #set}.
@@ -30,7 +30,7 @@ public final class SurfaceStore {
 	private final SectionStorage storage;
 	private final Map<Long, SurfaceSection> live = new ConcurrentHashMap<>();
 	private final Deque<Long> residency = new ArrayDeque<>();
-	private final Set<Long> dirtyParents = ConcurrentHashMap.newKeySet();
+	private final Map<Long, Integer> dirtyParents = new ConcurrentHashMap<>();
 
 	public SurfaceStore(SectionStorage storage) {
 		this.storage = storage;
@@ -50,6 +50,9 @@ public final class SurfaceStore {
 		evictIfCrowded();
 		return loaded;
 	}
+
+	/** Metadata-only fast path for the server streamer. Never starts a storage read. */
+	SurfaceSection resident(long key) { return live.get(key); }
 
 	/** The section for a key only if something is known there — never creates one. */
 	public SurfaceSection peek(long key) {
@@ -101,7 +104,13 @@ public final class SurfaceStore {
 
 	private void markParent(long key) {
 		long parent = SectionKey.parent(key);
-		if (parent != key) dirtyParents.add(parent);
+		if (parent == key) return;
+		int bit = quadrant(SectionKey.sectionX(key) & 1, SectionKey.sectionZ(key) & 1);
+		dirtyParents.merge(parent, bit, (oldMask, added) -> oldMask | added);
+	}
+
+	private static int quadrant(int x, int z) {
+		return 1 << (x + 2 * z);
 	}
 
 	/** Top height at a position and level, or {@link SurfaceSection#NO_HEIGHT} if never seen. */
@@ -123,7 +132,7 @@ public final class SurfaceStore {
 	/**
 	 * Rebuild up to {@code budget} coarse sections whose children have changed.
 	 *
-	 * <p>Fresh section, four children folded in — so a parent can get shorter as well as taller.
+	 * <p>Changed children replace their quadrants, so a parent can get shorter as well as taller.
 	 */
 	public int rebuildDirty(int budget) {
 		return rebuildDirty(budget,key -> {});
@@ -132,34 +141,34 @@ public final class SurfaceStore {
 	/** Publish a parent only after its new data is installed and available to the streamer. */
 	public int rebuildDirty(int budget, java.util.function.LongConsumer published) {
 		int done = 0;
-		var it = dirtyParents.iterator();
+		var it = dirtyParents.keySet().iterator();
 		while (it.hasNext() && done < budget) {
 			long key = it.next();
-			it.remove();
-			if (rebuild(key)) published.accept(key);
+			Integer changes = dirtyParents.remove(key);
+			if (changes == null) continue;
+			if (rebuild(key, changes)) published.accept(key);
 			done++;
 		}
 		return done;
 	}
 
-	private boolean rebuild(long key) {
+	private boolean rebuild(long key, int changes) {
 		int level = SectionKey.level(key);
 		if (level <= 0) return false;
-		SurfaceSection parent = new SurfaceSection();
-		boolean any = false;
+		var previous = peek(key);
+		// If the parent itself was lost, rebuild all available siblings to restore coverage.
+		SurfaceSection parent = previous == null ? new SurfaceSection() : new SurfaceSection(previous);
 		for (int qx = 0; qx < 2; qx++) {
 			for (int qz = 0; qz < 2; qz++) {
+				if (previous != null && (changes & quadrant(qx, qz)) == 0) continue;
 				long childKey = SectionKey.of(level - 1,
 						SectionKey.sectionX(key) * 2 + qx, SectionKey.sectionZ(key) * 2 + qz);
 				SurfaceSection child = peek(childKey);
 				if (child == null) continue;
 				parent.mipFrom(child, qx, qz);
-				any = true;
 			}
 		}
-		if (!any) return false;
-		var previous = peek(key);
-		if (parent.sameData(previous) || previous == null && !parent.hasAny()) return false;
+		if (!parent.isDirty()) return false;
 		put(key,parent);
 		markParent(key);
 		return true;
@@ -217,6 +226,8 @@ public final class SurfaceStore {
 	}
 
 	public void close() {
+		// Resuming a save must not resurrect a distant tower demolished on the last tick.
+		while (!dirtyParents.isEmpty()) rebuildDirty(Integer.MAX_VALUE);
 		flush();
 		storage.close();
 		live.clear();

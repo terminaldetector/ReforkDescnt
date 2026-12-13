@@ -1,0 +1,22 @@
+modLoader="javafml"
+loaderVersion="[52,53)"
+license="MIT"
+
+[[mods]]
+modId="drmd_routecheck"
+version="0.0.1"
+displayName="Ungravity continuous flight probe"
+
+[[dependencies.drmd_routecheck]]
+modId="drmd"
+mandatory=true
+versionRange="[1,)"
+ordering="AFTER"
+side="BOTH"
+
+[[dependencies.drmd_routecheck]]
+modId="bettercubicchunks"
+mandatory=true
+versionRange="[0,)"
+ordering="AFTER"
+side="BOTH"

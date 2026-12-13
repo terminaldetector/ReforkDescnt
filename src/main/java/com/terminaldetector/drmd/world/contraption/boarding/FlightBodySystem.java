@@ -129,7 +129,7 @@ public final class FlightBodySystem {
             }
             var bodies=new ArrayList<BodyMotion>();for(var b:candidates){bodies.add(motions.computeIfAbsent(b.getId(),id->b.boardingMotion()));touched.add(b);}
             var state=new DynamicBodyAttachment.State(BoardingSystem.pure(p.getPos()),BoardingSystem.pure(data.getFlightVelocity()),false,-1);
-            var worldMotion=BoardingWorldMotion.captureFlight(p,state,false);
+            var worldMotion=BoardingWorldMotion.captureFlight(p,state,bodies);
             if(bodies.isEmpty()&&PortalTravel.crossFreeFlight(p,state.velocity().scaled(.05),worldMotion))continue;
             var after=DynamicBodyAttachment.freeFlight(state,bodies,p.getWidth(),p.getHeight(),.05,worldMotion);
             float damage=com.terminaldetector.drmd.flight.CrashDamage.damageFor(state.velocity().minus(after.velocity()).length());

@@ -186,4 +186,28 @@ class PortalCrossingTest {
 		assertEquals(a.position(), b.position());
 		assertEquals(a.velocity(), b.velocity());
 	}
+
+    @Test
+    void ceilingSweepUsesHeadContactAndKeepsPivotRemainder() {
+        Vec3 step = new Vec3(1, 4, 0);
+        var entry = PortalCrossing.flightEntry(new Vec3(0, -2.8, 0), step, -2.8, -1, PLANE, new Vec3(0, -1, 0), 2);
+        assertEquals(.25, entry.fraction(), 1e-9);
+        assertClose(new Vec3(.25, 0, 0), entry.contact(), "head on the plane");
+        assertClose(new Vec3(.75, 3, 0), step.scaled(1 - entry.fraction()), "unclipped remainder");
+    }
+
+    @Test
+    void floorSweepSkipsBacksideAndMisses() {
+        Vec3 feet = new Vec3(0, 1, 0), down = new Vec3(0, -5, 0), up = new Vec3(0, 1, 0);
+        assertEquals(.2, PortalCrossing.flightEntry(feet, down, 1, 2.8, PLANE, up, 2).fraction(), 1e-9);
+        assertNull(PortalCrossing.flightEntry(feet, down, 1, 2.8, PLANE, up.scaled(-1), 2));
+        assertNull(PortalCrossing.flightEntry(new Vec3(3, 1, 0), down, 1, 2.8, PLANE, up, 2));
+    }
+
+    @Test
+    void wallApproachDoesNotTurnPlayerAtShoulderContact() {
+        Vec3 pivot = new Vec3(0, 0, .4);
+        assertNull(PortalCrossing.flightEntry(pivot, new Vec3(0, 0, -.3), 0, 1.8, PLANE, NORMAL, 2));
+        assertEquals(.5, PortalCrossing.flightEntry(pivot, new Vec3(0, 0, -.8), 0, 1.8, PLANE, NORMAL, 2).fraction(), 1e-9);
+    }
 }

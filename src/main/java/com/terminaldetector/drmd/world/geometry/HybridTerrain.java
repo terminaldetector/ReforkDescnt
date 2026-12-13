@@ -74,7 +74,13 @@ public final class HybridTerrain {
                 } else blocks.add(new HybridMesh.Block(MicroGrid.FULL,false,true,true));
             } else if (NaturalGeometry.applies(state)) {
                 blocks.add(naturalBlock(state, occludes(state, self.source)));
-            } else if (state.isAir()||state.getBlock() instanceof net.minecraft.block.FluidBlock) blocks.add(HybridMesh.Block.AIR);
+            } else if (state.isAir() || state.getBlock() instanceof net.minecraft.block.FluidBlock
+                    || (state.getBlock() instanceof net.minecraft.block.PlantBlock
+                        && state.getCollisionShape(world, p).isEmpty())) {
+                // Grass and flowers do not support a load. Treating them as structural
+                // anchors pinned all four corners of naturally vegetated slopes.
+                blocks.add(HybridMesh.Block.AIR);
+            }
             else {
                 boolean full=state.isFullCube(world,p);
                 boolean hides=state.isOpaqueFullCube(world,p) || (full && state.equals(self.source));

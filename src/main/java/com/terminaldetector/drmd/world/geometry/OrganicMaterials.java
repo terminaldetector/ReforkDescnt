@@ -16,7 +16,8 @@ public final class OrganicMaterials {
     private static final Map<Block,OrganicBlock> MATERIALS=new HashMap<>();
     private static final Map<Block,RigidTerrainBlock> RIGID=new HashMap<>();
     private static final Set<Block> MASONRY = Set.of(Blocks.STONE, Blocks.GRANITE, Blocks.DIORITE,
-            Blocks.ANDESITE, Blocks.DEEPSLATE, Blocks.TUFF, Blocks.CALCITE);
+            Blocks.ANDESITE, Blocks.DEEPSLATE, Blocks.TUFF, Blocks.CALCITE, Blocks.NETHERRACK,
+            Blocks.END_STONE, Blocks.TERRACOTTA, Blocks.BASALT, Blocks.SMOOTH_BASALT, Blocks.BLACKSTONE);
     private OrganicMaterials() {}
     public static void register() {
         for(Block source:new Block[]{Blocks.STONE,Blocks.GRANITE,Blocks.DIORITE,Blocks.ANDESITE,

@@ -177,7 +177,7 @@ public final class DroneAi {
 			alignAttitude(drone, vel, desire, dt);
 
 			if (dist < fireRange) {
-				drone.tryFireAt(target);
+				DroneSquadCoordinator.attack(drone, target);
 			}
 		}
 
@@ -281,7 +281,7 @@ public final class DroneAi {
 			alignAttitude(drone, drone.getVelocity(), desire, dt);
 			// Support still snipes if something is already on them.
 			if (target!=null&&dist < DescentMod.su(900) && drone.weaponRole().weaponDamage > 0) {
-				drone.tryFireAt(target);
+				DroneSquadCoordinator.attack(drone, target);
 			}
 		}
 

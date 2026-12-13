@@ -16,7 +16,8 @@ import java.util.*;
 
 /** One bounded collision snapshot per motor tick. Unknown XYZ volumes are solid, never generated. */
 public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
-    private record CaptureBounds(int x0,int x1,int y0,int y1,int z0,int z1) {}
+    enum CaptureMode { WALK, HULL, FREE }
+    record CaptureBounds(int x0,int x1,int y0,int y1,int z0,int z1) {}
     private record ResidentCubes(int minX,int minY,int minZ,int sizeY,int sizeZ,
                                  boolean[] known,WorldChunk[] columns) {
         int index(int x,int y,int z) {
@@ -41,23 +42,39 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
         this.player=player;this.clip=clip;this.replay=replay;this.loading=loading;this.flightReplayBounds=flightReplayBounds;
     }
     public static BoardingWorldMotion capture(PlayerEntity player,DynamicBodyAttachment.State state,boolean replay) {
-        return capture(player,state,replay,false,null);
+        return capture(player,state,replay,CaptureMode.WALK,null);
     }
     public static BoardingWorldMotion captureFlight(PlayerEntity player,DynamicBodyAttachment.State state,boolean replay) {
-        return capture(player,state,replay,true,null);
+        return capture(player,state,replay,CaptureMode.HULL,null);
+    }
+    public static BoardingWorldMotion captureFlight(PlayerEntity player,DynamicBodyAttachment.State state,List<BodyMotion> hulls) {
+        return capture(player,state,false,hulls.isEmpty()?CaptureMode.FREE:CaptureMode.HULL,null);
     }
     /** A correction can preview hull reactions and apply its result against the same captured world. */
     public BoardingWorldMotion preview() {
         return replay ? this : new BoardingWorldMotion(player,clip,true,loading,flightReplayBounds);
     }
     /** Reuse only the previous read-only capture from the same synchronous packet replay. */
-    public static BoardingWorldMotion captureFlightReplay(PlayerEntity player,DynamicBodyAttachment.State state,BoardingWorldMotion previous) {
-        return capture(player,state,true,true,previous);
+    public static BoardingWorldMotion captureFlightReplay(PlayerEntity player,DynamicBodyAttachment.State state,
+                                                           List<BodyMotion> hulls,BoardingWorldMotion previous) {
+        return capture(player,state,true,hulls.isEmpty()?CaptureMode.FREE:CaptureMode.HULL,previous);
     }
-    private static CaptureBounds captureBounds(DynamicBodyAttachment.State state,boolean flight) {
+    static CaptureBounds captureBounds(DynamicBodyAttachment.State state,CaptureMode mode,double width,double height) {
         var p=state.feet();
-        if(flight) {
+        if(mode!=CaptureMode.WALK) {
             var delta=state.velocity().scaled(.05);
+            // With no hull, the upright suit only translates. Sliding along an axis-aligned
+            // world box removes a velocity component and cannot leave the original swept AABB.
+            // Keep a block of overhang (fences, hybrid shapes) beyond every touched cell.
+            // ResidentCubes still verifies a separate neighbour halo before each shape read.
+            if(mode==CaptureMode.FREE && state.frame().equals(Quat.IDENTITY) && width<=2 && height<=2
+                    && Math.max(Math.abs(delta.x()),Math.max(Math.abs(delta.y()),Math.abs(delta.z())))<=32) {
+                double r=width*.5, pad=1.0000001;
+                return new CaptureBounds(
+                    MathHelper.floor(p.x()+Math.min(0,delta.x())-r-pad), MathHelper.floor(p.x()+Math.max(0,delta.x())+r+pad),
+                    MathHelper.floor(p.y()+Math.min(0,delta.y())-pad), MathHelper.floor(p.y()+Math.max(0,delta.y())+height+pad),
+                    MathHelper.floor(p.z()+Math.min(0,delta.z())-r-pad), MathHelper.floor(p.z()+Math.max(0,delta.z())+r+pad));
+            }
             // Extreme administrative speeds run into the snapshot fence instead of extending the capture.
             return new CaptureBounds(
                 MathHelper.floor(p.x()+Math.min(0,Math.max(-32,delta.x()))-3), MathHelper.floor(p.x()+Math.max(0,Math.min(32,delta.x()))+3),
@@ -70,10 +87,11 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
             MathHelper.floor(p.z()-reach),MathHelper.floor(p.z()+reach));
     }
     private static BoardingWorldMotion capture(PlayerEntity player,DynamicBodyAttachment.State state,boolean replay,
-                                                boolean flight,BoardingWorldMotion previous) {
+                                                CaptureMode mode,BoardingWorldMotion previous) {
         var world=player.getWorld();
         if(!CubicAvailability.onWorldThread(world))throw new IllegalStateException("Passenger geometry requires the world thread");
-        var captureBounds=captureBounds(state,flight);
+        boolean flight=mode!=CaptureMode.WALK;
+        var captureBounds=captureBounds(state,mode,player.getWidth(),player.getHeight());
         if(previous!=null&&previous.player==player&&captureBounds.equals(previous.flightReplayBounds))return previous;
         int x0=captureBounds.x0,x1=captureBounds.x1,y0=captureBounds.y0,y1=captureBounds.y1,z0=captureBounds.z0,z1=captureBounds.z1;
         var access=WorldAccess.of(world);var shapes=new ArrayList<BodyBounds>();

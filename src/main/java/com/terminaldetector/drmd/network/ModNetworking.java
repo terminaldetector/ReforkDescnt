@@ -8,6 +8,7 @@ import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.flight.FlightSystem;
 import com.terminaldetector.drmd.forge.networking.v1.PayloadTypeRegistry;
 import com.terminaldetector.drmd.forge.networking.v1.ServerPlayNetworking;
+import com.terminaldetector.drmd.world.smoke.SmokeSystem;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
 import net.minecraft.network.codec.PacketCodecs;
@@ -257,21 +258,16 @@ public final class ModNetworking {
 	public static final Identifier UFO_MOTION_ID = Identifier.of(DescentMod.MOD_ID, "ufo_motion");
 
 	/** Local visual smoke snapshot, with double precision for the cubic world. */
-	public record SmokePayload(Identifier dimension, java.util.List<Cloud> clouds) implements CustomPayload {
-		public record Cloud(long id, double x, double y, double z, float radius, float density, int colorRgb, boolean conceals) {
-            public Cloud(long id, double x, double y, double z, float radius, float density, int colorRgb) {
-                this(id, x, y, z, radius, density, colorRgb, true);
-            }
-            // The original wire format uses 32 bits for RGB. Keep its three colour bytes intact.
-            private static final int DECORATIVE = 1 << 24;
-            int wireColor() { return (colorRgb & 0x00ff_ffff) | (conceals ? 0 : DECORATIVE); }
-            static Cloud decode(RegistryByteBuf buf) {
-                long id = buf.readVarLong();
-                double x = buf.readDouble(), y = buf.readDouble(), z = buf.readDouble();
-                float radius = buf.readFloat(), density = buf.readFloat();
-                int packed = buf.readInt();
-                return new Cloud(id, x, y, z, radius, density, packed & 0x00ff_ffff, (packed & DECORATIVE) == 0);
-            }
+	public record SmokePayload(Identifier dimension, java.util.List<SmokeSystem.Sample> clouds) implements CustomPayload {
+        // The original wire format uses 32 bits for RGB. Keep its three colour bytes intact.
+        private static final int DECORATIVE = 1 << 24;
+
+        private static SmokeSystem.Sample decode(RegistryByteBuf buf) {
+            long id = buf.readVarLong();
+            var position = new net.minecraft.util.math.Vec3d(buf.readDouble(), buf.readDouble(), buf.readDouble());
+            float radius = buf.readFloat(), density = buf.readFloat();
+            int packed = buf.readInt();
+            return new SmokeSystem.Sample(id, position, radius, density, packed & 0x00ff_ffff, (packed & DECORATIVE) == 0);
         }
 
 		public static final Id<SmokePayload> ID = new Id<>(Identifier.of(DescentMod.MOD_ID, "smoke_v2"));
@@ -279,14 +275,14 @@ public final class ModNetworking {
 				(payload, buf) -> {
 					buf.writeIdentifier(payload.dimension());
 					buf.writeVarInt(payload.clouds().size());
-					for (Cloud cloud : payload.clouds()) {
+					for (var cloud : payload.clouds()) {
 						buf.writeVarLong(cloud.id());
-						buf.writeDouble(cloud.x());
-						buf.writeDouble(cloud.y());
-						buf.writeDouble(cloud.z());
+						buf.writeDouble(cloud.position().x);
+						buf.writeDouble(cloud.position().y);
+						buf.writeDouble(cloud.position().z);
 						buf.writeFloat(cloud.radius());
 						buf.writeFloat(cloud.density());
-						buf.writeInt(cloud.wireColor());
+						buf.writeInt((cloud.color() & 0x00ff_ffff) | (cloud.conceals() ? 0 : DECORATIVE));
 					}
 				},
 				buf -> {
@@ -295,9 +291,9 @@ public final class ModNetworking {
 					if (count < 0 || count > com.terminaldetector.drmd.world.smoke.SmokeSystem.MAX_VISIBLE) {
 						throw new io.netty.handler.codec.DecoderException("Invalid smoke cloud count: " + count);
 					}
-					var clouds = new java.util.ArrayList<Cloud>(count);
+					var clouds = new java.util.ArrayList<SmokeSystem.Sample>(count);
 					for (int i = 0; i < count; i++) {
-						clouds.add(Cloud.decode(buf));
+						clouds.add(decode(buf));
 					}
 					return new SmokePayload(dimension, clouds);
 				});

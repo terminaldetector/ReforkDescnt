@@ -33,6 +33,12 @@ public final class SurfaceSection {
 		java.util.Arrays.fill(height, NO_HEIGHT);
 	}
 
+	/** Rebuild changed quadrants without mutating a previously published section. */
+	SurfaceSection(SurfaceSection previous) {
+		System.arraycopy(previous.height, 0, height, 0, AREA);
+		System.arraycopy(previous.colour, 0, colour, 0, AREA);
+	}
+
 	private static int index(int cellX, int cellZ) {
 		return (cellZ & (CELLS - 1)) * CELLS + (cellX & (CELLS - 1));
 	}
@@ -127,8 +133,9 @@ public final class SurfaceSection {
 						}
 					}
 				}
-				if (best == NO_HEIGHT) continue;
+				// A present, now-empty child revokes its old peaks. A missing child never calls mipFrom.
 				int i = index(offsetX + cx, offsetZ + cz);
+				if (height[i] == best && colour[i] == bestColour) continue;
 				height[i] = best;
 				colour[i] = bestColour;
 				dirty = true;

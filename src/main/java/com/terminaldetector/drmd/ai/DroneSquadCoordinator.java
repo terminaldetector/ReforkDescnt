@@ -20,6 +20,7 @@ public final class DroneSquadCoordinator {
     private static final Map<ServerWorld,Frame> FRAMES=Collections.synchronizedMap(new WeakHashMap<>());
     private static final class Frame {
         final DroneSquadMailbox mailbox=new DroneSquadMailbox();
+        final HeavyAttackCadence heavyAttacks = new HeavyAttackCadence();
         int maxAllies,maxCandidates;
         long publications,deliveries;
     }
@@ -37,6 +38,25 @@ public final class DroneSquadCoordinator {
         return target!=null&&target.isAlive()&&!target.isRemoved()&&target.getWorld()==receiver.getWorld()
             &&HostileEnvironment.isHostileTarget(receiver,target)&&!receiver.isTeammate(target)&&receiver.canTarget(target);
     }
+    /** Only autonomous attacks participate. Siege orders and explicit actor actions keep their
+     * own admission. The real actor still decides whether this attempt produced a projectile. */
+    static boolean attack(DroneEntity drone, LivingEntity target) {
+        if (drone.weaponRole().weaponSplash <= 0) return drone.tryFireAt(target);
+        return heavyAttack(drone, target, () -> drone.tryFireAt(target));
+    }
+
+    static boolean attack(ShapesInfantryEntity infantry, LivingEntity target) {
+        if (infantry.infantryRole().weaponSplash <= 0) return infantry.tryFireAt(target);
+        return heavyAttack(infantry, target, () -> infantry.tryFireAt(target));
+    }
+
+    private static boolean heavyAttack(MobEntity actor, LivingEntity target, java.util.function.BooleanSupplier emit) {
+        if (!(actor.getWorld() instanceof ServerWorld world) || !world.getServer().isOnThread()
+                || actor.isAiDisabled() || !actor.isAlive() || actor.isRemoved() || !enemy(actor, target)) return false;
+        return FRAMES.computeIfAbsent(world, ignored -> new Frame()).heavyAttacks
+                .attempt(target.getUuid(), world.getTime(), emit);
+    }
+
     public static void tick(DroneEntity scout){
         if(!(scout.getWorld() instanceof ServerWorld world)||!world.getServer().isOnThread())return;
         long now=world.getTime();var frame=FRAMES.computeIfAbsent(world,w->new Frame());frame.mailbox.cleanup(now);

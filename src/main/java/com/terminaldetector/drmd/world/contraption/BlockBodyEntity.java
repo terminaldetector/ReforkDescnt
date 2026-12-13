@@ -10,6 +10,8 @@ import com.terminaldetector.drmd.physics.PhysicsTarget;
 import com.terminaldetector.drmd.physics.collision.*;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlAARotation;
 import com.terminaldetector.drmd.world.atmosphere.BlockBodyAirDrag;
+import com.terminaldetector.drmd.world.atmosphere.AtmosphereColumn;
+import com.terminaldetector.drmd.world.atmosphere.OrbitalHull;
 import com.terminaldetector.drmd.world.atmosphere.OrbitalReentryThermal;
 import com.terminaldetector.drmd.world.cubic.CubicBlockCodec;
 import com.terminaldetector.drmd.world.geometry.HybridMesh;
@@ -123,6 +125,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     private double acceptedThermalSeconds, acceptedThermalExposure;
     private Vec3 thermalAirflow = NO_GRAVITY;
     private int thermalSurfaceCursor;
+    private OrbitalHull orbitalHull;
     private UUID orbitalImpactActor;
     private boolean naturalOrbitalDebris;
     public record OrbitalParent(UUID construction, UUID parent, long parentRevision) {}
@@ -389,6 +392,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             perCell.put(cell.pos(),bounds);blockIndex.update(cell.pos(),bounds);
         }
         cellBounds=Collections.unmodifiableMap(perCell);
+        orbitalHull = null; // Material edits change the silhouette and can shift the mass centre.
         localAim=cellBounds.values().stream().min(Comparator.comparingDouble(b->b.centre().minus(centre).lengthSquared())).map(BodyBounds::centre).orElse(centre);
         var sections=dirty==null?new HashMap<Long,CompoundCollider>():new HashMap<>(colliderSections);
         if(dirty==null)dirtySections.addAll(volume.keys());
@@ -986,8 +990,14 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     }
     private void accumulateOrbitalDrag(double seconds) {
         if (!continuumOrbitalBody()) return;
-        var bounds = collider.bounds().orElse(null);
-        if (bounds != null) BlockBodyAirDrag.accumulate(body, bounds, getWorld().getTopY(), seconds);
+        double density = AtmosphereColumn.sampleContinuum(body.position().y(), getWorld().getTopY()).density();
+        if (density > 0 && !cellBounds.isEmpty() && body.linearVelocity().lengthSquared() > 1e-18)
+            BlockBodyAirDrag.accumulate(body, orbitalHull(), density, seconds);
+    }
+
+    private OrbitalHull orbitalHull() {
+        if (orbitalHull == null) orbitalHull = new OrbitalHull(cellBounds.keySet(), centre);
+        return orbitalHull;
     }
 
     /** Called after a successful loaded-only step. A retried or rolled-back step contributes nothing. */
@@ -1038,7 +1048,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         for (int i = 0; i < count; i++) {
             int index = (start + i) % size;
             var cell = visibleCells.get(index);
-            if (visibleFace(cell.pos(), face) && Double.isFinite(materialStrength(cell.pos()))
+            if (orbitalHull().exposed(cell.pos(), face) && visibleFace(cell.pos(), face)
+                    && Double.isFinite(materialStrength(cell.pos()))
                     && collisionRegionAvailable(box(cell))) {
                 thermalSurfaceCursor = index;
                 return cell.pos();

@@ -67,7 +67,9 @@ public final class HybridMesh {
         thermal = hasBore;
         axisAware = self.organic && hasLog;
         fracture = (self.organic || self.mask != MicroGrid.FULL) && hasCut;
-        smoothLighting = self.organic && !axisAware && !thermal && !fracture;
+        // A feature anywhere in the 3x3x3 halo must not change the lighting on the
+        // opposite edge, where the next block does not have the same halo.
+        smoothLighting = self.organic;
     }
 
     private void prepareCorners() {
@@ -100,11 +102,36 @@ public final class HybridMesh {
     }
 
     private Point smoothNormal(Point tex) {
+        if (axisAware || fracture || thermal) {
+            Point detail = detailNormal((int)(tex.x * 4), (int)(tex.y * 4), (int)(tex.z * 4));
+            if (detail != null) return detail;
+        }
         if (!smoothLighting) return ZERO;
         prepareCorners();
         Point gradient = interpolate(cornerNormals, tex.x, tex.y, tex.z);
         double length = Math.sqrt(squared(gradient, ZERO));
         return length > 1e-12 ? gradient.times(1 / length) : ZERO;
+    }
+
+    /** Only the eight cells touching the vertex own its normal. Null means intact terrain.
+     * Keep flat bark and engineered trim on the triangle normal, smooth cut walls toward
+     * empty cells. Visibility flags are intentionally absent: they differ by material. */
+    private Point detailNormal(int x, int y, int z) {
+        boolean damaged = false;
+        int gx = 0, gy = 0, gz = 0;
+        for (int dy=0; dy<2; dy++) for (int dz=0; dz<2; dz++) for (int dx=0; dx<2; dx++) {
+            int qx=x+dx-1, qy=y+dy-1, qz=z+dz-1;
+            Block block=neighbours.at(qx >> 2, qy >> 2, qz >> 2);
+            if (block.logAxis != LogAxis.NONE || (block.anchor && block.mask == MicroGrid.FULL)) return ZERO;
+            damaged |= (block.mask != 0 && block.mask != MicroGrid.FULL) || !block.bores.isEmpty();
+            if (!MicroGrid.get(block.mask, qx & 3, qy & 3, qz & 3)) continue;
+            gx += 1 - 2*dx;
+            gy += 1 - 2*dy;
+            gz += 1 - 2*dz;
+        }
+        if (!damaged) return null;
+        double length = Math.sqrt(gx*gx + gy*gy + gz*gz);
+        return length == 0 ? ZERO : new Point(gx/length, gy/length, gz/length);
     }
 
     /** The same incident log axes choose a shared point on either side of a seam, including
@@ -186,7 +213,10 @@ public final class HybridMesh {
         double smoothing = 0;
         for (int dy=0;dy<2;dy++) for (int dz=0;dz<2;dz++) for (int dx=0;dx<2;dx++) {
             Block b = neighbours.at(x+dx-1,y+dy-1,z+dz-1);
-            pinned |= b.anchor || !b.bores.isEmpty();
+            // A partially excavated block is not a full coarse sample. At these
+            // vertices the eight actual quarter cells apply the only relaxation.
+            // Otherwise a surviving sliver can pull the rim by a whole cell twice.
+            pinned |= b.anchor || !b.bores.isEmpty() || (b.mask != 0 && b.mask != MicroGrid.FULL);
             if (b.mask == 0) continue;
             smoothing += b.relief.smoothing();
             occupiedBlocks++;
@@ -208,7 +238,13 @@ public final class HybridMesh {
             if (dy==0 && bit != ((solid>>(i+4))&1)) { a += 2*dx-1; c += 2*dz-1; count++; }
             if (dz==0 && bit != ((solid>>(i+2))&1)) { a += 2*dx-1; b += 2*dy-1; count++; }
         }
-        double weight = .375 * smoothing / (occupiedBlocks * count);
+        // A continuous ledge has two occupied (or two missing) samples sharing an edge.
+        // Widen its transition while preserving isolated tips and diagonal contacts.
+        int pair = occupiedBlocks == 2 ? solid : occupiedBlocks == 6 ? solid ^ 255 : 0;
+        int first = Integer.numberOfTrailingZeros(pair);
+        int last = 31 - Integer.numberOfLeadingZeros(pair);
+        boolean ledge = pair != 0 && Integer.bitCount(first ^ last) == 1;
+        double weight = (ledge ? .5 : .375) * smoothing / (occupiedBlocks * count);
         return new Point(a*weight, b*weight, c*weight);
     }
     private static int index(int x,int y,int z) { return (y*5+z)*5+x; }

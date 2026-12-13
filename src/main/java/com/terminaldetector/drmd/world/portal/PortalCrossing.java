@@ -30,6 +30,25 @@ public final class PortalCrossing {
 	 */
 	public static final double EXIT_CLEARANCE = 0.35;
 
+    /** The contact is on the plane, while the player's pivot can still be below a ceiling. */
+    public record FlightEntry(double fraction, PortalTransform.Vec3 contact) {}
+
+    /** Free flight uses an upright collider. On walls keep the eye/pivot depth so approaching
+     * with a shoulder cannot turn the camera. On floor/ceiling use the bottom/top of the box
+     * before the world solver clips the remaining motion against the solid backing. */
+    public static FlightEntry flightEntry(PortalTransform.Vec3 pivot, PortalTransform.Vec3 movement,
+                                          double minY, double maxY, PortalTransform.Vec3 plane,
+                                          PortalTransform.Vec3 normal, double halfSpan) {
+        var point = normal.y() == 0 ? pivot
+                : new PortalTransform.Vec3(pivot.x(), normal.y() > 0 ? minY : maxY, pivot.z());
+        var end = point.plus(movement);
+        if (!crossedInward(point, end, plane, normal)) return null;
+        double t = crossingFraction(point, end, plane, normal);
+        if (!(t >= 0 && t <= 1)) return null;
+        var contact = point.plus(movement.scaled(t));
+        return withinFace(contact, plane, normal, halfSpan) ? new FlightEntry(t, contact) : null;
+    }
+
 	/** Where a traveller comes out, and which way it is moving when it does. */
 	public record Exit(PortalTransform.Vec3 position, PortalTransform.Vec3 velocity) {}
 
