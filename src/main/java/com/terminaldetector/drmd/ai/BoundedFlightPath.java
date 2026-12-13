@@ -15,6 +15,7 @@ public final class BoundedFlightPath {
     private final Cell start,goal;
     private final int radius,nodeLimit,heuristicWeight;
     private final Space space;
+    private final java.util.function.Predicate<Cell> nearbyGoal;
     private final Map<Cell,Node> nodes=new HashMap<>();
     private final Set<Cell> closed=new HashSet<>();
     private final PriorityQueue<Entry> open=new PriorityQueue<>(Comparator.comparingLong(Entry::score).thenComparingLong(Entry::order));
@@ -28,6 +29,13 @@ public final class BoundedFlightPath {
     /** Weighted local combat recovery favors reaching a firing lane within the same memory/work cap.
      * Values above one trade shortest-path guarantees for earlier feasible paths. */
     public BoundedFlightPath(Cell start,Cell goal,int radius,int nodeLimit,Space space,int heuristicWeight) {
+        this(start,goal,radius,nodeLimit,space,heuristicWeight,null);
+    }
+    /** Only pursuit can end at a reachable observation point instead of the exact target.
+     * No candidate is checked before the full chain of swept edges has been accepted. */
+    BoundedFlightPath(Cell start,Cell goal,int radius,int nodeLimit,Space space,int heuristicWeight,
+                      java.util.function.Predicate<Cell> nearbyGoal) {
+        this.nearbyGoal=nearbyGoal;
         this.start=Objects.requireNonNull(start);this.goal=Objects.requireNonNull(goal);this.space=Objects.requireNonNull(space);
         if(radius<1||radius>48||nodeLimit<2||nodeLimit>4096)throw new IllegalArgumentException("flight search bounds");
         if(heuristicWeight<1||heuristicWeight>4)throw new IllegalArgumentException("flight heuristic weight");
@@ -35,14 +43,18 @@ public final class BoundedFlightPath {
         if(!inside(goal)){status=Status.LIMIT_REACHED;return;}
         nodes.put(start,new Node(0,null));open.add(new Entry(start,0,heuristicWeight*distance(start,goal),order++));
     }
-    /** Returns queue pops consumed, including stale entries; at most six clearance calls per pop. */
+    /** Returns queue pops consumed, including stale entries; at most six edge checks and one optional nearby observation per pop. */
     public int step(int budget) {
         if(budget<0||budget>128)throw new IllegalArgumentException("flight search work budget");
         int used=0;
         while(status==Status.SEARCHING&&used<budget&&!open.isEmpty()) {
             var entry=open.remove();used++;
             var node=nodes.get(entry.cell());if(closed.contains(entry.cell())||node.distance()!=entry.distance())continue;
-            if(entry.cell().equals(goal)){finish();break;}
+            if(entry.cell().equals(goal) || (nearbyGoal!=null && !entry.cell().equals(start)
+                    && distance(entry.cell(),goal)<=3 && nearbyGoal.test(entry.cell()))){
+                finish(entry.cell());
+                break;
+            }
             closed.add(entry.cell());
             for(var axis:AXES) {
                 Cell next;
@@ -60,7 +72,7 @@ public final class BoundedFlightPath {
     }
     private boolean inside(Cell p){return Math.abs((long)p.x-start.x)<=radius&&Math.abs((long)p.y-start.y)<=radius&&Math.abs((long)p.z-start.z)<=radius;}
     private static long distance(Cell a,Cell b){return Math.abs((long)a.x-b.x)+Math.abs((long)a.y-b.y)+Math.abs((long)a.z-b.z);}
-    private void finish(){var result=new ArrayList<Cell>();for(Cell at=goal;at!=null;at=nodes.get(at).parent())result.add(at);Collections.reverse(result);path=List.copyOf(result);status=Status.FOUND;open.clear();}
+    private void finish(Cell reached){var result=new ArrayList<Cell>();for(Cell at=reached;at!=null;at=nodes.get(at).parent())result.add(at);Collections.reverse(result);path=List.copyOf(result);status=Status.FOUND;open.clear();}
     public Status status(){return status;}
     public List<Cell> path(){return path;}
     public int visitedCells(){return nodes.size();}

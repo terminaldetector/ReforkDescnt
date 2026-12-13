@@ -58,6 +58,7 @@ public final class LunarCelestialRenderer {
     private static ClientWorld coverageWorld;
     private static VertexBuffer buffer;
     private static boolean failed;
+    private static boolean previewFailed;
 
     private LunarCelestialRenderer() {}
 
@@ -119,7 +120,20 @@ public final class LunarCelestialRenderer {
         boolean rounded = bounds == CUBIC_MOON_BOUNDS;
         double distance = rounded ? -ArchonMoon.surfaceDepth(eye.x, eye.y, eye.z)
                 : eye.distanceTo(closestPoint(bounds, eye));
-        if (!Double.isFinite(distance) || distance <= 0 || distance >= 262_144) return;
+        if (!Double.isFinite(distance)) return;
+        if (rounded && distance <= 0) {
+            if (previewFailed) return;
+            try {
+                LunarShaftPreview.draw(client, world, eye, view, projection, shader);
+            } catch (RuntimeException | LinkageError failure) {
+                LunarShaftPreview.release();
+                DiagProblems.record("sky", "Lunar lining preview unavailable: " + failure);
+                previewFailed = true;
+            }
+            return;
+        }
+        LunarShaftPreview.release();
+        if (distance <= 0 || distance >= 262_144) return;
 
         float atmosphere = exposure;
         if (continuum) atmosphere *= (float) smoothstep(ContinuumAltitudeProfile.MOON_FAR_START - 400.0,
@@ -314,6 +328,8 @@ public final class LunarCelestialRenderer {
         COVERAGE.clear();
         coverageWorld = null;
         ArchonMoonRenderer.release();
+        LunarShaftPreview.release();
+        previewFailed = false;
         if (buffer == null) return;
         buffer.close();
         buffer = null;

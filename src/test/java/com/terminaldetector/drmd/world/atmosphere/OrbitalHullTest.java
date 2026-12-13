@@ -87,6 +87,68 @@ class OrbitalHullTest {
         assertEquals(0, body.accumulatedTorque().lengthSquared());
     }
 
+    @Test void tumblingRodHeatsAtTheTipsButSpinAboutItsAxisDoesNotSweepTheHull() {
+        var zero = new Vec3(0, 0, 0);
+        var rod = java.util.stream.IntStream.rangeClosed(-60, 60)
+                .mapToObj(i -> new BlockPos(i, 0, 0)).toList();
+        var hull = new OrbitalHull(rod, new Vec3(.5, .5, .5));
+        var spin = Z.scaled(2);
+        double speed = hull.thermalSpeed(zero, spin);
+        assertEquals(2 * Math.sqrt(60 * 61 / 3.), speed, 1e-10);
+        assertEquals(0, hull.thermalSpeed(zero, X.scaled(2)));
+        assertTrue(OrbitalReentryThermal.exposure(64, 523296, speed) > 0);
+        assertEquals(0, OrbitalReentryThermal.exposure(2500, 523296, speed));
+        assertFalse(OrbitalReentryThermal.canHeat(hull.cellVelocity(BlockPos.ORIGIN, zero, spin).lengthSquared()));
+        assertEquals(120, hull.cellVelocity(rod.getLast(), zero, spin).y());
+        assertEquals(-120, hull.cellVelocity(rod.getFirst(), zero, spin).y());
+    }
+
+    @Test void spinAndTranslationChooseOppositeLeadingFacesWhileInnerPlatesStayShielded() {
+        var a = new BlockPos(0, -50, 0);
+        var b = new BlockPos(0, 50, 0);
+        var hull = new OrbitalHull(List.of(a, a.east(4), b, b.east(4)), new Vec3(2.5, .5, .5));
+        var v = X.scaled(40);
+        var spin = Z.scaled(2);
+        var left = hull.cellVelocity(a, v, spin);
+        var right = hull.cellVelocity(b, v, spin);
+        var leadingA = Direction.getFacing(left.x(), left.y(), left.z());
+        var leadingB = Direction.getFacing(right.x(), right.y(), right.z());
+        assertEquals(Direction.EAST, leadingA);
+        assertEquals(Direction.WEST, leadingB);
+        assertFalse(hull.exposed(a, leadingA));
+        assertTrue(hull.exposed(a.east(4), leadingA));
+        assertTrue(hull.exposed(b, leadingB));
+        assertFalse(hull.exposed(b.east(4), leadingB));
+    }
+
+    @Test void cachedSpeedMatchesDirectRigidPointVelocitiesOnAsymmetricProjections() {
+        var cells = List.of(BASE, BASE.up(), BASE.east(2), BASE.east(2).south(3), BASE.north(4).down(5));
+        var centre = new Vec3(-2.1, -1.7, 1.9);
+        var hull = new OrbitalHull(cells, centre);
+        var random = new java.util.Random(7132);
+        for (int step = 0; step < 128; step++) {
+            var v = new Vec3(random.nextGaussian(), random.nextGaussian(), random.nextGaussian()).scaled(30);
+            var w = new Vec3(random.nextGaussian(), random.nextGaussian(), random.nextGaussian());
+            var body = body(X).withLinearVelocity(v).withAngularVelocity(w);
+            double expected = 0;
+            for (var face : List.of(Direction.EAST, Direction.UP, Direction.SOUTH)) {
+                double sum = 0;
+                int n = 0;
+                for (var p : cells) if (hull.exposed(p, face)) {
+                    var offset = new Vec3(p.getX()+.5, p.getY()+.5, p.getZ()+.5).minus(centre);
+                    var point = body.velocityAtPoint(offset);
+                    assertEquals(point, hull.cellVelocity(p, v, w));
+                    double normal = face == Direction.EAST ? point.x() : face == Direction.UP ? point.y() : point.z();
+                    sum += normal * normal;
+                    n++;
+                }
+                expected += sum/n;
+            }
+            assertEquals(Math.sqrt(expected), hull.thermalSpeed(v, w), 1e-10);
+            assertEquals(v.length(), hull.thermalSpeed(v, new Vec3(0,0,0)), 1e-10);
+        }
+    }
+
     private static D6PhysicsBody body(Vec3 direction) {
         return new D6PhysicsBody().withMass(4).withInertia(D6Mat3.IDENTITY)
                 .withLinearVelocity(direction.scaled(45));

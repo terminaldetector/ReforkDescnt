@@ -27,7 +27,7 @@ public final class BodyVolumeLeases {
     // Values contain only numeric plans/UUIDs. They do not retain the weak world key.
     private static final Map<ServerWorld,State> WORLDS=new WeakHashMap<>();
     private static boolean nativeFailed;
-    private static Method nativeLevel,tracker,view,update,remove;
+    private static Method nativeLevel,tracker,view,priorityView,update,remove;
     private BodyVolumeLeases(){}
     public static void register() {
         ServerTickEvents.START_WORLD_TICK.register(BodyVolumeLeases::tick);
@@ -126,6 +126,11 @@ public final class BodyVolumeLeases {
             tracker=Class.forName("dev.fallingcloud.bettercubicchunks.server.CubicServerLevel").getMethod("tracker");
             var type=Class.forName("dev.fallingcloud.bettercubicchunks.server.tracking.CubeTrackingView");
             view=type.getMethod("of",int.class,int.class,int.class,int.class,int.class,int.class,int.class);
+            // The optional eighth argument gives a second Y at the closest priority.
+            // Older BCC versions can still serve the original bounded range.
+            try {
+                priorityView=type.getMethod("of",int.class,int.class,int.class,int.class,int.class,int.class,int.class,int.class);
+            } catch (NoSuchMethodException legacy) { priorityView=null; }
             var index=Class.forName("dev.fallingcloud.bettercubicchunks.server.tracking.CubeViewTracker");
             update=index.getMethod("update",Object.class,type);remove=index.getMethod("remove",Object.class);
         }
@@ -133,9 +138,14 @@ public final class BodyVolumeLeases {
     }
     /** Shared native XYZ interest bridge. The caller owns its independently bounded plan/tickets. */
     public static boolean requestNativeInterest(ServerWorld world,Object owner,BodyVolumePlan.Column column) {
+        return requestNativeInterest(world,owner,column,column.centerY());
+    }
+    /** priorityY changes scheduling inside a held range, never its extent. */
+    public static boolean requestNativeInterest(ServerWorld world,Object owner,BodyVolumePlan.Column column,int priorityY) {
         Objects.requireNonNull(owner);Objects.requireNonNull(column);
+        if(priorityY<column.minY()||priorityY>column.maxY())throw new IllegalArgumentException("Priority outside column");
         if(!world.getServer().isOnThread()||CubicAvailability.backend(world)!=CubicAvailability.Backend.NATIVE_CUBIC)return false;
-        boolean held=nativeUpdate(world,owner,column);
+        boolean held=nativeUpdate(world,owner,column,priorityY);
         if(!held)releaseNativeInterest(world,owner); // An invoked tracker may fail after partial admission.
         return held;
     }
@@ -147,13 +157,18 @@ public final class BodyVolumeLeases {
         catch(ReflectiveOperationException|LinkageError failure){fail(failure);}
     }
     private static boolean nativeUpdate(ServerWorld world,Object owner,BodyVolumePlan.Column column) {
+        return nativeUpdate(world,owner,column,column.centerY());
+    }
+    private static boolean nativeUpdate(ServerWorld world,Object owner,BodyVolumePlan.Column column,int priorityY) {
         if(nativeFailed)return false;
         try {
             Object index=nativeTracker(world);
             if(index==null)return false;
             // Exact one-column XYZ view, including all interior cube Ys. Unlike a radius
             // around the pivot, this does not hold a huge sphere of unrelated terrain.
-            Object range=view.invoke(null,column.x(),column.centerY(),column.z(),0,column.radiusY(),column.minY(),column.maxY());
+            Object range=priorityView!=null && priorityY!=column.centerY()
+                ? priorityView.invoke(null,column.x(),column.centerY(),column.z(),0,column.radiusY(),column.minY(),column.maxY(),priorityY)
+                : view.invoke(null,column.x(),column.centerY(),column.z(),0,column.radiusY(),column.minY(),column.maxY());
             update.invoke(index,owner,range);return true;
         }catch(ReflectiveOperationException|LinkageError e){fail(e);return false;}
     }

@@ -144,7 +144,7 @@ public final class AltitudeSkyRoute {
     void original(MinecraftClient c){origin=c.world;start=System.nanoTime();seq0=FlightBodyClient.sequence();DescentClient.markUserFlightChoice();DescentConfig.hud=false;DescentConfig.cockpit=false;DescentConfig.weaponView=false;active=true;System.out.println("SKY_ROUTE_START|continuous|0 world edits|0 forced cubes|creative accel=8000 speed=4000");}
     void beginView(MinecraftClient c){var selected=itinerary[leg].views[view];orient(c,selected);frames=0;readyFrames=0;captureSince=System.nanoTime();if(selected.bank>0){bankPressed=true;DescentKeybinds.rollRight.setPressed(true);}}
     private int readyFrames;
-    private boolean geometryTimedOut;
+    private boolean geometryTimedOut, capturedPending;
     private String lastGeometry;
     private String geometry(MinecraftClient c) {
         // The air cube containing the eye may arrive well before the blocks in the picture.
@@ -173,6 +173,19 @@ public final class AltitudeSkyRoute {
         if(!geometry.equals(lastGeometry)){
             System.out.println("SKY_ROUTE_GEOMETRY|"+label+"|"+geometry+"|ms="+waited);
             lastGeometry=geometry;
+        }
+        if (leg == 4 && geometry.startsWith("pending") && waited >= 2000 && !capturedPending) {
+            // Capture what a pilot sees while native terrain is still missing. Never advance
+            // the itinerary or declare readiness on the strength of this early image.
+            try (var image = ScreenshotRecorder.takeScreenshot(c.getFramebuffer())) {
+                Files.createDirectories(pictures);
+                image.writeTo(pictures.resolve("lunar-shaft-waiting.png"));
+                capturedPending = true;
+                System.out.println("SKY_ROUTE_WAITING|"+geometry+"|ms="+waited);
+            } catch (Exception error) {
+                finish(c, "screenshot-"+error);
+                return;
+            }
         }
         if(geometry.startsWith("pending"))readyFrames=0;else readyFrames++;
         if(!geometry.equals("sky")&&readyFrames<3){

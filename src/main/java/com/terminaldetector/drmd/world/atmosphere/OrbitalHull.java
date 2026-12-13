@@ -26,9 +26,9 @@ public final class OrbitalHull {
             y0 = Math.min(y0, p.getY()); y1 = Math.max(y1, p.getY());
             z0 = Math.min(z0, p.getZ()); z1 = Math.max(z1, p.getZ());
         }
-        x = new Projection(x0, x1, y0, y1, z0, z1);
-        y = new Projection(y0, y1, z0, z1, x0, x1);
-        z = new Projection(z0, z1, x0, x1, y0, y1);
+        x = new Projection(x0, x1, y0, y1, z0, z1, centre.y(), centre.z());
+        y = new Projection(y0, y1, z0, z1, x0, x1, centre.z(), centre.x());
+        z = new Projection(z0, z1, x0, x1, y0, y1, centre.x(), centre.y());
         for (var p : cells) {
             x.add(p.getX(), p.getY(), p.getZ());
             y.add(p.getY(), p.getZ(), p.getX());
@@ -40,12 +40,15 @@ public final class OrbitalHull {
         final int origin, u0, v0, width, height;
         final byte[] low, high;
         int area;
-        double sumU, sumV;
+        final double centreU, centreV;
+        double sumU, sumV, sumUU, sumUV, sumVV;
 
-        Projection(int min, int max, int u0, int u1, int v0, int v1) {
+        Projection(int min, int max, int u0, int u1, int v0, int v1, double centreU, double centreV) {
             if ((long) max - min >= 255 || (long) u1 - u0 >= 255 || (long) v1 - v0 >= 255)
                 throw new IllegalArgumentException("oversized orbital hull");
             this.origin = min;
+            this.centreU = centreU;
+            this.centreV = centreV;
             this.u0 = u0;
             this.v0 = v0;
             width = u1 - u0 + 1;
@@ -59,13 +62,25 @@ public final class OrbitalHull {
             int value = depth - origin + 1;
             if (low[index] == 0) {
                 area++;
-                sumU += u + .5;
-                sumV += v + .5;
+                double rU = u + .5 - centreU, rV = v + .5 - centreV;
+                sumU += rU;
+                sumV += rV;
+                sumUU += rU * rU;
+                sumUV += rU * rV;
+                sumVV += rV * rV;
                 low[index] = high[index] = (byte) value;
             } else {
                 if (value < Byte.toUnsignedInt(low[index])) low[index] = (byte) value;
                 if (value > Byte.toUnsignedInt(high[index])) high[index] = (byte) value;
             }
+        }
+
+        // r along the projection axis cancels out of (omega x r) along that axis.
+        // Both endpoints of an occupied column therefore have the same normal velocity.
+        double meanSquare(double linear, double omegaU, double omegaV) {
+            double twist = omegaU * sumV - omegaV * sumU;
+            double spin = omegaU * omegaU * sumVV + omegaV * omegaV * sumUU - 2 * omegaU * omegaV * sumUV;
+            return linear * linear + (2 * linear * twist + spin) / area;
         }
 
         boolean exposed(int depth, int u, int v, boolean positive) {
@@ -85,6 +100,23 @@ public final class OrbitalHull {
         };
     }
 
+    /** RMS normal speed over the three silhouettes. Both velocities are in body axes.
+     * Each occupied column participates once, regardless of the amount of material behind it.
+     * The moments are rebuilt with the hull and the cost per accepted substep is constant. */
+    public double thermalSpeed(Vec3 linear, Vec3 angular) {
+        double squared = x.meanSquare(linear.x(), angular.y(), angular.z())
+                + y.meanSquare(linear.y(), angular.z(), angular.x())
+                + z.meanSquare(linear.z(), angular.x(), angular.y());
+        return Math.sqrt(Math.max(0, squared));
+    }
+
+    /** Velocity at the local cell centre, in the same reference frame as thermalSpeed. */
+    public Vec3 cellVelocity(BlockPos p, Vec3 linear, Vec3 angular) {
+        if (angular.lengthSquared() == 0) return linear;
+        var offset = new Vec3(p.getX() + .5 - centre.x(), p.getY() + .5 - centre.y(), p.getZ() + .5 - centre.z());
+        return linear.plus(angular.cross(offset));
+    }
+
     /** Interpolate the three views for oblique travel. Input is normalized in body space. */
     public double area(Vec3 direction) {
         return Math.abs(direction.x()) * x.area + Math.abs(direction.y()) * y.area + Math.abs(direction.z()) * z.area;
@@ -94,9 +126,9 @@ public final class OrbitalHull {
     Vec3 pressureOffset(Vec3 direction, double area) {
         double a = Math.abs(direction.x()), b = Math.abs(direction.y()), c = Math.abs(direction.z());
         return new Vec3(
-                b * (y.sumV - y.area * centre.x()) + c * (z.sumU - z.area * centre.x()),
-                c * (z.sumV - z.area * centre.y()) + a * (x.sumU - x.area * centre.y()),
-                a * (x.sumV - x.area * centre.z()) + b * (y.sumU - y.area * centre.z())
+                b * y.sumV + c * z.sumU,
+                c * z.sumV + a * x.sumU,
+                a * x.sumV + b * y.sumU
         ).scaled(1 / area);
     }
 }

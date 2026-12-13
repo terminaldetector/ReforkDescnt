@@ -123,7 +123,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     private OrbitalReentryThermal.State orbitalThermal = OrbitalReentryThermal.COLD;
     private float remoteReentryHeat;
     private double acceptedThermalSeconds, acceptedThermalExposure;
-    private Vec3 thermalAirflow = NO_GRAVITY;
+    private double peakThermalExposure;
+    private Vec3 thermalAirflow = NO_GRAVITY, thermalSpin = NO_GRAVITY;
     private int thermalSurfaceCursor;
     private OrbitalHull orbitalHull;
     private UUID orbitalImpactActor;
@@ -1004,11 +1005,28 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     void recordReentryStep(double seconds) {
         if (!continuumOrbitalBody()) return;
         var velocity = body.linearVelocity();
-        double exposure = OrbitalReentryThermal.exposure(body.position().y(), getWorld().getTopY(), velocity.length());
+        boolean spinning = body.angularMomentum().lengthSquared() > 0;
+        boolean moving = spinning || OrbitalReentryThermal.canHeat(velocity.lengthSquared());
+        double density = moving && !cellBounds.isEmpty()
+                ? AtmosphereColumn.sampleContinuum(body.position().y(), getWorld().getTopY()).density() : 0;
+        double exposure = 0;
+        if (density > 0) {
+            var inverse = body.rotation().inverse();
+            var local = inverse.rotate(velocity);
+            var spin = spinning ? inverse.rotate(body.angularVelocity()) : NO_GRAVITY;
+            double speed = spinning ? orbitalHull().thermalSpeed(local, spin) : velocity.length();
+            exposure = OrbitalReentryThermal.exposureAtDensity(density, speed);
+            // Keep both velocities in the axes at the hottest accepted pose. A later
+            // substep can turn the hull before the frame is allowed to edit its grid.
+            if (exposure > peakThermalExposure) {
+                peakThermalExposure = exposure;
+                thermalAirflow = local;
+                thermalSpin = spin;
+            }
+        }
         if (exposure == 0 && acceptedThermalSeconds == 0 && orbitalThermal.equals(OrbitalReentryThermal.COLD)) return;
         acceptedThermalSeconds += seconds;
         acceptedThermalExposure += exposure * seconds;
-        if (exposure > 0) thermalAirflow = velocity;
     }
 
     /** A single edit admission after the frame, outside the terrain and joint rollback windows. */
@@ -1020,17 +1038,16 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                 acceptedThermalExposure / acceptedThermalSeconds, acceptedThermalSeconds);
         acceptedThermalSeconds = 0;
         acceptedThermalExposure = 0;
-        if (thermalAirflow != NO_GRAVITY && orbitalThermal.wear() >= .05 && !isRemoved()
+        if (peakThermalExposure > 0 && orbitalThermal.wear() >= .05 && !isRemoved()
                 && getWorld() instanceof ServerWorld world && OrbitalReentryThermal.tryMaterialUpdate(world)) {
-            var local = body.rotation().inverse().rotate(thermalAirflow);
-            var face = Direction.getFacing(local.x(), local.y(), local.z());
-            var target = thermalSurface(face);
+            var target = thermalSurface();
             if (target != null) {
                 double wear = Math.min(OrbitalReentryThermal.MAX_WEAR_PER_FRAME, orbitalThermal.wear());
                 if (damageLocalMaterial(Map.of(target, wear))) orbitalThermal = orbitalThermal.spend(wear);
             }
         }
-        thermalAirflow = NO_GRAVITY;
+        peakThermalExposure = 0;
+        thermalAirflow = thermalSpin = NO_GRAVITY;
         if (isRemoved()) return;
         if (shapeRevision != previousShape) publishJointPose();
         else if (trackedReentryHeat() != previousGlow) dataTracker.set(POSE, pose());
@@ -1040,20 +1057,38 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         return (int) Math.round(orbitalThermal.heat() * 32);
     }
 
-    private BlockPos thermalSurface(Direction face) {
+    private BlockPos thermalSurface() {
         int size = visibleCells.size();
         if (size == 0) return null;
         int start = thermalSurfaceCursor % size;
         int count = Math.min(size, 24);
+        var hull = orbitalHull();
+        int best = -1;
+        double bestSpeedSquared = 0;
         for (int i = 0; i < count; i++) {
             int index = (start + i) % size;
             var cell = visibleCells.get(index);
-            if (orbitalHull().exposed(cell.pos(), face) && visibleFace(cell.pos(), face)
-                    && Double.isFinite(materialStrength(cell.pos()))
-                    && collisionRegionAvailable(box(cell))) {
-                thermalSurfaceCursor = index;
-                return cell.pos();
+            var velocity = hull.cellVelocity(cell.pos(), thermalAirflow, thermalSpin);
+            double speedSquared = velocity.lengthSquared();
+            if (speedSquared <= bestSpeedSquared || !OrbitalReentryThermal.canHeat(speedSquared)) continue;
+            var face = Direction.getFacing(velocity.x(), velocity.y(), velocity.z());
+            if (hull.exposed(cell.pos(), face) && visibleFace(cell.pos(), face)
+                    && Double.isFinite(materialStrength(cell.pos()))) {
+                best = index;
+                bestSpeedSquared = speedSquared;
+                if (thermalSpin == NO_GRAVITY) break;
             }
+        }
+        if (best >= 0) {
+            // Transform eight corners and check loaded cubes only for the winning cell.
+            // If unavailable, keep the wear and let the cursor try another region next tick.
+            var target = visibleCells.get(best);
+            if (collisionRegionAvailable(box(target))) {
+                thermalSurfaceCursor = best;
+                return target.pos();
+            }
+            thermalSurfaceCursor = (best + 1) % size;
+            return null;
         }
         thermalSurfaceCursor = (start + count) % size;
         return null;

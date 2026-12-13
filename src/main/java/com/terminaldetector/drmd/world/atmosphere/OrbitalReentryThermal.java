@@ -9,6 +9,7 @@ import java.util.WeakHashMap;
 public final class OrbitalReentryThermal {
     public static final State COLD = new State(0, 0);
     public static final double MAX_WEAR_PER_FRAME = 1.5;
+    private static final double HEATING_SPEED = 30;
     private static final double MAX_WEAR = 4;
     private static final int MAX_MATERIAL_UPDATES_PER_TICK = 16;
     private static final Map<ServerWorld, Budget> BUDGETS = new WeakHashMap<>();
@@ -32,10 +33,16 @@ public final class OrbitalReentryThermal {
     private OrbitalReentryThermal() {}
 
     public static double exposure(double y, int topY, double speed) {
-        double traversal = bound((speed - 30) / 85, 1);
-        if (traversal == 0) return 0;
-        double air = AtmosphereColumn.sampleContinuum(y, topY).density();
-        return air * traversal;
+        if (speed <= HEATING_SPEED) return 0;
+        return exposureAtDensity(AtmosphereColumn.sampleContinuum(y, topY).density(), speed);
+    }
+
+    public static double exposureAtDensity(double density, double speed) {
+        return bound(density, 1) * bound((speed - HEATING_SPEED) / 85, 1);
+    }
+
+    public static boolean canHeat(double speedSquared) {
+        return Double.isFinite(speedSquared) && speedSquared > HEATING_SPEED * HEATING_SPEED;
     }
 
     public static State advance(State previous, double exposure, double seconds) {

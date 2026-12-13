@@ -27,8 +27,25 @@ public final class FlightVolumeInterest {
     private static final ChunkTicketType<UUID> TICKET=ChunkTicketType.create("drmd_flight_volume",Comparator.<UUID>naturalOrder());
     private record Owner(UUID player,long column){}
     private record Probe(long column, D6ChunkPos cube, long since) {}
+    private record Held(BodyVolumePlan.Column column, int priorityY) {}
+    // During a loading stop the suit holds the same pose and model velocity for many ticks.
+    // Reuse only an exact forecast; polling readiness and admitting pending requests continue.
+    record Forecast(Box hull, Vec3d velocity, Vec3d acceleration, int bottom, int top, double loadTicks) {
+        List<BodyVolumePlan.Column> plan() {
+            return FlightVolumeInterest.plan(hull, velocity, acceleration, bottom, top, loadTicks);
+        }
+        int priorityY(BodyVolumePlan.Column column) {
+            // BCC scores a cube by min(distance to range centre, distance to priorityY).
+            // Keep the middle of the corridor hot but give the next boundary the same rank.
+            if (velocity.y == 0) return column.centerY();
+            int next = velocity.y > 0 ? (int)Math.ceil(hull.maxY / 16)
+                                      : (int)Math.floor(hull.minY / 16) - 1;
+            return Math.clamp(next, column.minY(), column.maxY());
+        }
+    }
     private static final class Lease {
-        final UUID player;final Map<Long,BodyVolumePlan.Column> held=new HashMap<>();List<BodyVolumePlan.Column> wanted=List.of();
+        final UUID player;final Map<Long,Held> held=new HashMap<>();List<BodyVolumePlan.Column> wanted=List.of();
+        Forecast forecast;
         UUID source;
         Vec3d velocity = Vec3d.ZERO;
         long velocityTick = Long.MIN_VALUE;
@@ -93,6 +110,7 @@ public final class FlightVolumeInterest {
             UUID source = ship == null ? id : ship.getUuid();
             if (!source.equals(lease.source)) {
                 lease.source = source;
+                lease.forecast = null;
                 lease.velocityTick = Long.MIN_VALUE;
                 lease.probe = null;
                 lease.nextProbeTick = Long.MIN_VALUE;
@@ -105,35 +123,37 @@ public final class FlightVolumeInterest {
                     ? velocity.subtract(lease.velocity).multiply(DescentMod.TICKS_PER_SECOND) : Vec3d.ZERO;
             lease.velocity = velocity;
             lease.velocityTick = now;
-            var wanted = ship == null
-                    ? plan(player.getPos(), velocity, acceleration, player.getWidth(), player.getHeight(),
-                            world.getBottomY(), world.getTopY(), lease.loadTicks)
-                    : plan(ship.getBoundingBox(), velocity, acceleration, world.getBottomY(), world.getTopY(),
-                            lease.loadTicks);
+            var forecast = new Forecast(ship == null ? player.getBoundingBox() : ship.getBoundingBox(),
+                    velocity, acceleration, world.getBottomY(), world.getTopY(), lease.loadTicks);
+            if (forecast.equals(lease.forecast)) continue;
+            lease.forecast = forecast;
+            var wanted = forecast.plan();
             if(wanted.isEmpty()){release(world,id);continue;}
             lease.wanted=wanted;
             var desired=new HashSet<Long>();for(var column:wanted)desired.add(column.key());
-            for(var held:List.copyOf(lease.held.values()))if(!desired.contains(held.key()))drop(world,lease,held);
+            for(var held:List.copyOf(lease.held.values()))if(!desired.contains(held.column().key()))drop(world,lease,held.column());
         }
         for(var id:List.copyOf(state.leases.keySet()))if(!present.contains(id))release(world,id);
         var leases=new ArrayList<>(state.leases.values());int budget=REQUESTS_PER_TICK;
         int start=leases.isEmpty()?0:Math.floorMod(state.cursor++,leases.size());
         for(int i=0;i<leases.size()&&budget>0;i++){
             var lease=leases.get((start+i)%leases.size());
-            int cubes=lease.held.values().stream().mapToInt(FlightVolumeInterest::cubeCount).sum();
+            int cubes=lease.held.values().stream().mapToInt(h -> cubeCount(h.column())).sum();
             Probe frontier = null;
             boolean mayProbe = lease.probe == null && now >= lease.nextProbeTick;
             for(var column:lease.wanted){
-                var previous=lease.held.get(column.key());
-                if(column.equals(previous))continue;
+                var held=lease.held.get(column.key());
+                var previous=held==null?null:held.column();
+                int priorityY=lease.forecast.priorityY(column);
+                if(column.equals(previous)&&held.priorityY()==priorityY)continue;
                 int previousCubes=previous==null?0:cubeCount(previous);
                 int change=cubeCount(column)-previousCubes;
                 if(cubes+change>MAX_CUBES)continue;
                 if(budget==0)break;budget--;
                 // BCC diffs updates by owner. Keep its overlapping cubes and the
                 // column's vanilla ticket when the pilot moves the vertical range.
-                if(hold(world,lease.player,column,previous==null)){
-                    lease.held.put(column.key(),column);
+                if(hold(world,lease.player,column,priorityY,previous==null)){
+                    lease.held.put(column.key(),new Held(column,priorityY));
                     cubes+=change;
                     if (mayProbe) {
                         Probe offered = frontier(column, previous, lease.velocity.y, now);
@@ -256,7 +276,7 @@ public final class FlightVolumeInterest {
         lease.nextProbeTick = now + PROBE_INTERVAL;
         var held = lease.held.get(probe.column());
         int y = probe.cube().y();
-        if (held == null || y < held.minY() || y > held.maxY()) {
+        if (held == null || y < held.column().minY() || y > held.column().maxY()) {
             lease.probe = null;
             return;
         }
@@ -276,10 +296,10 @@ public final class FlightVolumeInterest {
         return new Probe(column.key(), new D6ChunkPos(column.x(), y, column.z()), now);
     }
     private static int cubeCount(BodyVolumePlan.Column column){return column.maxY()-column.minY()+1;}
-    private static boolean hold(ServerWorld world,UUID player,BodyVolumePlan.Column c,boolean addTicket){
+    private static boolean hold(ServerWorld world,UUID player,BodyVolumePlan.Column c,int priorityY,boolean addTicket){
         var min=new BlockPos(c.x()*16,c.minY()*16,c.z()*16);var max=new BlockPos(c.x()*16+15,c.maxY()*16+15,c.z()*16+15);
         if(!world.getWorldBorder().contains(min)||!world.getWorldBorder().contains(max)||!min.equals(BlockPos.fromLong(min.asLong()))||!max.equals(BlockPos.fromLong(max.asLong())))return false;
-        if(!BodyVolumeLeases.requestNativeInterest(world,new Owner(player,c.key()),c))return false;
+        if(!BodyVolumeLeases.requestNativeInterest(world,new Owner(player,c.key()),c,priorityY))return false;
         if(addTicket)world.getChunkManager().addTicket(TICKET,new ChunkPos(c.x(),c.z()),2,player);
         return true;
     }
@@ -289,7 +309,7 @@ public final class FlightVolumeInterest {
     }
     static void release(ServerWorld world,UUID player){
         var state=WORLDS.get(world);if(state==null)return;var lease=state.leases.remove(player);if(lease==null)return;
-        for(var c:List.copyOf(lease.held.values()))drop(world,lease,c);
+        for(var c:List.copyOf(lease.held.values()))drop(world,lease,c.column());
     }
     static void close(ServerWorld world){
         var state=WORLDS.get(world);if(state==null)return;

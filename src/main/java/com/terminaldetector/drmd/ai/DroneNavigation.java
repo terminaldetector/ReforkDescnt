@@ -21,6 +21,7 @@ public final class DroneNavigation {
     private FlightRouteSpace space;
     private List<BoundedFlightPath.Cell> route=List.of();
     private long portalFrame;
+    public DroneNavigation(DroneEntity drone){this((Entity)drone);}
     public DroneNavigation(Entity actor){
         this.actor=actor;
         drone=actor instanceof DroneEntity member?member:null;
@@ -76,17 +77,16 @@ public final class DroneNavigation {
         Vec3d separation=drone==null?Vec3d.ZERO:DroneSwarmAi.closeSeparation(drone);
         if(!route.isEmpty()) {
             while(index<route.size()&&space.point(route.get(index)).squaredDistanceTo(centre)<.0004)index++;
-            // Accept the next waypoint only when the complete swept actor volume can reach it.
-            // This avoids making several actors converge exactly on the same grid corner.
-            for(int look=0;(investigation||separation.lengthSquared()>1e-8)&&look<2&&index+1<route.size();look++){
-                if(!space.clearActual(space.point(route.get(index+1)).subtract(centre)))break;
-                index++;
-            }
             if(index>=route.size())cancel(tick,20);
             else {
-                var delta=space.point(route.get(index)).subtract(centre);
-                if(!space.clearActual(delta)){trace("blocked waypoint delta="+delta);cancel(tick,4);}
-                else result=delta.normalize().multiply(Math.min(velocity.length(),delta.length()*.4));
+                // Smooth short turns for solo flyers too. Revalidate against current moving hulls.
+                int next=waypoint(route,index,cell->space.clearActual(space.point(cell).subtract(centre)));
+                if(next<0){trace("blocked waypoint");cancel(tick,4);result=Vec3d.ZERO;}
+                else {
+                    index=next;
+                    var delta=space.point(route.get(index)).subtract(centre);
+                    result=delta.normalize().multiply(Math.min(velocity.length(),delta.length()*.4));
+                }
             }
         }
         if(search!=null) {
@@ -104,7 +104,12 @@ public final class DroneNavigation {
                 var delta=target.subtract(anchor);if(delta.length()>24)delta=delta.normalize().multiply(24);
                 expires=tick+200;
                 var goal=new BoundedFlightPath.Cell((int)Math.round(delta.x),(int)Math.round(delta.y),(int)Math.round(delta.z));
-                search=new BoundedFlightPath(new BoundedFlightPath.Cell(0,0,0),goal,32,512,space,seekSight?2:1);trace("begin goal="+goal);result=Vec3d.ZERO;
+                // Large flyers cannot always occupy a target's exact cell, e.g. below a low roof.
+                // This only chooses a waypoint. The live goal still verifies sight before acting.
+                var local=space;
+                search=new BoundedFlightPath(new BoundedFlightPath.Cell(0,0,0),goal,32,512,space,seekSight?2:1,
+                        seekSight&&!investigation ? cell->FlightRouteSpace.clearSight(actor,local.point(cell),target,4) : null);
+                trace("begin goal="+goal);result=Vec3d.ZERO;
             }else retryAt=tick+2+(actor.getUuid().getLeastSignificantBits()&3);
         }
         if(search==null&&separation.lengthSquared()>1e-8&&velocity.lengthSquared()>1e-8){
@@ -113,10 +118,16 @@ public final class DroneNavigation {
             if(FlightRouteSpace.clearMovement(actor,adjusted))result=adjusted;
             else{var escape=separation.multiply(Math.min(.12,speed*.4));if(FlightRouteSpace.clearMovement(actor,escape))result=escape;}
         }
-        // The same loaded full-volume sweep validates a waypoint/separation result too.
-        // This is an AI command refusal, not a new contact solver or an actor pose correction.
-        if(guardMaterial&&!FlightRouteSpace.clearMovement(actor,result))result=Vec3d.ZERO;
+        // The unmodified velocity already passed the full sweep above. Only probe a changed
+        // command again, so open-space Scanner and Seeker flight needs one sweep per update.
+        if(guardMaterial&&result!=velocity&&result!=Vec3d.ZERO&&!FlightRouteSpace.clearMovement(actor,result))result=Vec3d.ZERO;
         previous=centre;issued=result;return result;
+    }
+    /** Three sweeps at most. A blocked longer segment may still have a safe prefix. */
+    static int waypoint(List<BoundedFlightPath.Cell> route,int index,
+                        java.util.function.Predicate<BoundedFlightPath.Cell> clear){
+        for(int i=Math.min(route.size()-1,index+2);i>=index;i--)if(clear.test(route.get(i)))return i;
+        return -1;
     }
     private void trace(String message){if(TRACE)com.terminaldetector.drmd.DescentMod.LOGGER.info("[drmd route] {} role={} pos={} stalled={}",message,drone==null?actor.getType():drone.getRole().id,actor.getPos(),stalled);}
     private void cancel(long tick,int delay){trace("cancel delay="+delay);budget().release(actor.getUuid());search=null;route=List.of();space=null;sightRoute=false;retryAt=tick+delay;}
