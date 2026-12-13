@@ -22,6 +22,12 @@ public final class PlanetClientState {
 	public static final PlanetClientState INSTANCE = new PlanetClientState();
 
 	private volatile long seed;
+	private volatile com.terminaldetector.drmd.world.store.EarthRelief relief;
+
+	public synchronized void acceptRelief(com.terminaldetector.drmd.world.store.EarthRelief value) {
+		relief = value;
+		invalidate();
+	}
 	private volatile boolean hasSeed;
 	/**
 	 * Concurrent because the build reads it from a worker thread while the network thread writes it.
@@ -81,6 +87,7 @@ public final class PlanetClientState {
 			// Disconnect clears the previous session; only a known seed replacement
 			// invalidates observations that have already been accepted here.
 			if (hasSeed) {
+				relief = null;
 				observed = new SurfaceStore(new MemorySectionStorage());
 				earthRevision++;
 			}
@@ -137,7 +144,10 @@ public final class PlanetClientState {
 	}
 
     /** New reader for one worker build. The revision/epoch check still governs publication. */
-    MeshSurfaceReader readForMesh() { return new MeshSurfaceReader(observed); }
+    MeshSurfaceReader readForMesh() { return readForMesh(false); }
+    MeshSurfaceReader readForMesh(boolean includeRelief) {
+        return new MeshSurfaceReader(observed, includeRelief ? relief : null);
+    }
 
 	/** Ignore unrelated edits, orbital catalogue packets and coarser tiles when sampling Earth. */
 	public synchronized long earthRevision() {
@@ -159,6 +169,7 @@ public final class PlanetClientState {
 	public synchronized void clear() {
         worldEpoch.incrementAndGet();
 		hasSeed = false;
+		relief = null;
 		earthRevision++;
 		seed = 0L;
 		scars.clear();

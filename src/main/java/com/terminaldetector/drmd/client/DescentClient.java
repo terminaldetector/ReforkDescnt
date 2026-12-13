@@ -148,6 +148,14 @@ public class DescentClient {
 					});
 				});
 
+		ClientPlayNetworking.registerGlobalReceiver(ModNetworking.ReliefPayload.ID, (payload, context) -> {
+			var connection = context.client().getNetworkHandler();
+			context.client().execute(() -> {
+				if (connection != null && connection == context.client().getNetworkHandler())
+					com.terminaldetector.drmd.client.planet.PlanetClientState.INSTANCE.acceptRelief(payload.relief());
+			});
+		});
+
 		ClientPlayNetworking.registerGlobalReceiver(ModNetworking.SurfacePayload.ID, (payload, context) ->
 				{
 					var receivingConnection = context.client().getNetworkHandler();

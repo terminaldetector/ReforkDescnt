@@ -1,10 +1,10 @@
-# Ungravity Sol · 1.1.36-stage-b.12.6-forge.6
+# Ungravity Sol · 1.1.36-stage-b.12.7-forge.7
 
 Minecraft Java 1.21.1 · [Minecraft Forge 52.1.2](https://files.minecraftforge.net/net/minecraftforge/forge/index_1.21.1.html) · Java 21
 
 ## Обычный мир
 
-Поместите `drmd-6dof-1.1.36-stage-b.12.6-forge.6.jar` в пустую папку `mods` отдельного профиля. Для сетевой игры нужен тот же файл на сервере. MixinExtras 0.4.1 уже включён. H переключает 6DoF, N открывает оснащение дрона, F5 меняет камеру.
+Поместите `drmd-6dof-1.1.36-stage-b.12.7-forge.7.jar` в пустую папку `mods` отдельного профиля. Для сетевой игры нужен тот же файл на сервере. MixinExtras 0.4.1 уже включён. H переключает 6DoF, N открывает оснащение дрона, F5 меняет камеру.
 
 ## Кубический мир и Луна
 
@@ -28,7 +28,7 @@ Minecraft Java 1.21.1 · [Minecraft Forge 52.1.2](https://files.minecraftforge.n
 
 ```text
 config/bettercubicchunks.json
-mods/drmd-6dof-1.1.36-stage-b.12.6-forge.6.jar
+mods/drmd-6dof-1.1.36-stage-b.12.7-forge.7.jar
 mods/ungravity-cubic-locator.jar
 mods/ungravity/ungravity-cubic-platform.jar
 mods/ungravity/bettercubicchunks-neoforge-0.1.1+mc1.21.1.jar
@@ -47,6 +47,8 @@ initial-disabled-packs=drmd:lunar_column,drmd:advanced_column,drmd:aeris_demo
 ```
 
 Для осмотра верхней поверхности в новом тестовом мире с разрешёнными командами переключитесь в режим наблюдателя и выполните `/tp @s 2088 80072 8 0 60`.
+
+Для профилей «Континуум» сервер один раз передаёт приближённые высоты в пределах ±8 192 блоков от начала координат. При отсутствии внешнего LOD клиент дополняет ими дальний вид. Измеренные высоты и цвета загруженных участков имеют приоритет. Цвета неизученного рельефа приблизительны. Этот слой не используется для столкновений или сохранения блоков.
 
 ## Совместимость
 

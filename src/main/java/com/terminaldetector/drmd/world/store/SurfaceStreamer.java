@@ -64,7 +64,10 @@ public final class SurfaceStreamer {
 	/** Ticks between passes. */
 	private static final int INTERVAL = 20;
 
+	private static final EarthReliefTask relief = new EarthReliefTask();
+
 	private static final class Subscription {
+		boolean reliefSent;
 		final Set<Long> delivered = new HashSet<>();
 		final EarthSurfaceWindow earth = new EarthSurfaceWindow();
 	}
@@ -81,6 +84,7 @@ public final class SurfaceStreamer {
 	public static void clear() {
 		sent.clear();
 		lookup.reset();
+		relief.clear();
 	}
 
 	public static void tick(MinecraftServer server) {
@@ -104,6 +108,17 @@ public final class SurfaceStreamer {
 		int budget = PER_PASS;
 		int px = player.getBlockX();
 		int pz = player.getBlockZ();
+
+		// Start once in the native Overworld. Do not issue a ticket or wait on generation.
+		if (!subscription.reliefSent && ContinuumAltitudeProfile.applies(player.getWorld())
+				&& ServerPlayNetworking.canSend(player, ModNetworking.ReliefPayload.ID)) {
+			var snapshot = relief.poll(player.getServerWorld());
+			if (snapshot != null) {
+				ServerPlayNetworking.send(player, new ModNetworking.ReliefPayload(snapshot));
+				subscription.reliefSent = true;
+				budget -= 2;
+			}
+		}
 
 		// Share the existing packet budget with the fixed Earth window. This must also work
 		// on dedicated servers, which cannot query the client's active DH renderer.

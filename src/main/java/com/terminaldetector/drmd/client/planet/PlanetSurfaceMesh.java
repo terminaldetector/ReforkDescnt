@@ -110,7 +110,7 @@ public final class PlanetSurfaceMesh {
         // eye, so cached vertices never retain an old camera-centred opacity circle.
 		// The sizing rule itself lives in HorizonGrid, where it is directly testable — see that class
 		// for why altitude now refines the grid instead of coarsening it.
-		var observations = PlanetClientState.INSTANCE.readForMesh();
+		var observations = PlanetClientState.INSTANCE.readForMesh(observedOnly);
 		short observed = observations.height(camX, camZ, 0);
 		double ground = observedOnly
 				? (observed == SurfaceSection.NO_HEIGHT ? PlanetMap.SEA_LEVEL : observed)

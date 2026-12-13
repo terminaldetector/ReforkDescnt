@@ -13,6 +13,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import dev.fallingcloud.bettercubicchunks.client.ClientCubes;
 import dev.fallingcloud.bettercubicchunks.core.CubicDimensions;
 import net.minecraft.core.registries.Registries;
+import dev.fallingcloud.bettercubicchunks.core.CubePos;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.common.MinecraftForge;
@@ -54,12 +55,53 @@ public final class UngravityCubic {
                 // The provider owns the cubic check, including transitions back to ordinary worlds.
                 if (level != null) ClientCompat.onClientTick(level);
                 refreshAfterJump(level);
+                retryMissingCube(level);
             });
+        }
+
+        private static long missingKey;
+        private static int missingTicks;
+
+        // BCC suppresses LocalPlayer.tick when one of these three points is unavailable.
+        // Check from the game tick instead, so missing data cannot stop its own recovery.
+        private static void retryMissingCube(ClientLevel level) {
+            var client = Minecraft.getInstance();
+            var player = client.player;
+            if (level == null || player == null || player.level() != level || !CubicDimensions.isCubic(level)
+                    || client.isPaused() || player.isSpectator() || client.getConnection() == null) {
+                missingTicks = 0;
+                return;
+            }
+            var pos = player.blockPosition();
+            if (ClientCubes.isCubeLoaded(level, pos)) {
+                if ((pos.getY() & 15) == 0 && !ClientCubes.isCubeLoaded(level, pos.below())) {
+                    pos = pos.below();
+                } else {
+                    int eye = (int) Math.floor(player.getEyeY());
+                    if ((eye >> 4) == (pos.getY() >> 4) || ClientCubes.isCubeLoaded(level, pos.atY(eye))) {
+                        missingTicks = 0;
+                        return;
+                    }
+                    pos = pos.atY(eye);
+                }
+            }
+            long key = CubePos.ofBlock(pos.getX(), pos.getY(), pos.getZ());
+            if (missingKey != key) {
+                missingKey = key;
+                missingTicks = 0;
+            }
+            if (++missingTicks < 20) return;
+            missingTicks = -20;
+            var connection = client.getConnection().getConnection();
+            if (ForgeCubicNetwork.supports(connection, MissingPlayerCube.ID)) {
+                ForgeCubicNetwork.send(new MissingPlayerCube(key), connection);
+                BetterCubicChunks.LOGGER.debug("Requested missing pilot cube {}", CubePos.toString(key));
+            }
         }
 
         // The old and new section windows can be entirely disjoint after a long teleport.
         // Wait for the local cube before re-centring the visibility graph once. Normal flight
-        // does not trigger renderer reloads or probe the cube cache.
+        // does not trigger renderer reloads.
         private static void refreshAfterJump(ClientLevel level) {
             var client = Minecraft.getInstance();
             var player = client.player;

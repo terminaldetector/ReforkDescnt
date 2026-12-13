@@ -53,6 +53,25 @@ public final class AltitudeSkyRoute {
     final List<String> captures=new ArrayList<>();
     static boolean resident(World w,Vec3d p){return WorldAccess.of(w).isVolumeAvailable(D6ChunkPos.ofBlock((int)Math.floor(p.x),(int)Math.floor(p.y),(int)Math.floor(p.z)));}
     private long lastTick;
+    private int missingTicks;
+    private boolean dropped;
+
+    // Optional fault injection in the separate test mod. Simulate a lost client section using
+    // BCC's unload handler, without touching the server, forcing generation or issuing tickets.
+    private void loseLocalCube(MinecraftClient client) throws ReflectiveOperationException {
+        var pos = client.player.getBlockPos();
+        var cube = Class.forName("dev.fallingcloud.bettercubicchunks.core.CubePos");
+        var key = cube.getMethod("ofBlock", int.class, int.class, int.class)
+                .invoke(null, pos.getX(), pos.getY(), pos.getZ());
+        var packet = Class.forName("dev.fallingcloud.bettercubicchunks.net.CubeUnloadPayload");
+        var unload = packet.getConstructor(net.minecraft.registry.RegistryKey.class, long.class)
+                .newInstance(client.world.getRegistryKey(), key);
+        Class.forName("dev.fallingcloud.bettercubicchunks.client.ClientCubeHandler")
+                .getMethod("handleCubeUnload", packet).invoke(null, unload);
+        dropped = true;
+        if (resident(client.world,client.player.getPos())) throw new IllegalStateException("Cube still present");
+        System.out.println("SKY_ROUTE_LOSS|injected|pos="+pos+"|seq="+FlightBodyClient.sequence());
+    }
     private final long[] tickIntervals = new long[100];
     public void onInitializeClient(){
         ServerTickEvents.END_SERVER_TICK.register(s->{
@@ -115,6 +134,21 @@ public final class AltitudeSkyRoute {
         if(!ready||!FlightBodyClient.active())return;
         if(c.currentScreen!=null)c.setScreen(null);
         var pos=c.player.getPos(); boolean onClient=resident(c.world,pos);if(!onClient)clientMissing++;
+        if (leg == 1 && !dropped && onClient && Boolean.getBoolean("drmd.test.loseCube")) {
+            try { loseLocalCube(c); }
+            catch (ReflectiveOperationException | RuntimeException error) {
+                error.printStackTrace();
+                finish(c,"injection-failed");
+            }
+            return;
+        }
+        if (!onClient) {
+            if (++missingTicks == 1 || missingTicks % 100 == 0)
+                System.out.println("SKY_ROUTE_LOSS|missing|ticks="+missingTicks+"|pos="+pos+"|seq="+FlightBodyClient.sequence()+"|pending="+FlightBodyClient.pending());
+        } else if (missingTicks != 0) {
+            System.out.println("SKY_ROUTE_LOSS|restored|ticks="+missingTicks+"|pos="+pos+"|seq="+FlightBodyClient.sequence());
+            missingTicks = 0;
+        }
         if(capturing){
             if(bankPressed&&Math.abs(ShipAttitudeClient.get().bankDegrees())>=18){
                 DescentKeybinds.rollRight.setPressed(false);bankPressed=false;bankObserved=true;

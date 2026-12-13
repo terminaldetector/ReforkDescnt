@@ -35,6 +35,12 @@ public final class ForgeCubicNetwork implements IPlatformNetworking {
                 .addMain(CubicNetworking.CUBE_DATA, CubicNetworking.CUBE_DATA_CODEC, ForgeCubicNetwork::receiveClient)
                 .addMain(CubicNetworking.CUBE_UNLOAD, CubicNetworking.CUBE_UNLOAD_CODEC, ForgeCubicNetwork::receiveClient)
                 .serverbound()
+                .addMain(MissingPlayerCube.ID, MissingPlayerCube.CODEC, (packet, context) -> {
+                    var sender = context.getSender();
+                    if (sender != null && context.getConnection().isConnected()
+                            && sender.connection == context.getConnection().getPacketListener())
+                        packet.handle(sender);
+                })
                 .addMain(CubicNetworking.CLIENT_SETTINGS, CubicNetworking.CLIENT_SETTINGS_CODEC, (settings, context) -> {
                     var sender = context.getSender();
                     if (sender != null && context.getConnection().isConnected()

@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.network;
 
 import com.terminaldetector.drmd.DescentMod;
+import com.terminaldetector.drmd.world.store.EarthRelief;
 import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.energy.EnergyPreset;
 import com.terminaldetector.drmd.energy.EnergySystem;
@@ -249,6 +250,17 @@ public final class ModNetworking {
 					return new SurfacePayload(key, data);
 				}
 		);
+		@Override public Id<? extends CustomPayload> getId() { return ID; }
+	}
+
+	public record ReliefPayload(EarthRelief relief) implements CustomPayload {
+		public static final Id<ReliefPayload> ID = new Id<>(Identifier.of(DescentMod.MOD_ID, "earth_relief"));
+		public static final PacketCodec<RegistryByteBuf, ReliefPayload> CODEC = PacketCodec.of(
+				(p, buf) -> buf.writeBytes(p.relief.encode()), buf -> {
+					byte[] data = new byte[EarthRelief.BYTES];
+					buf.readBytes(data);
+					return new ReliefPayload(EarthRelief.decode(data));
+				});
 		@Override public Id<? extends CustomPayload> getId() { return ID; }
 	}
 
@@ -538,6 +550,7 @@ public final class ModNetworking {
 		PayloadTypeRegistry.playS2C().register(ReactorSyncPayload.ID, ReactorSyncPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(FatePayload.ID, FatePayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(PlanetPayload.ID, PlanetPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(ReliefPayload.ID, ReliefPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(SurfacePayload.ID, SurfacePayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(UfoMotionPayload.ID, UfoMotionPayload.CODEC);
 
