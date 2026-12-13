@@ -86,7 +86,7 @@ public final class LunarHostileEncounters {
         for(var kind:FlightEnemyKind.values())out.add(new Variant(kind.id,kind.entityType(),kind.defaultRole,true,Special.NONE));
         out.add(new Variant("shapes_laser",ModEntities.SHAPES_INFANTRY,null,false,Special.NONE));
         out.add(new Variant("shapes_rocket",ModEntities.SHAPES_INFANTRY,null,false,Special.SHAPES_ROCKET));
-        for(var size:TripodClass.values())out.add(new Variant(size==TripodClass.LIGHT?"tripod":"tripod_"+size.id(),ModEntities.TRIPOD,null,false,Special.NONE));
+        for(var size:TripodClass.values())out.add(new Variant(size==TripodClass.LIGHT?"tripod":"tripod_"+size.id(),ModEntities.TRIPOD,null,size==TripodClass.FLYING,Special.NONE));
         out.add(new Variant("scanner",ModEntities.SCANNER,null,true,Special.NONE));
         out.add(new Variant("spider_turret",ModEntities.SPIDER_TURRET,null,false,Special.NONE));
         out.add(new Variant("oblivion_seeker",ModEntities.OBLIVION_SEEKER,null,true,Special.NONE));
@@ -199,7 +199,7 @@ public final class LunarHostileEncounters {
             var box=mob.getBoundingBox();
             if(!world.getWorldBorder().contains(box)||!volumeLoaded(world,box.expand(1),mob instanceof TripodEntity)||!world.shouldTickEntity(mob.getBlockPos())
                 ||!world.isSpaceEmpty(mob,box)||world.containsFluid(box)||overlap(world,mob,box)||!visible(world,mob,player)){mob.discard();continue;}
-            if(mob instanceof TripodEntity walker){
+            if(mob instanceof TripodEntity walker&&!choice.flying){
                 var support=TripodSupport.sample(walker);
                 if(!support.known()||support.mask()!=7){mob.discard();continue;}
             }

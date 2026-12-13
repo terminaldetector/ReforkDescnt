@@ -14,7 +14,7 @@ class TripodWreckRigTest {
         Vec3 origin=new Vec3(32,50000,14), velocity=new Vec3(2,-1,4);
         var turn=PortalTransform.rotationBetween(new Vec3(0,1,0),new Vec3(1,0,0));
         int variant=0;
-        for (int height : new int[]{10,20,35,50}) {
+        for (int height : new int[]{10,20,35,50,16}) {
             double scale=height/6.0;
             assertEquals(variant,TripodWreckRig.variant(scale));
             var rig=TripodWreckRig.create(scale);

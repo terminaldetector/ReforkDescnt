@@ -182,7 +182,7 @@ public final class TripodCargo {
             mob.setStowed(false);
         }
         if(!mob.getCommandTags().contains(DROPPING))return false;
-        if(!mob.isOnGround()&&mob.supportMask()==0)return true;
+        if(mob.tripodClass()!=TripodClass.FLYING&&!mob.isOnGround()&&mob.supportMask()==0)return true;
         mob.removeCommandTag(DROPPING);return false;
     }
 

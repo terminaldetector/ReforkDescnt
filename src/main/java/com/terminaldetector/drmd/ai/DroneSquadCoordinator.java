@@ -99,7 +99,10 @@ public final class DroneSquadCoordinator {
             if(!(actor instanceof DroneEntity||actor instanceof ShapesInfantryEntity)||!(actor instanceof MobEntity receiver)
                 ||!allies(scout,receiver)||!enemy(receiver,target))continue;
             if(admitted++>=MAX_ALLIES)break;
-            if(frame.mailbox.offer(receiver.getUuid(),scout.getUuid(),target.getUuid(),point.x,point.y,point.z,now))frame.deliveries++;
+            if(frame.mailbox.offer(receiver.getUuid(),scout.getUuid(),target.getUuid(),point.x,point.y,point.z,now)) {
+                frame.deliveries++;
+                if(contact!=null)contact.delivered(now);
+            }
         }
         frame.maxAllies=Math.max(frame.maxAllies,Math.min(admitted,MAX_ALLIES));
     }

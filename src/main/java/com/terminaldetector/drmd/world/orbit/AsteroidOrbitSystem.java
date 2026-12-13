@@ -96,8 +96,9 @@ public final class AsteroidOrbitSystem {
         }
 
         public AsteroidOrbitRecord.Pose poseAt(double worldTick, Optional<BeltStationFrame> stationFrame) {
-            if (isStation() || OrbitalStationPage.isPage(member)) {
+            if (belongsToStation()) {
                 var base = stationFrame.map(frame -> frame.sample(worldTick)).orElseGet(() -> sector.poseAt(cycleOffset, worldTick));
+                if (OrbitalBeltSector.isWing(member)) return CitadelMount.ALL[member-CitadelMount.FIRST].pose(base);
                 return member == 0 ? base : OrbitalStationPage.atOffset(base, OrbitalStationPage.offset(OrbitalStationPage.number(member)));
             }
             var node = sector.poseAt(cycleOffset, worldTick);
@@ -106,7 +107,10 @@ public final class AsteroidOrbitSystem {
 
         boolean isStation() { return member == 0 && sector == OrbitalBeltSector.LASER_DOCK; }
 
+        boolean belongsToStation() {return isStation() || OrbitalStationPage.isPage(member) || OrbitalBeltSector.isWing(member);}
+
         Box bounds(AsteroidOrbitRecord.Pose pose) {
+            if (OrbitalBeltSector.isWing(member)) return CitadelMount.bounds(pose);
             if (OrbitalStationPage.isPage(member)) return OrbitalStationPage.bounds(pose, OrbitalStationPage.number(member));
             if (member != 0) return BeltArcMember.occupiedBounds(sector, member, pose);
             var centre = pose.centre();
@@ -129,11 +133,11 @@ public final class AsteroidOrbitSystem {
             boolean pagedStation = true;
             for (var sector : BELT) {
                 for (int member = 0; member <= sector.maxMember(); member++) {
-                    if (OrbitalStationPage.isPage(member) && !pagedStation) continue;
+                    if (member>BeltArcMember.COUNT && !pagedStation) continue;
                     var initial = sector.initial(seed);
                     String saveKey = "drmd_belt_" + sector.key;
                     if (member != 0) {
-                        boolean stationPage = OrbitalStationPage.isPage(member);
+                        boolean stationPage = member>BeltArcMember.COUNT;
                         String role = stationPage ? "section" : "debris";
                         int number = stationPage ? OrbitalStationPage.number(member) : member;
                         UUID id = UUID.nameUUIDFromBytes((initial.id() + "/" + role + "/" + number).getBytes(StandardCharsets.UTF_8));
@@ -150,7 +154,7 @@ public final class AsteroidOrbitSystem {
                         stationId = record.id();
                         pagedStation = record.phase() == AsteroidOrbitRecord.Phase.ORBITING || state.station.started;
                         pages.add(record.id());
-                    } else if (OrbitalStationPage.isPage(member)) pages.add(record.id());
+                    } else if (member>BeltArcMember.COUNT) pages.add(record.id());
                 }
             }
             return new BeltCatalogue(List.copyOf(entries), Map.copyOf(byId), Objects.requireNonNull(stationId), OrbitalStationEngineering.sectionId(stationId), List.copyOf(pages));
@@ -209,7 +213,9 @@ public final class AsteroidOrbitSystem {
         var catalogue = catalogue(world);
         var station = catalogue.byId.get(catalogue.stationId);
         if (station.station.sample(world, catalogue.stationPages)) station.markDirty();
-        if (station.station.laser.tick(world, catalogue.stationId, catalogue.engineeringId, world.getTime(),
+        if(station.station.updateDistricts(world,catalogue.stationPages,
+            id->catalogue.byId.get(id).record.phase()==AsteroidOrbitRecord.Phase.DESTROYED))station.markDirty();
+        if (station.station.laser.tick(world, catalogue.stationId, catalogue.engineeringId, world.getTime(), station.station.gridOnline(),
                 station.record.phase() == AsteroidOrbitRecord.Phase.ORBITING ? () -> {
                     var frame = station.station.frame;
                     return frame == null ? OrbitalBeltSector.LASER_DOCK.poseAt(station.record, world.getTime()) : frame.sample(world.getTime());
@@ -230,11 +236,13 @@ public final class AsteroidOrbitSystem {
             if (entry.saved.record.phase() != AsteroidOrbitRecord.Phase.ORBITING) continue;
             var target = entry.contact;
             var pose = target.poseAt(world.getTime(), Optional.ofNullable(station.station.frame));
-            if (!nearby(world, pose.centre()) || !orbiting(world, entry.saved)) continue;
+            if(!nearby(world,pose.centre()) && !(OrbitalBeltSector.isWing(target.member)
+                    && nearby(world,OrbitalStationPage.atOffset(pose,new BlockPos(65,0,0)).centre())))continue;
+            if(!orbiting(world,entry.saved))continue;
             if (approach(world, entry.saved, pose, GRID_ORIGIN, target.bounds(pose),
                     () -> target.member == 0 ? target.sector.boardingModule() : target.sector.orbitalGeometry(target.member),
                     target)) {
-                if (entry.saved.record.phase() == AsteroidOrbitRecord.Phase.PHYSICAL && (target.isStation() || OrbitalStationPage.isPage(target.member))) {
+                if (entry.saved.record.phase() == AsteroidOrbitRecord.Phase.PHYSICAL && target.belongsToStation()) {
                     station.station.started = true;
                     station.station.sample(world, catalogue.stationPages);
                     station.station.updateWelds(world, catalogue.stationId, catalogue.engineeringId, catalogue.stationPages);
@@ -298,7 +306,7 @@ public final class AsteroidOrbitSystem {
         }
         List<BlockBodyEntity.Cell> grid = null;
         for (var other : BodySpatialIndex.otherEntities(world, null, bounds, entity -> !entity.isSpectator())) {
-            if (!(other instanceof BlockBodyEntity body) || target == null || (!target.isStation() && !OrbitalStationPage.isPage(target.member))) {
+            if (!(other instanceof BlockBodyEntity body) || target == null || !target.belongsToStation()) {
                 return Admission.INTERSECTION;
             }
             var catalogue = catalogue(world);
@@ -385,7 +393,7 @@ public final class AsteroidOrbitSystem {
         var frame = Optional.ofNullable(catalogue.byId.get(catalogue.stationId).station.frame);
         for (var entry : catalogue.entries) {
             var target = entry.contact;
-            if (OrbitalStationPage.isPage(target.member) || (target.member != 0) != debris) continue;
+            if (target.member>BeltArcMember.COUNT || (target.member != 0) != debris) continue;
             var pose = entry.saved.record.phase() == AsteroidOrbitRecord.Phase.ORBITING ? target.poseAt(world.getTime(), frame) : null;
             String state = describe(world, entry.saved, pose, () -> target.bounds(pose), target);
             String label = target.sector.key + (debris ? "/" + target.member : "");
@@ -407,12 +415,14 @@ public final class AsteroidOrbitSystem {
         String power = engineering.map(body -> body.passengerGravity().lengthSquared() > 0 ? "GRAVITY_ON" : "GRAVITY_OFF").orElse("SECTION_UNOBSERVED");
         source.sendFeedback(() -> Text.literal("engineering " + catalogue.engineeringId + " " + state + " " + power + " laser=" + dock.station.laser.status(world.getTime())), false);
         for (var entry : catalogue.entries) {
-            if (!OrbitalStationPage.isPage(entry.contact.member)) continue;
+            if (entry.contact.member <= BeltArcMember.COUNT) continue;
             int page = OrbitalStationPage.number(entry.contact.member);
             var pose = entry.saved.record.phase() == AsteroidOrbitRecord.Phase.ORBITING
                     ? entry.contact.poseAt(world.getTime(), Optional.ofNullable(dock.station.frame)) : null;
             String detail = describe(world, entry.saved, pose, () -> entry.contact.bounds(pose), entry.contact);
-            source.sendFeedback(() -> Text.literal("section/" + page + " " + entry.contact.id + " " + detail), false);
+            String label=page<=OrbitalStationPage.COUNT?"section/"+page:
+                "wing/"+CitadelMount.ALL[page-OrbitalStationPage.COUNT-1]+" "+dock.station.districtStatus(page-OrbitalStationPage.COUNT-1);
+            source.sendFeedback(() -> Text.literal(label+" "+entry.contact.id+" "+detail),false);
         }
         return 1;
     }

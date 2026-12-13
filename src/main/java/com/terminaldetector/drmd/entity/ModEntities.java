@@ -14,6 +14,11 @@ import net.minecraft.registry.Registry;
 import net.minecraft.util.Identifier;
 
 public final class ModEntities {
+    public static final EntityType<SupporterEntity> SUPPORTER = ForgeRegistries.entity(Registries.ENTITY_TYPE,
+        Identifier.of(DescentMod.MOD_ID,"supporter"),
+        EntityType.Builder.<SupporterEntity>create(SupporterEntity::new,SpawnGroup.MISC)
+            .dimensions(.75f,.65f).maxTrackingRange(10).trackingTickInterval(1).disableSaving().disableSummon());
+
     public static final EntityType<com.terminaldetector.drmd.world.contraption.BlockBodyEntity> BLOCK_BODY = ForgeRegistries.entity(Registries.ENTITY_TYPE, Identifier.of(DescentMod.MOD_ID, "block_body"),
         EntityType.Builder.<com.terminaldetector.drmd.world.contraption.BlockBodyEntity>create(
             com.terminaldetector.drmd.world.contraption.BlockBodyEntity::new, SpawnGroup.MISC)
@@ -164,7 +169,8 @@ public final class ModEntities {
 	private ModEntities() {}
 
 	public static void register() {
-		ForgeRegistries.attributes(DRONE, () ->  DroneEntity.createDroneAttributes());
+		ForgeRegistries.attributes(SUPPORTER,SupporterEntity::attributes);
+        ForgeRegistries.attributes(DRONE, () ->  DroneEntity.createDroneAttributes());
         for(var kind:FlightEnemyKind.values())ForgeRegistries.attributes(kind.entityType(), () -> DroneEntity.createDroneAttributes());
         ForgeRegistries.attributes(SHAPES_INFANTRY, () ->
             com.terminaldetector.drmd.entity.mob.ShapesInfantryEntity.createShapesAttributes());

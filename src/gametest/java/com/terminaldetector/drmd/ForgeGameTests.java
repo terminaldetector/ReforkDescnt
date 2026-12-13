@@ -45,6 +45,12 @@ public final class ForgeGameTests {
         event.register(TripodPhysicsGameTests.class);
         event.register(TripodCargoGameTests.class);
         event.register(UfoBeaconGameTests.class);
+        event.register(ScannerOpticsGameTests.class);
+        event.register(CitadelWingGameTests.class);
+        event.register(com.terminaldetector.drmd.world.orbit.CitadelMountGameTests.class);
+        event.register(FragmentRotationGameTests.class);
+        event.register(FlyingTripodGameTests.class);
+        event.register(SupporterGameTests.class);
     }
 
     private static void registerDefault(RegisterGameTestsEvent event) {

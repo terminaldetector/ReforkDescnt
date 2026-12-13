@@ -17,6 +17,7 @@ public final class TripodWreckRig {
 
     public static int variant(double scale) {
         double height=scale*6;
+        if(Math.abs(height-16)<.001)return TripodClass.FLYING.ordinal();
         return height<15?0:height<27.5?1:height<42.5?2:3;
     }
 
@@ -44,7 +45,7 @@ public final class TripodWreckRig {
         var type=TripodClass.byIndex(variant);
         // Distribute the carrier's actual manifest mass over the chassis and six links.
         double massScale=type.mass()/(32+variant*5+3*(4+3));
-        double wingRadius=switch(variant){case 0->20;case 1->23;case 2->27;default->29;};
+        double wingRadius=switch(variant){case 0->20;case 1->23;case 2->27;case 4->41;default->29;};
         parts.add(new RagdollRig.Segment("tripod_chassis",(32+variant*5)*massScale,
             new Vec3(wingRadius*X,21.5*Y,15*X).scaled(scale),new Vec3(0,78.5*Y,0).scaled(scale)));
         for (int leg=0;leg<3;leg++) {

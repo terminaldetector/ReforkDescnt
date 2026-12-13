@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.client.render;
 import com.terminaldetector.drmd.entity.FlightEnemyEntity;
 import com.terminaldetector.drmd.entity.FlightEnemyKind;
 import com.terminaldetector.drmd.entity.model.FlightEnemyMesh;
+import com.terminaldetector.drmd.entity.model.FlightEnemyMesh.Panel;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.*;
 import net.minecraft.client.render.entity.*;
@@ -13,6 +14,7 @@ import net.minecraft.util.math.*;
 /** Centre-based real hulls; no vanilla standing-model offset or camera-facing impostor. */
 public final class FlightEnemyRenderer extends EntityRenderer<FlightEnemyEntity> {
     private static final Identifier WHITE=Identifier.ofVanilla("textures/misc/white.png");
+    private static final Identifier PANELS=Identifier.of("drmd","textures/entity/flight_panels.png");
     private final FlightEnemyKind kind;
     public FlightEnemyRenderer(EntityRendererFactory.Context context,FlightEnemyKind kind){super(context);this.kind=kind;shadowRadius=kind.diameter*.35f;}
     @Override public void render(FlightEnemyEntity entity,float yaw,float delta,MatrixStack matrices,VertexConsumerProvider consumers,int light) {
@@ -20,8 +22,10 @@ public final class FlightEnemyRenderer extends EntityRenderer<FlightEnemyEntity>
         float heading=MathHelper.lerpAngleDegrees(delta,entity.prevYaw,entity.getYaw()),pitch=MathHelper.lerp(delta,entity.prevPitch,entity.getPitch());
         var q=FlightEnemyPose.rotation(heading,pitch,entity.getFlightRoll());
         matrices.push();matrices.translate(0,entity.getHeight()*.5,0);matrices.multiply(q);float bodyScale=entity.getScale();matrices.scale(bodyScale,bodyScale,bodyScale);
-        var vertices=consumers.getBuffer(RenderLayer.getEntityCutoutNoCull(WHITE));var entry=matrices.peek();
         boolean detail = com.terminaldetector.drmd.ai.DroneFlightDetail.showSmallHullDetails(dispatcher.getSquaredDistanceToCamera(entity));
+        boolean plated=detail&&getTexture(entity)==PANELS;
+        var vertices=consumers.getBuffer(RenderLayer.getEntityCutoutNoCull(plated?PANELS:WHITE));
+        var entry=matrices.peek();
         double cameraX=Double.NaN,cameraY=Double.NaN,cameraZ=Double.NaN;
         var client=MinecraftClient.getInstance();
         if(!detail&&client.currentScreen==null&&Float.isFinite(bodyScale)&&bodyScale>0){
@@ -34,12 +38,50 @@ public final class FlightEnemyRenderer extends EntityRenderer<FlightEnemyEntity>
             var local=q.transformInverse(new org.joml.Vector3f((float)x,(float)y,(float)z));
             cameraX=local.x;cameraY=local.y;cameraZ=local.z;
         }
-        for(var face:FlightEnemyMesh.faces(kind, detail)){
+        // Cosmetic articulation in the shared physical frame. Only the two JET leaves
+        // and the ORB dial move. Camera LOD never changes the drone's flight state.
+        boolean powered=plated&&entity.isAlive()&&!entity.isAiDisabled();
+        var role=plated?entity.getRole():null;
+        boolean chipped=plated&&(entity.getHealth()<entity.getMaxHealth()*.7f
+            ||role.armor>0&&entity.getDroneArmor()<=0);
+        float angle=0,thrust=0;
+        if(powered) {
+            double dx=entity.getX()-entity.prevX,dy=entity.getY()-entity.prevY,dz=entity.getZ()-entity.prevZ;
+            thrust=(float)Math.min(1,Math.sqrt(dx*dx+dy*dy+dz*dz)*2);
+            if(kind==FlightEnemyKind.JET)angle=FlightEnemyMesh.jetFlex(entity.getFlightRoll());
+            else angle=.58f*MathHelper.sin((entity.age+delta)*.083f+entity.getId());
+        }
+        float sin=angle==0?0:MathHelper.sin(angle),cos=angle==0?1:MathHelper.cos(angle);
+        var faces=FlightEnemyMesh.faces(kind,detail);
+        for(int index=0;index<faces.size();index++){
+            var face=faces.get(index);
             if(!FlightEnemyMesh.emitFace(kind,face,detail,cameraX,cameraY,cameraZ))continue;
+            var panel=face.panel();
+            boolean wing=plated&&kind==FlightEnemyKind.JET&&index<8;
+            boolean rotates=angle!=0&&(wing||panel==Panel.EYE);
+            float pivot=wing?(index<4?-FlightEnemyMesh.JET_HINGE:FlightEnemyMesh.JET_HINGE):0;
+            int rgb=face.rgb();
+            if(plated){
+                if(face.emissive()){
+                    if(!powered)rgb=0x32383b;
+                    else if(panel==Panel.DRIVE)rgb=ColorHelper.Argb.lerp(thrust,0x443028,rgb);
+                    else if(role.shield>0&&entity.getDroneShield()<=0)rgb=0xff592b;
+                }else if(entity.hurtTime>0)rgb=ColorHelper.Argb.lerp(Math.min(1,entity.hurtTime*.08f),rgb,0xff784d);
+            }
+            int illumination=face.emissive()&&(!plated||powered)?LightmapTextureManager.MAX_LIGHT_COORDINATE:light;
             var n=face.normal();
+            float nx=rotates?n.x()*cos-n.y()*sin:n.x(),ny=rotates?n.y()*cos+n.x()*sin:n.y();
             for(int i=0;i<4;i++){
-                var p=face.vertices().get(Math.min(i,face.vertices().size()-1));
-                vertices.vertex(entry,p.x(),p.y(),p.z()).color(0xff000000|face.rgb()).texture(0,0).overlay(OverlayTexture.DEFAULT_UV).light(face.emissive()?15728880:light).normal(entry,n.x(),n.y(),n.z());
+                int corner=Math.min(i,face.vertices().size()-1);
+                var p=face.vertices().get(corner);
+                float x=p.x(),y=p.y();
+                if(rotates){
+                    x=pivot+(p.x()-pivot)*cos-p.y()*sin;
+                    y=(p.x()-pivot)*sin+p.y()*cos;
+                }
+                vertices.vertex(entry,x,y,p.z()).color(0xff000000|rgb)
+                    .texture(plated?panel.u(corner,chipped):0,plated?panel.v(corner):0)
+                    .overlay(OverlayTexture.DEFAULT_UV).light(illumination).normal(entry,nx,ny,n.z());
             }
         }
         matrices.pop();
@@ -67,5 +109,7 @@ public final class FlightEnemyRenderer extends EntityRenderer<FlightEnemyEntity>
         out.vertex(entry,ax,ay,az).color(color).normal(entry,(float)direction.x,(float)direction.y,(float)direction.z);
         out.vertex(entry,bx,by,bz).color(color).normal(entry,(float)direction.x,(float)direction.y,(float)direction.z);
     }
-    @Override public Identifier getTexture(FlightEnemyEntity entity){return WHITE;}
+    @Override public Identifier getTexture(FlightEnemyEntity entity){
+        return kind==FlightEnemyKind.ORB||kind==FlightEnemyKind.JET?PANELS:WHITE;
+    }
 }

@@ -1,0 +1,47 @@
+{
+  "concept_asset_id": "p3.asset.scanner",
+  "entity": "drmd:scanner",
+  "source": "com.terminaldetector.drmd.entity.model.ScannerModel",
+  "collision_source": "com.terminaldetector.drmd.entity.model.ScannerRig",
+  "controller": "com.terminaldetector.drmd.entity.mob.ScannerEntity",
+  "provenance": "Original Ungravity Pool 3 geometry, based on the scanner role brief. Retains the project's existing scanner atlas. No third-party meshes or concept pixels embedded.",
+  "material": {
+    "atlas": "drmd:textures/entity/scanner.png",
+    "pixels": [64, 64],
+    "layers": 1,
+    "fullbright": ["reticle", "transmitter", "front_glass"]
+  },
+  "frame": {
+    "origin": "collision centre",
+    "units_per_block": 16,
+    "forward": "+Z",
+    "up": "+Y",
+    "pose": "FlightHullPose",
+    "front_glass": [0, 0, 7.5],
+    "aft_fan": [0, 0, -7],
+    "radial_pod_centres": [[5.75, 0, 0], [-2.875, 4.97965, 0], [-2.875, -4.97965, 0]]
+  },
+  "rig": {
+    "moving_nodes": ["shell/arm0/aerial", "shell/arm1/aerial", "shell/arm2/aerial", "reticle"],
+    "aerial_yaw_radians": [0.05, 0.9],
+    "sweep": "cyan",
+    "track": "orange-red",
+    "relay": "white pulse on confirmed mailbox delivery",
+    "search": "amber",
+    "off": "closed dark optics"
+  },
+  "collision": {
+    "movement_size_blocks": [1, 1, 1],
+    "mass_at_normal_scale": 2.2,
+    "ray_proxies": 7,
+    "sensor_health": 36,
+    "detachments": [],
+    "cosmetic_only": ["aerials", "service lines", "reticle"]
+  },
+  "mesh": {
+    "near_active_quads": 384,
+    "far_active_quads": 228,
+    "additional_fracture_quads": 12,
+    "detail_cutoff_blocks": 56
+  }
+}

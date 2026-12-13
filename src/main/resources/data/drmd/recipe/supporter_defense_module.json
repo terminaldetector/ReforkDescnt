@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [" I ", "CSC", " R "],
+  "key": {
+    "I": {"item":"minecraft:iron_ingot"},
+    "C": {"item":"minecraft:copper_ingot"},
+    "S": {"item":"minecraft:shield"},
+    "R": {"item":"minecraft:redstone"}
+  },
+  "result": {"id":"drmd:supporter_defense_module","count":1}
+}

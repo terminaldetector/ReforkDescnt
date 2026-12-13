@@ -1,6 +1,10 @@
 package com.terminaldetector.drmd.world.contraption;
 
 import com.terminaldetector.drmd.DescentPlayerData;
+import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
+import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
+import com.terminaldetector.drmd.d6.D6PhysicsBody;
+import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.physics.PhysicsProfileState;
 import com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
@@ -27,7 +31,9 @@ public final class FragmentCarry {
         final RegistryKey<World> world;
         final Vec3d anchor;
         final int entityId;
-        int lastPulse;
+        int lastPulse, lastTurn;
+        Quat attitude;
+        Vec3d previousEye;
         Grip(ServerPlayerEntity player, BodyBlockInteraction.Target target, BodyBlockInteraction.Edit edit) {
             this.edit = edit;
             world = player.getWorld().getRegistryKey();
@@ -35,6 +41,9 @@ public final class FragmentCarry {
             var hit = target.hit().localPoint();
             anchor = new Vec3d(hit.x(), hit.y(), hit.z());
             lastPulse = player.getServer().getTicks();
+            lastTurn = lastPulse - 3;
+            attitude = target.body().rotation();
+            previousEye = player.getEyePos();
         }
     }
 
@@ -93,6 +102,31 @@ public final class FragmentCarry {
         return true;
     }
 
+    static boolean turn(ServerPlayerEntity player, BodyBlockInteraction.Edit edit) {
+        Grip grip=GRIPS.get(player.getUuid());
+        int now=player.getServer().getTicks();
+        if (grip==null || now-grip.lastPulse>TIMEOUT || now-grip.lastTurn<3
+                || !grip.edit.body().equals(edit.body()) || grip.edit.revision()!=edit.revision()
+                || !grip.edit.local().equals(edit.local())) return false;
+        grip.attitude=turned(grip.attitude,edit.action());
+        grip.lastPulse=grip.lastTurn=now;
+        return true;
+    }
+
+    /** Steps compose in the gripped object's local frame, including after a roll. */
+    static Quat turned(Quat target,int action) {
+        Vec3 axis=switch (action) {
+            case BodyBlockInteraction.PITCH_UP -> new Vec3(-1,0,0);
+            case BodyBlockInteraction.PITCH_DOWN -> new Vec3(1,0,0);
+            case BodyBlockInteraction.YAW_LEFT -> new Vec3(0,1,0);
+            case BodyBlockInteraction.YAW_RIGHT -> new Vec3(0,-1,0);
+            case BodyBlockInteraction.ROLL_LEFT -> new Vec3(0,0,-1);
+            case BodyBlockInteraction.ROLL_RIGHT -> new Vec3(0,0,1);
+            default -> throw new IllegalArgumentException("Invalid fragment turn");
+        };
+        return ImmPtlQuaternions.hamiltonProduct(target,ImmPtlQuaternions.rotationByDegrees(axis,15)).normalized();
+    }
+
     static boolean release(UUID player, UUID expected) {
         var grip=GRIPS.get(player);
         if (grip==null || expected!=null && !expected.equals(grip.edit.body())) return false;
@@ -109,12 +143,12 @@ public final class FragmentCarry {
         var body=BodySpatialIndex.find(player.getWorld(),grip.entityId).orElse(null);
         if (player.getServer().getTicks()-grip.lastPulse>TIMEOUT || player.getWorld().getRegistryKey()!=grip.world
                 || body==null || !body.getUuid().equals(grip.edit.body()) || body.shapeRevision()!=grip.edit.revision()
-                || body.boardingMotionPaused() || !permitted(player,body) || !follow(player,body,grip.anchor))
+                || body.boardingMotionPaused() || !permitted(player,body) || !follow(player,body,grip))
             release(player.getUuid(),null);
     }
 
-    private static boolean follow(ServerPlayerEntity player,BlockBodyEntity body,Vec3d local) {
-        Vec3d eye=player.getEyePos(), anchor=body.localToWorld(local);
+    private static boolean follow(ServerPlayerEntity player,BlockBodyEntity body,Grip grip) {
+        Vec3d eye=player.getEyePos(), anchor=body.localToWorld(grip.anchor);
         double reach=Math.min(6,player.getBlockInteractionRange());
         if (eye.squaredDistanceTo(anchor)>reach*reach || body.physicsVelocity().lengthSquared()>144) return false;
         // Recast towards the actual grip, not the cursor. The spring is allowed to lag on turns.
@@ -124,12 +158,37 @@ public final class FragmentCarry {
         if (!(distance>0)) return false;
         Vec3d goal=eye.add(BodyBlockInteraction.viewDirection(player).normalize().multiply(distance));
         if (!WorldEditSafety.mayChange(player.getServerWorld(),BlockPos.ofFloored(goal),player)) return false;
-        Vec3d delta=correction(goal.subtract(anchor),body.physicsVelocity());
-        // Dampen spin while carrying, never teleport or disable collision/gravity.
+        // A walking player and a moving deck contribute through one observed world velocity.
+        // Release simply removes the grip, so carrier motion is never added a second time.
+        Vec3d hand=limit(eye.subtract(grip.previousEye).multiply(20),5.5);
+        grip.previousEye=eye;
         var physics=body.physics();
-        physics.withAngularMomentum(physics.angularMomentum().scaled(.68));
-        body.applyPhysicsImpulse(body.physicsCentre(),delta.multiply(body.physicsMass()));
+        var push=solve(physics,grip.attitude,BoardingSystem.pure(anchor.subtract(body.physicsCentre())),
+                goal.subtract(anchor),hand);
+        physics.withAngularMomentum(physics.angularMomentum().plus(push.couple()));
+        body.applyPhysicsImpulse(anchor,BoardingSystem.mc(push.impulse()));
         return true;
+    }
+
+    record Push(Vec3 impulse,Vec3 couple) {}
+
+    /** One finite linear impulse at the real contact and a finite restoring couple.
+     * Scale both together when the hand cannot counter a long lever. No pose writes. */
+    static Push solve(D6PhysicsBody physics,Quat target,Vec3 lever,Vec3d offset,Vec3d hand) {
+        Quat error=ImmPtlQuaternions.hamiltonProduct(target,physics.rotation().inverse()).normalized();
+        Vec3 axis=new Vec3(error.x(),error.y(),error.z());
+        double sine=axis.length();
+        double angle=2*Math.atan2(sine,Math.abs(error.w()));
+        double speed=Math.min(2.4,angle*7);
+        Vec3 desired=axis.scaled(sine<1e-10?0:Math.copySign(speed,error.w())/sine);
+        Vec3 delta=desired.minus(physics.angularVelocity()).scaled(.48);
+        if(delta.lengthSquared()>.64)delta=delta.scaled(.8/delta.length());
+        var velocity=BoardingSystem.mc(physics.velocityAtPoint(lever)).subtract(hand);
+        Vec3 impulse=BoardingSystem.pure(correction(offset,velocity)).scaled(physics.mass());
+        Vec3 couple=physics.worldInertia().transform(delta).minus(lever.cross(impulse));
+        double max=1.15*physics.mass();
+        double scale=couple.length()>max ? max/couple.length() : 1;
+        return new Push(impulse.scaled(scale),couple.scaled(scale));
     }
 
     static Vec3d correction(Vec3d offset, Vec3d velocity) {

@@ -74,7 +74,7 @@ public final class TripodPhysicsGameTests {
                     &&wrecks.getFirst().rig().joints().size()==6,"one articulated wreck");
                 wrecks.getFirst().discard();walker.discard();
             }
-            System.out.println("TRIPOD_RIG_PASS classes=4 contact=7->5 wrecks=1 parts=7");
+            System.out.println("TRIPOD_RIG_PASS classes=5 contact=7->5 wrecks=1 parts=7");
             chunks.close();c.complete();
         });
     }

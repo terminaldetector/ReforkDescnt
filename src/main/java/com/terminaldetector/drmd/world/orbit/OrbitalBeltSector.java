@@ -68,8 +68,12 @@ public enum OrbitalBeltSector {
         return new AsteroidOrbitRecord.Pose(centre, rotation, velocity, new Vec3d(0, -RATE, 0));
     }
 
+    public static boolean isWing(int member) {
+        return member >= CitadelMount.FIRST && member < CitadelMount.FIRST + 4;
+    }
+
     public int maxMember() {
-        return this == LASER_DOCK ? BeltArcMember.COUNT + OrbitalStationPage.COUNT : BeltArcMember.COUNT;
+        return this == LASER_DOCK ? CitadelMount.FIRST + 3 : BeltArcMember.COUNT;
     }
 
     public int geometryPrototype(int member) {
@@ -80,6 +84,7 @@ public enum OrbitalBeltSector {
 
     public List<BlockBodyEntity.Cell> orbitalGeometry(int member) {
         if (member < 0 || member > maxMember()) throw new IllegalArgumentException("Invalid sector member");
+        if (isWing(member)) return CitadelWing.cells(member - CitadelMount.FIRST);
         if (OrbitalStationPage.isPage(member)) return OrbitalStationPage.cells(OrbitalStationPage.number(member));
         if (member != 0) return BeltArcMember.geometry(this, member);
         if (this != LASER_DOCK) return boardingModule();

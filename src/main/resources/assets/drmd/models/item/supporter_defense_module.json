@@ -1,0 +1,8 @@
+{
+  "parent": "drmd:item/shield_orb",
+  "textures": {
+    "body": "minecraft:block/cut_copper",
+    "accent": "minecraft:block/sea_lantern",
+    "particle": "minecraft:block/cut_copper"
+  }
+}

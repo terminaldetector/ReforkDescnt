@@ -9,9 +9,11 @@ import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvent
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.Hand;
+import net.minecraft.client.util.InputUtil;
+import org.lwjgl.glfw.GLFW;
 public final class BodyEditClient {
  private static BodyBlockInteraction.Edit mining,carrying;
- private static int lastCarry;
+ private static int lastCarry,lastTurn;
  private static net.minecraft.client.network.ClientPlayerEntity owner;
  private static int lastMine=-100,lastPlace=-100;
  private BodyEditClient(){}
@@ -20,9 +22,26 @@ public final class BodyEditClient {
   if(mining!=null&&(!eligible(c)||!c.options.attackKey.isPressed()))stop();
   if(carrying!=null){
    if(!eligible(c)||!c.options.useKey.isPressed()||c.options.attackKey.isPressed()||!emptyHand(c))release(c);
-   else if(c.player.age-lastCarry>=3){lastCarry=c.player.age;ClientPlayNetworking.send(carrying);}
+   else {
+    int turn=turnKey(c);
+    if(turn!=0&&c.player.age-lastTurn>=3){
+     lastCarry=lastTurn=c.player.age;
+     ClientPlayNetworking.send(new BodyBlockInteraction.Edit(carrying.body(),carrying.revision(),carrying.local(),turn));
+    }else if(c.player.age-lastCarry>=3){lastCarry=c.player.age;ClientPlayNetworking.send(carrying);}
+   }
   }
  });}
+ private static int turnKey(MinecraftClient c){
+  if(!c.isWindowFocused()||UfoControlClient.active())return 0;
+  long window=c.getWindow().getHandle();
+  if(InputUtil.isKeyPressed(window,GLFW.GLFW_KEY_UP))return BodyBlockInteraction.PITCH_UP;
+  if(InputUtil.isKeyPressed(window,GLFW.GLFW_KEY_DOWN))return BodyBlockInteraction.PITCH_DOWN;
+  if(InputUtil.isKeyPressed(window,GLFW.GLFW_KEY_LEFT))return BodyBlockInteraction.YAW_LEFT;
+  if(InputUtil.isKeyPressed(window,GLFW.GLFW_KEY_RIGHT))return BodyBlockInteraction.YAW_RIGHT;
+  if(InputUtil.isKeyPressed(window,GLFW.GLFW_KEY_PAGE_UP))return BodyBlockInteraction.ROLL_LEFT;
+  if(InputUtil.isKeyPressed(window,GLFW.GLFW_KEY_PAGE_DOWN))return BodyBlockInteraction.ROLL_RIGHT;
+  return 0;
+ }
  private static boolean emptyHand(MinecraftClient c){
   return DescentClientState.physicsProfile==PhysicsProfile.EXPANDED&&c.player.getMainHandStack().isEmpty()&&!c.player.isUsingItem();
  }
@@ -52,7 +71,7 @@ public final class BodyEditClient {
   var target=target(c);if(target==null)return false;
   if(emptyHand(c)&&!c.options.attackKey.isPressed()&&FragmentCarry.candidate(target.body())){
    stop();
-   lastCarry=c.player.age;
+   lastCarry=c.player.age;lastTurn=lastCarry-3;
    carrying=new BodyBlockInteraction.Edit(target.body().getUuid(),target.hit().revision(),target.hit().localBlock(),BodyBlockInteraction.CARRY);
    ClientPlayNetworking.send(carrying);
    c.player.swingHand(Hand.MAIN_HAND);

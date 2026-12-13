@@ -13,6 +13,9 @@ void main() {
     vec4 point = BodyTransform * vec4(Position, 1.0);
     eyeRay = point.xyz;
     vec4 clip = ProjMat * ModelViewMat * point;
-    gl_Position = NearObject != 0 ? clip : vec4(clip.xy, clip.w, clip.w);
+    // Long wings can straddle the projection limit at low view distance.
+    // Keep near depth and clamp the outboard end to the same plane as the far model.
+    clip.z = NearObject != 0 ? min(clip.z, clip.w) : clip.w;
+    gl_Position = clip;
     material = Color;
 }

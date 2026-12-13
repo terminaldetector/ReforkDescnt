@@ -1,0 +1,217 @@
+package com.terminaldetector.drmd.world.level;
+
+/**
+ * Local plan for the polar port. A sample is a pure function of the saved
+ * Continuum scale, the world's coast salt and XYZ. No chunk-load placement,
+ * cross-cube writes or generated block lists. The deck is local height zero.
+ */
+public final class BabelComplex {
+    private BabelComplex() {}
+
+    public static final int HEIGHT = 2688, DEPTH = 448, RADIUS = 300;
+    private static final int ORBIT_NODE = 3840;
+    private static final int TERRACE = 608, OUTER = 736;
+    private static final int CROWN = 2304;
+    private static final Site[][] SITES = sites();
+
+    enum Cell {
+        AIR, ROCK, ICE, FRAME, SHELL, DECK, PANEL, GLASS, RIB, POWER, INDICATOR,
+        LIGHT, GUIDE, HAZARD, COOLANT, WORKBENCH, SERVICE
+    }
+
+    private static Site[][] sites() {
+        var all = PlanetScale.values();
+        var result = new Site[all.length][2];
+        for (var scale : all) {
+            double r = scale.earthRadius();
+            double ground = scale.earthCenterY() + Math.sqrt(r*r - (double)ORBIT_NODE*ORBIT_NODE);
+            // Above local high water. The skirt runs down through the ocean into rock.
+            int deck = ((int)Math.ceil(ground + 52) + 7) & ~7;
+            result[scale.ordinal()][0] = new Site(-ORBIT_NODE, deck, 0);
+            result[scale.ordinal()][1] = new Site(ORBIT_NODE, deck, 0);
+        }
+        return result;
+    }
+
+    /** At the lower pole only 64 blocks separate sea level from the save limit.
+     * Choose between the two ascending/descending belt crossings at the north cap. */
+    public static Site site(PlanetScale scale, long coastSeed) {
+        long mixed = (coastSeed ^ (coastSeed >>> 32)) * 0x9e3779b97f4a7c15L;
+        return SITES[scale.ordinal()][(int)(mixed >>> 63)];
+    }
+
+    static boolean candidate(int x, int y, int z) {
+        return y >= -600 && y <= HEIGHT+144 && Math.abs(z) <= OUTER+32
+                && Math.abs(Math.abs(x)-ORBIT_NODE) <= OUTER+32;
+    }
+
+    private static int octagon(int a, int b) {
+        return Math.max(Math.max(a,b), (5*(a+b)+6)/7);
+    }
+
+    public record Site(int x, int y, int z) {
+        public int topY() { return y + HEIGHT; }
+        public int bottomY() { return y - DEPTH; }
+
+        /** The density router interpolates a 4 x 8 x 4 lattice. Reserve the
+         * corners touching built material so one-block decks survive interpolation.
+         * PlanetMaterial refines the hull, rooms and air in the same SURFACE pass. */
+        boolean reserve(int wx, int wy, int wz) {
+            int a=Math.abs(wx-x), b=Math.abs(wz-z), h=wy-y;
+            if (h < -DEPTH-8 || h > HEIGHT+8) return false;
+            int r=octagon(a,b);
+            // Leave broad flight routes empty during NOISE as well as SURFACE.
+            if (r<=24 && h>=-DEPTH+16) return false;
+            if (Math.min(a,b)<=12 && h>=-128 && h<=CROWN) {
+                int level=Math.floorMod(h,64);
+                if (level>=8 && level<=24 && (r<=RADIUS-8 || h>=16)) return false;
+            }
+            if (h>=-200 && h<=8 && r<=OUTER+8 && h<=TERRACE-r+16) return true;
+            if (h>=-8 && h<=248 && r<=TERRACE+8) return true;
+            return r<=radius(h-8)+8;
+        }
+
+        /** null leaves normal geology and seeded shores in charge. */
+        Cell cell(int wx, int wy, int wz) {
+            int u=wx-x, v=wz-z, h=wy-y, a=Math.abs(u), b=Math.abs(v), r=octagon(a,b);
+            if (h < -DEPTH || r>OUTER+24 || h>HEIGHT+24) return null;
+            if (r>TERRACE) {
+                if (r>OUTER || h < -192 || h>TERRACE-r) return null;
+                if (h==TERRACE-r) return Math.min(a,b)<16 ? Cell.DECK : Cell.ICE;
+                return h>TERRACE-r-5 ? Cell.PANEL : Cell.ROCK;
+            }
+            if (h > HEIGHT) return Cell.AIR;
+            if (h<=0 && r>RADIUS) return foundation(a,b,r,h);
+            if (h>0 && r>RADIUS) return city(u,v,r,h);
+            if (h>CROWN) return crown(a,b,r,h-CROWN);
+            return tower(a,b,r,h);
+        }
+    }
+
+    private static int radius(int h) {
+        return RADIUS - 8 * Math.clamp(Math.floorDiv(h-1,128),0,17);
+    }
+
+    private static Cell foundation(int a,int b,int r,int h) {
+        if (h < -192) return null;
+        int lane=Math.min(a,b);
+        // Four branch galleries pass beneath the streets to the outer service wells.
+        // Open the roofs of the side wells without cutting the road's centre.
+        if (Math.abs(r-480)<=12 && lane>=4 && lane<=16 && h>-128) {
+            if (h>=-95 && (Math.abs(r-480)==12 || lane==4 || lane==16))
+                return h==0 ? Cell.HAZARD : Cell.FRAME;
+            return Cell.AIR;
+        }
+        if (r<=504 && lane<=18 && h>=-130 && h<=-94) {
+            if (lane==15 && h==-128) return Cell.GUIDE;
+            if (h<=-128 || h>=-95 || lane>=17 || r>=503)
+                return h==-96 && lane==17 ? Cell.LIGHT : Cell.FRAME;
+            return Cell.AIR;
+        }
+        if (h==0) {
+            if (lane==16 || lane==18) return Cell.HAZARD;
+            if (lane==14 && (r&15)<4) return Cell.LIGHT;
+            if (r>=TERRACE-3) return Cell.FRAME;
+            return lane<16 || (r%96)<4 ? Cell.DECK : Cell.PANEL;
+        }
+        if (h>=-5 || (r>=TERRACE-6 && (a+b)%24<8)) return Cell.FRAME;
+        return Cell.ROCK;
+    }
+
+    private static Cell tower(int a,int b,int r,int h) {
+        int wall=radius(h), lane=Math.min(a,b), level=Math.floorMod(h,64);
+        if (r>wall) return Cell.AIR;
+        if (h<=-DEPTH+4) return Cell.FRAME;
+        // The tall inner shaft lines up with the roof opening. The four service
+        // shafts bypass deck partitions even through the narrow highest stage.
+        if (r<=32) return Cell.AIR;
+        int service=Math.max(Math.abs(a-80),Math.abs(b-80));
+        if (service<=12) return Cell.AIR;
+        if (level==0 || level>=61) {
+            if (level==0 && (r<=34 || service<=14)) return Cell.HAZARD;
+            if (level==0 && lane==16) return Cell.GUIDE;
+            if (level==0 && lane==14 && r%16<4) return Cell.LIGHT;
+            return level==0 ? Cell.DECK : Cell.FRAME;
+        }
+        // Every deck has four axial gates and an uninterrupted route to the core.
+        if (lane<=18 && level<=32) return Cell.AIR;
+        if (r>=wall-6) {
+            if (lane<=20 && level<=34) return Cell.HAZARD;
+            if (level<6 || level>54 || lane%48<5) return Cell.FRAME;
+            if (lane%48==6 && level%8<6) return Cell.LIGHT;
+            if (level>=16 && level<=31) return Cell.GLASS;
+            return (level/8+lane/12)%2==0 ? Cell.SHELL : Cell.PANEL;
+        }
+        if (r<=36) {
+            if (lane<=18) return Cell.AIR;
+            return level%16<2 ? Cell.LIGHT : Cell.RIB;
+        }
+        if (service<=15) {
+            if (level<24 && (Math.abs(a-80)<8 || Math.abs(b-80)<8)) return Cell.AIR;
+            return level%16<2 ? Cell.GUIDE : Cell.RIB;
+        }
+        // Diagonal trusses connect successive floors. A second, annular route
+        // is always open between the service shafts and the perimeter.
+        if (Math.abs(a-b)<5 && r>=wall-48 && r<wall-12)
+            return Math.abs(wall-r-16-Math.abs(level-32))<=5 ? Cell.FRAME : Cell.AIR;
+        if (r==128 && lane>=24 && lane<=48) {
+            if (level==2) return Cell.POWER;
+            if (level==3) return Cell.INDICATOR;
+            if (level==1 || level==4) return Cell.RIB;
+        }
+        if (level==1 && r==125 && lane==24) return h<0 ? Cell.SERVICE : Cell.WORKBENCH;
+        return Cell.AIR;
+    }
+
+    private static Cell city(int u,int v,int r,int h) {
+        if (h>240 || r>TERRACE-8) return Cell.AIR;
+        int a=Math.abs(u), b=Math.abs(v), lane=Math.min(a,b);
+        if (lane<=24) {
+            // Gate pylons and the paired markers over each underground service well.
+            if (lane>=18 && Math.abs(r-480)<=4 && h<=48)
+                return h>=44 ? Cell.LIGHT : Cell.FRAME;
+            return Cell.AIR;
+        }
+        int i=Math.floorDiv(u+48,96), j=Math.floorDiv(v+48,96);
+        int middle=octagon(Math.abs(i)*96,Math.abs(j)*96);
+        if (i==0 || j==0 || middle<356 || middle>552) return Cell.AIR;
+        int dx=Math.abs(u-i*96), dz=Math.abs(v-j*96);
+        int edge=Math.max(dx,dz), side=Math.min(dx,dz);
+        int kind=Math.floorMod(7*i+13*j,4);
+        int roof=kind==0 ? 48 : 64+32*Math.floorMod(17*i+31*j,6);
+        if (edge>32 || h>roof+16) return Cell.AIR;
+        if (h>roof) {
+            if (edge==24 && h<=roof+2) return Cell.RIB;
+            if (edge<=3 && kind!=0) return h>=roof+13 ? Cell.LIGHT : Cell.COOLANT;
+            return Cell.AIR;
+        }
+        if (h==roof) return edge<=4 ? Cell.LIGHT : Cell.DECK;
+        if (side<=10 && h<=20) return Cell.AIR;
+        if (edge>=29) {
+            if (side>=26 || h%32<4) return Cell.FRAME;
+            if (side==24) return kind==1 ? Cell.GUIDE : Cell.LIGHT;
+            if (h%32>=12 && h%32<=22) return Cell.GLASS;
+            return kind==2 ? Cell.RIB : Cell.SHELL;
+        }
+        if (kind!=0 && h%32==0 && edge>8) return Cell.DECK;
+        if (edge>=19 && edge<=22 && side>=18) {
+            if (kind==1) return h%32==3 ? Cell.INDICATOR : Cell.POWER;
+            if (kind==2) return h%16<2 ? Cell.RIB : Cell.COOLANT;
+            if (kind==3 && h%32<=12) return Cell.PANEL;
+        }
+        if (edge==15 && side==12 && h%32==1) return kind==2 ? Cell.SERVICE : Cell.WORKBENCH;
+        return Cell.AIR;
+    }
+
+    private static Cell crown(int a,int b,int r,int h) {
+        int lane=Math.min(a,b);
+        int wall=148-16*((h-1)/64);
+        if (r>wall || r<=32) return Cell.AIR;
+        if (h<=8 || h%64==0) return h%64==0 ? Cell.DECK : Cell.FRAME;
+        if (lane<=16 && h%64<=32) return Cell.AIR;
+        if (r>wall-8) return h%64<12 ? Cell.LIGHT : Cell.SHELL;
+        if (r<=38) return h%16<4 ? Cell.LIGHT : Cell.COOLANT;
+        if (lane>=20 && lane<=28) return Cell.RIB;
+        return Cell.AIR;
+    }
+}

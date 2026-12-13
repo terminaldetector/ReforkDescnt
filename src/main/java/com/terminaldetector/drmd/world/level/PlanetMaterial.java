@@ -32,11 +32,22 @@ final class PlanetMaterial extends MaterialRules implements MaterialRules.Materi
     @Override public CodecHolder<PlanetMaterial> codec() { return HOLDER; }
     @Override public BlockStateRule apply(MaterialRuleContext context) {
         long coastSeed=PlanetCoast.seed(context);
-        return (x,y,z) -> material(x,y,z,coastSeed);
+        var babel=BabelComplex.site(scale,coastSeed);
+        return (x,y,z) -> material(x,y,z,coastSeed,babel);
     }
 
-    private BlockState material(int x,int y,int z,long coastSeed) {
+    private BlockState material(int x,int y,int z,long coastSeed,BabelComplex.Site babel) {
         if (y >= ContinuumAltitudeProfile.MOON_BASE_Y) return lunar(x,y,z);
+        if (BabelComplex.candidate(x,y,z) && Math.abs(x-babel.x())<=768) {
+            var cell=babel.cell(x,y,z);
+            if (cell!=null) return babelBlock(cell);
+            // Remove any extra stone from the interpolation halo along the
+            // coastal ramp. Outside the ramp, keep the same natural shoreline.
+            double depth=scale.depth(x,y,z);
+            if (depth < -48 || depth < PlanetCoast.SEA_DEPTH
+                    && depth + PlanetCoast.height(scale,x,y,z,depth,coastSeed) < 0)
+                return Blocks.AIR.getDefaultState();
+        }
         if (y >= ContinuumTerrain.SURFACE_LIMIT_Y) return null;
         double wall = PlanetGeology.passage(scale,x,y,z);
         if (wall >= -4 && wall <= 4) return lining(scale,x,y,z);
@@ -50,6 +61,28 @@ final class PlanetMaterial extends MaterialRules implements MaterialRules.Materi
             case FORTRESS -> Blocks.BLACKSTONE.getDefaultState();
             case ENERGY -> Blocks.SMOOTH_BASALT.getDefaultState();
             case CORE -> Blocks.OBSIDIAN.getDefaultState();
+        };
+    }
+
+    static BlockState babelBlock(BabelComplex.Cell cell) {
+        return switch (cell) {
+            case AIR -> Blocks.AIR.getDefaultState();
+            case ROCK -> Blocks.STONE.getDefaultState();
+            case ICE -> Blocks.PACKED_ICE.getDefaultState();
+            case FRAME -> Blocks.POLISHED_BLACKSTONE_BRICKS.getDefaultState();
+            case SHELL -> Blocks.LIGHT_GRAY_CONCRETE.getDefaultState();
+            case DECK -> Blocks.SMOOTH_STONE.getDefaultState();
+            case PANEL -> Blocks.WAXED_CUT_COPPER.getDefaultState();
+            case GLASS -> Blocks.LIGHT_BLUE_STAINED_GLASS.getDefaultState();
+            case RIB -> Blocks.IRON_BLOCK.getDefaultState();
+            case POWER -> Blocks.REDSTONE_BLOCK.getDefaultState();
+            case INDICATOR -> Blocks.REDSTONE_LAMP.getDefaultState().with(Properties.LIT,true);
+            case LIGHT -> Blocks.SEA_LANTERN.getDefaultState();
+            case GUIDE -> Blocks.CYAN_CONCRETE.getDefaultState();
+            case HAZARD -> Blocks.YELLOW_CONCRETE.getDefaultState();
+            case COOLANT -> Blocks.DARK_PRISMARINE.getDefaultState();
+            case WORKBENCH -> Blocks.CRAFTING_TABLE.getDefaultState();
+            case SERVICE -> Blocks.SMITHING_TABLE.getDefaultState();
         };
     }
 

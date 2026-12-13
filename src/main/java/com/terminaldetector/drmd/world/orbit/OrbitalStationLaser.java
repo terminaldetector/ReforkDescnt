@@ -67,14 +67,18 @@ final class OrbitalStationLaser {
         }
     }
 
-    boolean tick(ServerWorld world, UUID dockId, UUID sectionId, long now, Supplier<AsteroidOrbitRecord.Pose> pristine) {
+    boolean tick(ServerWorld world,UUID dockId,UUID sectionId,long now,Supplier<AsteroidOrbitRecord.Pose> pristine){
+        return tick(world,dockId,sectionId,now,true,pristine);
+    }
+
+    boolean tick(ServerWorld world, UUID dockId, UUID sectionId, long now, boolean gridOnline, Supplier<AsteroidOrbitRecord.Pose> pristine) {
         long window = Math.floorDiv(now, CYCLE);
         int elapsed = Math.floorMod(now, CYCLE);
         boolean active = phase == Phase.AIM || phase == Phase.CHARGING;
         if (!active && (cycle == window || elapsed >= 5)) return false;
         var dock = BodySpatialIndex.find(world, dockId).orElse(null);
         Source source = null;
-        if (world.getDifficulty() != Difficulty.PEACEFUL) {
+        if (gridOnline && world.getDifficulty() != Difficulty.PEACEFUL) {
             if (dock != null) {
                 var section = BodySpatialIndex.find(world, sectionId).orElse(null);
                 if (enabled(world, dock, section)) source = new Source(dockId, dock, MountedWeaponEmitter.muzzle(dock, EMITTER),

@@ -15,7 +15,14 @@ import net.minecraft.entity.ai.goal.Goal;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.mob.HostileEntity;
-import net.minecraft.entity.player.PlayerEntity;
+import com.terminaldetector.drmd.entity.model.FlightHullPose;
+import com.terminaldetector.drmd.entity.model.ScannerRig;
+import com.terminaldetector.drmd.physics.PhysicsTarget;
+import net.minecraft.entity.attribute.EntityAttributeModifier;
+import net.minecraft.entity.data.DataTracker;
+import net.minecraft.entity.data.TrackedData;
+import net.minecraft.entity.data.TrackedDataHandlerRegistry;
+import net.minecraft.util.Identifier;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.server.world.ServerWorld;
@@ -37,7 +44,66 @@ import java.util.EnumSet;
  * <p>Turning goes through {@link FlightAttitude}, so it banks into its strafes and keeps rolling
  * cleanly when it climbs or dives vertically.
  */
-public class ScannerEntity extends CyberMobEntity {
+public class ScannerEntity extends CyberMobEntity implements PhysicsTarget {
+    private static final TrackedData<Integer> OPTICS=DataTracker.registerData(ScannerEntity.class,TrackedDataHandlerRegistry.INTEGER);
+    private static final TrackedData<Byte> DISPLAY=DataTracker.registerData(ScannerEntity.class,TrackedDataHandlerRegistry.BYTE);
+    private static final Identifier SENSOR_RANGE=Identifier.of("drmd","damaged_scanner_optics");
+    private static final ScannerContact.Phase[] PHASES=ScannerContact.Phase.values();
+    private int sweepTicks;
+    private float aperture, previousAperture;
+
+    @Override protected void initDataTracker(DataTracker.Builder builder) {
+        super.initDataTracker(builder);
+        builder.add(OPTICS,ScannerRig.EYE_HP);
+        builder.add(DISPLAY,(byte)0);
+    }
+
+    public int opticsHealth(){return dataTracker.get(OPTICS);}
+    public ScannerContact.Phase scanPhase(){
+        return opticsHealth()==0 || !isAlive()?ScannerContact.Phase.OFF:PHASES[dataTracker.get(DISPLAY)];
+    }
+    public float aperture(float delta){return MathHelper.lerp(delta,previousAperture,aperture);}
+
+    private void updateOptics(int value) {
+        int hp=MathHelper.clamp(value,0,ScannerRig.EYE_HP);
+        dataTracker.set(OPTICS,hp);
+        var range=getAttributeInstance(EntityAttributes.GENERIC_FOLLOW_RANGE);
+        range.removeModifier(SENSOR_RANGE);
+        if(hp<ScannerRig.EYE_HP)range.addTemporaryModifier(new EntityAttributeModifier(SENSOR_RANGE,
+            hp==0?-1:-.8*(1-hp/(double)ScannerRig.EYE_HP),EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+        if(hp==0) {
+            contact.searched();
+            flightRoute.stop();
+            setTarget(null);
+        }
+    }
+
+    @Override public void setTarget(LivingEntity target) {
+        super.setTarget(target!=null && opticsHealth()==0?null:target);
+    }
+
+    private ScannerRig rig() {
+        return new ScannerRig(physicsCentre(),FlightHullPose.physicalRotation(getYaw(),getPitch(),getFlightRoll()),getScale());
+    }
+    @Override public Vec3d physicsCentre(){return getBoundingBox().getCenter();}
+    @Override public Vec3d physicsVelocity(){return getVelocity().multiply(20);}
+    @Override public double physicsMass(){return Math.max(.8,getWidth()*getHeight()*2.2);}
+    @Override public java.util.Optional<Vec3d> physicsRaycast(Vec3d a,Vec3d b){return rig().trace(a,b);}
+    @Override public void applyPhysicsImpulse(Vec3d impact,Vec3d impulse){
+        if(!getWorld().isClient && !hasVehicle() && Double.isFinite(impulse.lengthSquared())){
+            addVelocity(impulse.multiply(.05/physicsMass()));
+            velocityModified=true;
+        }
+    }
+    @Override public void weaponHit(Vec3d point,Vec3d incoming,float amount) {
+        if(!(getWorld() instanceof ServerWorld world)||!isAlive()||!Float.isFinite(amount)||amount<=0)return;
+        PhysicsTarget.super.weaponHit(point,incoming,amount);
+        // WeaponCore still owns the single shield/armour/hull damage path.
+        if(opticsHealth()>0 && rig().hitsOptics(point)){
+            updateOptics(opticsHealth()-Math.max(1,Math.round(amount)));
+            world.spawnParticles(ParticleTypes.ELECTRIC_SPARK,point.x,point.y,point.z,opticsHealth()==0?5:1,.03,.03,.03,0);
+        }
+    }
     private final ScannerContact contact = new ScannerContact();
     private final DroneNavigation flightRoute = new DroneNavigation(this);
 	/** Firing phases, in cycle order. */
@@ -79,16 +145,23 @@ public class ScannerEntity extends CyberMobEntity {
 	public void tick() {
 		super.tick();
 		setNoGravity(true);
-		if (getWorld().isClient) {
-			scanSpin += isAlert() ? 14f : 5f;
-			return;
-		}
-		DroneSquadCoordinator.tick(this, contact);
-		if (age % 6 == 0 && getWorld() instanceof ServerWorld sw) {
-			Vec3d p = getPos();
-			sw.spawnParticles(ParticleTypes.ELECTRIC_SPARK, p.x, p.y, p.z, 1, 0.25, 0.25, 0.25, 0.0);
-		}
-	}
+        if (getWorld().isClient) {
+            var phase=scanPhase();
+            previousAperture=aperture;
+            float requested=switch(phase) {
+                case OFF -> 0;
+                case SWEEP -> .38f;
+                case SEARCH -> .72f;
+                case TRACK, RELAY -> 1;
+            };
+            aperture+=MathHelper.clamp(requested-aperture,-.1f,.1f);
+            if(phase!=ScannerContact.Phase.OFF)scanSpin=(scanSpin+3+10*aperture)%360;
+            return;
+        }
+        boolean enabled=opticsHealth()>0 && isAlive() && !isAiDisabled();
+        if(enabled)DroneSquadCoordinator.tick(this,contact);
+        dataTracker.set(DISPLAY,(byte)contact.phase(getWorld().getTime(),enabled).ordinal());
+    }
 
 	/** Client-side sensor ring spin, degrees. */
 	public float getScanSpin() {
@@ -181,11 +254,13 @@ public class ScannerEntity extends CyberMobEntity {
 	public void writeCustomDataToNbt(NbtCompound nbt) {
 		super.writeCustomDataToNbt(nbt);
 		nbt.putString("firePhase", fire.name());
+        nbt.putInt("ScannerOptics",opticsHealth());
 	}
 
 	@Override
 	public void readCustomDataFromNbt(NbtCompound nbt) {
 		super.readCustomDataFromNbt(nbt);
+        updateOptics(nbt.contains("ScannerOptics")?nbt.getInt("ScannerOptics"):ScannerRig.EYE_HP);
 		if (nbt.contains("firePhase")) {
 			try {
 				fire = Fire.valueOf(nbt.getString("firePhase"));
@@ -199,10 +274,13 @@ public class ScannerEntity extends CyberMobEntity {
 	private void investigate(Vec3d point) {
 		var delta = point.subtract(getBoundingBox().getCenter());
 		if (delta.lengthSquared() <= 2.25) {
-			contact.searched();
-			flightRoute.stop();
-			setVelocity(Vec3d.ZERO);
+            // Sweep around the frozen fix for one short pass. Never read a hidden target pose.
+            flightRoute.stop();
+            setVelocity(getVelocity().multiply(.7));
+            FlightAttitude.steer(this,Vec3d.fromPolar(18*MathHelper.sin(age*.22f),getYaw()+35),8f,1f/20f);
+            if(++sweepTicks>=16){contact.searched();sweepTicks=0;}
 		} else {
+            sweepTicks=0;
 			var heading = delta.normalize();
 			var request = getVelocity().multiply(.72).add(heading.multiply(.42 * .28));
 			setVelocity(flightRoute.steerFlyer(request, point, true));
@@ -224,7 +302,7 @@ public class ScannerEntity extends CyberMobEntity {
 
 		@Override
 		public boolean canStart() {
-			return DroneSquadCoordinator.hostileContact(scanner, scanner.getTarget());
+			return scanner.opticsHealth()>0 && DroneSquadCoordinator.hostileContact(scanner, scanner.getTarget());
 		}
 
 		@Override
@@ -243,6 +321,7 @@ public class ScannerEntity extends CyberMobEntity {
 				else scanner.setTarget(null);
 				return;
 			}
+			scanner.sweepTicks=0;
 			float dt = 1f / 20f;
 			Vec3d pos = scanner.getPos();
 			Vec3d tpos = target.getPos().add(0, target.getHeight() * 0.6, 0);

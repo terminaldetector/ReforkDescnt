@@ -21,6 +21,8 @@ public final class ModEntityRenderers {
 		EntityModelLayerRegistry.registerModelLayer(ReactorDisplayRenderer.LAYER, ReactorCoreModel::getTexturedModelData);
 		EntityModelLayerRegistry.registerModelLayer(TripodRenderer.LAYER,
 				com.terminaldetector.drmd.entity.model.TripodModel::getTexturedModelData);
+		EntityModelLayerRegistry.registerModelLayer(SupporterRenderer.LAYER,
+				com.terminaldetector.drmd.entity.model.SupporterModel::getTexturedModelData);
 		EntityModelLayerRegistry.registerModelLayer(ScannerRenderer.LAYER,
 				com.terminaldetector.drmd.entity.model.ScannerModel::getTexturedModelData);
 		EntityModelLayerRegistry.registerModelLayer(SpiderTurretRenderer.LAYER,
@@ -43,6 +45,7 @@ public final class ModEntityRenderers {
 		EntityRendererRegistry.register(ModEntities.SKY_UFO, SkyUfoRenderer::new);
 		EntityRendererRegistry.register(ModEntities.TRIPOD, TripodRenderer::new);
         EntityRendererRegistry.register(ModEntities.SHAPES_INFANTRY, ShapesInfantryRenderer::new);
+		EntityRendererRegistry.register(ModEntities.SUPPORTER, SupporterRenderer::new);
 		EntityRendererRegistry.register(ModEntities.SCANNER, ScannerRenderer::new);
 		EntityRendererRegistry.register(ModEntities.SPIDER_TURRET, SpiderTurretRenderer::new);
 		EntityRendererRegistry.register(ModEntities.OBLIVION_SEEKER, OblivionSeekerRenderer::new);

@@ -45,7 +45,7 @@ class BeltArcMemberTest {
         var buffer = new RegistryByteBuf(Unpooled.buffer(), DynamicRegistryManager.EMPTY);
         try {
             Snapshot.CODEC.encode(buffer, packet);
-            assertEquals(41, tracks.size());
+            assertEquals(45, tracks.size());
             assertTrue(buffer.readableBytes() < 1000);
             assertEquals(packet, Snapshot.CODEC.decode(buffer));
             assertFalse(buffer.isReadable());
@@ -78,7 +78,7 @@ class BeltArcMemberTest {
         }
     }
     @Test
-    void repeatedDecksShareFourDesignsAndKeepTheirOwnWorldPositions() {
+    void decksInterchangeAndFourWingsKeepTheirOwnWorldPositions() {
         var sector = OrbitalBeltSector.LASER_DOCK;
         var designs = new HashSet<Integer>();
         var positions = new HashSet<Vec3d>();
@@ -86,8 +86,8 @@ class BeltArcMemberTest {
             designs.add(sector.geometryPrototype(member));
             positions.add(new BeltContact(new UUID(3, member), sector, member, 100).poseAt(200).centre());
         }
-        assertEquals(4, designs.size());
-        assertEquals(13, positions.size());
+        assertEquals(9, designs.size());
+        assertEquals(17, positions.size());
         assertEquals(sector.maxMember(), sector.geometryPrototype(sector.maxMember()));
     }
 

@@ -9,6 +9,25 @@ public final class ScannerContact {
     private Vec3d position;
     private long observedAt;
     private boolean confirmed;
+    private long deliveredAt=Long.MIN_VALUE;
+
+    public enum Phase { SWEEP, TRACK, RELAY, SEARCH, OFF }
+
+    // Only the coordinator records a delivery. A blocked or full mailbox
+    // must not flash the transmitter as though another actor heard it.
+    void delivered(long now) {
+        if(confirmed && observedAt==now && position!=null)deliveredAt=now;
+    }
+
+    public Phase phase(long now,boolean enabled) {
+        if(!enabled)return Phase.OFF;
+        if(searchPoint(now)==null)return Phase.SWEEP;
+        // A vanilla movement goal may run every other tick. This grace is
+        // for the display only, never for publishing another observation.
+        if(!confirmed || now-observedAt>1)return Phase.SEARCH;
+        if(deliveredAt!=Long.MIN_VALUE && now>=deliveredAt && now-deliveredAt<3)return Phase.RELAY;
+        return Phase.TRACK;
+    }
 
     /**
      * A direct target assignment (for example a retaliation order) may start behind cover.
@@ -16,6 +35,7 @@ public final class ScannerContact {
      */
     void assign(UUID id, Vec3d hint, long now) {
         if (id.equals(target)) return;
+        deliveredAt = Long.MIN_VALUE;
         target = id;
         position = hint == null || !Double.isFinite(hint.lengthSquared()) ? null
                 : new Vec3d(Math.floor(hint.x) + .5, Math.floor(hint.y) + .5, Math.floor(hint.z) + .5);
@@ -24,6 +44,7 @@ public final class ScannerContact {
     }
 
     void observe(UUID id, Vec3d point, long now) {
+        if(!id.equals(target))deliveredAt=Long.MIN_VALUE;
         target = id;
         position = point;
         observedAt = now;
@@ -46,6 +67,7 @@ public final class ScannerContact {
     }
 
     public void searched() {
+        deliveredAt=Long.MIN_VALUE;
         // Keep the identity so repeated assignments cannot refresh an unseen enemy.
         position = null;
     }

@@ -6,7 +6,22 @@ import java.util.*;
 /** Original low-poly hulls in metres: +Z nose,+Y up. Immutable and shared by every instance. */
 public final class FlightEnemyMesh {
     public record Vertex(float x,float y,float z){}
-    public record Face(List<Vertex> vertices,Vertex normal,int rgb,boolean emissive,boolean closedHull){
+    /** Two banks of 32 px trim tiles. The second bank carries chipped and exposed material. */
+    public enum Panel {
+        BARE, SHELL, LOUVRE, MANEUVER, RIM, LEFT, RIGHT, JUNCTION,
+        LOWER, BROW, NECK, TRAILING, SPINE, EYE, OPTIC, DRIVE;
+        public float u(int corner, boolean chipped) {
+            return ((ordinal()%4 + (chipped ? 4 : 0))*32 + (corner==1||corner==2 ? 31.5f : .5f))/256;
+        }
+        public float v(int corner) {
+            return (ordinal()/4*32 + (corner>=2 ? .5f : 31.5f))/128;
+        }
+    }
+
+    public record Face(List<Vertex> vertices,Vertex normal,int rgb,boolean emissive,boolean closedHull,Panel panel){
+        public Face(List<Vertex> vertices,Vertex normal,int rgb,boolean emissive,boolean closedHull){
+            this(vertices,normal,rgb,emissive,closedHull,Panel.BARE);
+        }
         public Face{vertices=List.copyOf(vertices);}
         /** External/custom faces stay two-sided unless their closed hull was explicitly authored. */
         public Face(List<Vertex> vertices,Vertex normal,int rgb,boolean emissive){this(vertices,normal,rgb,emissive,false);}
@@ -53,12 +68,89 @@ public final class FlightEnemyMesh {
     private static Face twoSidedFace(int rgb,boolean emissive,Vertex... vertices){
         var f=face(rgb,emissive,vertices);return new Face(f.vertices(),f.normal(),f.rgb(),f.emissive(),false);
     }
+    private static Face plated(Panel panel, int rgb, Vertex... vertices) {
+        boolean luminous = panel==Panel.EYE || panel==Panel.OPTIC || panel==Panel.DRIVE;
+        var f=face(rgb,luminous,vertices);
+        return new Face(f.vertices(),f.normal(),rgb,luminous,!luminous,panel);
+    }
+
+    // Local +Z points forward. Model units are blocks, the origin is the physical centre.
+    private static Vertex[] ring(double radius,double z) {
+        var row=new Vertex[6];
+        for(int i=0;i<row.length;i++){
+            double angle=Math.PI*(i+.5)/3;
+            row[i]=v(Math.cos(angle)*radius,Math.sin(angle)*radius,z);
+        }
+        return row;
+    }
+    private static Vertex[] frame(double w,double h,double z) {
+        return new Vertex[]{v(-w,-h,z),v(w,-h,z),v(w,h,z),v(-w,h,z)};
+    }
+
+    private static void orb(List<Face> out,int body,int dark) {
+        // Three armoured bands over a hexagonal meridian. The shoulder ports lie on
+        // opposing faces. Caps remain closed in the distance without the moving optic.
+        var rows=new Vertex[][]{ring(.192,-.37),ring(.392,-.148),ring(.392,.148),ring(.192,.37)};
+        for(int band=0;band<3;band++)for(int i=0;i<6;i++) {
+            var a=rows[band];var b=rows[band+1];int next=(i+1)%6;
+            boolean lateral=i==2||i==5;
+            Panel panel=switch(band) {
+                case 0 -> Panel.LOUVRE;
+                case 1 -> lateral ? Panel.MANEUVER : Panel.SHELL;
+                default -> Panel.BROW;
+            };
+            int tint=band==0 ? 0x458481 : lateral&&band==1 ? 0xb9c9cb : body;
+            out.add(plated(panel,tint,a[i],a[next],b[next],b[i]));
+        }
+        var a=rows[0];var b=rows[3];
+        for(int i:new int[]{0,3}){
+            out.add(plated(Panel.RIM,dark,a[(i+3)%6],a[i+2],a[i+1],a[i]));
+            out.add(plated(Panel.RIM,dark,b[i],b[i+1],b[i+2],b[(i+3)%6]));
+        }
+        out.add(plated(Panel.EYE,0xbdffed,frame(.116,.116,.374)));
+        out.add(plated(Panel.DRIVE,0x68f7ff,frame(-.154,.091,-.374)));
+    }
+
+    public static final float JET_HINGE=.17f;
+    /** Radians. A bank response limited to four degrees keeps the tips within the wreck cages. */
+    public static float jetFlex(float bankDegrees){
+        return Float.isFinite(bankDegrees)?(float)Math.toRadians(Math.clamp(bankDegrees*.09f,-4f,4f)):0;
+    }
+    private static void jet(List<Face> out,int body,int dark) {
+        // Wreck binding is fixed by FlightWreckRig. First four faces are the port
+        // wing, next four starboard, all others stay with the two-stage fuselage.
+        for(int side:new int[]{-1,1}){
+            var nose=v(side*.111,.102,.374);var keel=v(side*.111,-.117,.374);
+            var upper=v(side*.111,.102,-.673);var lower=v(side*.111,-.117,-.673);
+            var tip=v(side*.935,-.059,-.42);var end=v(side*.935,-.059,-.697);
+            if(side<0){
+                out.add(plated(Panel.LEFT,body,tip,nose,upper,end));
+                out.add(plated(Panel.LOWER,dark,end,lower,keel,tip));
+                out.add(plated(Panel.JUNCTION,0xb7d2df,keel,nose,tip));
+                out.add(plated(Panel.TRAILING,0x71879f,upper,lower,end));
+            }else{
+                out.add(plated(Panel.RIGHT,body,nose,tip,end,upper));
+                out.add(plated(Panel.LOWER,dark,lower,end,tip,keel));
+                out.add(plated(Panel.JUNCTION,0xb7d2df,nose,keel,tip));
+                out.add(plated(Panel.TRAILING,0x71879f,lower,upper,end));
+            }
+        }
+        var rows=new Vertex[][]{frame(.195,.206,-.739),frame(.149,.155,.23),
+            frame(.195,.205,.59),frame(.13,.13,.967)};
+        for(int band=0;band<3;band++)for(int i=0;i<4;i++){
+            var a=rows[band];var b=rows[band+1];int next=(i+1)%4;
+            Panel panel=band==1 ? Panel.NECK : band==2 ? Panel.BROW : i==2 ? Panel.SPINE : Panel.LOUVRE;
+            out.add(plated(panel,i==0?dark:body,a[i],a[next],b[next],b[i]));
+        }
+        out.add(plated(Panel.RIM,dark,rows[3]));
+        out.add(plated(Panel.RIM,dark,frame(-.195,.206,-.739)));
+        out.add(plated(Panel.OPTIC,0xff6742,frame(.115,.115,.971)));
+        out.add(plated(Panel.DRIVE,0xffb76d,frame(-.178,.131,-.743)));
+    }
     private static List<Face> build(FlightEnemyKind kind) {
         var f=new ArrayList<Face>();int body=kind.primaryColour,dark=kind.secondaryColour;
         if(kind==FlightEnemyKind.ORB) {
-            var top=v(0,.42,0);var bottom=v(0,-.42,0);var ring=new Vertex[]{v(.42,0,0),v(0,0,.36),v(-.42,0,0),v(0,0,-.42)};
-            for(int i=0;i<4;i++){f.add(face(i%2==0?body:dark,false,top,ring[(i+1)%4],ring[i]));f.add(face(dark,false,bottom,ring[i],ring[(i+1)%4]));}
-            f.add(face(0xb6fff0,true,v(-.10,-.07,.371),v(.10,-.07,.371),v(.10,.07,.371),v(-.10,.07,.371)));
+            orb(f,body,dark);
         }else if(kind==FlightEnemyKind.ROCKET) {
             var a=v(-.20,-.20,-.60);var b=v(.20,-.20,-.60);var c=v(.20,.20,-.60);var d=v(-.20,.20,-.60);
             var e=v(-.20,-.20,.40);var g=v(.20,-.20,.40);var h=v(.20,.20,.40);var j=v(-.20,.20,.40);var nose=v(0,0,.85);
@@ -71,11 +163,7 @@ public final class FlightEnemyMesh {
             }
             f.add(face(0xffc78e,true,v(-.14,-.14,-.612),v(-.14,.14,-.612),v(.14,.14,-.612),v(.14,-.14,-.612)));
         }else if(kind==FlightEnemyKind.JET) {
-            var nose=v(0,0,.98);var left=v(-1.1,-.08,-.45);var tail=v(0,0,-.75);var right=v(1.1,-.08,-.45);var roof=v(0,.22,-.2);var belly=v(0,-.18,-.1);
-            var ring=new Vertex[]{nose,left,tail,right};
-            for(int i=0;i<4;i++){f.add(face(i<2?body:dark,false,roof,ring[(i+1)%4],ring[i]));f.add(face(dark,false,belly,ring[i],ring[(i+1)%4]));}
-            f.add(face(0x8beaff,true,v(0,.16,.55),v(.13,.21,.12),v(-.13,.21,.12)));
-            f.add(face(0xffb76d,true,v(-.18,-.08,-.77),v(-.18,.08,-.77),v(.18,.08,-.77),v(.18,-.08,-.77)));
+            jet(f,body,dark);
         }
         if(kind==FlightEnemyKind.TELEPORT_FLYER){
             // Prototype v0: an authored compact core and four phase vanes, not another species' mesh.

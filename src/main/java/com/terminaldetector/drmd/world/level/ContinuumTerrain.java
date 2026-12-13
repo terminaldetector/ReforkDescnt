@@ -1,6 +1,9 @@
 package com.terminaldetector.drmd.world.level;
 
 import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
+import com.terminaldetector.drmd.forge.command.v2.CommandRegistrationCallback;
+import net.minecraft.server.command.CommandManager;
+import net.minecraft.text.Text;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
@@ -66,6 +69,23 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 	public static void register() {
 		ArchonRouteMaterial.register();
 		PlanetMaterial.register();
+		CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) ->
+				dispatcher.register(CommandManager.literal("drmdbabel").executes(ctx -> {
+					var source=ctx.getSource();
+					var world=source.getWorld();
+					var scale=PlanetScale.of(world);
+					if (scale==null) {
+						source.sendError(Text.literal("Babel доступна в масштабных профилях Континуума"));
+						return 0;
+					}
+					var site=BabelComplex.site(scale,PlanetCoast.seed(world.getChunkManager().getNoiseConfig()));
+					source.sendFeedback(()->Text.literal("Babel · южный вход XYZ "
+							+ site.x()+" "+(site.y()+1)+" "+(site.z()+320)
+							+" · ось X "+site.x()+" Z "+site.z()
+							+" · основание Y "+site.y()+" · верх Y "+site.topY()
+							+" · нижний комплекс Y "+site.bottomY()), false);
+					return 1;
+				})));
 		ForgeRegistries.register(Registries.DENSITY_FUNCTION_TYPE, Identifier.of(DescentMod.MOD_ID, "continuum_terrain"), CODEC);
 	}
 
@@ -76,6 +96,9 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 			var profile = scale.get();
 			if (y >= ContinuumAltitudeProfile.MOON_BASE_Y)
 				return archonDensity(pos, profile);
+			if (BabelComplex.candidate(pos.blockX(), y, pos.blockZ())
+					&& BabelComplex.site(profile, PlanetCoast.seed(fault)).reserve(pos.blockX(), y, pos.blockZ()))
+				return 1.0;
 			if (y < SURFACE_LIMIT_Y) return planetDensity(pos, profile);
 		}
 		if (y >= SURFACE_LIMIT_Y) return upperDensity(pos, y);

@@ -127,6 +127,7 @@ public final class ModItems {
 	public static Item ACCELERATOR_MODULE_RED;
 
 	public static Item SKY_UFO_BEACON;
+    public static Item SUPPORTER_DEFENSE_MODULE;
 	public static Item EGG_TRIPOD;
 	public static Item EGG_SCANNER;
 	public static Item EGG_SPIDER_TURRET;
@@ -287,7 +288,8 @@ public final class ModItems {
             com.terminaldetector.drmd.entity.FlightEnemyKind.TELEPORT_FLYER.secondaryColour,new Item.Settings()));
         EGG_SHAPES_INFANTRY = register("spawn_egg_shapes_infantry",new net.minecraft.item.SpawnEggItem(
             com.terminaldetector.drmd.entity.ModEntities.SHAPES_INFANTRY,0x161616,0xCC33CC,new Item.Settings()));
-		SKY_UFO_BEACON = register("sky_ufo_beacon", new SkyUfoBeaconItem(new Item.Settings().maxCount(1)));
+		SUPPORTER_DEFENSE_MODULE = register("supporter_defense_module",new Item(new Item.Settings().maxCount(1)));
+        SKY_UFO_BEACON = register("sky_ufo_beacon", new SkyUfoBeaconItem(new Item.Settings().maxCount(1)));
 		EGG_TRIPOD = register("spawn_egg_tripod", new net.minecraft.item.SpawnEggItem(
 				com.terminaldetector.drmd.entity.ModEntities.TRIPOD, 0x3A4450, 0xFF3366, new Item.Settings()));
 		EGG_SCANNER = register("spawn_egg_scanner", new net.minecraft.item.SpawnEggItem(
@@ -317,6 +319,7 @@ public final class ModItems {
 					entries.add(SHIELD_ORB);
 					entries.add(ENERGY_ORB_PICKUP);
 					entries.add(SKY_UFO_BEACON);
+            entries.add(SUPPORTER_DEFENSE_MODULE);
 					for (Item w : ArsenalCatalog.creativeWeapons()) entries.add(w);
 					for (Item egg : creativeSpawnEggs()) entries.add(egg);
 				})
@@ -325,6 +328,7 @@ public final class ModItems {
 		// Also surface in vanilla tabs — players look there first when "eggs/weapons fell off".
 		ForgeRegistries.contents(ItemGroups.SPAWN_EGGS, entries -> {
 			entries.add(SKY_UFO_BEACON);
+            entries.add(SUPPORTER_DEFENSE_MODULE);
 			for (Item egg : creativeSpawnEggs()) entries.add(egg);
 		});
 		ForgeRegistries.contents(ItemGroups.COMBAT, entries -> {

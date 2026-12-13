@@ -41,6 +41,10 @@ final class BeltStrikeRenderer {
         var model = origin.rotateTowards((float)dir.x, (float)dir.y, (float)dir.z, 0, vertical ? 0 : 1, vertical ? 1 : 0)
                 .scale(radius, radius, (float)length);
         shader.getUniform("BodyTransform").set(model);
+        // Both layers occupy exactly the server segment. Their VBO is shared across shots.
+        // The enclosing sky pass restores blend state. No particle chain or impact prediction.
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
         cylinder.bind();
         cylinder.draw(view, projection, shader);
     }
@@ -62,6 +66,15 @@ final class BeltStrikeRenderer {
 
     private static void createCylinder() {
         var out = Tessellator.getInstance().begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
+        tube(out, 1.65f, 162, 55, 255, 40);
+        tube(out, 1f, 209, 99, 255, 96);
+        tube(out, .48f, 255, 237, 255, 255);
+        cylinder = new VertexBuffer(VertexBuffer.Usage.STATIC);
+        cylinder.bind();
+        cylinder.upload(out.end());
+    }
+
+    private static void tube(net.minecraft.client.render.BufferBuilder out, float radius, int r, int g, int b, int alpha) {
         for (int i=0; i<SIDES; i++) {
             double angle = i * 2 * Math.PI / SIDES, next = (i+1) * 2 * Math.PI / SIDES;
             float x = (float)Math.cos(angle), y = (float)Math.sin(angle);
@@ -72,12 +85,9 @@ final class BeltStrikeRenderer {
                 float vx = center ? 0 : (corner % 2 == 0 ? x : u);
                 float vy = center ? 0 : (corner % 2 == 0 ? y : v);
                 float vz = corner == 2 || corner == 3 || corner == 5 ? 1f : 0f;
-                out.vertex(vx, vy, vz).color(center ? 250 : 209, center ? 223 : 74, 255, 255);
+                out.vertex(radius * vx, radius * vy, vz).color(r, g, b, alpha);
             }
         }
-        cylinder = new VertexBuffer(VertexBuffer.Usage.STATIC);
-        cylinder.bind();
-        cylinder.upload(out.end());
     }
 
     static void release() {

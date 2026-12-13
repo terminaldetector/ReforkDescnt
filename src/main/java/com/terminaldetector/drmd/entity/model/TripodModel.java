@@ -19,12 +19,12 @@ import net.minecraft.util.math.Vec3d;
  * The support probes, damage rig and this model share the same angular order. */
 public final class TripodModel extends EntityModel<TripodEntity> {
     private static final float FLOOR=24, HIP=11.5f, UPPER=26, LOWER=33;
-    private static final String[] KITS={"skimmer","bastion","outriggers","citadel"};
-    private static final TripodMantle[] SHELL=new TripodMantle[8];
+    private static final String[] KITS={"skimmer","bastion","outriggers","citadel","flight"};
+    private static final TripodMantle[] SHELL=new TripodMantle[KITS.length*2];
     static {
-        for(int i=0;i<4;i++) {
+        for(int i=0;i<KITS.length;i++) {
             SHELL[i]=new TripodMantle(i,24);
-            SHELL[i+4]=new TripodMantle(i,9);
+            SHELL[i+KITS.length]=new TripodMantle(i,9);
         }
     }
     private final ModelPart root, chassis, neck, head, ray;
@@ -44,7 +44,11 @@ public final class TripodModel extends EntityModel<TripodEntity> {
     /** A wreck uses its own baked copy of these same shoulder modules and leg fairings. */
     public static void applyVariant(ModelPart root, int type) {
         var chassis=root.getChild("chassis");
-        for(int i=0;i<4;i++) chassis.getChild(KITS[i]).visible=i==type;
+        for(int i=0;i<KITS.length;i++) chassis.getChild(KITS[i]).visible=i==type;
+        if(type==4){
+            chassis.getChild("flight").getChild("engine-1").getChild("jet").visible=false;
+            chassis.getChild("flight").getChild("engine1").getChild("jet").visible=false;
+        }
         for(int i=0;i<3;i++) {
             var upper=root.getChild("hip"+i).getChild("upper"+i);
             upper.getChild("shaft").getChild("plate").visible=type>=1;
@@ -80,7 +84,18 @@ public final class TripodModel extends EntityModel<TripodEntity> {
         var medium=part(chassis,KITS[1],mesh(),0,0,0);
         var heavy=part(chassis,KITS[2],mesh(),0,0,0);
         var colossus=part(chassis,KITS[3],mesh(),0,0,0);
+        var flight=part(chassis,KITS[4],mesh(),0,0,0);
         for(int s:new int[]{-1,1}) {
+            part(flight,"beam"+s,mesh().uv(68,0).cuboid(-8,-2,-6,16,4,12),s*21,-3,0);
+            var fan=part(flight,"engine"+s,mesh().uv(0,0).cuboid(-7,-10,-8,14,18,16)
+                .uv(68,28).cuboid(-8,-12,-6,16,4,12)
+                .uv(0,52).cuboid(-6,8,-6,12,4,12)
+                .uv(28,72).cuboid(-5,12,-5,10,3,10),s*32,-2,0);
+            part(fan,"cowl",mesh().uv(0,32).cuboid(-6,-14,-8,12,3,16)
+                .uv(96,42).cuboid(-5,-11,-10,10,10,4),0,0,0);
+            part(fan,"jet",mesh().uv(80,4).cuboid(-3,0,-3,6,6,6),0,15,0);
+            for(int j=0;j<3;j++)
+                part(fan,"vane"+j,mesh().uv(28,72).cuboid(-1,-1,-7,2,2,14),s*7,j*4-5,0);
             light.addChild("foil"+s,mesh().uv(68,0).cuboid(-8,-1.5f,-6,16,3,12),
                 ModelTransform.of(11*s,-5,4,.18f,-s*.46f,-s*.26f));
             medium.addChild("shield"+s,mesh().uv(0,0).cuboid(-4,-6,-10,8,12,20)
@@ -199,6 +214,21 @@ public final class TripodModel extends EntityModel<TripodEntity> {
         ray.pitch=pitch*.38f;
         ray.pivotZ=-4-charge*2;
         ray.xScale=ray.yScale=1+charge*.24f;
+        if(type==4){
+            var kit=chassis.getChild(KITS[type]);
+            for(int i=0;i<2;i++){
+                int side=2*i-1;
+                var pod=kit.getChild(i==0?"engine-1":"engine1");
+                float wear=entity.engineWear(side);
+                boolean on=entity.underThrust()&&wear<1;
+                pod.getChild("cowl").visible=wear<.66f;
+                pod.pitch=on?MathHelper.clamp(limbDistance*.25f,0,.28f):0;
+                pod.roll=side*(on?.09f:.32f*wear);
+                var plume=pod.getChild("jet");
+                plume.visible=on;
+                plume.yScale=(1-.5f*wear)*(1.3f+.3f*MathHelper.sin(animationProgress*1.6f+side));
+            }
+        }
         float radius=folded?(.14f*55/.64f):(float)(entity.tripodClass().footRadius()*100/entity.tripodClass().height());
         float gait=MathHelper.clamp(limbDistance,0,1)*(1-charge*.9f);
         float phase=limbAngle*(.46f-.065f*type);
@@ -216,7 +246,7 @@ public final class TripodModel extends EntityModel<TripodEntity> {
         chassis.render(matrices,out,light,overlay,color);
         matrices.push();
         chassis.rotate(matrices);
-        SHELL[type+(distant?4:0)].render(matrices,out,light,overlay,color);
+        SHELL[type+(distant?KITS.length:0)].render(matrices,out,light,overlay,color);
         matrices.pop();
         for(var leg:legs) leg.render(matrices,out,light,overlay,color);
         matrices.pop();

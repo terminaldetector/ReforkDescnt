@@ -19,7 +19,6 @@ import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking
 import com.terminaldetector.drmd.forge.client.rendering.v1.CoreShaderRegistrationCallback;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.ShaderProgram;
-import net.minecraft.client.gl.VertexBuffer;
 import net.minecraft.client.render.Camera;
 import net.minecraft.client.render.VertexFormats;
 import net.minecraft.client.world.ClientWorld;
@@ -44,7 +43,7 @@ import java.util.concurrent.Executors;
 /** Far view of server-owned analytic tracks. A materialized track is retired in this world for every distance. */
 public final class BeltCatalogueRenderer {
     private static final int SECTORS = OrbitalBeltSector.values().length;
-    private static final VertexBuffer[] MODELS = new VertexBuffer[SECTORS + OrbitalBeltSector.LASER_DOCK.maxMember()];
+    private static final BeltBodyMesh.Model[] MODELS = new BeltBodyMesh.Model[SECTORS + OrbitalBeltSector.LASER_DOCK.maxMember()];
     private static final java.util.concurrent.Executor WORKER = Executors.newSingleThreadExecutor(job -> {
         var thread = new Thread(job, "drmd-belt-mesh");
         thread.setDaemon(true);
@@ -61,7 +60,7 @@ public final class BeltCatalogueRenderer {
     private static ShaderProgram shader;
     private static boolean failed;
     private static final ArrayList<Draw> visible = new ArrayList<>();
-    private record Draw(int mesh, BeltContact track, AsteroidOrbitRecord.Pose pose, double distanceSquared) {}
+    private record Draw(int mesh, BeltContact track, AsteroidOrbitRecord.Pose pose, double distanceSquared, float clipW) {}
 
     private BeltCatalogueRenderer() {}
 
@@ -102,7 +101,7 @@ public final class BeltCatalogueRenderer {
     private static int meshSlot(BeltContact track) {
         if (track.member() == 0) return track.sector().ordinal();
         if (track.member() <= BeltArcMember.COUNT) return SECTORS + BeltArcMember.geometryVariant(track.sector(), track.member());
-        // Additional members of the intact dock are individual sections of its physical tower.
+        // Repeated decks share a design, while each of the four districts has a distinct grid.
         return SECTORS + track.sector().geometryPrototype(track.member()) - 1;
     }
 
@@ -153,18 +152,27 @@ public final class BeltCatalogueRenderer {
         float beamLight = strike == null ? 0 : strike.lightAt(tick);
         if (strike != null && tick >= (double)strike.event().firedAt() + BeltCatalogueSync.StationStrike.LIGHT_TICKS) strike = null;
         var vp = new Matrix4f(projection).mul(view);
+        var clip = new Vector4f();
+        double marginScale = 1 + Math.max(Math.abs(projection.m00()), Math.abs(projection.m11()));
+        double focalPixels = .5 * client.getWindow().getFramebufferHeight() * Math.abs(projection.m11());
         visible.clear();
         for (var track : tracks) {
             if (HANDED_OFF.contains(track.id())) continue;
             var pose = track.poseAt(tick, station);
             var offset = pose.centre().subtract(eye);
-            // All authored grids fit well inside this sphere, including the offset engineering module.
-            // Test lateral clip planes only; an analytic track may be beyond the vanilla far plane.
-            var clip = vp.transform(new Vector4f((float) offset.x, (float) offset.y, (float) offset.z, 1));
-            float margin = 230 * (1 + Math.max(Math.abs(projection.m00()), Math.abs(projection.m11())));
-            if (Math.abs(clip.x) > clip.w + margin || Math.abs(clip.y) > clip.w + margin) continue;
+            // The wing's grid origin sits at its weld, not in the middle of its hull.
+            // Use the rotated envelope of the actual design. Pending meshes get a conservative
+            // prefetch radius. Only test lateral planes as the belt extends beyond vanilla depth.
             int mesh = meshSlot(track);
-            visible.add(new Draw(mesh, track, pose, offset.lengthSquared()));
+            var model = MODELS[mesh];
+            if (model != null) {
+                var shift = pose.rotation().rotate(model.centre());
+                offset = offset.add(shift.x(), shift.y(), shift.z());
+            }
+            vp.transform(clip.set((float)offset.x, (float)offset.y, (float)offset.z, 1));
+            double margin = marginScale * (model == null ? 230 : model.radius());
+            if (Math.abs(clip.x) > clip.w + margin || Math.abs(clip.y) > clip.w + margin) continue;
+            visible.add(new Draw(mesh, track, pose, offset.lengthSquared(), clip.w));
         }
         if (visible.isEmpty() && beamLight <= 0) return;
         visible.sort(Comparator.comparingDouble(Draw::distanceSquared).reversed());
@@ -202,15 +210,17 @@ public final class BeltCatalogueRenderer {
                 }
             }
             for (var item : visible) {
-                var buffer = MODELS[item.mesh()];
-                if (buffer == null) continue;
+                var model = MODELS[item.mesh()];
+                if (model == null) continue;
+                var buffer = model.select(item.clipW(), focalPixels);
                 var pose = item.pose();
                 var q = pose.rotation();
                 var p = pose.centre();
                 var transform = new Matrix4f().translation((float)(p.x - eye.x), (float)(p.y - eye.y), (float)(p.z - eye.z))
                         .rotate(new Quaternionf((float)q.x(), (float)q.y(), (float)q.z(), (float)q.w()));
                 shader.getUniform("BodyTransform").set(transform);
-                boolean near = item.distanceSquared() < nearRange * nearRange;
+                double depthRange = nearRange + model.radius();
+                boolean near = item.distanceSquared() < depthRange * depthRange;
                 shader.getUniform("NearObject").set(near ? 1 : 0);
                 RenderSystem.depthMask(near);
                 buffer.bind();

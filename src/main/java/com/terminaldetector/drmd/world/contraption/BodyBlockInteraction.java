@@ -22,6 +22,7 @@ import java.util.*;
 /** Server-authoritative mining/placement into a loaded moving local grid, never vanilla world edits. */
 public final class BodyBlockInteraction {
     public static final int MINE=0,STOP=1,PLACE=2,USE=3,CARRY=4,RELEASE=5;
+    public static final int PITCH_UP=6,PITCH_DOWN=7,YAW_LEFT=8,YAW_RIGHT=9,ROLL_LEFT=10,ROLL_RIGHT=11;
     public record Edit(UUID body,long revision,BlockPos local,int action) implements CustomPayload {
         public static final Id<Edit> ID=new Id<>(Identifier.of("drmd","body_edit"));
         public static final PacketCodec<RegistryByteBuf,Edit> CODEC=PacketCodec.of((p,b)->{
@@ -88,12 +89,14 @@ public final class BodyBlockInteraction {
         return target;
     }
     public static boolean receive(ServerPlayerEntity p,Edit e) {
-        if(!p.getServer().isOnThread()||e.action<0||e.action>RELEASE)return false;
+        if(!p.getServer().isOnThread()||e.action<0||e.action>ROLL_RIGHT)return false;
         if(e.action==RELEASE)return FragmentCarry.release(p.getUuid(),e.body);
         if(e.action==STOP){MINING.remove(p.getUuid());return true;}
         long now=p.getServer().getTicks();var budget=BUDGET.get(p.getUuid());
         int count=budget!=null&&budget.tick()==now?budget.count():0;if(count>=4)return false;
         BUDGET.put(p.getUuid(),new Budget(now,count+1));
+        // A rotation can only address an existing grip. Never treat a rejected turn as a block edit.
+        if(e.action>RELEASE)return FragmentCarry.turn(p,e);
         if(e.action==CARRY && FragmentCarry.pulse(p,e))return true;
         var target=validated(p,e);if(target.isEmpty())return false;
         if(e.action==CARRY) {

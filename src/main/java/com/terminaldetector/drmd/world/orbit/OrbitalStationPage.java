@@ -54,7 +54,7 @@ final class OrbitalStationPage {
 
     /** Repeated decks share a palette; the shorter, armed crown has its own layout. */
     static int geometryPage(int page) {
-        return page == COUNT ? COUNT : 1 + (page - 1) % 3;
+        return page == COUNT || page == CitadelMount.PAGE ? page : 1 + (page - 1) % 3;
     }
 
     static List<BlockBodyEntity.Cell> cells(int page) {
@@ -81,6 +81,7 @@ final class OrbitalStationPage {
                 boolean rear = z == -3;
                 boolean side = Math.abs(x) == width;
                 if (!rear && !side) continue;
+                if(page==CitadelMount.PAGE && (rear&&Math.abs(x)<=1 || side&&Math.abs(z)<=1))continue;
                 if (page % 3 == 2 && !rear) continue;
                 for (int y = 22; y <= 24; y++) {
                     grid.put(new BlockPos(x, y, z), (page % 3 == 1 && y > 22 ? Blocks.CYAN_STAINED_GLASS : Blocks.PRISMARINE_BRICKS).getDefaultState());
