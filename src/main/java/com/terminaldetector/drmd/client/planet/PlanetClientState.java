@@ -42,6 +42,7 @@ public final class PlanetClientState {
 	 * something only the render thread did.
 	 */
 	private final Set<Long> scars = ConcurrentHashMap.newKeySet();
+	private volatile PendingImpactMap pending = PendingImpactMap.EMPTY;
 	private volatile List<HorizonLandmark> landmarks = List.of();
     /** Membership is rebuilt only when a server catalogue packet changes, never by a frame scan. */
     private volatile Set<HorizonLandmark> landmarkMembership=Set.of();
@@ -85,8 +86,18 @@ public final class PlanetClientState {
 	 * one of the other two changes — where the map it replaces streamed six hundred cells of height
 	 * and tint every player tick.
 	 */
-	public synchronized void apply(long seed, List<Long> scarCells, List<HorizonLandmark> marks) {
+	public void apply(long seed, List<Long> scarCells, List<HorizonLandmark> marks) {
+		apply(seed, scarCells, marks, List.of());
+	}
+
+	public synchronized void apply(long seed, List<Long> scarCells, List<HorizonLandmark> marks, List<Long> targets) {
 		boolean changed = false;
+		if (!pending.matches(targets)) {
+			var next = targets.isEmpty() ? PendingImpactMap.EMPTY : new PendingImpactMap(targets);
+			if (pending.touchesEarth() || next.touchesEarth()) earthRevision++;
+			pending = next;
+			changed = true;
+		}
 		if (this.seed != seed || !hasSeed) {
             worldEpoch.incrementAndGet();
 			mesh = null;
@@ -150,6 +161,12 @@ public final class PlanetClientState {
 		return observed.surfaceY((int) Math.floor(worldX), (int) Math.floor(worldZ), level);
 	}
 
+	public PendingImpactMap pendingImpacts() { return pending; }
+
+	public int earthColour(int x, int z) {
+		return pending.tint(x, z, 0, observed.colourAt(x, z, 0));
+	}
+
 	public int observedColour(double worldX, double worldZ, int level) {
 		return observed.colourAt((int) Math.floor(worldX), (int) Math.floor(worldZ), level);
 	}
@@ -183,6 +200,7 @@ public final class PlanetClientState {
 		relief = null;
 		earthRevision++;
 		seed = 0L;
+		pending = PendingImpactMap.EMPTY;
 		scars.clear();
 		landmarks = List.of();
         landmarkMembership=Set.of();

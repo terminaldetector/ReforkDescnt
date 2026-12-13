@@ -20,6 +20,19 @@ import net.minecraft.world.World;
 /** Armed Enderman-derived infantry: physical ground movement and ordinary CyberMob damage, no teleport. */
 public final class ShapesInfantryEntity extends CyberMobEntity {
     private int attackCooldown;
+    private boolean deathHandled, wreckReplaced;
+
+    @Override public void onDeath(net.minecraft.entity.damage.DamageSource source) {
+        if (getWorld().isClient) { super.onDeath(source); return; }
+        if (deathHandled) return;
+        deathHandled=true;
+        // Capture equipment pose before the sole vanilla/CyberMob loot pass.
+        boolean armed=hasInfantryGun();
+        super.onDeath(source);
+        if (isAlive()) { deathHandled=false; return; }
+        wreckReplaced=com.terminaldetector.drmd.entity.RagdollEntity.spawnFromShapes(this,source,armed)!=null;
+        if(wreckReplaced)setInvisible(true);
+    }
     public ShapesInfantryEntity(EntityType<? extends ShapesInfantryEntity> type,World world){
         super(type,world);
         equipStack(EquipmentSlot.MAINHAND,new net.minecraft.item.ItemStack(ModItems.LASER));
@@ -92,10 +105,16 @@ public final class ShapesInfantryEntity extends CyberMobEntity {
         drawEnergy(role.weaponCost);attackCooldown=Math.max(1,MathHelper.ceil(role.weaponCooldown*20));return projectile;
     }
     @Override public void writeCustomDataToNbt(NbtCompound nbt){
-        super.writeCustomDataToNbt(nbt);nbt.putInt("shapesAttackCooldown",attackCooldown);
+        super.writeCustomDataToNbt(nbt);
+        if(deathHandled) nbt.putBoolean("shapesDeathHandled",true);
+        if(wreckReplaced) nbt.putBoolean("shapesWreck",true);
+        nbt.putInt("shapesAttackCooldown",attackCooldown);
     }
     @Override public void readCustomDataFromNbt(NbtCompound nbt){
         super.readCustomDataFromNbt(nbt);
+        deathHandled=isDead()||nbt.getBoolean("shapesDeathHandled");
+        wreckReplaced=deathHandled&&nbt.getBoolean("shapesWreck");
+        if(wreckReplaced&&isDead())setInvisible(true);
         attackCooldown=MathHelper.clamp(nbt.getInt("shapesAttackCooldown"),0,Math.max(1,MathHelper.ceil(infantryRole().weaponCooldown*20)));
         // Optional old fields keep defaults; malformed energy never grants unlimited fire.
         if(!Float.isFinite(energy))energy=0;energy=MathHelper.clamp(energy,0,energyMax);

@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.world.contraption;
 
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.physics.collision.*;
+import com.terminaldetector.drmd.world.micro.MicroGrid;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.util.math.BlockPos;
 import java.util.*;
@@ -21,6 +22,23 @@ public record BodyJointLink(UUID id,Endpoint a,Endpoint b,BodyJointConstraint.Ki
             frame=frame.normalized();
         }
         Endpoint on(UUID body){return new Endpoint(body,cell,point,frame);}
+
+        /** A material point on a lattice seam belongs to any surviving closed box
+         * touching it. Test up to eight bits, independently of render visibility. */
+        boolean supportedBy(BlockBodyEntity owner) {
+            if (owner.getLocalBlock(cell).isAir()) return false;
+            var cut = owner.localCut(cell);
+            if (cut == null) return true;
+            double x = point.x() - cell.getX(), y = point.y() - cell.getY(), z = point.z() - cell.getZ();
+            for (int i = lower(x); i <= upper(x); i++)
+                for (int j = lower(y); j <= upper(y); j++)
+                    for (int k = lower(z); k <= upper(z); k++)
+                        if (MicroGrid.get(cut.mask(), i, j, k)) return true;
+            return false;
+        }
+
+        private static int lower(double value) { return MicroGrid.cellOf(value - 1e-8); }
+        private static int upper(double value) { return MicroGrid.cellOf(value + 1e-8); }
     }
     public BodyJointLink {
         Objects.requireNonNull(id);Objects.requireNonNull(a);Objects.requireNonNull(b);if(a.body.equals(b.body))throw new IllegalArgumentException("a joint connects distinct bodies");

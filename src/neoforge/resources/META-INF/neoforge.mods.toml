@@ -32,3 +32,6 @@ side="BOTH"
 
 [[mixins]]
 config="drmd.mixins.json"
+
+[[mixins]]
+config="drmd.create.mixins.json"

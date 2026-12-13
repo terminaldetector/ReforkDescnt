@@ -2,6 +2,8 @@ package com.terminaldetector.drmd.client.hud;
 
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.flight.DescentCamera;
+import com.terminaldetector.drmd.client.planet.PendingImpactMap;
+import com.terminaldetector.drmd.client.planet.PlanetClientState;
 import com.terminaldetector.drmd.client.flight.ShipAttitudeClient;
 import com.terminaldetector.drmd.flight.ShipAttitude;
 import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
@@ -1051,6 +1053,9 @@ public final class DescentHud {
 		}
 	}
 
+	private static PendingImpactMap lastImpacts;
+	private static long lastImpactTick, nearestImpact = PendingImpactMap.NONE;
+
 	/** Column / End / orbit aftermath cue — visible even outside 6DoF. */
 	private static boolean renderReactorSyncStrip(DrawContext ctx, MinecraftClient mc) {
 		var sync = com.terminaldetector.drmd.client.sync.ClientReactorSync.INSTANCE;
@@ -1058,7 +1063,17 @@ public final class DescentHud {
 				mc.player.getX(), mc.player.getY(), mc.player.getZ());
 		int falls = sync.falls().size();
 		boolean fateActive = DescentClientState.isSilenceEnding() || DescentClientState.isVoidEnding();
-		if (!fateActive && breachSec < 0 && falls <= 0 && sync.lastGameTime() < 0) return false;
+		boolean orbital = mc.world.getRegistryKey() == net.minecraft.world.World.END
+				|| mc.world.getRegistryKey() == net.minecraft.world.World.OVERWORLD
+				&& mc.player.getY() >= com.terminaldetector.drmd.world.level.WorldLevels.SKY_TOP;
+		var impacts = orbital ? PlanetClientState.INSTANCE.pendingImpacts() : PendingImpactMap.EMPTY;
+		if (lastImpacts != impacts || lastImpactTick != mc.world.getTime()) {
+			lastImpactTick = mc.world.getTime();
+			lastImpacts = impacts;
+			nearestImpact = impacts.nearest(mc.player.getX(), mc.player.getZ());
+		}
+		if (!fateActive && breachSec < 0 && falls <= 0 && sync.lastGameTime() < 0
+				&& nearestImpact == PendingImpactMap.NONE) return false;
 
 		int sw = mc.getWindow().getScaledWidth();
 		String line;
@@ -1074,6 +1089,11 @@ public final class DescentHud {
 			color = breachSec <= 15 ? RED : AMBER;
 		} else if (falls > 0) {
 			line = "METEOR FALLS  " + falls;
+			color = AMBER;
+		} else if (nearestImpact != PendingImpactMap.NONE) {
+			line = Text.translatable("hud.drmd.pending_impact", (int)(nearestImpact >> 32), (int)nearestImpact).getString();
+			if (mc.textRenderer.getWidth(line) > sw - 8)
+				line = Text.translatable("hud.drmd.pending_impact_short").getString();
 			color = AMBER;
 		} else {
 			line = sync.lastOrbital() ? "ORBITAL DETONATION LOGGED" : "FACILITY DETONATION LOGGED";

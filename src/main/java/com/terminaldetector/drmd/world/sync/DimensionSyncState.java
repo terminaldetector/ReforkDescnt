@@ -97,10 +97,19 @@ public class DimensionSyncState extends PersistentState {
     // so a save cannot contain both the countdown and its deferred ground edit.
     private final ArrayDeque<MeteorLanding> landings = new ArrayDeque<>();
 
+    private long landingRevision;
+
+    /** Expired impacts only. No countdown copies, tickets or reads of the target column. */
+    public long landingRevision() { return landingRevision; }
+    public java.util.Collection<MeteorLanding> pendingTargets() {
+        return java.util.Collections.unmodifiableCollection(landings);
+    }
+
     public int pendingLandings() { return landings.size(); }
 
     public void deferLanding(int x, int z, int intensity) {
         landings.addLast(new MeteorLanding(x, z, Math.clamp(intensity, 1, 3)));
+        landingRevision++;
         markDirty();
     }
 
@@ -112,6 +121,7 @@ public class DimensionSyncState extends PersistentState {
             var landing = landings.getFirst();
             if (landing.resolve(world)) {
                 landings.removeFirst();
+                landingRevision++;
                 markDirty();
                 return;
             }

@@ -15,7 +15,7 @@ import static com.terminaldetector.drmd.world.contraption.BlastStructuralCollaps
 
 /** Server-thread support graph for committed edits. A pending frontier never holds a world or chunk ticket. */
 public final class SupportLossQueue {
-    private static final int MAX_SEEDS = 16384, MAX_SECTION = BlockBodyEntity.MAX_BLOCKS, VISITS = 384, TRANSFERS = 2;
+    private static final int MAX_SEEDS = 16384, MAX_SEARCH = 2 * BlockBodyEntity.MAX_BLOCKS, VISITS = 384, TRANSFERS = 2;
     private static final Direction[] FACES = {Direction.UP, Direction.NORTH, Direction.SOUTH,
             Direction.EAST, Direction.WEST, Direction.DOWN};
     private static final Map<ServerWorld,SupportLossQueue> STATES = new WeakHashMap<>();
@@ -78,7 +78,7 @@ public final class SupportLossQueue {
         if (!enabled || queue.active == null && queue.seeds.isEmpty() && queue.later.isEmpty() && queue.overflow.isEmpty()) STATES.remove(world);
     }
 
-    private enum Result { PENDING, ATTACHED, UNKNOWN, FREE }
+    private enum Result { PENDING, ATTACHED, UNKNOWN, LIMIT, FREE }
 
     private static final class Search {
         final BlockPos seed;
@@ -91,25 +91,51 @@ public final class SupportLossQueue {
         final Map<BlockPos,BlockState> observed = new HashMap<>();
         final LinkedHashMap<BlockPos,BlockState> material = new LinkedHashMap<>();
         final Contacts contacts = new Contacts();
-        int x0, y0, z0, x1, y1, z1;
+        final SupportSection extent = new SupportSection();
+        // Only oversize searches need a frozen selection. A different island at
+        // the same position can still join the suffix through a distant bridge.
+        LinkedHashMap<BlockPos,BlockState> prefix;
+        Map<BlockPos,Long> prefixCuts;
+        final Set<BlockPos> seam = new LinkedHashSet<>();
+        int y0;
         boolean timberOnly = true;
         Search(BlockPos seed, long skipSeed) {
             this.seed = seed;
             this.skipSeed = skipSeed;
-            x0 = x1 = seed.getX(); y0 = y1 = seed.getY(); z0 = z1 = seed.getZ();
+            y0 = seed.getY();
             frontier.add(new Node(seed, null));
         }
 
+        Map<BlockPos,BlockState> section() { return prefix == null ? material : prefix; }
+        Map<BlockPos,Long> sectionCuts() { return prefix == null ? selected : prefixCuts; }
+
+        boolean inPrefix(BlockPos pos, CellSnapshot part) {
+            return prefix == null || (part == null ? prefix.containsKey(pos)
+                    : (prefixCuts.getOrDefault(pos, 0L) & part.mask()) != 0);
+        }
+
         boolean add(BlockPos pos, BlockState state, CellSnapshot part) {
+            if (!material.containsKey(pos)) {
+                if (material.size() >= MAX_SEARCH) return false;
+                BlockPos mate = null;
+                if (BodyLocalDoors.supports(state)) {
+                    mate = state.get(net.minecraft.state.property.Properties.DOUBLE_BLOCK_HALF)
+                            == net.minecraft.block.enums.DoubleBlockHalf.LOWER ? pos.up() : pos.down();
+                }
+                if (!extent.admit(pos, mate)) {
+                    if (prefix == null) {
+                        prefix = new LinkedHashMap<>(material);
+                        prefixCuts = new HashMap<>(selected);
+                    }
+                } else if (prefix != null) {
+                    // The other half of an already reserved door.
+                    prefix.put(pos, state);
+                }
+                y0 = Math.min(y0,pos.getY());
+                material.put(pos, state);
+                timberOnly &= state.isIn(BlockTags.LOGS);
+            }
             if (part != null) selected.merge(pos, part.mask(), (a,b) -> a | b);
-            if (material.containsKey(pos)) return true;
-            x0 = Math.min(x0,pos.getX()); x1 = Math.max(x1,pos.getX());
-            y0 = Math.min(y0,pos.getY()); y1 = Math.max(y1,pos.getY());
-            z0 = Math.min(z0,pos.getZ()); z1 = Math.max(z1,pos.getZ());
-            int edge = BlockBodyEntity.MAX_ASSEMBLY_EDGE;
-            if (material.size() >= MAX_SECTION || x1-x0 >= edge || y1-y0 >= edge || z1-z0 >= edge) return false;
-            material.put(pos, state);
-            timberOnly &= state.isIn(BlockTags.LOGS);
             return true;
         }
 
@@ -141,7 +167,7 @@ public final class SupportLossQueue {
                     }
                 }
                 if (part == null && contacts.occupied(from) != -1L) return Result.ATTACHED;
-                if (!add(from, state, part)) return Result.ATTACHED;
+                if (!add(from, state, part)) return Result.LIMIT;
             }
             var source = contacts.material(from, state);
             for (var dir : FACES) {
@@ -155,8 +181,9 @@ public final class SupportLossQueue {
                     if (island != null && (selected.getOrDefault(to, 0L) & island.mask()) != 0) continue;
                     if (!contacts.touching(source, part, neighbour, island,
                             dir.getOffsetX(), dir.getOffsetY(), dir.getOffsetZ())) continue;
-                    if (supported.contains(to) || !contacts.movable(to, other) || !add(to, other, island))
-                        return Result.ATTACHED;
+                    if (supported.contains(to) || !contacts.movable(to, other)) return Result.ATTACHED;
+                    if (!add(to, other, island)) return Result.LIMIT;
+                    if (prefix != null && inPrefix(from, part) && !inPrefix(to, island)) seam.add(to);
                     var next = new Node(to, island);
                     if ((dir == Direction.DOWN || dir == Direction.WEST) && naturalFoundation(other))
                         frontier.addFirst(next);
@@ -203,6 +230,8 @@ public final class SupportLossQueue {
                 defer(job.seed, now);
                 continue;
             }
+            // A memory limit is not evidence of a support. Never memoize it as an anchor.
+            if (result == Result.LIMIT) continue;
             if (result == Result.ATTACHED) {
                 for (var p : job.material.keySet())
                     if (job.contacts.parts(p).length == 1) supported.add(p);
@@ -218,24 +247,26 @@ public final class SupportLossQueue {
                 defer(first, now);
                 continue;
             }
-            if (job.timberOnly && job.material.size() <= 384)
-                StructureCollapse.addCanopy(world, new BlockPos(job.x0, job.y0 - 1, job.z0), job.material);
+            if (job.prefix == null && job.timberOnly && job.material.size() <= 384)
+                StructureCollapse.addCanopy(world, new BlockPos(first.getX(), job.y0 - 1, first.getZ()), job.material);
             if (job.material.keySet().stream().anyMatch(p -> !WorldEditSafety.permitsNaturalDebris(world,p))) continue;
-            var section = job.material;
+            var section = job.section();
             if (section.keySet().stream().anyMatch(p -> !WorldEditSafety.mayChange(world,p,null))) {
                 defer(first, now);
                 continue;
             }
             transferring = section.keySet();
             try {
-                var body = BlockBodyEntity.assembleIslands(world, section, job.selected);
+                var body = BlockBodyEntity.assembleIslands(world, section, job.sectionCuts());
                 body.setPhysicsGravity(true);
-                for (var e : job.selected.entrySet()) {
+                // A prior proof does not survive a transfer: neighbouring machines
+                // may have placed a prop. Recheck each independent branch at the seam.
+                for (var p : job.seam) enqueue(p);
+                for (var e : job.sectionCuts().entrySet()) {
                     if (job.contacts.occupied(e.getKey()) != e.getValue()) enqueue(e.getKey());
                 }
                 bodies++;
-                // A connected building is one rigid body until a real cut divides it.
-                // Never put simultaneous artificial seams through a resting contact manifold.
+                // A building that fits one body still transfers intact.
                 if (section.size() > VISITS) break;
             } catch (IllegalArgumentException | IllegalStateException failure) {
                 if (failure.getSuppressed().length > 0 || !section.entrySet().stream().allMatch(e ->

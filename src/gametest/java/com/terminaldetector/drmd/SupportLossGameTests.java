@@ -168,4 +168,55 @@ public final class SupportLossGameTests {
             c.complete();
         });
     }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="support-mast",tickLimit=1250)
+    public void anAnchorBeyondOneHullRetainsTheEntireMastUntilRemoved(TestContext c) {
+        var world = c.getWorld();
+        var base = new BlockPos(-6, 141, 1536092);
+        var upperBrace = base.up(132);
+        var area = new Box(base).union(new Box(upperBrace)).expand(1);
+        var chunks = AiFixtureChunks.request(world, base, 1);
+        long[] start = {-1};
+        c.runAtEveryTick(() -> {
+            try {
+                world.resetIdleTimeout();
+                c.assertTrue(c.getTick() < 1240, "waiting for split mast and ticking column");
+                if (start[0] < 0) {
+                    if (!chunks.entityTicking(base,upperBrace)) return;
+                    var brick = Blocks.BRICKS.getDefaultState();
+                    world.setBlockState(base.down(2),Blocks.BEDROCK.getDefaultState(),2);
+                    world.setBlockState(base.down(),brick,2);
+                    for (int y=0; y<132; y++) world.setBlockState(base.up(y),brick,2);
+                    world.setBlockState(upperBrace,Blocks.BEDROCK.getDefaultState(),2);
+                    var cut = com.terminaldetector.drmd.world.micro.CarvedBlock.replace(world,base.down(),brick,0xffffffffL);
+                    c.assertTrue(cut != null && cut.transferableRigid(), "cut away upper half of lower support");
+                    start[0] = world.getTime();
+                    return;
+                }
+                var elapsed = world.getTime() - start[0];
+                if (elapsed == 10) {
+                    c.assertTrue(BodySpatialIndex.query(world,area).isEmpty(), "distant brace keeps all 132 blocks");
+                    for (int y=0; y<132; y++) c.assertTrue(world.getBlockState(base.up(y)).isOf(Blocks.BRICKS),
+                            "no premature transfer at " + y);
+                    world.setBlockState(upperBrace,Blocks.AIR.getDefaultState(),3);
+                }
+                if (elapsed < 20) return;
+                var bodies = BodySpatialIndex.query(world,area).stream().filter(BlockBodyEntity::physicsGravity).toList();
+                var sizes = bodies.stream().map(body -> body.cells().size()).sorted().toList();
+                c.assertTrue(sizes.equals(java.util.List.of(4,128)), "two gravity bodies, got " + sizes);
+                for (int y=0; y<132; y++) c.assertTrue(world.getBlockState(base.up(y)).isAir(),
+                        "no static duplicate at " + y);
+                c.assertTrue(world.getBlockEntity(base.down()) instanceof com.terminaldetector.drmd.world.micro.CarvedBlockEntity piece
+                        && piece.mask() == 0xffffffffL, "lower half stays on its own foundation");
+                System.out.println("SUPPORT_MAST_PASS anchored=132 sizes=" + sizes + " retained=32/64");
+                bodies.forEach(BlockBodyEntity::discard);
+                chunks.close();
+                c.complete();
+            } catch (Throwable failure) {
+                for (var body : BodySpatialIndex.query(world,area)) body.discard();
+                chunks.close();
+                throw failure;
+            }
+        });
+    }
 }

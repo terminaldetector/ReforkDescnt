@@ -166,10 +166,12 @@ public final class PlanetSurfaceMesh {
         private int currentMask=-1;
 		private final Long2DoubleOpenHashMap heights;
 		private final MeshSurfaceReader observations;
+		private final PendingImpactMap impacts;
 
 		Builder(long seed, double camX, double camY, double camZ, Set<Long> scarCells,
 				int terrainQuads, boolean observedOnly, MeshSurfaceReader observations) {
 			this.observations = observations;
+			this.impacts = PlanetClientState.INSTANCE.pendingImpacts();
 			this.seed = seed;
 			this.camX = camX;
 			this.camY = camY;
@@ -201,13 +203,16 @@ public final class PlanetSurfaceMesh {
 					float measured = observations.height(centreX, centreZ, level);
 					if (observedOnly && measured == SurfaceSection.NO_HEIGHT) continue;
 					int rgb;
-					if (scarred(centreX, centreZ)) {
-						rgb = PlanetMap.scarTint();
-					} else if (measured != SurfaceSection.NO_HEIGHT) {
+					// Actual observations, including repairs, supersede the historical
+					// scar tint. A deferred target merely annotates the current patch.
+					if (measured != SurfaceSection.NO_HEIGHT) {
 						rgb = observations.colour(centreX, centreZ, level);
+					} else if (scarred(centreX, centreZ)) {
+						rgb = PlanetMap.scarTint();
 					} else {
 						rgb = PlanetMap.tint(seed, centreX, centreZ, PlanetMap.height(seed, centreX, centreZ));
 					}
+					rgb = impacts.tint(x0, z0, level, rgb);
 					int x1 = x0 + cell;
 					int z1 = z0 + cell;
 					double y00 = terrainHeight(x0, z0, bounds, cell, outsidePitch);

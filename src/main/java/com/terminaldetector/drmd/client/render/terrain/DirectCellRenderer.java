@@ -75,11 +75,15 @@ final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity>
             return CellLayer.ATLAS.acquire(mask);
         } catch (RuntimeException failed) {
             // Keep already queued pages alive until their draw calls have completed.
-            atlasFailed = true;
-            directFrame = false;
-            DescentMod.LOGGER.warn("HyRender page upload failed, retaining rigid meshes", failed);
+            uploadFailed(failed);
             return -1;
         }
+    }
+
+    static void uploadFailed(RuntimeException failure) {
+        atlasFailed = true;
+        directFrame = false;
+        DescentMod.LOGGER.warn("HyRender page upload failed, retaining rigid meshes", failure);
     }
 
     @Override public void render(CarvedBlockEntity entity, float tickDelta, MatrixStack matrices,

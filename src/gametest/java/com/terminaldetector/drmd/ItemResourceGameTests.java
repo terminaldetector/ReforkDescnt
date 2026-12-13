@@ -32,11 +32,21 @@ public final class ItemResourceGameTests {
         var saved = ItemStack.fromNbt(world.getRegistryManager(), result.encode(world.getRegistryManager())).orElseThrow();
         context.assertTrue(saved.isOf(Items.WRITTEN_BOOK), "vanilla book item opens with the standard use action");
         var content = saved.get(DataComponentTypes.WRITTEN_BOOK_CONTENT);
-        context.assertTrue(content != null && content.resolved() && content.pages().size() == 16, "all guide pages survive crafting and save/load");
+        context.assertTrue(content != null && content.resolved() && content.pages().size() == 18, "all guide pages survive crafting and save/load");
         for (var page : content.pages()) {
             context.assertTrue(page.raw().getContent() instanceof TranslatableTextContent translation
                     && translation.getKey().startsWith("book.drmd.blockbody."), "the reader's client translates the page");
         }
+
+        var gripInput = CraftingRecipeInput.create(3, 3, List.of(
+                Items.COPPER_INGOT.getDefaultStack(), ItemStack.EMPTY, Items.COPPER_INGOT.getDefaultStack(),
+                Items.IRON_INGOT.getDefaultStack(), Items.ENDER_PEARL.getDefaultStack(), Items.IRON_INGOT.getDefaultStack(),
+                ItemStack.EMPTY, Items.REDSTONE.getDefaultStack(), ItemStack.EMPTY));
+        var grip = recipes.getFirstMatch(RecipeType.CRAFTING, gripInput, world).orElseThrow();
+        context.assertTrue(grip.id().equals(Identifier.of("drmd", "physics_grip"))
+                && grip.value().craft(gripInput, world.getRegistryManager()).isOf(ModWorldBlocks.PHYSICS_GRIP),
+                "the printed recipe must craft the grip");
+        System.out.println("HYRENDER_GUIDE_PASS pages=" + content.pages().size() + " grip=true");
 
         var alloy = Registries.ITEM.get(Identifier.of("drmd", "alloy_plate"));
         var energy = Registries.ITEM.get(Identifier.of("drmd", "energy_cell"));

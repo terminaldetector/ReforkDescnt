@@ -76,13 +76,14 @@ public final class BodyBlockInteraction {
     private BodyBlockInteraction() {}
     private static boolean creative(ServerPlayerEntity p){return p.interactionManager.getGameMode()==GameMode.CREATIVE;}
     public static void register() {
+        PartGrip.register();
         PayloadTypeRegistry.playC2S().register(Edit.ID,Edit.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(Edit.ID,(e,c)->c.server().execute(()->receive(c.player(),e)));
         PayloadTypeRegistry.playC2S().register(Precision.ID, Precision.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(Precision.ID,(e,c)->c.server().execute(()->receivePrecision(c.player(),e)));
         ServerTickEvents.END_WORLD_TICK.register(w->{for(var p:com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem.players(w))tick(p);});
-        ServerPlayConnectionEvents.DISCONNECT.register((h,s)->{MINING.remove(h.player.getUuid());LAST_ACTION.remove(h.player.getUuid());BUDGET.remove(h.player.getUuid());FragmentCarry.release(h.player.getUuid(),null);});
-        ServerLifecycleEvents.SERVER_STOPPED.register(s->{MINING.clear();LAST_ACTION.clear();BUDGET.clear();FragmentCarry.clear();});
+        ServerPlayConnectionEvents.DISCONNECT.register((h,s)->{MINING.remove(h.player.getUuid());LAST_ACTION.remove(h.player.getUuid());BUDGET.remove(h.player.getUuid());FragmentCarry.release(h.player.getUuid(),null);PartGrip.release(h.player.getUuid());});
+        ServerLifecycleEvents.SERVER_STOPPED.register(s->{MINING.clear();LAST_ACTION.clear();BUDGET.clear();FragmentCarry.clear();PartGrip.clear();});
     }
     public static Optional<Target> target(PlayerEntity p,Vec3d from,Vec3d direction,double reach) {
         return target(p,from,direction,reach,b->new BodyPose(b.massPosition(),b.rotation()));
@@ -171,7 +172,7 @@ public final class BodyBlockInteraction {
         return p.isSneaking() && precisionTarget(p,target);
     }
 
-    private static boolean admit(ServerPlayerEntity p,long now) {
+    static boolean admit(ServerPlayerEntity p,long now) {
         var budget=BUDGET.get(p.getUuid());
         int count=budget!=null&&budget.tick()==now?budget.count():0;
         if(count>=4)return false;
@@ -257,6 +258,7 @@ public final class BodyBlockInteraction {
     }
     public static void tick(ServerPlayerEntity p) {
         FragmentCarry.tick(p);
+        PartGrip.tick(p);
         var mine=MINING.get(p.getUuid());if(mine==null)return;
         long now=p.getServer().getTicks();if(mine.lastAdvanced==now)return;mine.lastAdvanced=now;
         if(DescentPlayerData.get(p).isEnabled()||p.getServer().getTicks()-mine.lastPulse>4||p.getWorld().getRegistryKey()!=mine.dimension

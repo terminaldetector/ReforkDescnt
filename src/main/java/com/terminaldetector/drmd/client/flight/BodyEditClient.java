@@ -6,6 +6,8 @@ import com.terminaldetector.drmd.world.micro.WorldChisel;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodyBlockInteraction;
 import com.terminaldetector.drmd.world.contraption.FragmentCarry;
+import com.terminaldetector.drmd.world.contraption.PartGrip;
+import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.physics.PhysicsProfile;
 import com.terminaldetector.drmd.world.portal.gun.PortalProjectorItem;
 import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
@@ -17,13 +19,24 @@ import org.lwjgl.glfw.GLFW;
 public final class BodyEditClient {
  private static BodyBlockInteraction.Edit mining,carrying;
  private static int lastCarry,lastTurn;
- private static boolean precisionHeld;
+ private static boolean precisionHeld, gripping;
+ private static int gripPulse;
  private static net.minecraft.client.network.ClientPlayerEntity owner;
  private static int lastMine=-100,lastPlace=-100;
  private BodyEditClient(){}
  public static void register(){ClientTickEvents.END_CLIENT_TICK.register(c->{
-  if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;precisionHeld=false;}
+  if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;precisionHeld=gripping=false;}
   if(!c.options.attackKey.isPressed())precisionHeld=false;
+  if(gripping){
+   if(!gripTool(c) || !c.options.useKey.isPressed() || c.options.attackKey.isPressed()){
+    if(c.player!=null && c.world!=null && ClientPlayNetworking.canSend(PartGrip.Input.ID))
+     gripInput(c,PartGrip.RELEASE);
+    gripping=false;
+   }else if(c.player.age-gripPulse>=3){
+    int turn=turnKey(c);
+    gripInput(c,turn==0?PartGrip.PULSE:turn);
+   }
+  }
   if(mining!=null&&(!eligible(c)||!c.options.attackKey.isPressed()))stop();
   if(carrying!=null){
    if(!eligible(c)||c.options.attackKey.isPressed()||!emptyHand(c))release(c);
@@ -37,6 +50,16 @@ public final class BodyEditClient {
    }
   }
  });}
+ private static boolean gripTool(MinecraftClient c){
+  return freeHandInput(c) && c.isWindowFocused() && !c.player.hasVehicle() && !c.player.isUsingItem()
+      && c.player.getMainHandStack().isOf(ModWorldBlocks.PHYSICS_GRIP)
+      && DescentClientState.physicsProfile==PhysicsProfile.EXPANDED && ClientPlayNetworking.canSend(PartGrip.Input.ID);
+ }
+ private static void gripInput(MinecraftClient c,int action){
+  gripPulse=c.player.age;
+  if(action==PartGrip.START && DescentClientState.enabled)DescentKeybinds.sendInput(c);
+  ClientPlayNetworking.send(new PartGrip.Input(c.world.getRegistryKey().getValue(),ShipAttitudeClient.portalEpoch,action));
+ }
  private static int turnKey(MinecraftClient c){
   if(!c.isWindowFocused()||UfoControlClient.active())return 0;
   long window=c.getWindow().getHandle();
@@ -75,13 +98,13 @@ public final class BodyEditClient {
       : new BodyBlockInteraction.BodyPose(predicted.position(),predicted.rotation());
  }
  private static BodyBlockInteraction.Target target(MinecraftClient c){
-  if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;precisionHeld=false;}
+  if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;precisionHeld=gripping=false;}
   return eligible(c)?BodyBlockInteraction.target(c.player,c.player.getEyePos(),BodyBlockInteraction.viewDirection(c.player),
       Math.min(16,c.player.getBlockInteractionRange()),BodyEditClient::pose).orElse(null):null;
  }
  public static boolean mine(MinecraftClient c,boolean held){
   if(!held){stop();return false;}
-  if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;precisionHeld=false;}
+  if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;precisionHeld=gripping=false;}
   release(c);
   if(!freeHandInput(c)){stop();return cutting(c);}
   var player=c.player;
@@ -143,6 +166,16 @@ public final class BodyEditClient {
   player.swingHand(Hand.MAIN_HAND);return true;
  }
  public static boolean place(MinecraftClient c){
+  if(gripTool(c)){
+   if(!gripping && !c.options.attackKey.isPressed()){
+    stop();
+    release(c);
+    gripping=true;
+    gripInput(c,PartGrip.START);
+    c.player.swingHand(Hand.MAIN_HAND);
+   }
+   return true;
+  }
   if(carrying!=null&&owner==c.player&&eligible(c)&&emptyHand(c))return true;
   var target=target(c);if(target==null)return false;
   if(emptyHand(c)&&!c.options.attackKey.isPressed()&&FragmentCarry.candidate(target.body())){

@@ -59,7 +59,10 @@ public final class BlockBodyJointCommands {
         var cells=new ArrayList<>(body.localCollisionCandidates(new BodyBounds(new Vec3(p.x-e,p.y-e,p.z-e),new Vec3(p.x+e,p.y+e,p.z+e))));
         cells.sort(Comparator.comparingInt(BlockPos::getX).thenComparingInt(BlockPos::getY).thenComparingInt(BlockPos::getZ));
         for(var cell:cells)if(!body.getLocalBlock(cell).isAir()&&p.x>=cell.getX()-e&&p.x<=cell.getX()+1+e&&p.y>=cell.getY()-e&&p.y<=cell.getY()+1+e&&p.z>=cell.getZ()-e&&p.z<=cell.getZ()+1+e)
-            return new BodyJointLink.Endpoint(body.getUuid(),cell,new Vec3(MathHelper.clamp(p.x,cell.getX(),cell.getX()+1),MathHelper.clamp(p.y,cell.getY(),cell.getY()+1),MathHelper.clamp(p.z,cell.getZ(),cell.getZ()+1)),frame);
+        {
+            var candidate = new BodyJointLink.Endpoint(body.getUuid(),cell,new Vec3(MathHelper.clamp(p.x,cell.getX(),cell.getX()+1),MathHelper.clamp(p.y,cell.getY(),cell.getY()+1),MathHelper.clamp(p.z,cell.getZ(),cell.getZ()+1)),frame);
+            if (candidate.supportedBy(body)) return candidate;
+        }
         throw new IllegalArgumentException("The joint point must belong to material in both bodies");
     }
     private static int error(CommandContext<ServerCommandSource> c,String message){c.getSource().sendError(Text.literal(message));return 0;}

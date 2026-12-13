@@ -15,6 +15,8 @@ import com.terminaldetector.drmd.physics.ragdoll.RagdollPortalTransfer;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.entity.model.FlightWreckRig;
 import com.terminaldetector.drmd.entity.model.TripodWreckRig;
+import com.terminaldetector.drmd.entity.model.ShapesWreckRig;
+import com.terminaldetector.drmd.entity.mob.ShapesInfantryEntity;
 import com.terminaldetector.drmd.entity.mob.TripodEntity;
 import com.terminaldetector.drmd.physics.OrientationFrame;
 import com.terminaldetector.drmd.world.gravity.ActorFrames;
@@ -112,7 +114,7 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 	private void refreshDebrisGroup(){
 		if(!(getWorld() instanceof ServerWorld world)||world.getEntity(getUuid())!=this||!rigVersionSupported()||opaqueDebrisData!=null||isRemoved())return;
 		if(debrisGroup==null){debrisGroup=getUuid();debrisBorn=world.getTime();}
-		if(!RagdollDebrisGroups.get(world).join(debrisGroup,debrisCause,debrisBorn,new RagdollDebrisGroups.Member(getUuid(),simulation.totalMass(),simulation.parts().size(),lifeTicks,rest.sleeping(),tripodHull()?TripodWreckRig.ID:flightHull==null?"scout":flightHull.id)))
+		if(!RagdollDebrisGroups.get(world).join(debrisGroup,debrisCause,debrisBorn,new RagdollDebrisGroups.Member(getUuid(),simulation.totalMass(),simulation.parts().size(),lifeTicks,rest.sleeping(),shapesHull()?ShapesWreckRig.ID:tripodHull()?TripodWreckRig.ID:flightHull==null?"scout":flightHull.id)))
 			com.terminaldetector.drmd.diag.DiagTrace.count("ragdoll.groupAdmissionRefused");
 	}
 	// Replicated discontinuity frame only; persistent rig/identity/lifetime schemas are unchanged.
@@ -156,6 +158,30 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 		ragdoll.dataTracker.set(POSE, ragdoll.trackedPose());
 		return world.spawnEntity(ragdoll) ? ragdoll : null;
 	}
+
+    public static RagdollEntity spawnFromShapes(ShapesInfantryEntity actor, DamageSource cause, boolean armed) {
+        float scale=actor.getScale();
+        if (!(actor.getWorld() instanceof ServerWorld world) || actor.isAlive() || actor.hasVehicle()
+                || !com.terminaldetector.drmd.physics.PhysicsProfileState.expanded(world)
+                || !FlightWreckRig.validScale(scale)) return null;
+        var wreck=ModEntities.RAGDOLL.create(world);
+        if(wreck==null)return null;
+        wreck.configureHull(null,scale,ShapesWreckRig.VERSION);
+        var yaw=ImmPtlQuaternions.rotationByRadians(new Vec3(0,1,0),-Math.toRadians(actor.bodyYaw));
+        var frame=ImmPtlQuaternions.hamiltonProduct(OrientationFrame.fromUp(ActorFrames.up(actor)),yaw).normalized();
+        wreck.simulation=new RagdollSimulation(wreck.rig,pure(actor.getPos()),frame,pure(actor.getVelocity()).scaled(20));
+        double stride=Math.cos(actor.limbAnimator.getPos()*.6662)*Math.min(1,actor.limbAnimator.getSpeed())*.7;
+        ShapesWreckRig.pose(wreck.simulation,armed,Math.toRadians(MathHelper.wrapDegrees(actor.getHeadYaw()-actor.bodyYaw)),
+                Math.toRadians(actor.getPitch()),MathHelper.clamp(stride,-.4,.4));
+        wreck.syncEntityFromSimulation();
+        wreck.dataTracker.set(POSE,wreck.trackedPose());
+        if(!world.spawnEntity(wreck))return null;
+        wreck.debrisGroup=RagdollDebrisGroups.causeGroup(world,cause);
+        wreck.debrisCause=cause.getName();
+        wreck.debrisBorn=world.getTime();
+        wreck.refreshDebrisGroup();
+        return wreck;
+    }
 
     /** Preserve the walking frame, including wall gravity. One entity owns all seven parts. */
     public static RagdollEntity spawnFromTripod(TripodEntity actor, DamageSource source) {
@@ -202,7 +228,7 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 			return;
 		}
         if(!rigVersionSupported())return;
-		if (++lifeTicks > MAX_LIFETIME_TICKS) {
+		if (!com.terminaldetector.drmd.world.contraption.PartGrip.held(getUuid()) && ++lifeTicks > MAX_LIFETIME_TICKS) {
 			discard();
 			return;
 		}
@@ -221,7 +247,7 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 			for(var part:simulation.parts())systemRadius=Math.max(systemRadius,part.body().position().minus(systemCentre).length()+part.segment().halfExtents().length());
 			restContacts.begin(systemCentre,gravity,simulation.totalMass(),systemRadius,.05);
 		}
-		if (tripodHull()) tripodTerrain = new java.util.IdentityHashMap<>();
+		if (tripodHull() || shapesHull()) tripodTerrain = new java.util.IdentityHashMap<>();
 		try {
 			simulation.step(.05, gravity, RagdollSimulation.DEFAULT_SUBSTEPS,
 					RagdollSimulation.DEFAULT_SOLVER_ITERATIONS, this::resolveTerrain);
@@ -348,7 +374,7 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 	private Vec3 gravityVector() {
 		GravityFields.Sample field = GravityFields.sample(getWorld(), getPos());
 		if (field == null || field.strength() < .05f || field.downDir().lengthSquared() < 1.0e-10) {
-			if (!tripodHull()) return new Vec3(0, -9.81, 0);
+			if (!tripodHull() && !shapesHull()) return new Vec3(0, -9.81, 0);
 			double ambient=FlightEnvironment.ambientGravity(getWorld(),getY());
 			return ambient>0 ? new Vec3(0,-9.81*ambient,0)
 					: pure(MoonGravity.relativePull(getWorld(),getPos())).scaled(9.81);
@@ -534,6 +560,7 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 		setBoundingBox(bounds == null ? new Box(getPos(), getPos()).expand(.5) : bounds);
 	}
 
+    public boolean shapesHull(){return rigVersion==ShapesWreckRig.VERSION;}
     public boolean tripodHull(){return rigVersion==TripodWreckRig.VERSION;}
     /** Ground rigs and legacy scouts have no flight hull. */
     public FlightEnemyKind flightHullKind(){return flightHull;}
@@ -544,18 +571,20 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
         if(flightHull==kind&&Float.compare(hullScale,scale)==0&&rigVersion==version)return false;
         flightHull=kind;hullScale=scale;rigVersion=version;
         // Unsupported metadata may use recognizable geometry for display, never v1 physics.
-        rig=tripodHull()?TripodWreckRig.create(scale):FlightWreckRig.create(kind,scale,FlightWreckRig.supportedVersion(version)?version:FlightWreckRig.LEGACY_VERSION);
+        rig=shapesHull()?ShapesWreckRig.create(scale):tripodHull()?TripodWreckRig.create(scale):FlightWreckRig.create(kind,scale,FlightWreckRig.supportedVersion(version)?version:FlightWreckRig.LEGACY_VERSION);
         previousRenderParts=restRenderParts();currentRenderParts=previousRenderParts;return true;
     }
     private void writeHullIdentity(NbtCompound tag){
         if(opaqueRigData!=null){copyKeys(opaqueRigData,tag,List.of("hullVersion","flightHull","hullScale","rigVersion"));return;}
-        tag.putInt("hullVersion",1);tag.putString("flightHull",tripodHull()?TripodWreckRig.ID:flightHull==null?"":flightHull.id);tag.putFloat("hullScale",hullScale);tag.putInt("rigVersion",rigVersion);
+        tag.putInt("hullVersion",1);tag.putString("flightHull",shapesHull()?ShapesWreckRig.ID:tripodHull()?TripodWreckRig.ID:flightHull==null?"":flightHull.id);tag.putFloat("hullScale",hullScale);tag.putInt("rigVersion",rigVersion);
     }
     private boolean readHullIdentity(NbtCompound tag){
         int version=tag.contains("rigVersion")?tag.getInt("rigVersion"):FlightWreckRig.LEGACY_VERSION;
         boolean tripod=TripodWreckRig.ID.equals(tag.getString("flightHull"));
-        boolean supported=tripod
-            ? tag.getInt("hullVersion")==1 && tag.contains("rigVersion",NbtElement.INT_TYPE) && version==TripodWreckRig.VERSION
+        boolean shapes=ShapesWreckRig.ID.equals(tag.getString("flightHull"));
+        boolean supported=tripod||shapes
+            ? tag.getInt("hullVersion")==1 && tag.contains("rigVersion",NbtElement.INT_TYPE)
+                && version==(shapes?ShapesWreckRig.VERSION:TripodWreckRig.VERSION)
             : !tag.contains("rigVersion") || tag.contains("rigVersion",NbtElement.INT_TYPE) && FlightWreckRig.supportedVersion(version);
         opaqueRigData=null;
         if(!supported){
@@ -810,12 +839,17 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 		nbt.put("ragdoll", persistentState());
 	}
 
-	@Override
-	public Optional<Vec3d> physicsRaycast(Vec3d start, Vec3d end) {
+    public record PartHit(int index, Vec3d point) {}
+    public long gripRevision() {return ((long)portalPoseEpoch<<32) | (rigVersion & 0xffffffffL);}
+
+    /** Keep the index of the first oriented box. Re-selecting by nearest centre after a turn
+     * can suddenly switch the gripped bone when two limbs overlap. */
+    public PartHit raycastPart(Vec3d start, Vec3d end) {
 		Vec3 worldStart = pure(start), worldEnd = pure(end);
-		Vec3d best = null;
+		PartHit best = null;
 		double bestDistance = Double.POSITIVE_INFINITY;
-		for (RagdollSimulation.Part part : simulation.parts()) {
+		for (int i=0;i<simulation.parts().size();i++) {
+            var part=simulation.parts().get(i);
 			Quat inverse = part.body().rotation().inverse();
 			Vec3 a = inverse.rotate(worldStart.minus(part.body().position()));
 			Vec3 b = inverse.rotate(worldEnd.minus(part.body().position()));
@@ -828,11 +862,32 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 			double distance = start.squaredDistanceTo(minecraftHit);
 			if (distance < bestDistance) {
 				bestDistance = distance;
-				best = minecraftHit;
+				best = new PartHit(i,minecraftHit);
 			}
 		}
-		return Optional.ofNullable(best);
+		return best;
 	}
+
+    @Override public Optional<Vec3d> physicsRaycast(Vec3d start,Vec3d end){
+        var part=raycastPart(start,end);
+        return part==null?Optional.empty():Optional.of(part.point());
+    }
+
+    /** Apply one finite drive at the material point. The selected limb carries the weight of
+     * its neighbours through the existing sockets. No pose or velocity is overwritten on release. */
+    public boolean drivePart(int index, Vec3 lever, Vec3 impulse, Vec3 couple) {
+        if(getWorld().isClient || !rigVersionSupported() || index<0 || index>=simulation.parts().size()
+                || !Double.isFinite(lever.lengthSquared()+impulse.lengthSquared()+couple.lengthSquared()))return false;
+        if(rest.sleeping())wakePhysics();
+        var body=simulation.parts().get(index).body();
+        var lift=gravityVector().scaled(-.05*simulation.totalMass());
+        double max=body.mass()*6;
+        if(lift.length()>max)lift=lift.scaled(max/lift.length());
+        body.withAngularMomentum(body.angularMomentum().plus(couple).minus(lever.cross(lift)));
+        body.applyImpulse(impulse.plus(lift),lever);
+        velocityModified=true;
+        return true;
+    }
 
 	@Override
 	public void applyPhysicsImpulse(Vec3d impact, Vec3d impulse) {

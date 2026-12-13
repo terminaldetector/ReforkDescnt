@@ -18,6 +18,11 @@ public final class ShapesInfantryRenderer extends MobEntityRenderer<ShapesInfant
             @Override public RenderLayer getEyesTexture(){return RenderLayer.getEyes(Identifier.ofVanilla("textures/entity/enderman/enderman_eyes.png"));}
         });
     }
+    // Invisibility alone leaves the eyes and held-item feature visible over the articulated body.
+    @Override public boolean shouldRender(ShapesInfantryEntity entity, net.minecraft.client.render.Frustum frustum,
+                                           double x, double y, double z) {
+        return !(entity.isDead() && entity.isInvisible()) && super.shouldRender(entity,frustum,x,y,z);
+    }
     @Override public Identifier getTexture(ShapesInfantryEntity entity){return TEXTURE;}
     private static final class ArmedModel extends EndermanEntityModel<ShapesInfantryEntity> {
         private ArmedModel(ModelPart root){super(root);}

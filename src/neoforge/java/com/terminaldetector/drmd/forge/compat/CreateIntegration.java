@@ -7,7 +7,13 @@ import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
+import com.terminaldetector.drmd.world.contraption.CreateAssembly;
 import com.terminaldetector.drmd.world.contraption.mechanism.ShaftDrive;
+import com.terminaldetector.drmd.forge.event.player.UseBlockCallback;
+import net.minecraft.registry.Registries;
+import net.minecraft.text.Text;
+import net.minecraft.util.ActionResult;
+import net.minecraft.util.Identifier;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.world.engineer.DrillRigBlock;
 import com.terminaldetector.drmd.world.engineer.TunnelDrillRigBlock;
@@ -22,7 +28,26 @@ public final class CreateIntegration {
     private CreateIntegration() {}
 
     public static void install() {
+        // Create first discards brittle roots and empty colliders. A narrow or temporarily
+        // unavailable carrier still needs the normal unmovable-block error and coordinates.
+        BlockMovementChecks.registerBrittleCheck(state ->
+                CreateAssembly.ownsGeometry(state) ? CheckResult.FAIL : CheckResult.PASS);
+        BlockMovementChecks.registerMovementNecessaryCheck((state, world, pos) ->
+                CreateAssembly.ownsGeometry(state) ? CheckResult.SUCCESS : CheckResult.PASS);
         BlockMovementChecks.registerMovementAllowedCheck((state, world, pos) -> movement(state));
+        var wrench = Identifier.of("create", "wrench");
+        UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
+            if (!(level instanceof ServerWorld world) || player.isSpectator()
+                    || !wrench.equals(Registries.ITEM.getId(player.getStackInHand(hand).getItem()))) return ActionResult.PASS;
+            var pos = hit.getBlockPos();
+            var column = CubicAvailability.fullColumnAt(world, D6ChunkPos.ofBlock(pos.getX(),pos.getY(),pos.getZ()));
+            if (column == null) return ActionResult.PASS;
+            var state = column.getBlockState(pos);
+            if (!CreateAssembly.ownsGeometry(state)) return ActionResult.PASS;
+            player.sendMessage(Text.translatable(CreateAssembly.canTransferCut(world, pos, state)
+                    ? "message.drmd.mechanism.create_cut" : "message.drmd.mechanism.cut_locked"), true);
+            return ActionResult.FAIL;
+        });
         ShaftDrive.install(CreateIntegration::shaftRpm);
         DescentMod.LOGGER.info("Ungravity registered Create contraption movement rules and kinetic shaft inputs");
     }
@@ -50,7 +75,7 @@ public final class CreateIntegration {
         if (state.isOf(ModWorldBlocks.DRILL_RIG) && state.get(DrillRigBlock.ACTIVE)
                 || state.isOf(ModWorldBlocks.TUNNEL_DRILL_RIG) && state.get(TunnelDrillRigBlock.ACTIVE)
                 || state.isOf(ModWorldBlocks.PORTAL_PANEL) || state.isOf(ModWorldBlocks.CHARGED_MIRROR)
-                || state.isOf(ModWorldBlocks.GRAVITY_GENERATOR) || state.isOf(ModWorldBlocks.CARVED))
+                || state.isOf(ModWorldBlocks.GRAVITY_GENERATOR) || CreateAssembly.ownsGeometry(state))
             return CheckResult.FAIL;
         return CheckResult.PASS;
     }

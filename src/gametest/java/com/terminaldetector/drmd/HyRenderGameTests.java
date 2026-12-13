@@ -44,6 +44,11 @@ import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 /** World, local-frame and structural checks on real quarter-cell edits. */
 @GameTestPrefix("drmd.supportlossgametests")
 public final class HyRenderGameTests {
+    @GameTest(templateName=EMPTY_STRUCTURE, batchId="hyrender-guide")
+    public void survivalGuideAndGrip(TestContext c) {
+        new ItemResourceGameTests().blockBodyGuideAndControlCoreCanBeCrafted(c);
+    }
+
     private static final long TUNNEL = MicroGrid.build((x,y,z) -> y >= 1 && y <= 2 && z >= 1 && z <= 2);
 
     @GameTest(templateName=EMPTY_STRUCTURE, batchId="hyrender-material", tickLimit=200)
@@ -75,6 +80,7 @@ public final class HyRenderGameTests {
                 assertRim(c, exit, 5);
                 System.out.println("HYRENDER_EDIT_PASS blocks=2 material=stone seamX=0 remaining=48/64"
                         + " collision=true raycast=true mesh=true forgeSnapshot=true nbt=true replayRejected=true migration=true unknownRetained=true");
+                verifySightChanges(c, entry, exit);
                 GrappleAnchorChecks.verify(c, new BlockPos(6, 136, 1536088));
                 chunks.close();
                 c.complete();
@@ -591,8 +597,17 @@ public final class HyRenderGameTests {
                     }
                     var capAndFoot = Map.of(braced, world.getBlockState(braced),
                             braced.up(), world.getBlockState(braced.up()));
-                    c.assertTrue(!CreateAssembly.connected(world, capAndFoot, braced, braced.up()),
+                    c.assertTrue(CreateAssembly.ownsGeometry(capAndFoot.get(braced))
+                            && !CreateAssembly.ownsGeometry(brick)
+                            && CreateAssembly.canTransferCut(world,braced,capAndFoot.get(braced)),
+                            "native Create must reject the carrier while BlockBody can read its mask");
+                    c.assertTrue(CreateAssembly.checkSelection(world, capAndFoot, braced, braced.up())
+                            == CreateAssembly.Selection.DISCONNECTED,
                             "assembly cannot silently weld islands at the same position");
+                    var stale = Map.of(braced.east(),capAndFoot.get(braced));
+                    c.assertTrue(CreateAssembly.checkSelection(world, stale, braced.east(), braced.east())
+                            == CreateAssembly.Selection.LOCKED_CUT && world.getBlockState(braced.east()) == brick,
+                            "a stale carrier position must not create a replacement owner");
                     var withBrace = new java.util.HashMap<>(capAndFoot);
                     withBrace.put(braced.east(), brick);
                     c.assertTrue(CreateAssembly.connected(world, withBrace, braced, braced.up()),
@@ -627,7 +642,7 @@ public final class HyRenderGameTests {
     }
 
     @GameTest(templateName=EMPTY_STRUCTURE, batchId="hyrender-wrench", tickLimit=200)
-    public void wrenchRespectsCutsAndPrintedGuide(TestContext c) {
+    public void wrenchRespectsCuts(TestContext c) {
         var world=c.getWorld();
         var pos=new BlockPos(-7,170,1536086);
         var chunks=new AiFixtureChunks(world,pos,1);
@@ -650,7 +665,7 @@ public final class HyRenderGameTests {
                         && world.getBlockState(pos.east()).isOf(Blocks.BRICKS),"wrench transfers only selected matter");
                 bodies.getFirst().discard();
                 System.out.println("HYRENDER_WRENCH_PASS gapRejected=true connected=true");
-                new ItemResourceGameTests().blockBodyGuideAndControlCoreCanBeCrafted(c);
+                c.complete();
             } finally {
                 player.discard();
                 chunks.close();
@@ -770,6 +785,28 @@ public final class HyRenderGameTests {
         });
     }
 
+    private static void verifySightChanges(TestContext c, BlockPos entry, BlockPos exit) {
+        var world = c.getWorld();
+        var drone = ModEntities.DRONE.create(world);
+        var eye = Vec3d.ofCenter(entry).add(-2,0,0);
+        drone.setPosition(eye.add(0,-drone.getHeight()*.5,0));
+        var target = Vec3d.ofCenter(exit).add(2,0,0);
+        var navigation = new com.terminaldetector.drmd.ai.DroneNavigation(drone);
+        var wall = (CarvedBlockEntity)world.getBlockEntity(exit);
+        var before = wall.geometry();
+        c.assertTrue(!navigation.occluded(target), "drone sight through the opening");
+        c.assertTrue(wall.submit(new EditRequest(before.nextOperation(),before.revision(),0,TUNNEL)),
+                "close without changing the carrier block");
+        c.assertTrue(navigation.occluded(target), "cached sight through closed wall");
+        var closed = wall.geometry();
+        c.assertTrue(wall.submit(new EditRequest(closed.nextOperation(),closed.revision(),TUNNEL,0)),
+                "open in the same tick");
+        c.assertTrue(!navigation.occluded(target), "new opening must invalidate cover immediately");
+        c.assertTrue(wall.geometry().mask()==before.mask(), "opening volume");
+        navigation.stop();
+        System.out.println("HYRENDER_NAVIGATION_PASS maskOnly=true sameTick=true openClosedOpen=true");
+    }
+
     private static void cutAndReload(TestContext c, BlockPos p, long operation) {
         var world = c.getWorld();
         var piece = CarvedBlock.replace(world, p, world.getBlockState(p), MicroGrid.FULL);
@@ -804,6 +841,8 @@ public final class HyRenderGameTests {
         future.getCompound("hyRender").putString("future", "retained");
         restored.read(future, world.getRegistryManager());
         c.assertTrue(restored.geometryReadOnly() && restored.mask() == committed.mask()
+                && CreateAssembly.ownsGeometry(state) && !CreateAssembly.canTransferCut(world, p, state)
+                && CreateAssembly.checkSelection(world, Map.of(p,state), p, p) == CreateAssembly.Selection.LOCKED_CUT
                 && !restored.submit(new EditRequest(99,0,1,0))
                 && restored.createNbt(world.getRegistryManager()).getCompound("hyRender").equals(future.getCompound("hyRender")),
                 "unknown schema retains its opaque data and rejects edits");

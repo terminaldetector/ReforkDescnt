@@ -161,6 +161,7 @@ public final class ModWorldBlocks {
 	public static Item PORTAL_PROJECTOR;
     public static Item SHIP_TURRET_KIT;
     public static Item MECHANISM_WRENCH;
+    public static Item PHYSICS_GRIP;
 
 	private ModWorldBlocks() {}
 
@@ -249,10 +250,18 @@ public final class ModWorldBlocks {
             @Override public void appendTooltip(net.minecraft.item.ItemStack stack,TooltipContext context,java.util.List<net.minecraft.text.Text> tooltip,net.minecraft.item.tooltip.TooltipType type){tooltip.add(net.minecraft.text.Text.translatable("tooltip.drmd.turret.install"));tooltip.add(net.minecraft.text.Text.translatable("tooltip.drmd.turret.controls"));}
         });
 
+        PHYSICS_GRIP=ForgeRegistries.register(Registries.ITEM,Identifier.of(DescentMod.MOD_ID,"physics_grip"),
+                new Item(new Item.Settings().maxCount(1)){
+                    @Override public void appendTooltip(net.minecraft.item.ItemStack stack, TooltipContext context,
+                            java.util.List<net.minecraft.text.Text> tooltip, net.minecraft.item.tooltip.TooltipType type){
+                        tooltip.add(net.minecraft.text.Text.translatable("tooltip.drmd.grip.hold"));
+                        tooltip.add(net.minecraft.text.Text.translatable("tooltip.drmd.grip.turn"));
+                    }
+                });
         MECHANISM_WRENCH=ForgeRegistries.register(Registries.ITEM,Identifier.of(DescentMod.MOD_ID,"mechanism_wrench"),
             new com.terminaldetector.drmd.world.contraption.mechanism.MechanismWrenchItem(new Item.Settings().maxCount(1)));
 		ForgeRegistries.contents(ModItems.GROUP_KEY, entries -> {
-			entries.add(MECHANICAL_BEARING);entries.add(ROTARY_DRIVE);entries.add(SLIDING_BEARING);entries.add(LINEAR_DRIVE);entries.add(MECHANISM_WRENCH);
+			entries.add(MECHANICAL_BEARING);entries.add(ROTARY_DRIVE);entries.add(SLIDING_BEARING);entries.add(LINEAR_DRIVE);entries.add(MECHANISM_WRENCH);entries.add(PHYSICS_GRIP);
 			entries.add(SIX_D_SOIL);
 			entries.add(HERMETIC_GATE);
 			entries.add(LASER_BARRIER);

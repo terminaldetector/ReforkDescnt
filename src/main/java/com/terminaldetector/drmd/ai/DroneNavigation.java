@@ -2,6 +2,10 @@ package com.terminaldetector.drmd.ai;
 
 import com.terminaldetector.drmd.entity.DroneEntity;
 import net.minecraft.entity.Entity;
+import com.terminaldetector.drmd.hyrender.core.GeometryChanges;
+import com.terminaldetector.drmd.world.geometry.TerrainChanges;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import java.util.*;
@@ -21,6 +25,10 @@ public final class DroneNavigation {
     private FlightRouteSpace space;
     private List<BoundedFlightPath.Cell> route=List.of();
     private long portalFrame;
+    private ServerWorld observedWorld;
+    private GeometryChanges.Cursor sightChanges, pathChanges;
+    private Vec3d pathOrigin;
+    private long nextReplan;
     public DroneNavigation(DroneEntity drone){this((Entity)drone);}
     public DroneNavigation(Entity actor){
         this.actor=actor;
@@ -31,16 +39,40 @@ public final class DroneNavigation {
     private RouteWorkBudget budget(){return workBudget(actor.getWorld());}
     static void portalDeparted(DroneEntity drone){var budget=BUDGETS.get(drone.getWorld());if(budget!=null)budget.release(drone.getUuid());}
     private void currentFrame(){
+        if (actor.getWorld() instanceof ServerWorld server && server != observedWorld) {
+            if (observedWorld != null) {
+                var old = BUDGETS.get(observedWorld);
+                if (old != null) old.release(actor.getUuid());
+                stop();
+                blockedSight = false;
+                retryAt = 0;
+            }
+            observedWorld = server;
+            pathOrigin = null;
+            nextReplan = 0;
+            sightChanges = TerrainChanges.subscribe(server);
+            pathChanges = TerrainChanges.subscribe(server);
+        }
         if(drone==null){
             if(previous==null||previous.squaredDistanceTo(actor.getBoundingBox().getCenter())<=64)return;
         }else if(portalFrame==drone.portalFrameRevision())return;
-        stop();destination=null;visibilityOrigin=null;visibilityAt=0;blockedSight=false;retryAt=actor.getWorld().getTime();expires=0;index=0;portalFrame=drone==null?0:drone.portalFrameRevision();
+        stop();pathOrigin=null;nextReplan=0;destination=null;visibilityOrigin=null;visibilityAt=0;blockedSight=false;retryAt=actor.getWorld().getTime();expires=0;index=0;portalFrame=drone==null?0:drone.portalFrameRevision();
     }
-    public void stop(){budget().release(actor.getUuid());search=null;space=null;route=List.of();previous=null;issued=Vec3d.ZERO;stalled=0;visibilityTarget=null;sightRoute=false;}
-    boolean occluded(Vec3d target){
+    public void stop(){budget().release(actor.getUuid());search=null;space=null;route=List.of();pathOrigin=null;previous=null;issued=Vec3d.ZERO;stalled=0;visibilityTarget=null;sightRoute=false;}
+    private static boolean changed(GeometryChanges.Cursor cursor, Vec3d a, Vec3d b, int margin) {
+        if (cursor == null || a == null || b == null) return false;
+        if (!(a.lengthSquared()+b.lengthSquared() < 1e17)) return true;
+        return cursor.poll(MathHelper.floor(Math.min(a.x,b.x))-margin, MathHelper.floor(Math.min(a.y,b.y))-margin,
+                MathHelper.floor(Math.min(a.z,b.z))-margin, MathHelper.floor(Math.max(a.x,b.x))+margin,
+                MathHelper.floor(Math.max(a.y,b.y))+margin, MathHelper.floor(Math.max(a.z,b.z))+margin);
+    }
+
+    public boolean occluded(Vec3d target){
         currentFrame();
-        long tick=actor.getWorld().getTime();var origin=actor.getPos();
-        if(visibilityTarget==null||tick<visibilityAt-4||tick>=visibilityAt||target.squaredDistanceTo(visibilityTarget)>4||origin.squaredDistanceTo(visibilityOrigin)>4){
+        long tick=actor.getWorld().getTime();var origin=actor.getBoundingBox().getCenter();
+        if(visibilityTarget==null||tick<visibilityAt-4||tick>=visibilityAt||target.squaredDistanceTo(visibilityTarget)>4||origin.squaredDistanceTo(visibilityOrigin)>4
+                ||changed(sightChanges,visibilityOrigin,visibilityTarget,1)){
+            if(sightChanges!=null)sightChanges.reset();
             blockedSight=FlightRouteSpace.occluded(actor,target);visibilityAt=tick+4;visibilityTarget=target;visibilityOrigin=origin;
         }
         return blockedSight;
@@ -65,6 +97,14 @@ public final class DroneNavigation {
         if(actor.getWorld().isClient)return velocity;
         currentFrame();
         var centre=actor.getBoundingBox().getCenter();long tick=actor.getWorld().getTime();
+        // A changed passage also wakes a failed search during its cooldown. Bound
+        // restarts while a drill is running. Actual movement is swept every step.
+        if (pathOrigin != null && tick >= nextReplan && changed(pathChanges,pathOrigin,destination,
+                2 + MathHelper.ceil(Math.max(actor.getWidth(),actor.getHeight())*.5))) {
+            cancel(tick,0);
+            nextReplan = tick + 12;
+            pathOrigin = null;
+        }
         if(sightRoute&&!seekSight)cancel(tick,0);
         if(previous!=null&&issued.lengthSquared()>1e-5) {
             double progress=centre.subtract(previous).dotProduct(issued.normalize());
@@ -99,6 +139,8 @@ public final class DroneNavigation {
         }else if(route.isEmpty()&&(stalled>=3||seekSight)&&tick>=retryAt&&target.squaredDistanceTo(centre)>1) {
             if(budget().begin(actor.getUuid(),tick)) {
                 destination=target;sightRoute=seekSight;space=new FlightRouteSpace(actor);
+                pathOrigin=centre;
+                if(pathChanges!=null)pathChanges.reset();
                 var anchor=space.point(new BoundedFlightPath.Cell(0,0,0));
                 if(!space.clearActual(anchor.subtract(centre))){cancel(tick,20);var fallback=directBlocked?Vec3d.ZERO:velocity;previous=centre;issued=fallback;return fallback;}
                 var delta=target.subtract(anchor);if(delta.length()>24)delta=delta.normalize().multiply(24);

@@ -16,7 +16,7 @@ public final class BrickPages {
     // Both the hash chains and the LRU list use the atlas slot as the node ID.
     private final int[] buckets, chain, previous, next;
     private final long[] masks, lastFrame;
-    private final int uploadBudget;
+    private int uploadBudget;
     private int oldest, newest, size, uploads;
     private long frame;
 
@@ -48,7 +48,12 @@ public final class BrickPages {
         frame = 1;
     }
 
-    public void beginFrame() {
+    public void beginFrame() { beginFrame(uploadBudget); }
+
+    /** Changing the transfer rate does not evict resident pages or invalidate their slot IDs. */
+    public void beginFrame(int uploadBudget) {
+        if (uploadBudget < 0) throw new IllegalArgumentException("negative upload budget");
+        this.uploadBudget = uploadBudget;
         frame++;
         uploads = 0;
     }

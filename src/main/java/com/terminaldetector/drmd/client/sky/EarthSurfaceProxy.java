@@ -122,7 +122,7 @@ final class EarthSurfaceProxy {
                 var mesh = EarthObservationMesh.sample(-RADIUS, -RADIUS, 2 * RADIUS / CELL,
                         LunarTerrain.GROUND_MIN_Y, ContinuumTerrain.SURFACE_LIMIT_Y,
                         (x, z) -> observations.observedSurfaceY(x, z, 0),
-                        (x, z) -> observations.observedColour(x, z, 0));
+                        observations::earthColour);
                 if (epoch == worldEpoch && revision == observations.earthRevision()) {
                     ready = new SurfaceTiles(epoch, revision, mesh);
                 }

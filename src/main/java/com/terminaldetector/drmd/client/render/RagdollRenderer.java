@@ -22,7 +22,9 @@ import java.util.List;
 public final class RagdollRenderer extends EntityRenderer<RagdollEntity> {
 	private static final Identifier WHITE = Identifier.ofVanilla("textures/misc/white.png");
 
-	private static final Identifier TRIPOD = Identifier.of("drmd","textures/entity/tripod.png");
+	private static final Identifier SHAPES=Identifier.ofVanilla("textures/entity/enderman/enderman.png");
+    private final ModelPart[] infantry = new ModelPart[6];
+    private static final Identifier TRIPOD = Identifier.of("drmd","textures/entity/tripod.png");
 	private final ModelPart tripodRoot;
 	private final ModelPart[] tripodParts = new ModelPart[7];
 	private int tripodVariant = -1;
@@ -30,6 +32,15 @@ public final class RagdollRenderer extends EntityRenderer<RagdollEntity> {
 	public RagdollRenderer(EntityRendererFactory.Context context) {
 		super(context);
 		shadowRadius = .55f;
+        var model=context.getPart(net.minecraft.client.render.entity.model.EntityModelLayers.ENDERMAN);
+        var rig=com.terminaldetector.drmd.entity.model.ShapesWreckRig.create(1);
+        for(int i=0;i<infantry.length;i++){
+            var segment=rig.segments().get(i);
+            var part=infantry[i]=model.getChild(segment.id());
+            // Centre the private model part on the same OBB as the solver.
+            part.pivotX=part.pivotZ=0;
+            part.pivotY=i==0?-6:i==1?4:i<=3?-13:-15;
+        }
 		// Private baked copy. Live gait and charge animation never mutate a wreck.
 		tripodRoot = context.getPart(TripodRenderer.LAYER);
 		tripodParts[0] = tripodRoot.getChild("chassis");
@@ -99,7 +110,7 @@ public final class RagdollRenderer extends EntityRenderer<RagdollEntity> {
 		List<RagdollEntity.RenderPart> current = entity.currentRenderParts();
 		List<RagdollRig.Segment> segments = entity.rig().segments();
 		int count = Math.min(segments.size(), Math.min(previous.size(), current.size()));
-		VertexConsumer vertices = consumers.getBuffer(entity.tripodHull()?RenderLayer.getEntityCutoutNoCull(TRIPOD):RenderLayer.getEntitySolid(WHITE));
+		VertexConsumer vertices = consumers.getBuffer(entity.shapesHull()?RenderLayer.getEntityCutoutNoCull(SHAPES):entity.tripodHull()?RenderLayer.getEntityCutoutNoCull(TRIPOD):RenderLayer.getEntitySolid(WHITE));
 
 		if (entity.tripodHull()) prepareTripod(TripodWreckRig.variant(entity.hullScale()));
 		for (int i = 0; i < count; i++) {
@@ -119,7 +130,11 @@ public final class RagdollRenderer extends EntityRenderer<RagdollEntity> {
 					(float) b.rotation().z(), (float) b.rotation().w()), tickDelta);
 			matrices.multiply(rotation);
 
-            if(entity.tripodHull()){
+            if(entity.shapesHull()){
+                float scale=entity.hullScale();
+                matrices.scale(scale,-scale,-scale);
+                infantry[i].render(matrices,vertices,light,OverlayTexture.DEFAULT_UV);
+            }else if(entity.tripodHull()){
                 drawTripodPart(i,segment,entity.hullScale(),matrices,vertices,light);
             }else if(entity.flightHullKind()==null){
                 int colour=i==0?0xFF33434B:(i%2==0?0xFF9B382E:0xFF6F2B2B);

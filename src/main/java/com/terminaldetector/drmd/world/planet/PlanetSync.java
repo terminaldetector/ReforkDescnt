@@ -4,6 +4,7 @@ import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.world.gen2.MacroEntry;
 import com.terminaldetector.drmd.world.gen2.MacroWorld;
 import com.terminaldetector.drmd.world.scar.ScarMapState;
+import com.terminaldetector.drmd.world.sync.DimensionSyncState;
 import com.terminaldetector.drmd.forge.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -16,63 +17,77 @@ import java.util.List;
  * Tells clients what they need to draw the distant world: the seed, where it is burnt, and what has
  * been built on it.
  *
- * <p>The surface itself is a function of the seed ({@link PlanetMap}), so there are no heights and
- * no tints to send. Scars and landmarks are the two parts the world decides rather than computes,
- * and both change rarely — a reactor going up, a generator raising a locator — so this compares
- * counts a few times a minute instead of streaming anything.
+ * <p>The server tracks queue membership as well as history. Draining the last
+ * pending event must clear its marker even if the scar count has not changed.
  */
 public final class PlanetSync {
-	/** How often the scar set is compared against what clients were last told. */
-	private static final int CHECK_INTERVAL = 100;
-
-	private static int lastBroadcastScars = -1;
-	private static List<ModNetworking.PlanetPayload.Landmark> lastBroadcastLandmarks;
+	private static final int CHECK_INTERVAL = 20;
+	private static long lastScars = -1, lastLandings = -1;
+	private static ModNetworking.PlanetPayload lastSent;
 
 	private PlanetSync() {}
 
 	public static void reset() {
-		lastBroadcastScars = -1;
-		lastBroadcastLandmarks = null;
-        AuthoredOrbitalCatalogue.reset();
+		lastScars = lastLandings = -1;
+		lastSent = null;
+		AuthoredOrbitalCatalogue.reset();
 	}
 
-	/** Join: the client has nothing, so it gets the snapshot immediately. */
 	public static void pushTo(ServerPlayerEntity player) {
 		MinecraftServer server = player.getServer();
 		if (server == null) return;
-		ServerWorld overworld = server.getOverworld();
-		if (overworld == null) return;
-		ServerPlayNetworking.send(player, snapshot(overworld));
+		ServerWorld world = server.getOverworld();
+		if (world == null) return;
+		var payload = snapshot(world.getSeed(), ScarMapState.get(world),
+				DimensionSyncState.get(world), landmarks(world));
+		// A join may see a short-lived pending target between two equal broadcasts.
+		if (!payload.equals(lastSent)) lastSent = null;
+		ServerPlayNetworking.send(player, payload);
 	}
 
-	/** Server tick: re-send to everyone when a detonation has changed the picture. */
 	public static void tick(MinecraftServer server) {
-		if (server.getTicks() % CHECK_INTERVAL != 0) return;
-		ServerWorld overworld = server.getOverworld();
-		if (overworld == null) return;
-		int scars = ScarMapState.get(overworld).size();
-		var marks = landmarks(overworld);
-		if (scars == lastBroadcastScars && marks.equals(lastBroadcastLandmarks)) return;
-		lastBroadcastScars = scars;
-		lastBroadcastLandmarks = marks;
-		ModNetworking.PlanetPayload payload = snapshot(overworld,marks);
-		for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
+		if (server.getTicks() % CHECK_INTERVAL != 0 || server.getPlayerManager().getPlayerList().isEmpty()) return;
+		ServerWorld world = server.getOverworld();
+		if (world == null) return;
+		var scars = ScarMapState.get(world);
+		var sync = DimensionSyncState.get(world);
+		boolean changed = lastSent == null || scars.mapRevision() != lastScars || sync.landingRevision() != lastLandings;
+		if (!changed && server.getTicks() % 100 != 0) return;
+		var marks = landmarks(world);
+		if (!changed && marks.equals(lastSent.landmarks())) return;
+		lastScars = scars.mapRevision();
+		lastLandings = sync.landingRevision();
+		var payload = snapshot(world.getSeed(), scars, sync, marks);
+		if (payload.equals(lastSent)) return;
+		lastSent = payload;
+		for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList())
 			ServerPlayNetworking.send(player, payload);
-		}
 	}
 
-	private static ModNetworking.PlanetPayload snapshot(ServerWorld overworld) {
-        return snapshot(overworld,landmarks(overworld));
-    }
-
-    private static ModNetworking.PlanetPayload snapshot(ServerWorld overworld,List<ModNetworking.PlanetPayload.Landmark> landmarks) {
-		ScarMapState scars = ScarMapState.get(overworld);
-		List<Long> cells = new ArrayList<>(Math.min(scars.size(), ModNetworking.PlanetPayload.MAX_SCARS));
-		for (long key : scars.cells()) {
-			if (cells.size() >= ModNetworking.PlanetPayload.MAX_SCARS) break;
-			cells.add(key);
+	/** Aggregate coincident targets without touching either authoritative queue. */
+	static ModNetworking.PlanetPayload snapshot(long seed, ScarMapState scars, DimensionSyncState sync,
+			List<ModNetworking.PlanetPayload.Landmark> marks) {
+		var pending = new java.util.TreeSet<Long>();
+		for (var landing : sync.pendingTargets()) {
+			if (pending.size() == ModNetworking.PlanetPayload.MAX_PENDING) break;
+			addTarget(pending, landing.x(), landing.z());
 		}
-		return new ModNetworking.PlanetPayload(overworld.getSeed(), cells, landmarks);
+		for (long key : scars.pendingCells()) {
+			if (pending.size() == ModNetworking.PlanetPayload.MAX_PENDING) break;
+			addTarget(pending, (key >> 32) * ScarMapState.CELL + ScarMapState.CELL / 2,
+					(long) (int) key * ScarMapState.CELL + ScarMapState.CELL / 2);
+		}
+		int limit = ModNetworking.PlanetPayload.MAX_SCARS - pending.size();
+		var cells = new ArrayList<Long>(Math.min(scars.size(), limit));
+		// Retain recent events when the permanent history exceeds the packet budget.
+		int skip = Math.max(0, scars.size() - limit);
+		for (long key : scars.cells()) if (skip-- <= 0) cells.add(key);
+		return new ModNetworking.PlanetPayload(seed, cells, marks, List.copyOf(pending));
+	}
+
+	private static void addTarget(java.util.Set<Long> out, long x, long z) {
+		if (Math.abs(x) <= 29_999_980 && Math.abs(z) <= 29_999_980)
+			out.add((x << 32) | (z & 0xffffffffL));
 	}
 
 	/**

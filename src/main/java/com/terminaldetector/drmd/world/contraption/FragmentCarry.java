@@ -6,6 +6,11 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.d6.D6PhysicsBody;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.physics.PhysicsProfileState;
+import com.terminaldetector.drmd.physics.collision.BodyBounds;
+import com.terminaldetector.drmd.physics.collision.OrientedBox;
+import net.minecraft.entity.LivingEntity;
+import net.minecraft.util.TypeFilter;
+import net.minecraft.util.math.Box;
 import com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import net.minecraft.registry.RegistryKey;
@@ -23,6 +28,9 @@ import java.util.UUID;
  * The real gravity body remains the sole owner of its blocks throughout. */
 public final class FragmentCarry {
     private static final int MAX_CELLS = 4, TIMEOUT = 8;
+    // A timber pile may have more cells than a slab of stone of the same mass.
+    private static final int TOOL_CELLS = 64;
+    private static final double TOOL_MASS = 32, TOOL_RADIUS = 3;
     private static final Map<UUID, Grip> GRIPS = new HashMap<>();
     private static final Map<UUID, UUID> HOLDERS = new HashMap<>();
 
@@ -49,35 +57,67 @@ public final class FragmentCarry {
 
     private FragmentCarry() {}
 
-    static boolean held(UUID body) { return HOLDERS.containsKey(body); }
+    public static boolean held(UUID body) { return HOLDERS.containsKey(body) || PartGrip.held(body); }
 
     /** Same cheap selection filter on both sides. Server-only links and permissions follow separately. */
     public static boolean candidate(BlockBodyEntity body) {
-        if (body.getClass()!=BlockBodyEntity.class || !body.isAlive() || !body.physicsGravity()
+        return body.physicsGravity() && candidate(body,MAX_CELLS,MAX_CELLS,1.01);
+    }
+
+    private static boolean candidate(BlockBodyEntity body,int maxCells,double maxMass,double radiusSquared) {
+        if (body.getClass()!=BlockBodyEntity.class || !body.isAlive()
                 || body.isOrbitalConstruction() || body.hasVehicle() || body.hasPassengers()
                 || body.passengerGravity().lengthSquared()>0 || body.controlCore().bound()
-                || body.cells().isEmpty() || body.cells().size()>MAX_CELLS || !(body.physicsMass()<=MAX_CELLS+1e-6))
+                || body.cells().isEmpty() || body.cells().size()>maxCells || !(body.physicsMass()>0 && body.physicsMass()<=maxMass+1e-6))
             return false;
         // The tracking pivot can still be at the centre of a former larger body.
         // Measure compactness from the actual surviving material.
         var centre=body.localCentre();
         for (var cell:body.cells()) {
             var pos=cell.pos();
-            if (Vec3d.ofCenter(pos).squaredDistanceTo(centre.x(),centre.y(),centre.z())>1.01
+            if (Vec3d.ofCenter(pos).squaredDistanceTo(centre.x(),centre.y(),centre.z())>radiusSquared
                     || body.canUseLocalBlock(pos) || !BlastStructuralCollapse.inert(cell.state())) return false;
         }
         return true;
     }
 
     private static boolean permitted(ServerPlayerEntity player, BlockBodyEntity body) {
+        if (!player.getMainHandStack().isEmpty() || DescentPlayerData.get(player).isEnabled()
+                || com.terminaldetector.drmd.physics.GravyPhysics.held(body.getUuid())) return false;
+        return candidate(body) && free(player,body);
+    }
+
+    static boolean toolPermitted(ServerPlayerEntity player, BlockBodyEntity body) {
+        if (!candidate(body,TOOL_CELLS,TOOL_MASS,TOOL_RADIUS*TOOL_RADIUS) || !free(player,body))return false;
+        // A living passenger can be in an open cabin, standing on an untracked edge,
+        // or between contacts during a manoeuvre. Reject the entire oriented envelope,
+        // including its empty interior. Limit the actor query to the first obstruction.
+        var local=body.collider().bounds().orElse(null);
+        if (local==null)return false;
+        var hull=OrientedBox.local(local,body.massPosition(),body.localCentre(),body.rotation());
+        var bounds=hull.bounds();
+        var broad=new Box(BoardingSystem.mc(bounds.min()),BoardingSystem.mc(bounds.max())).expand(.1);
+        var occupants=new java.util.ArrayList<LivingEntity>(1);
+        player.getServerWorld().collectEntitiesByType(TypeFilter.instanceOf(LivingEntity.class),broad,
+                actor -> actor.isAlive() && !actor.isSpectator() && touches(hull,actor),occupants,1);
+        return occupants.isEmpty();
+    }
+
+    private static boolean touches(OrientedBox hull,LivingEntity actor) {
+        var b=actor.getBoundingBox().expand(.001);
+        var box=new BodyBounds(new Vec3(b.minX,b.minY,b.minZ),new Vec3(b.maxX,b.maxY,b.maxZ));
+        return hull.contact(OrientedBox.axisAligned(box),.08).isPresent();
+    }
+
+    private static boolean free(ServerPlayerEntity player, BlockBodyEntity body) {
         var world=player.getServerWorld();
         var mode=player.interactionManager.getGameMode();
         if ((mode!=GameMode.SURVIVAL && mode!=GameMode.CREATIVE) || !player.isAlive() || player.hasVehicle()
-                || player.isSleeping() || player.isUsingItem() || !player.getMainHandStack().isEmpty()
-                || DescentPlayerData.get(player).isEnabled() || body.getWorld()!=world
-                || !PhysicsProfileState.expanded(world) || !candidate(body)
+                || player.isSleeping() || player.isUsingItem()
+                || body.getWorld()!=world
+                || !PhysicsProfileState.expanded(world)
                 || BodyJointRegistry.get(world).containsBody(body.getUuid())) return false;
-        for (var actor:world.getPlayers()) {
+        for (var actor:BoardingSystem.players(world)) {
             var state=BoardingSystem.state(actor);
             if (state!=null && (state.support()==body.getId() || state.gravityOwner()==body.getId())) return false;
         }
@@ -90,7 +130,7 @@ public final class FragmentCarry {
 
     static boolean begin(ServerPlayerEntity player, BodyBlockInteraction.Target target, BodyBlockInteraction.Edit edit) {
         var body=target.body();
-        if (GRIPS.containsKey(player.getUuid()) || HOLDERS.containsKey(body.getUuid())
+        if (GRIPS.containsKey(player.getUuid()) || held(body.getUuid())
                 || !permitted(player,body) || body.physicsVelocity().lengthSquared()>144) return false;
         HOLDERS.put(body.getUuid(),player.getUuid());
         GRIPS.put(player.getUuid(),new Grip(player,target,edit));

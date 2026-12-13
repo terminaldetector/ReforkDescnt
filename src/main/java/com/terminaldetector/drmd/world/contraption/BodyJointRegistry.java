@@ -1,7 +1,7 @@
 package com.terminaldetector.drmd.world.contraption;
 
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
-import com.terminaldetector.drmd.physics.collision.BodyJointConstraint;
+import com.terminaldetector.drmd.physics.collision.BodyStepBudget;
 import com.terminaldetector.drmd.physics.collision.BodyBounds;
 import com.terminaldetector.drmd.physics.collision.AabbTree;
 import net.minecraft.nbt.*;
@@ -20,8 +20,23 @@ public final class BodyJointRegistry extends PersistentState {
     private final AabbTree<UUID> locationIndex=new AabbTree<>();
     private Map<UUID,Set<UUID>> endpoints=new HashMap<>();
     public static BodyJointRegistry get(ServerWorld world){return world.getPersistentStateManager().getOrCreate(new Type<>(BodyJointRegistry::new,BodyJointRegistry::fromNbt,null),"drmd_body_joints");}
-    public List<BodyJointLink> links(){return links.values().stream().sorted(Comparator.comparing(l->l.id().toString())).toList();}
-    public List<BodyJointLink> forBody(UUID body){return endpoints.getOrDefault(body,Set.of()).stream().map(links::get).sorted(Comparator.comparing(l->l.id().toString())).toList();}
+    // UUID strings sort by the unsigned halves. Keep the historical solver order
+    // without allocating strings or sorting unchanged endpoint sets each tick.
+    private static final Comparator<BodyJointLink> ORDER = (a,b) -> {
+        int high = Long.compareUnsigned(a.id().getMostSignificantBits(), b.id().getMostSignificantBits());
+        return high != 0 ? high : Long.compareUnsigned(a.id().getLeastSignificantBits(), b.id().getLeastSignificantBits());
+    };
+    private List<BodyJointLink> ordered;
+    private final Map<UUID,List<BodyJointLink>> incident = new HashMap<>();
+    public List<BodyJointLink> links() {
+        if (ordered == null) ordered = links.values().stream().sorted(ORDER).toList();
+        return ordered;
+    }
+    public List<BodyJointLink> forBody(UUID body) {
+        var ids = endpoints.get(body);
+        if (ids == null) return List.of();
+        return incident.computeIfAbsent(body, ignored -> ids.stream().map(links::get).sorted(ORDER).toList());
+    }
     /** Last real complete volume, retained when an endpoint unloads. Numeric data only;
      * it locates loading requests, never creates bodies or assigns a restored pose. */
     public Optional<BodyBounds> lastBounds(UUID body){return Optional.ofNullable(locations.get(body));}
@@ -44,8 +59,10 @@ public final class BodyJointRegistry extends PersistentState {
     public void add(ServerWorld world,BlockBodyEntity a,BlockBodyEntity b,BodyJointLink link) {
         if(!world.getServer().isOnThread()||a.getWorld()!=world||b.getWorld()!=world||a==b||a.isRemoved()||b.isRemoved()
             ||!link.a().body().equals(a.getUuid())||!link.b().body().equals(b.getUuid())
-            ||a.getLocalBlock(link.a().cell()).isAir()||b.getLocalBlock(link.b().cell()).isAir())throw new IllegalArgumentException("live material endpoints in the same world required");
-        var loaded=BodySpatialIndex.loaded(world);if(!loaded.contains(a)||!loaded.contains(b))throw new IllegalArgumentException("unspawned NBT clones cannot own live joints");
+            ||!link.a().supportedBy(a)||!link.b().supportedBy(b))throw new IllegalArgumentException("live material endpoints in the same world required");
+        if (BodySpatialIndex.find(world, a.getUuid()).orElse(null) != a
+                || BodySpatialIndex.find(world, b.getUuid()).orElse(null) != b)
+            throw new IllegalArgumentException("unspawned NBT clones cannot own live joints");
         if(links.containsKey(link.id())||links.size()>=MAX_JOINTS||forBody(a.getUuid()).size()>=MAX_PER_BODY||forBody(b.getUuid()).size()>=MAX_PER_BODY)throw new IllegalArgumentException("joint admission exceeded");
         var next=new LinkedHashMap<>(links);next.put(link.id(),link);replace(next,Map.of(link.id(),world.getTime()+1));rememberLocation(a);rememberLocation(b);
     }
@@ -56,20 +73,59 @@ public final class BodyJointRegistry extends PersistentState {
     }
     public boolean remove(UUID id){if(!links.containsKey(id))return false;var next=new LinkedHashMap<>(links);next.remove(id);replace(next);return true;}
     public void removeBody(UUID body){if(!containsBody(body))return;var next=new LinkedHashMap<>(links);for(var link:forBody(body))next.remove(link.id());replace(next);}
+    /** Capture the old velocity field before rebasing or removing the final mass. */
+    record Motion(Vec3 centre, Vec3 velocity, Vec3 spin) {
+        static Motion of(BlockBodyEntity owner) {
+            return new Motion(owner.massPosition(), owner.physics().linearVelocity(), owner.physics().angularVelocity());
+        }
+
+        Vec3 at(Vec3 point) { return velocity.plus(spin.cross(point.minus(centre))); }
+    }
+
     /** Called only after a successful atomic local edit. Anchors follow their actual cells. */
-    public void materialChanged(BlockBodyEntity original,List<BlockBodyEntity> fragments) {
+    void materialChanged(BlockBodyEntity original, List<BlockBodyEntity> fragments, Motion before) {
         var affected=forBody(original.getUuid());if(affected.isEmpty())return;
         var next=new LinkedHashMap<>(links);boolean changed=false;
+        var releases = new LinkedHashMap<UUID, Motion>();
+        var world = (ServerWorld) original.getWorld();
         for(var link:affected) {
             BodyJointLink.Endpoint a=migrate(link.a(),original,fragments),b=migrate(link.b(),original,fragments);
-            if(a==null||b==null){next.remove(link.id());changed=true;}
+            if (a == null || b == null) {
+                next.remove(link.id());
+                changed = true;
+                // A newly assembled, still idle child can lose its bearing in the
+                // admission tick, before the joint solver has ever advanced it.
+                if (!active(link.id(), world.getTime()) && endpoints.get(link.b().body()).size() == 1) {
+                    var carrier = link.a().body().equals(original.getUuid()) ? before
+                            : BodySpatialIndex.find(world, link.a().body()).map(Motion::of).orElse(null);
+                    if (carrier != null) releases.put(link.b().body(), carrier);
+                }
+            }
             else if(!a.equals(link.a())||!b.equals(link.b())){next.put(link.id(),new BodyJointLink(link.id(),a,b,link.kind(),link.lower(),link.upper(),link.speed(),link.motorForce(),link.breakForce(),link.breakTorque(),link.collideConnected(),link.blockDriven()));changed=true;}
         }
-        if(changed)replace(next);rememberLocation(original);for(var fragment:fragments)rememberLocation(fragment);
+        if(changed)replace(next);
+        releases.forEach((id, carrier) -> BodySpatialIndex.find(world, id).ifPresent(body -> release(body, carrier)));
+        rememberLocation(original);for(var fragment:fragments)rememberLocation(fragment);
     }
+
+    private static void release(BlockBodyEntity child, Motion carrier) {
+        var physics = child.physics();
+        // Solved bodies, moving blueprints and external impulses already own their
+        // instantaneous world momentum (including independent hinge/slider motion).
+        if (child.isRemoved() || child.cells().isEmpty() || child.hasSimulatedPhysics()
+                || physics.linearVelocity().lengthSquared() != 0 || physics.angularMomentum().lengthSquared() != 0) return;
+        // Evaluating the rigid velocity field at the new COM is exactly v(anchor)
+        // + omega x (COM - anchor). Assign once, never stack it on existing motion.
+        var velocity = carrier.at(child.massPosition());
+        if (velocity.lengthSquared() > BodyStepBudget.MAX_LINEAR_SPEED * BodyStepBudget.MAX_LINEAR_SPEED)
+            velocity = velocity.normalized().scaled(BodyStepBudget.MAX_LINEAR_SPEED);
+        physics.withLinearVelocity(velocity).withAngularVelocity(carrier.spin());
+        child.publishPhysicsState();
+    }
+
     private static BodyJointLink.Endpoint migrate(BodyJointLink.Endpoint endpoint,BlockBodyEntity original,List<BlockBodyEntity> fragments) {
-        if(!endpoint.body().equals(original.getUuid())||!original.getLocalBlock(endpoint.cell()).isAir())return endpoint;
-        for(var body:fragments)if(!body.getLocalBlock(endpoint.cell()).isAir())return endpoint.on(body.getUuid());
+        if(!endpoint.body().equals(original.getUuid())||endpoint.supportedBy(original))return endpoint;
+        for(var body:fragments)if(endpoint.supportedBy(body))return endpoint.on(body.getUuid());
         return null;
     }
     private void replace(Map<UUID,BodyJointLink> next){replace(next,Map.of());}
@@ -77,6 +133,8 @@ public final class BodyJointRegistry extends PersistentState {
         var times=new HashMap<UUID,Long>();for(var id:next.keySet())times.put(id,updates.getOrDefault(id,starts.getOrDefault(id,Long.MIN_VALUE)));
         var index=new HashMap<UUID,Set<UUID>>();
         for(var link:next.values())for(var body:List.of(link.a().body(),link.b().body()))index.computeIfAbsent(body,k->new HashSet<>()).add(link.id());
+        ordered = null;
+        incident.clear();
         links=next;endpoints=index;starts=times;for(var id:List.copyOf(locations.keySet()))if(!index.containsKey(id)){locations.remove(id);locationIndex.remove(id);}markDirty();
     }
     public static BodyJointRegistry fromNbt(NbtCompound n,RegistryWrapper.WrapperLookup lookup) {

@@ -117,15 +117,25 @@ public final class MechanicalBearingSystem {
             var snapshot=access.readIfLoaded(cursor);
             if(snapshot.isEmpty()){message(player,"selection_blocked");return false;}
             var state=snapshot.get();if(state.isAir())continue;
-            boolean carved=state.getBlock() instanceof com.terminaldetector.drmd.world.micro.CarvedBlock;
+            if (!world.canPlayerModifyAt(player,cursor)) {message(player,"selection_blocked");return false;}
+            if (CreateAssembly.protectedComponent(state)) {message(player,"create_component");return false;}
+            boolean carved = CreateAssembly.ownsGeometry(state);
             hasCuts |= carved;
-            if(!world.canPlayerModifyAt(player,cursor)||(!carved&&(state.hasBlockEntity()||!BlockBodyEntity.supports(state)))||state.getHardness(world,cursor)<0){message(player,"selection_blocked");return false;}
+            if((!carved&&(state.hasBlockEntity()||!BlockBodyEntity.supports(state)))||state.getHardness(world,cursor)<0){message(player,"selection_blocked");return false;}
             cells.put(cursor.toImmutable(),state);
         }
-        boolean connected=hasCuts ? CreateAssembly.connected(world,cells,previous.corner(),corner)
-                : CreateAssembly.connected(cells.keySet(),previous.corner(),corner);
-        if(!connected){message(player,"selection_blocked");return false;}
+        if (hasCuts) {
+            var selection = CreateAssembly.checkSelection(world, cells, previous.corner(), corner);
+            if (selection != CreateAssembly.Selection.READY) {
+                message(player, selection == CreateAssembly.Selection.LOCKED_CUT ? "cut_locked" : "cut_disconnected");
+                return false;
+            }
+        } else if (!CreateAssembly.connected(cells.keySet(),previous.corner(),corner)) {
+            message(player,"selection_blocked");
+            return false;
+        }
         try{BlockBodyEntity.assembleSelection(world,cells);message(player,"assembled");return true;}
+        catch(CreateAssembly.GlueConflict glue){message(player,"create_glue");return false;}
         catch(IllegalArgumentException|IllegalStateException invalid){message(player,"selection_blocked");return false;}
     }
     /** Public assembly primitive: material anchors must already meet; never move either body. */

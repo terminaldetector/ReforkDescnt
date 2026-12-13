@@ -169,7 +169,31 @@ public final class ModNetworking {
 	 * boxes to describe and kilobytes to transmit.
 	 */
 	public record PlanetPayload(long seed, java.util.List<Long> scarCells,
-								java.util.List<Landmark> landmarks) implements CustomPayload {
+								java.util.List<Landmark> landmarks, java.util.List<Long> pendingColumns) implements CustomPayload {
+		public PlanetPayload(long seed, java.util.List<Long> scarCells, java.util.List<Landmark> landmarks) {
+			this(seed, scarCells, landmarks, java.util.List.of());
+		}
+
+		// Preserve the Sol 33 packet layout. A scar cell is within ±937500 on either
+		// axis, hence the high 12 bits of its packed key can only be 0 or 0xfff.
+		// Older renderers ignore out-of-world keys. New ones recover both signed
+		// block coordinates without mislabelling predicted impacts as burnt terrain.
+		private static final long PENDING = 0x5a30000000000000L;
+		private static final long COORD = (1L << 26) - 1;
+		public static final int MAX_PENDING = 1024;
+		private static long wireColumn(long point) {
+			int x = (int) (point >> 32), z = (int) point;
+			if (Math.abs((long) x) > 29_999_980 || Math.abs((long) z) > 29_999_980)
+				throw new IllegalArgumentException("Impact beyond world boundary");
+			return PENDING | ((x & COORD) << 26) | (z & COORD);
+		}
+
+		private static long readColumn(long wire) {
+			long x = (wire << 12) >> 38;
+			long z = (wire << 38) >> 38;
+			return (x << 32) | (z & 0xffffffffL);
+		}
+
 		public record Landmark(int x, int y, int z, int sizeX, int sizeY, int sizeZ,
 							   int colour, int kind) {}
 
@@ -182,8 +206,10 @@ public final class ModNetworking {
 		public static final PacketCodec<RegistryByteBuf, PlanetPayload> CODEC = PacketCodec.of(
 				(payload, buf) -> {
 					buf.writeLong(payload.seed);
-					int n = Math.min(payload.scarCells.size(), MAX_SCARS);
-					buf.writeVarInt(n);
+					int p = Math.min(payload.pendingColumns.size(), MAX_PENDING);
+					int n = Math.min(payload.scarCells.size(), MAX_SCARS - p);
+					buf.writeVarInt(n + p);
+					for (int i = 0; i < p; i++) buf.writeLong(wireColumn(payload.pendingColumns.get(i)));
 					for (int i = 0; i < n; i++) {
 						buf.writeLong(payload.scarCells.get(i));
 					}
@@ -203,12 +229,17 @@ public final class ModNetworking {
 				},
 				buf -> {
 					long seed = buf.readLong();
-					int n = Math.min(buf.readVarInt(), MAX_SCARS);
+					int n = buf.readVarInt();
+					if (n < 0 || n > MAX_SCARS) throw new IllegalArgumentException("Invalid planet cell count");
 					java.util.ArrayList<Long> cells = new java.util.ArrayList<>(n);
+					java.util.ArrayList<Long> pending = new java.util.ArrayList<>();
 					for (int i = 0; i < n; i++) {
-						cells.add(buf.readLong());
+						long key = buf.readLong();
+						if (key >>> 52 != PENDING >>> 52) cells.add(key);
+						else if (pending.size() < MAX_PENDING) pending.add(readColumn(key));
 					}
-					int m = Math.min(buf.readVarInt(), MAX_LANDMARKS);
+					int m = buf.readVarInt();
+					if (m < 0 || m > MAX_LANDMARKS) throw new IllegalArgumentException("Invalid planet landmark count");
 					java.util.ArrayList<Landmark> marks = new java.util.ArrayList<>(m);
 					for (int i = 0; i < m; i++) {
 						marks.add(new Landmark(
@@ -216,7 +247,7 @@ public final class ModNetworking {
 								buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
 								buf.readInt(), buf.readVarInt()));
 					}
-					return new PlanetPayload(seed, cells, marks);
+					return new PlanetPayload(seed, cells, marks, pending);
 				}
 		);
 		@Override public Id<? extends CustomPayload> getId() { return ID; }

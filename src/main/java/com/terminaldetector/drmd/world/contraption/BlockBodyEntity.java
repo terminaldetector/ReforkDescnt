@@ -635,6 +635,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             for (var fragment : fragments) fragment.materialTransfer = false;
         }
         try {
+            var joints = BodyJointRegistry.get(world);
+            var motion = joints.containsBody(getUuid()) ? BodyJointRegistry.Motion.of(this) : null;
             mutateLocalBlocks(changes);
             if(shapePatches.size()+changes.size()>=PATCH_LIMIT)resetShapeBaseline();
             else {
@@ -644,8 +646,11 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                 var tag=new NbtCompound();tag.putLong("base",baseRevision);tag.putLong("revision",shapeRevision);tag.put("edits",shapePatches.copy());dataTracker.set(PATCHES,tag);
             }
             dataTracker.set(POSE,pose());velocityModified=true;
+            // Entity removal untracks all joints. Resolve material ownership first,
+            // including the case where the last support was the whole carrier.
+            joints.materialChanged(this, fragments, motion);
+            BodyJointSystem.materialChanged(this,fragments);
             if(cells.isEmpty())discard();
-            BodyJointRegistry.get(world).materialChanged(this,fragments);BodyJointSystem.materialChanged(this,fragments);
         }catch(RuntimeException failure) {
             fragments.forEach(BlockBodyEntity::discard);
             if(saved!=null){readNbt(saved);previousPhysicsPosition=savedPrevious;previousRotation=savedTurn;pendingTorque=savedTorque;physicsTick=savedTick;publishPhysicsState();}
@@ -1012,8 +1017,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         }
         if (original.isEmpty()) throw new IllegalArgumentException("Empty selection");
         var seed = original.keySet().iterator().next();
-        if (hasCreate && !CreateAssembly.connected(original.keySet(), seed, seed))
-            throw new IllegalArgumentException("Select a single connected structure");
+        if (hasCreate && !CreateAssembly.connected(world, original, seed, seed))
+            throw new IllegalArgumentException("Create assembly requires dry, transferable blocks joined across the remaining material");
         return assembleSelection(world,original);
     }
     /** Local blueprint construction for the existing BlockBody runtime. No temporary world

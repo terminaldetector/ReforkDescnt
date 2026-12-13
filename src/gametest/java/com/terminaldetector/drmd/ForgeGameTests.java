@@ -45,6 +45,7 @@ public final class ForgeGameTests {
         event.register(HyRenderGameTests.class);
         event.register(RubbleGameTests.class);
         event.register(WorldChiselGameTests.class);
+        event.register(BodyJointReleaseGameTests.class);
         event.register(TripodPhysicsGameTests.class);
         event.register(TripodCargoGameTests.class);
         event.register(UfoBeaconGameTests.class);
@@ -52,6 +53,7 @@ public final class ForgeGameTests {
         event.register(CitadelWingGameTests.class);
         event.register(com.terminaldetector.drmd.world.orbit.CitadelMountGameTests.class);
         event.register(FragmentRotationGameTests.class);
+        event.register(PartGripGameTests.class);
         event.register(FlyingTripodGameTests.class);
         event.register(SupporterGameTests.class);
         event.register(UnifiedInventoryGameTests.class);

@@ -39,17 +39,33 @@ public final class BodyJointSystem {
      * integration, motor budget or pose advancement is repeated after the world solve. */
     public static void reconcileImpulse(ServerWorld world,BlockBodyEntity seed) {
         if(!world.getServer().isOnThread())throw new IllegalStateException("server-owned joint impulses required");
-        var registry=BodyJointRegistry.get(world);var bodies=new HashMap<UUID,BlockBodyEntity>();for(var b:BodySpatialIndex.loaded(world))bodies.put(b.getUuid(),b);
-        if(bodies.get(seed.getUuid())!=seed)return;
-        var queue=new ArrayDeque<UUID>();var seen=new HashSet<UUID>();var links=new LinkedHashMap<UUID,BodyJointLink>();queue.add(seed.getUuid());seen.add(seed.getUuid());
-        while(!queue.isEmpty())for(var link:registry.forBody(queue.removeFirst()))if(registry.active(link.id(),world.getTime())&&bodies.containsKey(link.a().body())&&bodies.containsKey(link.b().body())) {
-            links.put(link.id(),link);for(var id:List.of(link.a().body(),link.b().body()))if(seen.add(id))queue.addLast(id);
+        if (BodySpatialIndex.find(world,seed.getUuid()).orElse(null) != seed) return;
+        var registry=BodyJointRegistry.get(world);
+        if (!registry.containsBody(seed.getUuid())) {seed.publishPhysicsState();return;}
+        var bodies=new LinkedHashMap<UUID,BlockBodyEntity>();
+        var queue=new ArrayDeque<UUID>();
+        var links=new LinkedHashMap<UUID,BodyJointLink>();
+        bodies.put(seed.getUuid(),seed);
+        queue.add(seed.getUuid());
+        while(!queue.isEmpty()) {
+            UUID here=queue.removeFirst();
+            for(var link:registry.forBody(here)) {
+                if(links.containsKey(link.id()) || !registry.active(link.id(),world.getTime())) continue;
+                UUID other=link.a().body().equals(here) ? link.b().body() : link.a().body();
+                if(!bodies.containsKey(other)) {
+                    var next=BodySpatialIndex.find(world,other).orElse(null);
+                    if(next==null) continue;
+                    bodies.put(other,next);
+                    queue.add(other);
+                }
+                links.put(link.id(),link);
+            }
         }
         var constraints=new LinkedHashMap<UUID,BodyJointConstraint>();
         for(var link:links.values()){var a=bodies.get(link.a().body());var b=bodies.get(link.b().body());constraints.put(link.id(),BodyJointConstraint.velocityOnly(a.physics(),b.physics(),link.bind(a,b),.05));}
         for(int pass=0;pass<32;pass++)for(var constraint:constraints.values())constraint.solve();
         for(var e:constraints.entrySet())if(e.getValue().broken())registry.remove(e.getKey());
-        for(var id:seen)bodies.get(id).publishPhysicsState();
+        bodies.values().forEach(BlockBodyEntity::publishPhysicsState);
     }
     public static Stats stats(ServerWorld world){return LAST.getOrDefault(world,new Stats(0,0,0,0));}
     /** Continue a rewound contact island through its remaining time. Forces and motor work
@@ -80,14 +96,18 @@ public final class BodyJointSystem {
     public static int solve(ServerWorld world) {
         if(!world.getServer().isOnThread())throw new IllegalStateException("server-owned joint phase required");
         var pending=PENDING.remove(world);if(pending==null||pending.isEmpty())return 0;
-        var registry=BodyJointRegistry.get(world);var adjacency=new HashMap<UUID,List<BodyJointLink>>();
-        for(var link:registry.links())if(registry.active(link.id(),world.getTime()))for(var id:List.of(link.a().body(),link.b().body()))adjacency.computeIfAbsent(id,k->new ArrayList<>()).add(link);
+        var registry=BodyJointRegistry.get(world);
         var visited=new HashSet<UUID>();int islands=0,steps=0,paused=0,broken=0;
         for(var seed:pending.keySet().stream().sorted(Comparator.comparing(UUID::toString)).toList()) {
             if(!visited.add(seed))continue;islands++;var ids=new LinkedHashSet<UUID>();var queue=new ArrayDeque<UUID>();var links=new LinkedHashMap<UUID,BodyJointLink>();queue.add(seed);
             while(!queue.isEmpty()) {
                 var id=queue.removeFirst();ids.add(id);
-                for(var link:adjacency.getOrDefault(id,List.of())){links.put(link.id(),link);for(var end:List.of(link.a().body(),link.b().body()))if(visited.add(end))queue.add(end);}
+                for(var link:registry.forBody(id)) {
+                    if(!registry.active(link.id(),world.getTime())) continue;
+                    links.put(link.id(),link);
+                    var other=link.a().body().equals(id) ? link.b().body() : link.a().body();
+                    if(visited.add(other))queue.add(other);
+                }
             }
             var bodies=new LinkedHashMap<UUID,BlockBodyEntity>();boolean ready=true;
             for(var id:ids) {
@@ -97,7 +117,16 @@ public final class BodyJointSystem {
             if(!ready){bodies.values().forEach(BlockBodyEntity::pauseJointMotion);bodies.values().forEach(registry::rememberLocation);paused++;continue;}
             for(var iterator=links.entrySet().iterator();iterator.hasNext();){
                 var entry=iterator.next();var link=entry.getValue();
-                var updated=com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingSystem.refresh(world,link,bodies.get(link.a().body()),bodies.get(link.b().body()));
+                var a = bodies.get(link.a().body());
+                var b = bodies.get(link.b().body());
+                // Old saves could bind a link to a hole in an otherwise occupied
+                // cell. Only conclude that a support is missing once both ends load.
+                if (!link.a().supportedBy(a) || !link.b().supportedBy(b)) {
+                    if (registry.remove(link.id())) broken++;
+                    iterator.remove();
+                    continue;
+                }
+                var updated=com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingSystem.refresh(world,link,a,b);
                 if(updated==null)iterator.remove();else entry.setValue(updated);
             }
             double remaining=.05;boolean stop=false;

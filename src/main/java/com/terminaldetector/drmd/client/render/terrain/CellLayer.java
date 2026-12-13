@@ -43,6 +43,9 @@ final class CellLayer extends RenderLayer {
     @Override public void draw(BuiltBuffer buffer) {
         int previous = RenderSystem.getShaderTexture(1);
         try {
+            // A layer change may flush multiple times in one frame. Submit the exact
+            // masks acquired so far before any queued proxy can sample its page.
+            ATLAS.flush();
             RenderSystem.setShaderTexture(1, ATLAS.texture());
             super.draw(buffer);
             if (!reported) {

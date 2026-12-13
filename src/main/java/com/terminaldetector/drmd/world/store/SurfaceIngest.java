@@ -482,6 +482,7 @@ public final class SurfaceIngest {
 	 */
 	public static void onGroundChanged(ServerWorld world, BlockPos pos) {
 		if (!CubicAvailability.onWorldThread(world)) return;
+        com.terminaldetector.drmd.world.geometry.TerrainChanges.committed(world, pos);
         com.terminaldetector.drmd.world.planet.AuthoredOrbitalCatalogue.changed(world,pos);
 		SurfaceStore live = store;
 		if (live == null || world != storeWorld) return;

@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.world.contraption;
 
+import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import net.minecraft.block.BlockState;
 import net.minecraft.registry.Registries;
 import net.minecraft.server.world.ServerWorld;
@@ -76,24 +77,52 @@ public final class CreateAssembly {
         return GIRDER.equals(Registries.BLOCK.getId(state.getBlock()));
     }
 
+    /** Create 6 cannot answer movement or collision queries over a partial mask in
+     * contraption space. Reject the carrier even when its BE is absent, read-only or
+     * waiting to be loaded. A state-only fallback must never restore an intact cube. */
+    public static boolean ownsGeometry(BlockState state) {
+        return state.getBlock() instanceof CarvedBlock;
+    }
+
+    /** A retained island can be taken by BlockBody only after reading a complete,
+     * authoritative mask. This check never creates an entity or loads a column. */
+    public static boolean canTransferCut(ServerWorld world, BlockPos pos, BlockState state) {
+        if (!ownsGeometry(state)) return false;
+        var contacts = new BlastStructuralCollapse.Contacts();
+        return contacts.observe(world, pos, state) && contacts.movable(pos, state);
+    }
+
+    public static boolean protectedComponent(BlockState state) {
+        return classify(state) == Kind.PROTECTED;
+    }
+
     /** Manual selection only. Physical fragments and blueprints can deliberately have gaps. */
     public static boolean connected(Set<BlockPos> cells, BlockPos first, BlockPos last) {
         return connected(cells, first, last, (p,q) -> true);
     }
 
-    /** Inert selections may include rigid cuts. A shared grid face alone cannot span an opening. */
+    public enum Selection { READY, LOCKED_CUT, DISCONNECTED }
+
     public static boolean connected(ServerWorld world, java.util.Map<BlockPos,BlockState> cells,
                                     BlockPos first, BlockPos last) {
+        return checkSelection(world, cells, first, last) == Selection.READY;
+    }
+
+    /** Inert selections may include rigid cuts. Resolve owner and contact topology
+     * in the same pass, including a specific refusal for unavailable geometry. */
+    public static Selection checkSelection(ServerWorld world, java.util.Map<BlockPos,BlockState> cells,
+                                           BlockPos first, BlockPos last) {
         var contacts = new BlastStructuralCollapse.Contacts();
         boolean split = false;
         for (var entry : cells.entrySet()) {
-            if (entry.getValue().getBlock() instanceof com.terminaldetector.drmd.world.micro.CarvedBlock
-                    && (!contacts.observe(world,entry.getKey(),entry.getValue())
-                        || !contacts.movable(entry.getKey(),entry.getValue()))) return false;
+            if (!ownsGeometry(entry.getValue())) continue;
+            if (!contacts.observe(world, entry.getKey(), entry.getValue())
+                    || !contacts.movable(entry.getKey(), entry.getValue())) return Selection.LOCKED_CUT;
             split |= contacts.parts(entry.getKey()).length > 1;
         }
-        if (split) return connectedParts(cells, first, last, contacts);
-        return connected(cells.keySet(), first, last, (p,q) -> contacts.touching(p,cells.get(p),q,cells.get(q)));
+        boolean joined = split ? connectedParts(cells, first, last, contacts)
+                : connected(cells.keySet(), first, last, (p,q) -> contacts.touching(p,cells.get(p),q,cells.get(q)));
+        return joined ? Selection.READY : Selection.DISCONNECTED;
     }
 
     /** A neighbouring beam can connect two halves of one selected brick. Both halves
@@ -151,6 +180,11 @@ public final class CreateAssembly {
         return remaining.isEmpty();
     }
 
+    /** The manual assembly UI can distinguish this refusal from a mask or load failure. */
+    public static final class GlueConflict extends IllegalArgumentException {
+        private GlueConflict() { super("Remove Create super glue before assembly"); }
+    }
+
     // Super glue is a separate entity and may cover vanilla blocks only. Like Create,
     // test the block centre so a neighbouring glue box touching a face does not veto it.
     static void rejectGlue(ServerWorld world, Set<BlockPos> cells, BlockPos min, BlockPos max) {
@@ -161,7 +195,7 @@ public final class CreateAssembly {
             GLUE.equals(Registries.ENTITY_TYPE.getId(e.getType())) && bounds.intersects(e.getBoundingBox()));
         for (var entity : glue)
             if (coversCell(entity.getBoundingBox(), cells))
-                throw new IllegalArgumentException("Remove Create super glue before assembly");
+                throw new GlueConflict();
     }
 
     static boolean coversCell(Box box, Set<BlockPos> cells) {

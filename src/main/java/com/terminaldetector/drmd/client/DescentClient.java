@@ -168,7 +168,7 @@ public class DescentClient {
 					context.client().execute(() -> {
 						if (receivingConnection == null || context.client().getNetworkHandler() != receivingConnection) return;
 						com.terminaldetector.drmd.client.planet.PlanetClientState.INSTANCE.apply(
-								payload.seed(), payload.scarCells(), horizonLandmarks(payload));
+								payload.seed(), payload.scarCells(), horizonLandmarks(payload), payload.pendingColumns());
 					});
 				});
 

@@ -38,6 +38,13 @@ public class ScarMapState extends PersistentState {
 
 	private final LinkedHashSet<Long> scars = new LinkedHashSet<>();
     private final LinkedHashSet<Long> pending = new LinkedHashSet<>();
+    private long mapRevision;
+
+    /** Retry rotation is not a visual change. Server thread, current session only. */
+    public long mapRevision() { return mapRevision; }
+    public java.util.Collection<Long> pendingCells() {
+        return java.util.Collections.unmodifiableCollection(pending);
+    }
 
 	public static ScarMapState get(ServerWorld overworld) {
 		PersistentStateManager mgr = overworld.getPersistentStateManager();
@@ -91,6 +98,7 @@ public class ScarMapState extends PersistentState {
     private void record(long key, boolean schedule) {
         if (!scars.add(key)) return;
         if (schedule) pending.add(key);
+        mapRevision++;
         trim();
         markDirty();
     }
@@ -105,6 +113,7 @@ public class ScarMapState extends PersistentState {
         if (Math.abs(x) > 29_999_980 || Math.abs(z) > 29_999_980
                 || new MeteorLanding((int)x, (int)z, 2).resolveScar(world)) {
             pending.remove(key);
+            mapRevision++;
             markDirty();
         } else {
             pending.addLast(key);

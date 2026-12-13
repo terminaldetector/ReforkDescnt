@@ -203,6 +203,7 @@ public final class GravyPhysics {
 		double totalMass = 0;
 		for (Entity target : candidates) {
 			if (!canGrab(target) || target.getWorld() != player.getWorld() || !seen.add(target.getUuid())) continue;
+            if (com.terminaldetector.drmd.world.contraption.FragmentCarry.held(target.getUuid())) continue;
 			var other = HELD_MOBS.get(target.getUuid());
 			if (other != null && !other.owner().equals(player.getUuid())) continue;
 			double mass = massOf(target);

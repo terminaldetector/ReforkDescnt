@@ -29,7 +29,9 @@
           "{\"translate\":\"book.drmd.blockbody.recipe_rotary\"}",
           "{\"translate\":\"book.drmd.blockbody.recipe_linear\"}",
           "{\"translate\":\"book.drmd.blockbody.carved\"}",
-          "{\"translate\":\"book.drmd.blockbody.landing\"}"
+          "{\"translate\":\"book.drmd.blockbody.landing\"}",
+          "{\"translate\":\"book.drmd.blockbody.grip\"}",
+          "{\"translate\":\"book.drmd.blockbody.create\"}"
         ]
       }
     }
