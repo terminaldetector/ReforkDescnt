@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.client.portal;
 
+import com.terminaldetector.drmd.client.compat.OptiFineBridge;
+
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.sky.SkyContinuum;
@@ -81,14 +83,17 @@ public final class OffscreenWorldView {
     public static void renderCompletedFrame(WorldRenderer renderer, RenderTickCounter tickCounter, Camera camera,
                                             GameRenderer gameRenderer, LightmapTextureManager lightmap,
                                             Matrix4f position, Matrix4f projection) {
-        if (busy() || gameRenderer.isRenderingPanorama()) return;
+        // In the J1 shader pipeline this hook still targets the deferred framebuffer.
+        // The later composite clears depth. Neither point admits another world render.
+        if (busy() || gameRenderer.isRenderingPanorama() || OptiFineBridge.mode().ownsSky()) return;
         boolean surfaces = !failedView && (DescentConfig.portalSeeThrough || DescentConfig.mirrorReflection)
                 && (PortalSeeThroughRenderer.scannedCount() != 0 || MirrorReflectionRenderer.scannedCount() != 0);
         if (!surfaces && !GuidedMissileClient.wantsVideo()) return;
         var frame = new Frame(renderer, tickCounter, camera, gameRenderer, lightmap,
                 new Matrix4f(framePosition == null ? position : framePosition),
                 new Matrix4f(frameProjection == null ? projection : frameProjection));
-        packView = SkyContinuum.shaderPackActive();
+        // Fast Render may batch the primary view. Use the existing isolated terrain preview.
+        packView = SkyContinuum.shaderPackActive() || OptiFineBridge.mode()==OptiFineBridge.Mode.FAST_RENDER;
         PortalShaderBridge.beginFrame(packView);
         if (GuidedMissileClient.wantsVideo()) GuidedMissileClient.capture(frame, packView);
         if (!surfaces) return;

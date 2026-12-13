@@ -67,7 +67,7 @@ public final class UngravitySetup {
         try (var contents = Files.list(dir)) { return contents.findAny().isPresent(); }
     }
 
-    static void checkProfile(Path root, List<Entry> entries, TLauncher activation) throws IOException {
+    static boolean checkProfile(Path root, List<Entry> entries, TLauncher activation, String loader) throws IOException {
         if (root.getParent() == null || Set.of("mods","config","saves").contains(root.getFileName().toString().toLowerCase(Locale.ROOT)))
             throw new IOException("Выберите корень профиля Minecraft, где находятся папки mods и config.");
         for (var dir : List.of("mods","mods/ungravity","config")) {
@@ -91,6 +91,8 @@ public final class UngravitySetup {
             if (!path.equals(config) && Files.exists(path, NOFOLLOW_LINKS) && !matches(path, e))
                 throw new IOException("Не буду заменять существующий файл " + path);
         }
+        var renderers = new RenderStack();
+        if (activation != null) activation.inspectRenderers(renderers);
         for (String child : List.of("mods", "mods/ungravity")) {
             Path dir = root.resolve(child);
             if (!Files.isDirectory(dir)) continue;
@@ -99,12 +101,14 @@ public final class UngravitySetup {
                     String name = path.getFileName().toString().toLowerCase(Locale.ROOT);
                     if (names.contains(path) || !name.endsWith(".jar")) continue;
                     if (activation != null && activation.verifiedPrevious(path)) continue;
+                    if (child.equals("mods")) renderers.jar(path);
                     if (Stream.of("drmd-", "ungravity", "bettercubicchunks", "distanthorizons", "create-")
                               .anyMatch(name::startsWith))
                         throw new IOException("Конфликт версий. Выберите другой профиль или уберите из него " + path.getFileName());
                 }
             }
         }
+        return renderers.check(loader);
     }
 
     private static HttpClient client() {
@@ -190,7 +194,7 @@ public final class UngravitySetup {
                         TLauncher activation) throws IOException, InterruptedException {
         var entries = plan(loader, dh);
         Path root = folder.toAbsolutePath().normalize();
-        checkProfile(root, entries, activation);
+        checkProfile(root, entries, activation, loader);
         Files.createDirectories(root);
         Path staging = Files.createTempDirectory(root, ".ug-setup-");
         var pending = new ArrayList<Entry>();
@@ -209,7 +213,7 @@ public final class UngravitySetup {
                     pending.add(e);
                 }
             }
-            checkProfile(root, entries, activation);
+            boolean optiFine = checkProfile(root, entries, activation, loader);
             for (var e : pending) {
                 var to = root.resolve(e.name);
                 Files.createDirectories(to.getParent());
@@ -217,6 +221,7 @@ public final class UngravitySetup {
                 added.add(e);
             }
             if (activation != null) activation.activate();
+            if (optiFine) status.accept(RenderStack.NOTICE);
             status.accept("Установлено файлов " + added.size() + ". Проверено " + entries.size() + ".");
         } catch (IOException | RuntimeException failure) {
             for (var e : added.reversed()) {
@@ -303,7 +308,11 @@ public final class UngravitySetup {
                     install(loader, Path.of(folder), includeDh, false, this::publish);
                     return null;
                 }
-                @Override protected void process(List<String> messages) { status.setText(messages.getLast()); }
+                @Override protected void process(List<String> messages) {
+                    status.setText(messages.getLast());
+                    if (messages.contains(RenderStack.NOTICE))
+                        JOptionPane.showMessageDialog(frame, RenderStack.NOTICE, "OptiFine", JOptionPane.INFORMATION_MESSAGE);
+                }
                 @Override protected void done() {
                     frame.setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
                     controls.forEach(c -> c.setEnabled(true));

@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.client.sky;
 
+import com.terminaldetector.drmd.client.compat.OptiFineBridge;
+
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.config.DescentConfig;
@@ -84,6 +86,7 @@ public final class SkyContinuum {
 
     /** Missing or incompatible Iris API leaves custom GL draws disabled for that installation. */
     public static boolean shaderPackActive() {
+        if (OptiFineBridge.mode().ownsSky()) return true;
         if (!irisChecked) {
             irisChecked = true;
             if (PlatformLoader.getInstance().isModLoaded("iris")) {

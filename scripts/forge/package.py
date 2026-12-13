@@ -12,6 +12,9 @@ def package(prod, extras, resources, target, version):
                         'version': {'range': '[0.4.1,)', 'artifactVersion': '0.4.1'},
                         'path': 'META-INF/jarjar/mixinextras-forge-0.4.1.jar'}]}
     mixins = json.loads((resources/'drmd.mixins.json').read_text())
+    # Only the Forge client has these 52.1.2 hooks, including its integrated server.
+    mixins['client'].append('forge.ForgeNeighborOrderMixin')
+    mixins['client'].append('forge.ForgeQuickPlayMixin')
     with ZipFile(prod) as src, ZipFile(target, 'w', compression=ZIP_DEFLATED) as jar:
         jar.writestr('META-INF/MANIFEST.MF', manifest)
         jar.writestr('META-INF/jarjar/metadata.json', json.dumps(jarjar))

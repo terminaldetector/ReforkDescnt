@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.client.cloud;
 
+import com.terminaldetector.drmd.client.compat.OptiFineBridge;
+
 import com.terminaldetector.drmd.client.render.OffscreenGlState;
 
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -61,7 +63,7 @@ public final class AltitudeCloudRenderer {
         WorldRenderEvents.START.register(ctx->{
             if (OffscreenWorldView.busy()) return;
             epoch++;valid=false;hasFarSource=false;scopeDepth=0;failed=false;
-            suppressExternalClouds = SkyContinuum.active(ctx.world());
+            suppressExternalClouds = SkyContinuum.active(ctx.world()) && !OptiFineBridge.mode().ownsSky();
         });
         WorldRenderEvents.BEFORE_ENTITIES.register(AltitudeCloudRenderer::beginView);
         WorldRenderEvents.END.register(ctx->{if(!OffscreenWorldView.busy())scopeDepth=0;});
@@ -72,7 +74,7 @@ public final class AltitudeCloudRenderer {
     private static void release(){if(target!=null){target.close();target=null;}valid=hasFarSource=delegated=failed=logged=suspended=false;worldView=worldProjection=null;viewRotation=null;camera=null;world=null;scopeDepth=0;viewerAltitude=eyeAltitude=selectedWeight=0;selectedDepthCeiling=1;focusedEntityId=-1;focusStatus="UNOBSERVED";}
     private static boolean eligible(MinecraftClient c){
         if(OffscreenWorldView.busy()||c.world==null||c.world.getRegistryKey()!=World.OVERWORLD||!DescentConfig.cloudPolicy.enabled()
-                ||suspended||SkyContinuum.shaderPackActive()
+                ||suspended||OptiFineBridge.mode().ownsTargets()||SkyContinuum.shaderPackActive()
                 ||VoxyCoverage.covers(c.world)
                 ||DistantHorizonsCompat.coverage(c.world)
                     !=DistantHorizonsCompat.Coverage.NONE

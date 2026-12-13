@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.client.screen;
 
+import com.terminaldetector.drmd.client.compat.OptiFineBridge;
+
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.sky.SkyContinuum;
@@ -76,6 +78,11 @@ public class DescentSettingsScreen extends Screen {
         int right=panelLeft+(panelWidth+10)/2;
         int hintWidth = Math.max(100, width - 24);
         hintLines = new ArrayList<>();
+        var optifine=OptiFineBridge.mode();
+        if(optifine!=OptiFineBridge.Mode.ABSENT) {
+            String mode=optifine.name().toLowerCase(java.util.Locale.ROOT);
+            hintLines.addAll(textRenderer.wrapLines(Text.translatable("options.drmd.optifine."+mode),hintWidth));
+        }
         var worldProfile = WorldModeAuthority.clientProfile();
         if (worldProfile != null) {
             var id = worldProfile.preset();

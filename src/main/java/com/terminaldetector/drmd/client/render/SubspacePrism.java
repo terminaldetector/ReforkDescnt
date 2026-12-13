@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.client.render;
 
+import com.terminaldetector.drmd.client.compat.OptiFineBridge;
+
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
 import com.terminaldetector.drmd.client.presentation.ScenePresentation;
@@ -29,7 +31,7 @@ public final class SubspacePrism {
         if(pilot==null || mc.world!=ctx.world() || mc.getCameraEntity()!=pilot || !pilot.isAlive()
                 || pilot.isSpectator() || OffscreenWorldView.busy())return;
         var origin=SubspaceSync.originAt(ctx.world().getRegistryKey().getValue(),pilot.getX(),pilot.getY(),pilot.getZ());
-        if(origin==null)return;
+        if(origin==null || OptiFineBridge.mode().ownsSky())return;
 
         var eye=ctx.camera().getPos();
         var basis=new Matrix4f(ctx.positionMatrix()).translate(

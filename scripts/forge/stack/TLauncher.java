@@ -13,7 +13,7 @@ final class TLauncher {
     private static final String OFF = ".deactivation";
     private static final Gson JSON = new GsonBuilder().disableHtmlEscaping().serializeNulls().setPrettyPrinting().create();
 
-    private record Pack(Path root, String loader, Path descriptor, String raw, JsonObject data) {
+    private record Pack(Path root, String loader, Path descriptor, String raw, JsonObject data, JsonObject base) {
         @Override public String toString() { return root.getFileName() + "  ·  " + loader + "  ·  " + root; }
     }
 
@@ -73,7 +73,7 @@ final class TLauncher {
         boolean forge = Pattern.compile("(?<![0-9.])52\\.1\\.2(?![0-9.])").matcher(hint).find();
         if (neo == forge || (forge && hint.contains("neoforge"))) return null;
         if (build.matches("[0-9.]+") && !build.equals(neo ? "21.1.219" : "52.1.2")) return null;
-        return new Pack(dir, neo ? "neoforge" : "forge", file, raw, data);
+        return new Pack(dir, neo ? "neoforge" : "forge", file, raw, data, base);
     }
 
     private static Set<Path> roots() {
@@ -143,6 +143,29 @@ final class TLauncher {
         return item != null && UngravitySetup.matches(path, item);
     }
 
+    void inspectRenderers(RenderStack renderers) {
+        // A launcher can inject OptiFine as a library without creating a mods/*.jar.
+        var libs = pack.base.get("libraries");
+        if (libs != null && libs.isJsonArray()) {
+            for (var lib : libs.getAsJsonArray()) {
+                if (!lib.isJsonObject()) continue;
+                var parts = value(lib.getAsJsonObject(), "name").split(":");
+                if (parts.length >= 3 && parts[0].equalsIgnoreCase("optifine") && parts[1].equalsIgnoreCase("OptiFine"))
+                    renderers.name("optifine");
+            }
+        }
+        var mods = version(pack.data).get("mods");
+        if (mods == null || !mods.isJsonArray()) return;
+        for (var item : mods.getAsJsonArray()) {
+            if (!item.isJsonObject()) continue;
+            var mod = item.getAsJsonObject();
+            var state = value(mod, "stateGameElement");
+            if (!state.isEmpty() && !state.equalsIgnoreCase("ACTIVE")) continue;
+            var path = value(object(object(mod,"version"),"metadata"),"path");
+            if (path.toLowerCase(Locale.ROOT).endsWith(".jar")) renderers.name(path);
+        }
+    }
+
     private TLauncher(Pack pack, List<UngravitySetup.Entry> entries) throws IOException {
         this.pack = pack;
         var current = entries.stream().filter(e -> e.name().startsWith("mods/drmd-")).findFirst().orElseThrow();
@@ -160,7 +183,10 @@ final class TLauncher {
                 "0e82e80f3a64580f9cbd47aa6e2d55e05680077405cfb0b9345414422d9c70df");
         allowPrevious(20, "322043dc85b2f0d518853dcc0b1a4d1c8948fd1d3d7e564e12e0beaff0220372",
                 "96705c69609747cddc02dc2e33e786fb9b99856094872fe64e3e748898e97b5e");
-        UngravitySetup.checkProfile(pack.root, entries, this);
+        allowPrevious(21, "ff666f4e54bb2a30a4d01aeeffa82ee2d17c2e5c6d08ff679327c69eb4988733",
+                "e123211c5ca8ed3fd6c0fe735159a7502bf9d05b6eb394ee58e8331f36aa01c1");
+        previous.remove(pack.root.resolve(current.name()));
+        UngravitySetup.checkProfile(pack.root, entries, this, pack.loader);
         var upgrades = new HashSet<String>();
         for (var item : previous.values()) {
             for (var suffix : List.of("", OFF)) {

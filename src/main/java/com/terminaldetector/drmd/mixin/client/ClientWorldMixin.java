@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.mixin.client;
 
+import com.terminaldetector.drmd.client.compat.OptiFineBridge;
+
 import com.terminaldetector.drmd.client.sky.LevelSky;
 import com.terminaldetector.drmd.client.sky.SkyContinuum;
 import net.minecraft.client.world.ClientWorld;
@@ -30,7 +32,7 @@ public class ClientWorldMixin {
 		if (self.getRegistryKey() != World.OVERWORLD
 				|| com.terminaldetector.drmd.world.level.WorldModeAuthority.isVanilla(self)) return;
 		Vec3d vanilla = cir.getReturnValue();
-		if (vanilla == null) return;
+		if (vanilla == null || OptiFineBridge.mode().ownsSky()) return;
 		Vec3d tinted = SkyContinuum.active(self)
 				? SkyContinuum.tint(self, vanilla, cameraPos)
 				: LevelSky.tint(vanilla, cameraPos.y);

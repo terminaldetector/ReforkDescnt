@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.mixin.forge;
 
+import com.terminaldetector.drmd.client.compat.OptiFineBridge;
+
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderContext;
@@ -25,6 +27,15 @@ abstract class ForgeRenderMixin implements WorldRenderEvents.ViewOwner {
     @WrapMethod(method = "render")
     private void drmd$openView(RenderTickCounter ticks, boolean outlines, Camera camera, GameRenderer game,
                                LightmapTextureManager lightmap, Matrix4f position, Matrix4f projection, Operation<Void> original) {
+        // OptiFine also invokes the world renderer while building a shadow map.
+        // Never publish that camera to sky, portal, cockpit or particle callbacks.
+        if (OptiFineBridge.shadowPass()) {
+            var outer = drmd$view;
+            drmd$view = null;
+            try { original.call(ticks, outlines, camera, game, lightmap, position, projection); }
+            finally { drmd$view = outer; }
+            return;
+        }
         var renderer = (WorldRenderer) (Object) this;
         var client = MinecraftClient.getInstance();
         // WorldRenderer already multiplies the global model-view by position. A second copy on
@@ -48,6 +59,6 @@ abstract class ForgeRenderMixin implements WorldRenderEvents.ViewOwner {
     @Inject(method = "render", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/option/GameOptions;getCloudRenderModeValue()Lnet/minecraft/client/option/CloudRenderMode;"))
     private void drmd$afterTranslucent(CallbackInfo ci) {
-        WorldRenderEvents.afterTranslucent(drmd$view);
+        if (drmd$view != null) WorldRenderEvents.afterTranslucent(drmd$view);
     }
 }

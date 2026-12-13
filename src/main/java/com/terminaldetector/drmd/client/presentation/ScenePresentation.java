@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.client.presentation;
 
+import com.terminaldetector.drmd.client.compat.OptiFineBridge;
+
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.systems.VertexSorter;
@@ -50,7 +52,8 @@ public final class ScenePresentation {
         Ps1ColorPass.register();
         Ps1BodyGeometryLayer.register();
         ClientTickEvents.END_CLIENT_TICK.register(c->{
-            if(lastWorld!=c.world||DescentConfig.presentationProfile!=PresentationProfile.PS1_HYBRID){release();lastWorld=c.world;}
+            if(lastWorld!=c.world||DescentConfig.presentationProfile!=PresentationProfile.PS1_HYBRID
+                    || (targets!=null && OptiFineBridge.mode().ownsTargets())){release();lastWorld=c.world;}
         });
         ClientLifecycleEvents.CLIENT_STOPPING.register(c->release());
         ResourceManagerHelper.get(ResourceType.CLIENT_RESOURCES).registerReloadListener(new SimpleSynchronousResourceReloadListener(){
@@ -71,7 +74,7 @@ public final class ScenePresentation {
                 && SubspaceSync.inside(client.world.getRegistryKey().getValue(),pilot.getX(),pilot.getY(),pilot.getZ());
         // Borrow the line raster for this world pass only. Never overwrite the user's global profile.
         if(localWire)profile=PresentationProfile.RENDER_DEBUG;
-        if(profile==PresentationProfile.HYBRID_NATIVE || (!localWire && WorldModeAuthority.isVanilla(client.world))){
+        if(profile==PresentationProfile.HYBRID_NATIVE || OptiFineBridge.mode().ownsTargets() || (!localWire && WorldModeAuthority.isVanilla(client.world))){
             last=new Stats(PresentationProfile.HYBRID_NATIVE,output.textureWidth,output.textureHeight,output.textureWidth,output.textureHeight,0,frames,fallbackFrames,false);return null;
         }
         if(client.getWindow().getFramebufferWidth()<=0||client.getWindow().getFramebufferHeight()<=0)return null;
