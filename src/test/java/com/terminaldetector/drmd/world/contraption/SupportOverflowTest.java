@@ -29,6 +29,21 @@ class SupportOverflowTest {
         assertTrue(reloaded.isEmpty());
     }
 
+    @Test void aSaturatedRetryQueueCannotPinTheSameUnavailablePageAtItsHead() {
+        var queue = new SupportOverflow();
+        var unavailable = new BlockPos(-31, 500002, -15);
+        var ready = new BlockPos(-31, -500002, -15);
+        queue.add(unavailable);
+        queue.add(unavailable.east());
+        queue.add(ready);
+        assertEquals(unavailable,queue.removeFirst());
+        queue.retryLast(unavailable);
+        assertEquals(ready,queue.removeFirst());
+        assertEquals(unavailable,queue.removeFirst());
+        assertEquals(unavailable.east(),queue.removeFirst());
+        assertTrue(queue.isEmpty());
+    }
+
     @Test void aNewBraceRequeuesAllUnmovedBranchesWithoutDuplicateSeeds() {
         var remaining = new SupportOverflow();
         var queued = new SupportOverflow();

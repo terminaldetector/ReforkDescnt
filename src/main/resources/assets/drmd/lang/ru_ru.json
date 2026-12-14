@@ -1,4 +1,7 @@
 {
+  "message.drmd.enclave.offer": "Задание — %s",
+  "message.drmd.enclave.preview": "Присядьте и нажмите ПКМ по вестнику в точке %s, чтобы принять задание %s.",
+  "message.drmd.enclave.accepted": "Задание %s принято. Выполните цели и вернитесь сюда за репутацией.",
   "message.drmd.calibrator.navigation": "В подпространстве удерживайте ПКМ для маршрута к цели. Чтобы вернуться, присядьте перед нажатием.",
   "drmd.expedition.ahead": "Впереди",
   "drmd.expedition.behind": "Сзади",

@@ -149,7 +149,14 @@ public final class LunarDronePattern {
         var pool = budget(world);
         long now = world.getTime();
         if (pool.tick != now) { pool.tick=now; pool.shots=0; }
-        if (pool.shots + pool.reserved >= MAX_SHOTS_PER_TICK || pool.rounds.size() + pool.reserved >= MAX_LIVE_ROUNDS) return false;
+        if (pool.shots + pool.reserved >= MAX_SHOTS_PER_TICK) return false;
+        if (pool.rounds.size() + pool.reserved >= MAX_LIVE_ROUNDS) {
+            // A later Forge listener can cancel a provisional join. Only the
+            // authoritative entity index can confirm a live, tagged round.
+            pool.rounds.removeIf(id -> !(world.getEntity(id) instanceof ProjectileEntity shot)
+                    || shot.isRemoved() || !shot.getCommandTags().contains(ROUND_TAG));
+            if (pool.rounds.size() + pool.reserved >= MAX_LIVE_ROUNDS) return false;
+        }
         pool.reserved++;
         try {
             var shot = WeaponCore.fireProjectile(cfg);

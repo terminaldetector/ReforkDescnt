@@ -36,7 +36,7 @@ public final class ProgrammedClusterGameTests {
                 channel.runPendingTasks();channel.flushOutbound();int confirmations=0;
                 for(var packet:List.copyOf(channel.outboundMessages()))if(packet instanceof net.minecraft.network.packet.s2c.play.PlayerPositionLookS2CPacket teleport){channel.writeInbound(new net.minecraft.network.packet.c2s.play.TeleportConfirmC2SPacket(teleport.getTeleportId()));confirmations++;}
                 c.assertTrue(confirmations>0,"actual initial native teleport packet observed and acknowledged through ordinary inbound connection");
-                var pending=ServerPlayNetworkHandler.class.getDeclaredField("requestedTeleportPos");pending.setAccessible(true);c.assertTrue(pending.get(p.networkHandler)==null,"real TeleportConfirm handling clears pending position before fixture setup; no20tick spawn retry");
+                c.assertTrue(!NativePlayerProbe.teleportPending(p.networkHandler),"real TeleportConfirm handling clears pending position before fixture setup; no20tick spawn retry");
                 p.changeGameMode(net.minecraft.world.GameMode.SURVIVAL);p.setNoGravity(true);p.setYaw(0);p.setPitch(0);p.setPosition(Vec3d.ofCenter(at));p.setVelocity(Vec3d.ZERO);DescentPlayerData.get(p).setEnabled(false);
                 c.assertTrue(!w.getServer().getNetworkIo().getConnections().contains(connection),"fixture connection is not double-scheduled");w.getServer().getNetworkIo().getConnections().add(connection);
             }catch(ReflectiveOperationException failure){close();throw new RuntimeException(failure);}catch(RuntimeException|Error failure){close();throw failure;}

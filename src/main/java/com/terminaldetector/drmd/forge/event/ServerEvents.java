@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.forge.event;
 
+import com.terminaldetector.drmd.ai.LunarDronePattern;
+import com.terminaldetector.drmd.entity.ProjectileEntity;
 import com.terminaldetector.drmd.forge.command.v2.CommandRegistrationCallback;
 import com.terminaldetector.drmd.forge.entity.event.v1.ServerEntityWorldChangeEvents;
 import com.terminaldetector.drmd.forge.entity.event.v1.ServerLivingEntityEvents;
@@ -96,13 +98,21 @@ public final class ServerEvents {
             }
         });
         bus.addListener(EventPriority.LOWEST, (EntityJoinLevelEvent e) -> {
-            if (e.getLevel() instanceof ServerWorld world) pending(world).joins.put(e.getEntity(), e);
+            if (e.getLevel() instanceof ServerWorld world) {
+                pending(world).joins.put(e.getEntity(), e);
+                // Register only the tagged UUID, without looking up chunks during
+                // promotion. Another patrol may request a slot before the next drain.
+                if (!e.isCanceled() && e.getEntity() instanceof ProjectileEntity shot && world.getServer().isOnThread())
+                    LunarDronePattern.onLoad(world,shot);
+            }
         });
         bus.addListener((EntityLeaveLevelEvent e) -> {
             if (e.getLevel() instanceof ServerWorld world) {
                 Pending p = worlds.get(world);
                 if (p == null || p.joins.remove(e.getEntity()) == null)
                     ServerEntityEvents.ENTITY_UNLOAD.fire(f -> f.accept(e.getEntity(), world));
+                else if (e.getEntity() instanceof ProjectileEntity shot)
+                    LunarDronePattern.onUnload(world,shot);
             }
         });
         bus.addListener(EventPriority.LOWEST, (LivingDeathEvent e) -> {
@@ -186,9 +196,11 @@ public final class ServerEvents {
                 var snapshot = joins.values().toArray(EntityJoinLevelEvent[]::new);
                 for (var event : snapshot) {
                     Entity entity = event.getEntity();
-                    if (joins.remove(entity, event) && !event.isCanceled() && !entity.isRemoved()
-                            && world.getEntity(entity.getUuid()) == entity)
+                    if (!joins.remove(entity,event)) continue;
+                    if (!event.isCanceled() && !entity.isRemoved() && world.getEntity(entity.getUuid()) == entity)
                         ServerEntityEvents.ENTITY_LOAD.fire(f -> f.accept(entity, world));
+                    else if (entity instanceof ProjectileEntity && world.getEntity(entity.getUuid())==null)
+                        LunarDronePattern.onUnload(world,entity);
                 }
             }
             for (int n = deaths.size(); n > 0 && !deaths.isEmpty(); n--)

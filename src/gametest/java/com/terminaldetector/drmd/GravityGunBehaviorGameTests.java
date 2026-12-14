@@ -275,10 +275,32 @@ public final class GravityGunBehaviorGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="gravity-item-unknown-ray",tickLimit=150)
     public void actualRailUseCannotGenerateAnUnknownRemoteColumn(TestContext c){
         admitted(c,1500,new Vec3d(1,0,0),r->{
-            var at=new Vec3d(1340000.5,180.5,2450000.5);r.player.setPosition(at);var p=BlockPos.ofFloored(at);
-            c.assertTrue(c.getWorld().getChunkManager().getWorldChunk(p.getX()>>4,p.getZ()>>4)==null,"actual gravity-item query begins in unavailable terrain");
+            // Forge Entity.setPos synchronously requests a tracked player's own column.
+            // Stay in the last resident column and aim across the actual streaming edge.
+            // getWorldChunk is a non-loading lookup. Neither fixture nor item may acquire
+            // either of the two unknown columns traversed by the 24-block ray.
+            var manager=c.getWorld().getChunkManager();
+            int start=r.player.getBlockX()>>4, z=r.player.getBlockZ()>>4;
+            int x=start+1;
+            while(x<=start+64 && (manager.getWorldChunk(x-1,z)==null
+                    || manager.getWorldChunk(x,z)!=null || manager.getWorldChunk(x+1,z)!=null))x++;
+            c.assertTrue(x<=start+64,"fixture must find a resident boundary followed by two unknown columns");
+            r.player.setPosition((x<<4)-.5,180.5,(z<<4)+8.5);
+            var eye=r.player.getEyePos();
+            var first=BlockPos.ofFloored(eye.add(r.aim()));
+            var last=BlockPos.ofFloored(eye.add(r.aim().multiply(24)));
+            c.assertTrue((r.player.getBlockX()>>4)==x-1 && manager.getWorldChunk(x-1,z)!=null
+                    && (first.getX()>>4)==x && (last.getX()>>4)==x+1
+                    && (first.getZ()>>4)==z && (last.getZ()>>4)==z
+                    && manager.getWorldChunk(x,z)==null && manager.getWorldChunk(x+1,z)==null,
+                    "actual gravity-item query enters unavailable terrain within its first block and ends beyond it");
+            var energy=DescentPlayerData.get(r.player).getGravyEnergy();
             boolean accepted=r.use(ModItems.GRAVY_RAILGUN,true);
-            c.assertTrue(c.getWorld().getChunkManager().getWorldChunk(p.getX()>>4,p.getZ()>>4)==null&&!accepted&&!GravyPhysics.isHolding(r.player),"failed real rail use cannot synchronously generate unknown terrain while looking for a target");r.complete();
+            c.assertTrue(manager.getWorldChunk(x,z)==null && manager.getWorldChunk(x+1,z)==null
+                    && !accepted && !GravyPhysics.isHolding(r.player)
+                    && DescentPlayerData.get(r.player).getGravyEnergy()==energy,
+                    "failed real rail use must leave both unknown columns unloaded and the capacitor untouched");
+            r.complete();
         });
     }
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="gravity-item-empty-fling",tickLimit=150)

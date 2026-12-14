@@ -35,13 +35,7 @@ public final class BoardingVelocityGameTests {
             channel.runPendingTasks();channel.flushOutbound();int confirmations=0;
             for(var packet:List.copyOf(channel.outboundMessages()))if(packet instanceof net.minecraft.network.packet.s2c.play.PlayerPositionLookS2CPacket teleport){channel.writeInbound(new net.minecraft.network.packet.c2s.play.TeleportConfirmC2SPacket(teleport.getTeleportId()));confirmations++;}
             c.assertTrue(confirmations>0,"actual initial native position packet is confirmed through ordinary inbound handling");
-            java.lang.reflect.Field pending;
-            try { pending=ServerPlayNetworkHandler.class.getDeclaredField("requestedTeleportPos"); }
-            catch (NoSuchFieldException production) {
-                pending=ServerPlayNetworkHandler.class.getDeclaredField("awaitingPositionFromClient");
-            }
-            pending.setAccessible(true);
-            c.assertTrue(pending.get(p.networkHandler)==null,"real teleport confirmation precedes fixture position; no pending spawn retry");
+            c.assertTrue(!NativePlayerProbe.teleportPending(p.networkHandler),"real teleport confirmation precedes fixture position; no pending spawn retry");
             p.changeGameMode(GameMode.SURVIVAL);DescentPlayerData.get(p).setEnabled(false);p.getAbilities().flying=false;p.setNoGravity(true);p.setPosition(position);p.setVelocity(Vec3d.ZERO);com.terminaldetector.drmd.world.gravity.FootGravitySystem.forget(p.getUuid());
             c.assertTrue(!w.getServer().getNetworkIo().getConnections().contains(connection),"no double scheduling of an actual fixture connection");w.getServer().getNetworkIo().getConnections().add(connection);return user;
         }catch(ReflectiveOperationException error){user.close();throw new RuntimeException(error);}catch(RuntimeException|Error error){user.close();throw error;}

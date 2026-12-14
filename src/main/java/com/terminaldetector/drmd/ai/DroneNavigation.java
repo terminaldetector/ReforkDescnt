@@ -19,7 +19,7 @@ public final class DroneNavigation {
     private Vec3d previous,issued=Vec3d.ZERO,destination;
     private int stalled,index;
     private long retryAt,expires,visibilityAt;
-    private Vec3d visibilityTarget,visibilityOrigin;
+    private Vec3d visibilityTarget,visibilityOrigin,visibilitySample;
     private boolean blockedSight,sightRoute;
     private BoundedFlightPath search;
     private FlightRouteSpace space;
@@ -83,11 +83,14 @@ public final class DroneNavigation {
 
     public boolean occluded(Vec3d target){
         currentFrame();
-        long tick=actor.getWorld().getTime();var origin=actor.getBoundingBox().getCenter();
+        // Cache the actor's actual position in its new frame, separately from
+        // the hull centre used by the ray (size and pose can change in place).
+        long tick=actor.getWorld().getTime();var origin=actor.getPos();
+        var sample=actor.getBoundingBox().getCenter();
         if(visibilityTarget==null||tick<visibilityAt-4||tick>=visibilityAt||target.squaredDistanceTo(visibilityTarget)>4||origin.squaredDistanceTo(visibilityOrigin)>4
-                ||changed(sightChanges,visibilityOrigin,visibilityTarget,1)){
+                ||sample.squaredDistanceTo(visibilitySample)>4||changed(sightChanges,visibilitySample,visibilityTarget,1)){
             if(sightChanges!=null)sightChanges.reset();
-            blockedSight=FlightRouteSpace.occluded(actor,target);visibilityAt=tick+4;visibilityTarget=target;visibilityOrigin=origin;
+            blockedSight=FlightRouteSpace.occluded(actor,target);visibilityAt=tick+4;visibilityTarget=target;visibilityOrigin=origin;visibilitySample=sample;
         }
         return blockedSight;
     }

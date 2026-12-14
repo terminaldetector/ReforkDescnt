@@ -84,6 +84,16 @@ final class SupportOverflow {
         sections.computeIfAbsent(cube(p), ignored -> new BitSet()).set(index(p));
     }
 
+    /** A still-unloaded first cell must not reclaim the head of the same
+     * page on every retry while later loaded pages wait indefinitely. */
+    void retryLast(BlockPos p) {
+        var key = cube(p);
+        var bits = sections.get(key);
+        if (bits == null) bits = new BitSet();
+        bits.set(index(p));
+        sections.putLast(key,bits);
+    }
+
     void remove(BlockPos p) {
         if (sections.isEmpty()) return;
         var key = cube(p);

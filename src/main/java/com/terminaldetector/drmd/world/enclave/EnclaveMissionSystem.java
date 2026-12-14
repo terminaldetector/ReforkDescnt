@@ -112,7 +112,18 @@ public final class EnclaveMissionSystem {
     }
     /** Feedback never participates in a ledger/reputation transaction or retries it. */
     private static void notify(ServerPlayerEntity player,String message){
-        try{player.sendMessage(Text.literal(message),false);}catch(RuntimeException lostFeedback){/* committed state remains authoritative */}
+        notify(player,Text.literal(message));
+    }
+    private static void notify(ServerPlayerEntity player,Text message){
+        try{player.sendMessage(message,false);}catch(RuntimeException lostFeedback){/* committed state remains authoritative */}
+    }
+
+    /** Resolve the exact bound data-pack title on the recipient's client. A
+     * dedicated server without client translations can still log the receipt. */
+    private static Text offer(EnclaveMissionContract definition,Text detail){
+        var title=Text.translatableWithFallback(definition.titleKey(),definition.id());
+        return Text.translatableWithFallback("message.drmd.enclave.offer","Offer: %s",title)
+                .append("\n").append(detail);
     }
     private static EnclaveMissionLedger.Site site(ServerWorld world,BlockPos herald){
         var ledger=FactionMemory.of(world).missions();
@@ -140,10 +151,20 @@ public final class EnclaveMissionSystem {
         try{return ledger.bind(actual,point(herald),point(anchor),origin.origin.id,definition);}
         finally{memory.missionChanged(before);}
     }
-    static String inspect(ServerPlayerEntity player,BlockPos herald){
+    static Text inspect(ServerPlayerEntity player,BlockPos herald){
         var world=player.getServerWorld();if(!connected(world,player))throw new IllegalArgumentException("Actual connected player required");
         var site=site(world,herald);var definition=current(site);var ledger=FactionMemory.of(world).missions();
-        return "Mission "+definition.id()+" at "+site.herald()+": "+ledger.status(player.getUuid(),site.id(),context(world),definition.hash())+". Sneak-use to accept or extract; acceptance grants no reward.";
+        var status=ledger.status(player.getUuid(),site.id(),context(world),definition.hash());
+        // A missing instance on a valid bound site is a new offer. Never
+        // advertise a mined panel, a blocked site or a claimed contract again.
+        if(status==Outcome.UNAVAILABLE){
+            requireStartPanels(world,site);
+            return offer(definition,Text.translatableWithFallback("message.drmd.enclave.preview",
+                    "Sneak and use the contact at %s to accept %s.",herald.toShortString(),definition.id()));
+        }
+        var detail=Text.literal("Mission "+definition.id()+" at "+site.herald()+": "+status+".");
+        if(status==Outcome.READY)detail.append(" Sneak-use here to extract.");
+        return detail;
     }
     /** Check only before a fresh instance: an already credited owner may still extract mined panels. */
     private static void requireStartPanels(ServerWorld world,EnclaveMissionLedger.Site site){
@@ -165,7 +186,7 @@ public final class EnclaveMissionSystem {
         try{return ledger.abandon(player.getUuid(),context(world));}
         finally{memory.missionChanged(before);}
     }
-    static String accept(ServerPlayerEntity player,BlockPos herald,BlockHitResult hit){
+    static Text accept(ServerPlayerEntity player,BlockPos herald,BlockHitResult hit){
         var world=player.getServerWorld();interactable(world,player,herald,hit);var site=site(world,herald);var definition=validate(world,player,site);
         var memory=FactionMemory.of(world);var ledger=memory.missions();long before=ledger.mutationVersion();
         if(ledger.status(player.getUuid(),site.id(),context(world),definition.hash())==Outcome.UNAVAILABLE)
@@ -173,14 +194,16 @@ public final class EnclaveMissionSystem {
         final Outcome result;
         try{result=ledger.accept(player.getUuid(),site.id(),context(world),definition.hash(),position(player));}
         finally{memory.missionChanged(before);}
-        return switch(result){
-            case ACCEPTED->"Accepted "+definition.id()+". Complete the actual objectives and return here; no reputation granted.";
+        if(result==Outcome.ACCEPTED)
+            return offer(definition,Text.translatableWithFallback("message.drmd.enclave.accepted",
+                    "Accepted %s. Complete the objectives and return here to earn reputation.",definition.id()));
+        return Text.literal(switch(result){
             case ACTIVE->"Mission active; complete its next real objective. If it is no longer possible, use /ungravitymission abandon; this grants no reward.";
             case READY->"Objectives complete; sneak-use this contact to extract.";
             case CLAIMED->"Already extracted; no additional reward.";
             case OWNER_BUSY->"Another contact owns your current mission.";
             default->"Mission unavailable: "+result;
-        };
+        });
     }
     static String extract(ServerPlayerEntity player,BlockPos herald,BlockHitResult hit){
         var world=player.getServerWorld();interactable(world,player,herald,hit);var site=site(world,herald);var definition=validate(world,player,site);
@@ -190,7 +213,7 @@ public final class EnclaveMissionSystem {
             ?"Extracted "+definition.id()+" (+3 "+site.origin()+").":"Extraction was not committed; no additional reward.";
     }
     public static ActionResult useHerald(ServerWorld world,BlockPos herald,ServerPlayerEntity player,BlockHitResult hit){
-        String message;
+        Text message;
         try{
             if(!connected(world,player))return ActionResult.CONSUME;
             if(!player.isSneaking()){
@@ -210,9 +233,9 @@ public final class EnclaveMissionSystem {
             else{
                 interactable(world,player,herald,hit);var bound=site(world,herald);var definition=validate(world,player,bound);
                 var status=FactionMemory.of(world).missions().status(player.getUuid(),bound.id(),context(world),definition.hash());
-                message=status==Outcome.READY?extract(player,herald,hit):accept(player,herald,hit);
+                message=status==Outcome.READY?Text.literal(extract(player,herald,hit)):accept(player,herald,hit);
             }
-        }catch(RuntimeException refused){message="Mission unavailable: "+Objects.toString(refused.getMessage(),refused.getClass().getSimpleName());}
+        }catch(RuntimeException refused){message=Text.literal("Mission unavailable: "+Objects.toString(refused.getMessage(),refused.getClass().getSimpleName()));}
         notify(player,message);return ActionResult.CONSUME;
     }
     public static void invalidateHerald(ServerWorld world,BlockPos herald){

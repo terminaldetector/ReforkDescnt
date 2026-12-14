@@ -353,7 +353,8 @@ public final class DroneAi {
 		}
 
 		/**
-		 * Five bounded rays biased away from the threat choose the nearest actual cover.
+		 * Five retreat directions test real material. Two flanking samples on each
+		 * inclined lane can catch a rounded surface missed by the centre ray.
 		 * The perpendicular basis includes both sides of a vertical retreat, as well as upper
 		 * and lower cover in horizontal flight. Unknown space never substitutes for material.
 		 */
@@ -371,6 +372,14 @@ public final class DroneAi {
 					away.subtract(side.multiply(0.6)).normalize(), away.add(rise.multiply(.5)).normalize(),
 					away.subtract(rise.multiply(.5)).normalize()}) {
 				double d=FlightRouteSpace.coverDistance(drone,pos,dir,range);
+				if (!Double.isFinite(d) && Math.abs(dir.dotProduct(rise))>.3) {
+					// Probe across the flight lane, perpendicular to its axis even
+					// during vertical retreats. Never substitute a terrain cell's
+					// enclosing cube for its actual carved or rounded collision.
+					var offset=side.crossProduct(dir).normalize().multiply(Math.min(.4,drone.getWidth()*.5));
+					d=Math.min(FlightRouteSpace.coverDistance(drone,pos.add(offset),dir,range),
+							FlightRouteSpace.coverDistance(drone,pos.subtract(offset),dir,range));
+				}
 				if (d < bestDist) {
 					bestDist = d;
 					best = dir;

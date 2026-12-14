@@ -84,7 +84,11 @@ public final class TeleportFlyerWreckGameTests {
                 for(var face:com.terminaldetector.drmd.entity.model.FlightEnemyMesh.faces(FlightEnemyKind.TELEPORT_FLYER))for(var v:face.vertices()){
                     var p=rotation.rotate(new Vec3(v.x(),v.y(),v.z()));c.assertTrue(centre.x+p.x()<wall,"visible prototype mesh is clear of wall before death");}
                 c.assertTrue(r.actor.damage(r.world.getDamageSources().genericKill(),Float.MAX_VALUE),"explicit direct factory-layer death, separate from actual projectile test");
-                TeleportFlyerTestProbe.captureAfterActualDamageReturn(r);killed[0]=true;return;
+                TeleportFlyerTestProbe.captureAfterActualDamageReturn(r);
+                var birth=r.record();
+                c.assertTrue(birth.oneOwner&&birth.corpse!=null&&birth.corpse.flightHullKind()==FlightEnemyKind.TELEPORT_FLYER
+                    &&birth.corpseRegisteredAtCapture&&birth.corpseAgeAtCapture==0,"one registered flyer wreck exists before the death callback drains");
+                killed[0]=true;return;
             }
             var proof=r.record();if(proof.corpse==null){c.assertTrue(r.ticks<40,"coarse corpse actual replacement observed");return;}
             var corpse=proof.corpse;c.assertTrue(proof.corpseAgeAtCapture==0,"actual coarse spawn captured before contact integration");
@@ -92,6 +96,7 @@ public final class TeleportFlyerWreckGameTests {
             overlap[0]|=proof.initialBounds.stream().anyMatch(b->b.maxX>wall);
             c.assertTrue(r.world.getEntity(corpse.getUuid())==corpse&&r.chunks.entityTicking(corpse.getBlockPos()),"actual coarse corpse remains registered and entity-ticking");
             if(corpse.age-proof.corpseAgeAtCapture<8||r.world.getTime()-proof.corpseCaptureTick<8)return;
+            c.assertTrue(proof.death!=null,"the real deferred death callback must also complete");
             c.assertTrue(overlap[0],"coarse rotated box is honestly wider than visible hull, not reported mesh-exact");
             c.assertTrue(corpse.simulation().parts().stream().allMatch(p->Double.isFinite(p.body().position().length()+p.body().linearVelocity().length())),"actual terrain response stays finite");
             double cornerMax=greatestTransformedCornerX(corpse);

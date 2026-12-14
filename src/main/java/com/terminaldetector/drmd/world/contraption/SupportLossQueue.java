@@ -28,10 +28,13 @@ public final class SupportLossQueue extends PersistentState {
     private static final Direction[] FACES = {Direction.UP, Direction.NORTH, Direction.SOUTH,
             Direction.EAST, Direction.WEST, Direction.DOWN};
     private static final Map<ServerWorld,SupportLossQueue> STATES = new WeakHashMap<>();
+    // Fresh changes must remain responsive even with many pending unloaded
+    // cubes. Overflow from this small window goes to the durable FIFO.
+    private final LinkedHashSet<BlockPos> recent = new LinkedHashSet<>();
     private final LinkedHashSet<BlockPos> seeds = new LinkedHashSet<>();
     private final LinkedHashMap<BlockPos,Long> later = new LinkedHashMap<>();
     private final SupportOverflow overflow = new SupportOverflow();
-    private Search active;
+    private Search active, parked;
     private Detached detached;
     private long retryDetachedAt;
 
@@ -85,6 +88,8 @@ public final class SupportLossQueue extends PersistentState {
     @Override public NbtCompound writeNbt(NbtCompound tag, RegistryWrapper.WrapperLookup registries) {
         var ready = new SupportOverflow();
         if (active != null) ready.add(active.seed);
+        if (parked != null) ready.add(parked.seed);
+        recent.forEach(ready::add);
         seeds.forEach(ready::add);
         later.keySet().forEach(ready::add);
         var pending = ready.snapshot();
@@ -97,9 +102,12 @@ public final class SupportLossQueue extends PersistentState {
     public static void changed(ServerWorld world, BlockPos pos) {
         var queue = STATES.get(world);
         if (queue != null && queue.detached != null && queue.detached.touches(pos)) queue.invalidateDetached();
-        if (queue != null && queue.active != null
-                && (queue.active.seed.equals(pos) || queue.active.observed.containsKey(pos) || queue.active.watched.contains(pos))) {
-            queue.enqueue(queue.active.seed);
+        if (queue != null && queue.parked != null && queue.parked.watches(pos)) {
+            queue.enqueue(queue.parked.seed);
+            queue.parked = null;
+        }
+        if (queue != null && queue.active != null && queue.active.watches(pos)) {
+            queue.fresh(queue.active.seed);
             queue.active = null;
         }
     }
@@ -119,8 +127,8 @@ public final class SupportLossQueue extends PersistentState {
         if (!PhysicsProfileState.expanded(world)) return;
         var queue = get(world);
         if (queue.transferring.contains(pos)) return;
-        queue.enqueue(pos.toImmutable());
-        for (var face : FACES) queue.enqueue(pos.offset(face));
+        queue.fresh(pos.toImmutable());
+        for (var face : FACES) queue.fresh(pos.offset(face));
     }
 
     private static boolean changingSupport(BlockState state) {
@@ -140,8 +148,17 @@ public final class SupportLossQueue extends PersistentState {
                 || !Contacts.transferable(world, pos)) return;
         var queue = get(world);
         if (queue.transferring.contains(pos)) return;
-        queue.enqueue(pos.toImmutable());
-        for (var face : FACES) queue.enqueue(pos.offset(face));
+        queue.fresh(pos.toImmutable());
+        for (var face : FACES) queue.fresh(pos.offset(face));
+    }
+
+    private void fresh(BlockPos pos) {
+        markDirty();
+        later.remove(pos);
+        seeds.remove(pos);
+        overflow.remove(pos);
+        recent.addLast(pos);
+        if (recent.size() > VISITS) enqueue(recent.removeFirst());
     }
 
     private void enqueue(BlockPos pos) {
@@ -154,7 +171,7 @@ public final class SupportLossQueue extends PersistentState {
     private void defer(BlockPos pos, long now) {
         // Dense unavailable edges must neither exhaust the timed map nor lose the edit.
         if (later.size() < MAX_SEEDS) later.putIfAbsent(pos, now + 40);
-        else overflow.add(pos);
+        else overflow.retryLast(pos);
     }
 
     public static void removed(ServerWorld world, BlockPos pos, BlockState previous) {
@@ -163,18 +180,22 @@ public final class SupportLossQueue extends PersistentState {
         changed(world, pos);
         if (empty(previous) || !PhysicsProfileState.expanded(world)) return;
         var queue = get(world);
-        for (var face : FACES) queue.enqueue(pos.offset(face));
+        for (var face : FACES) queue.fresh(pos.offset(face));
     }
 
     public static void tick(ServerWorld world) {
         var queue = get(world);
-        if (queue.active == null && (queue.detached == null || world.getTime() < queue.retryDetachedAt)
+        if (queue.active == null && queue.parked == null && queue.recent.isEmpty() && (queue.detached == null || world.getTime() < queue.retryDetachedAt)
                 && queue.seeds.isEmpty() && queue.overflow.isEmpty()
                 && (queue.later.isEmpty() || queue.later.firstEntry().getValue() > world.getTime())) return;
         if (!PhysicsProfileState.expanded(world)) {
             queue.invalidateDetached();
             // A profile switch pauses the work, but subsequent edits can invalidate
             // even the already explored part of an incomplete component.
+            if (queue.parked != null) {
+                queue.enqueue(queue.parked.seed);
+                queue.parked = null;
+            }
             if (queue.active != null) {
                 queue.enqueue(queue.active.seed);
                 queue.active = null;
@@ -189,6 +210,11 @@ public final class SupportLossQueue extends PersistentState {
 
     private static final class Search {
         final BlockPos seed;
+        boolean foreground;
+
+        boolean watches(BlockPos pos) {
+            return seed.equals(pos) || observed.containsKey(pos) || watched.contains(pos);
+        }
         // A full cell is a single node. Disconnected portions at the same XYZ may lead
         // to different anchors, or rejoin via a neighbour and then move as one body.
         private record Node(BlockPos pos, CellSnapshot part) {}
@@ -380,19 +406,35 @@ public final class SupportLossQueue extends PersistentState {
         var access = WorldAccess.of(world);
         var supported = new HashSet<BlockPos>();
         var slice = new SupportCubes.Slice();
+        // Preserve progress on a large background traversal while giving
+        // current edits a turn. At most one graph can be parked. In particular
+        // a detached owner's staged section must never be parked independently.
+        boolean oldFirst = (now & 3) == 0;
+        if (!oldFirst && !recent.isEmpty() && parked == null && active != null
+                && active.parent == null && !active.foreground) {
+            parked = active;
+            active = null;
+        }
         int bodies = 0;
         for (int i = 0; i < VISITS && bodies < TRANSFERS; i++) {
             // Always make progress, even on the first tick after a GC pause.
             if (i > 0 && ((i & 7) == 0 || bodies != 0)
                     && System.nanoTime() - start >= SLICE_NS) break;
             if (active == null) {
-                if (detached != null && now >= retryDetachedAt) active = new Search(detached.remaining.first(), 0, detached);
-                else {
-                    if (seeds.isEmpty()) break;
-                    var seed = seeds.removeFirst();
+                boolean backlog = parked != null || !seeds.isEmpty() || detached != null && now >= retryDetachedAt;
+                boolean urgent = !recent.isEmpty() && (!oldFirst || i > 0 || !backlog);
+                if (!urgent && parked != null) {
+                    active = parked;
+                    parked = null;
+                } else if (!urgent && detached != null && now >= retryDetachedAt) {
+                    active = new Search(detached.remaining.first(), 0, detached);
+                } else {
+                    if (!urgent && seeds.isEmpty()) break;
+                    var seed = (urgent ? recent : seeds).removeFirst();
                     if (detached != null && detached.remaining.contains(seed)) continue;
                     if (supported.contains(seed) || slice.air(world, seed)) continue;
                     active = new Search(seed, 0);
+                    active.foreground = urgent;
                 }
             }
             var job = active;
@@ -412,13 +454,15 @@ public final class SupportLossQueue extends PersistentState {
             // A single cut under a tower usually leaves just five other
             // candidates. Avoid probing three queues thousands of times on
             // the same tick that must also take ownership of the building.
-            if (overflow.isEmpty() && seeds.size() + later.size() < job.material.size()) {
+            if (overflow.isEmpty() && recent.size() + seeds.size() + later.size() < job.material.size()) {
+                recent.removeIf(job::completed);
                 seeds.removeIf(job::completed);
                 later.keySet().removeIf(job::completed);
             } else {
                 for (var p : job.material.keySet()) {
                     // A queued neighbour may still own a second, unvisited island.
                     if (job.contacts.parts(p).length > 1 && !p.equals(job.seed)) continue;
+                    recent.remove(p);
                     seeds.remove(p);
                     later.remove(p);
                     overflow.remove(p);
@@ -428,6 +472,7 @@ public final class SupportLossQueue extends PersistentState {
                 // A different island in a visited suffix cell might require a separate traversal.
                 for (var pos : job.selected.keySet())
                     if (job.contacts.parts(pos).length > 1) job.suffix.remove(pos);
+                recent.removeIf(job.suffix::contains);
                 seeds.removeIf(job.suffix::contains);
                 later.keySet().removeIf(job.suffix::contains);
                 overflow.removeAll(job.suffix);
@@ -482,6 +527,12 @@ public final class SupportLossQueue extends PersistentState {
                 if (owner != null) retryDetachedAt = now + 40;
                 else defer(first, now);
                 continue;
+            }
+            // Assembly clears its own cells quietly, bypassing the removal
+            // hook. A paused search which sampled one of them must restart.
+            if (parked != null && section.keySet().stream().anyMatch(parked::watches)) {
+                enqueue(parked.seed);
+                parked = null;
             }
             transferring = section.keySet();
             try {

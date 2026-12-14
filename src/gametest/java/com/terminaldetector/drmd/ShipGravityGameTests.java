@@ -24,9 +24,15 @@ public final class ShipGravityGameTests {
     }
     private static boolean canSwim(ServerPlayerEntity p) {
         try {
-            var method=net.minecraft.entity.player.PlayerEntity.class.getDeclaredMethod("canChangeIntoPose",net.minecraft.entity.EntityPose.class);
+            java.lang.reflect.Method method;
+            var player=net.minecraft.entity.player.PlayerEntity.class;
+            try {
+                method=player.getDeclaredMethod("canChangeIntoPose",net.minecraft.entity.EntityPose.class);
+            } catch(NoSuchMethodException mapped) {
+                method=player.getDeclaredMethod("canPlayerFitWithinBlocksAndEntitiesWhen",net.minecraft.entity.EntityPose.class);
+            }
             method.setAccessible(true);return (boolean)method.invoke(p,net.minecraft.entity.EntityPose.SWIMMING);
-        }catch(ReflectiveOperationException e){throw new AssertionError("Cannot invoke the actual dev-runtime pose check",e);}
+        }catch(ReflectiveOperationException e){throw new AssertionError("Cannot invoke the actual player pose check",e);}
     }
     private Fixture fixture(TestContext c,Quat frame) {
         var w=c.getWorld();var at=c.getAbsolutePos(new BlockPos(8,140,8));

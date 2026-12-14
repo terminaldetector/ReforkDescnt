@@ -1,4 +1,7 @@
 {
+  "message.drmd.enclave.offer": "Offer: %s",
+  "message.drmd.enclave.preview": "Sneak and use the contact at %s to accept %s.",
+  "message.drmd.enclave.accepted": "Accepted %s. Complete the objectives and return here to earn reputation.",
   "message.drmd.calibrator.navigation": "In subspace, hold Use for a path to the objective. Sneak first for a return path.",
   "drmd.expedition.ahead": "Ahead",
   "drmd.expedition.behind": "Behind",

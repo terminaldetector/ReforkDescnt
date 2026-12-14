@@ -63,7 +63,18 @@ public final class EntityGravitySystem {
 		if(entity.getWorld().isClient || !(entity instanceof LivingEntity living)
 				|| living instanceof PlayerEntity || !living.isAlive() || living.hasVehicle())return false;
 		MobState state=STATE.get(entity.getUuid());
-		return state!=null && state.owns(entity);
+		if(state!=null && state.owns(entity))return true;
+		// A newly registered or restored walker can already have its checked
+		// ceiling/wall pose before the first server gravity pass. Letting even
+		// one native world-Y impulse through here launches it off that support.
+		// This is a read-only admission: the ordinary field pass still owns
+		// force, contact, jumps and release. Never infer a field from pose alone.
+		if(!(living instanceof net.minecraft.entity.mob.MobEntity mob) || !ActorFrames.active(mob)
+				|| !LocalSurfaceNavigation.framed(mob) || THROWN_FRAMES.contains(mob)
+				|| com.terminaldetector.drmd.physics.GravyPhysics.controls(mob))return false;
+		var field=GravityFields.sample(mob.getWorld(),mob.getPos());
+		return field!=null && field.strength()>=.05f
+				&& field.upDir().normalize().distanceTo(ActorFrames.up(mob))<1e-6;
 	}
 
 	public static void tick(MinecraftServer server) {

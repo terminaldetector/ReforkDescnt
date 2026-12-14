@@ -68,8 +68,7 @@ public final class SurvivalThreatGameTests {
             Runnable acknowledge=()->{channel.runPendingTasks();channel.flushOutbound();for(var packet:List.copyOf(channel.outboundMessages()))
                 if(packet instanceof net.minecraft.network.packet.s2c.play.PlayerPositionLookS2CPacket teleport&&acknowledged.add(teleport.getTeleportId()))channel.writeInbound(new net.minecraft.network.packet.c2s.play.TeleportConfirmC2SPacket(teleport.getTeleportId()));};
             acknowledge.run();entity.teleport(entity.getServerWorld(),at.x,at.y,at.z,Set.of(),yaw,pitch);acknowledge.run();
-            try{var pending=net.minecraft.server.network.ServerPlayNetworkHandler.class.getDeclaredField("requestedTeleportPos");pending.setAccessible(true);
-                c.assertTrue(!acknowledged.isEmpty()&&pending.get(entity.networkHandler)==null,"actual native teleport acknowledgements clear initial/reposition pending state before normal cooldown ticks");
+            try{c.assertTrue(!acknowledged.isEmpty()&&!com.terminaldetector.drmd.NativePlayerProbe.teleportPending(entity.networkHandler),"actual native teleport acknowledgements clear initial/reposition pending state before normal cooldown ticks");
             }catch(ReflectiveOperationException failure){throw new IllegalStateException(failure);}
             c.assertTrue(!entity.getServer().getNetworkIo().getConnections().contains(connection),"one actual connection schedule");entity.getServer().getNetworkIo().getConnections().add(connection);
         }
@@ -107,34 +106,87 @@ public final class SurvivalThreatGameTests {
             try{player.close();}finally{rules.close();if(lease!=null)lease.close();}
         }
     }
-    private void admitted(TestContext c,Consumer<Fixture> start){
+    private void admitted(TestContext c,Consumer<Fixture> start){admitted(c,false,start);}
+    private void admitted(TestContext c,boolean afterDecision,Consumer<Fixture> start){
         var pos=c.getAbsolutePos(new BlockPos(8,220,8));var lease=new Lease(c.getWorld(),pos);int[] wait={0};boolean[] started={false};
         // One repeating task registered before iteration; never add a repeating task from it.
-        c.runAtEveryTick(()->{if(started[0])return;if(!lease.ready()){if(++wait[0]<80)return;started[0]=true;lease.close();c.assertTrue(false,"threat fixture requires actual entity-ticking columns");return;}started[0]=true;var f=new Fixture(c,Vec3d.ofCenter(pos),lease);try{start.accept(f);}catch(Throwable failure){f.close();throw failure;}});
+        c.runAtEveryTick(()->{if(started[0])return;if(!lease.ready()){if(++wait[0]<80)return;started[0]=true;lease.close();c.assertTrue(false,"threat fixture requires actual entity-ticking columns");return;}
+            // Start just after a director pass so that the deferred death is
+            // observable before a regular pass can create/advance the ledger.
+            if(afterDecision && c.getWorld().getServer().getTicks()%SurvivalThreatDirector.INTERVAL!=1)return;
+            started[0]=true;var f=new Fixture(c,Vec3d.ofCenter(pos),lease);try{start.accept(f);}catch(Throwable failure){f.close();throw failure;}});
     }
     private static void budgets(TestContext c){var s=SurvivalThreatDirector.stats(c.getWorld());c.assertTrue(s.players()<=SurvivalThreatDirector.PLAYER_CHECKS&&s.candidates()<=SurvivalThreatDirector.CANDIDATE_CHECKS&&s.sight()<=SurvivalThreatDirector.SIGHT_CHECKS&&s.spawned()<=SurvivalThreatDirector.SPAWNS&&s.roster()<=2*SurvivalThreatState.MAX_ACTORS,"one world pass obeys bounded player/roster/candidate/sight/spawn work: "+s);}
 
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="threat-confirmed-signal",tickLimit=100)
-    public void onlyAnActualSurvivalMachineKillCreatesAnAttributedDeduplicatedAlarm(TestContext c){admitted(c,f->{
-        try{
-            c.assertTrue(f.w.getEntity(f.player.entity.getUuid())==f.player.entity&&f.w.shouldTickEntity(f.player.entity.getBlockPos()),
-                "actual current Survival principal is admitted in the real entity-ticking fixture before synchronous death callbacks");
-            var state=f.state();var p=f.player.entity;var live=f.victim();
-            c.assertTrue(!SurvivalThreatDirector.confirmedKill(f.w,p,live)&&state.progress(p.getUuid()).isEmpty(),"live damage or an arbitrary nearest player cannot fabricate a kill");
-            p.changeGameMode(GameMode.CREATIVE);f.kill(live,p.getDamageSources().playerAttack(p));c.assertTrue(state.progress(p.getUuid()).isEmpty(),"real creative kill is ignored");
-            p.changeGameMode(GameMode.SURVIVAL);var environmental=f.victim();f.kill(environmental,f.w.getDamageSources().generic());c.assertTrue(state.progress(p.getUuid()).isEmpty(),"environmental death is not attributed to a nearby player");
-            f.w.getGameRules().get(GameRules.DO_MOB_SPAWNING).set(false,f.w.getServer());var disabled=f.victim();f.kill(disabled,p.getDamageSources().playerAttack(p));c.assertTrue(state.progress(p.getUuid()).isEmpty(),"the actual disabled Survival spawn rule prevents threat creation");f.w.getGameRules().get(GameRules.DO_MOB_SPAWNING).set(true,f.w.getServer());
-            var actual=f.victim();var at=point(actual.getPos());
-            c.assertTrue(f.w.getEntity(actual.getUuid())==actual&&f.w.shouldTickEntity(actual.getBlockPos()),
-                "positive signal requires the actual tracked/ticking victim, not merely an accepted pending spawn");
-            f.kill(actual,p.getDamageSources().playerAttack(p));
-            var alarm=state.progress(p.getUuid()).orElseThrow();c.assertTrue(alarm.pending()&&alarm.phase()==Phase.QUIET&&alarm.origin().equals(at),"registered real death records the actual alarm location while preserving novice grace");
-            c.assertTrue(!SurvivalThreatDirector.confirmedKill(f.w,p,actual)&&state.progress(p.getUuid()).orElseThrow().equals(alarm),"repeated callback cannot reset the persisted alarm");
-            var alias=ModEntities.ORB.create(f.w);alias.setUuid(actual.getUuid());alias.setHealth(0);c.assertTrue(!SurvivalThreatDirector.confirmedKill(f.w,p,alias),"a dead UUID alias is not the world's actual confirmed victim");budgets(c);
-            var orphan=ModEntities.ORB.create(f.w);orphan.setPosition(f.at.add(7,0,0));orphan.addCommandTag("drmd.threat");orphan.addCommandTag("drmd.threat.faction="+SurvivalThreatState.FACTION);orphan.addCommandTag("drmd.threat.owner="+p.getUuid());orphan.addCommandTag("drmd.threat.until="+(f.w.getTime()+1_000));f.owned.add(orphan);f.w.spawnEntity(orphan);
-            c.assertTrue(orphan.isRemoved()&&state.rosterSize(p.getUuid())==0,"unloaded actors absent from the persisted roster are retired on actual entity admission, never revived outside its cap");
-        }finally{f.close();}c.complete();
-    });}
+    public void onlyAnActualSurvivalMachineKillCreatesAnAttributedDeduplicatedAlarm(TestContext c){
+        // Forge dispatches non-cancelled deaths and joins at the next level
+        // boundary. Keep each mode/rule in force until its callback has run.
+        class Signal {
+            Fixture fixture;
+            DroneEntity actual,orphan;
+            Point at;
+            int stage;
+            long lastTick=Long.MIN_VALUE;
+
+            void tick(){
+                var f=fixture;
+                if(f==null||lastTick==f.w.getTime())return;
+                lastTick=f.w.getTime();
+                try {
+                    var state=f.state();var p=f.player.entity;
+                    switch(stage++){
+                        case 0 -> {
+                            c.assertTrue(f.w.getEntity(p.getUuid())==p&&f.w.shouldTickEntity(p.getBlockPos()),
+                                "actual current Survival principal is admitted in the real entity-ticking fixture before death callbacks");
+                            var live=f.victim();
+                            c.assertTrue(!SurvivalThreatDirector.confirmedKill(f.w,p,live)&&state.progress(p.getUuid()).isEmpty(),"live damage or an arbitrary nearest player cannot fabricate a kill");
+                            p.changeGameMode(GameMode.CREATIVE);
+                            f.kill(live,p.getDamageSources().playerAttack(p));
+                        }
+                        case 1 -> {
+                            c.assertTrue(state.progress(p.getUuid()).isEmpty(),"real creative kill is ignored");
+                            p.changeGameMode(GameMode.SURVIVAL);
+                            f.kill(f.victim(),f.w.getDamageSources().generic());
+                        }
+                        case 2 -> {
+                            c.assertTrue(state.progress(p.getUuid()).isEmpty(),"environmental death is not attributed to a nearby player");
+                            f.w.getGameRules().get(GameRules.DO_MOB_SPAWNING).set(false,f.w.getServer());
+                            f.kill(f.victim(),p.getDamageSources().playerAttack(p));
+                        }
+                        case 3 -> {
+                            c.assertTrue(state.progress(p.getUuid()).isEmpty(),"the actual disabled Survival spawn rule prevents threat creation");
+                            f.w.getGameRules().get(GameRules.DO_MOB_SPAWNING).set(true,f.w.getServer());
+                            actual=f.victim();at=point(actual.getPos());
+                            c.assertTrue(f.w.getEntity(actual.getUuid())==actual&&f.w.shouldTickEntity(actual.getBlockPos()),
+                                "positive signal requires the actual tracked/ticking victim, not merely an accepted pending spawn");
+                            f.kill(actual,p.getDamageSources().playerAttack(p));
+                        }
+                        case 4 -> {
+                            var alarm=state.progress(p.getUuid()).orElseThrow();
+                            c.assertTrue(alarm.pending()&&alarm.phase()==Phase.QUIET&&alarm.origin().equals(at),"registered real death records the actual alarm location while preserving novice grace");
+                            c.assertTrue(!SurvivalThreatDirector.confirmedKill(f.w,p,actual)&&state.progress(p.getUuid()).orElseThrow().equals(alarm),"repeated callback cannot reset the persisted alarm");
+                            var alias=ModEntities.ORB.create(f.w);alias.setUuid(actual.getUuid());alias.setHealth(0);
+                            c.assertTrue(!SurvivalThreatDirector.confirmedKill(f.w,p,alias),"a dead UUID alias is not the world's actual confirmed victim");budgets(c);
+                            orphan=ModEntities.ORB.create(f.w);orphan.setPosition(f.at.add(7,0,0));orphan.addCommandTag("drmd.threat");
+                            orphan.addCommandTag("drmd.threat.faction="+SurvivalThreatState.FACTION);
+                            orphan.addCommandTag("drmd.threat.owner="+p.getUuid());
+                            orphan.addCommandTag("drmd.threat.until="+(f.w.getTime()+1_000));
+                            f.owned.add(orphan);
+                            c.assertTrue(f.w.spawnEntity(orphan),"orphan actually enters the Forge admission queue");
+                        }
+                        case 5 -> {
+                            c.assertTrue(orphan.isRemoved()&&state.rosterSize(p.getUuid())==0,"unloaded actors absent from the persisted roster are retired on actual entity admission, never revived outside its cap");
+                            fixture=null;f.close();c.complete();
+                        }
+                    }
+                }catch(Throwable failure){fixture=null;f.close();throw failure;}
+            }
+        }
+        var signal=new Signal();
+        c.runAtEveryTick(signal::tick);
+        admitted(c,true,f->{signal.fixture=f;signal.tick();});
+    }
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="threat-persisted-ledger",tickLimit=100)
     public void actualPersistentStateFilesRestoreCooldownRosterAndVictimDeduplication(TestContext c) throws Exception {
         var state=new SurvivalThreatState();var owner=UUID.randomUUID();var second=UUID.randomUUID();var victim=UUID.randomUUID();var at=new Vec3d(20,220,20);long now=c.getWorld().getTime();
@@ -300,7 +352,7 @@ public final class SurvivalThreatGameTests {
 
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="threat-coherent-day-night",tickLimit=2_400)
     public void oneRealDuskToNightHuntSupportsWarningShelterAndEscapeWithoutRenewingThePair(TestContext c){
-        Fixture[] live={null};boolean[] done={false},clock={false},oldCycle={false},day={false},night={false};
+        Fixture[] live={null};boolean[] done={false},clock={false},oldCycle={false},day={false},night={false},alarmObserved={false};
         long[] oldDay={0},started={0},warningAt={-1},hiddenAt={-1},escapeAt={-1},coolAt={-1};Point[] remembered={null};
         var actors=new LinkedHashSet<UUID>();var roundsAtCooldown=new HashSet<UUID>();int[] stage={0};
         Runnable close=()->{var f=live[0];if(f==null)return;
@@ -313,6 +365,11 @@ public final class SurvivalThreatGameTests {
             day[0]|=f.w.isDay();night[0]|=day[0]&&f.w.isNight();
             var owner=f.player.entity;var progress=f.state().progress(owner.getUuid()).orElseThrow();var patrol=f.patrol();
             c.assertTrue(owner.isAlive()&&!owner.isCreative()&&!owner.isSpectator(),"same actual connected Survival owner remains eligible");
+            if(elapsed==0)return;
+            if(!alarmObserved[0]){
+                c.assertTrue(progress.pending(),"real attributed death event, not a direct alarm/advance call");
+                alarmObserved[0]=true;
+            }
             if(warningAt[0]<0){
                 c.assertTrue(elapsed<20,"confirmed actual kill reaches the ordinary warning decision");
                 if(progress.phase()!=Phase.WARNING)return;warningAt[0]=progress.since();
@@ -352,13 +409,12 @@ public final class SurvivalThreatGameTests {
             System.out.println("DAY_NIGHT_HUNT_PASS elapsed="+elapsed+" sky="+sky+" warningAt="+warningAt[0]+" shelterAt="+hiddenAt[0]+" escapeAt="+escapeAt[0]+" cooldownAt="+coolAt[0]+" ids="+actors);
             done[0]=true;close.run();c.complete();
         }catch(Throwable failure){done[0]=true;close.run();throw failure;}});
-        admitted(c,f->{live[0]=f;try{
+        admitted(c,true,f->{live[0]=f;try{
             c.assertTrue(f.w.getDimension().hasSkyLight(),"ordinary sky-lit world for an actual day/night event");
             oldDay[0]=f.w.getTimeOfDay();oldCycle[0]=f.w.getGameRules().getBoolean(GameRules.DO_DAYLIGHT_CYCLE);started[0]=f.w.getTime();clock[0]=true;
             f.w.getGameRules().get(GameRules.DO_DAYLIGHT_CYCLE).set(true,f.w.getServer());f.w.setTimeOfDay(11_800); // Initial fixture setup only.
             f.state().restorePlayer(f.player.entity.getUuid(),ready(f.at)); // Mature-player prerequisite; no claim to repeat12k novice-clock proof.
             var victim=f.victim();f.kill(victim,f.player.entity.getDamageSources().playerAttack(f.player.entity));
-            c.assertTrue(f.state().progress(f.player.entity.getUuid()).orElseThrow().pending(),"real attributed death event, not a direct alarm/advance call");
         }catch(Throwable failure){done[0]=true;close.run();throw failure;}});
     }
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="rocket-pair-real-base",tickLimit=1_100)

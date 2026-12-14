@@ -8,9 +8,30 @@ import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import java.util.UUID;
+import com.terminaldetector.drmd.network.ModNetworking;
+import com.terminaldetector.drmd.network.ModNetworking.SyncPayload;
+import net.minecraft.network.RegistryByteBuf;
+import net.minecraft.network.packet.s2c.common.CustomPayloadS2CPacket;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraftforge.network.ForgePayload;
 
 @GameTestPrefix("drmd.footgravityrecoverygametests")
 public final class FootGravityRecoveryGameTests {
+    // Forge wraps the play payload and serializes it lazily. Inspect the same
+    // bytes as the receiving client instead of inspecting the server's state.
+    private static SyncPayload gravitySync(Object raw, ServerWorld world) {
+        if (!(raw instanceof CustomPayloadS2CPacket packet)) return null;
+        if (packet.payload() instanceof SyncPayload sync) return sync;
+        if (!(packet.payload() instanceof ForgePayload wire) || !wire.id().equals(ModNetworking.SYNC_ID)) return null;
+        var buffer = new RegistryByteBuf(io.netty.buffer.Unpooled.buffer(),world.getRegistryManager());
+        try {
+            wire.write(buffer);
+            return SyncPayload.CODEC.decode(buffer);
+        } finally {
+            buffer.release();
+        }
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE)
     public void malformedLegacyGeneratorValuesCannotPoisonOrCrashTheFieldIndex(TestContext context) {
         var world=context.getWorld();var pos=context.getAbsolutePos(new BlockPos(2,4,2));
@@ -204,20 +225,18 @@ public final class FootGravityRecoveryGameTests {
         // This is an explicit disposable test destination, never a production load shortcut.
         destination.getChunk(at.getX()>>4,at.getZ()>>4);
         for(var pos:BlockPos.iterate(new BlockPos(at.getX()-2,94,at.getZ()-2),new BlockPos(at.getX()+2,100,at.getZ()+2)))destination.setBlockState(pos,net.minecraft.block.Blocks.AIR.getDefaultState(),2);
-        try(var connection=gravityWalker(c,"gravity-transfer")) {
+        try(var connection=gravityWalker(c,"gravity-transfer",UUID.randomUUID(),true)) {
             var player=connection.player();DescentPlayerData.get(player).setEnabled(false);player.setNoGravity(false);player.getAbilities().flying=false;
             player.setPosition(Vec3d.ofCenter(at).add(0,1,0));
             source.setBlockState(at,com.terminaldetector.drmd.entity.ModWorldBlocks.GRAVITY_TORCH.getDefaultState(),3);
             FootGravitySystem.adoptAt(player,player.getPos());
             c.assertTrue(FootGravitySystem.isActive(player)&&player.hasNoGravity(),"real emitter acquired the actual native player's ordinary gravity flag");
-            FootGravitySystem.tick(player);connection.channel().runPendingTasks();
-            c.assertTrue(connection.channel().outboundMessages().stream().anyMatch(raw->raw instanceof net.minecraft.network.packet.s2c.common.CustomPayloadS2CPacket packet
-                &&packet.payload() instanceof com.terminaldetector.drmd.network.ModNetworking.SyncPayload sync&&sync.footGravity()),"admission: actual transport announced the old active foot mirror");
+            FootGravitySystem.tick(player);connection.channel().runPendingTasks();connection.channel().flushOutbound();
+            c.assertTrue(connection.channel().outboundMessages().stream().map(raw->gravitySync(raw,source)).anyMatch(sync->sync!=null&&sync.footGravity()),"admission: actual transport announced the old active foot mirror");
             int announced=connection.channel().outboundMessages().size();
             player.teleport(destination,at.getX()+.5,96,at.getZ()+.5,0,0);
-            connection.channel().runPendingTasks();
-            c.assertTrue(connection.channel().outboundMessages().stream().skip(announced).anyMatch(raw->raw instanceof net.minecraft.network.packet.s2c.common.CustomPayloadS2CPacket packet
-                &&packet.payload() instanceof com.terminaldetector.drmd.network.ModNetworking.SyncPayload sync&&!sync.footGravity()
+            connection.channel().runPendingTasks();connection.channel().flushOutbound();
+            c.assertTrue(connection.channel().outboundMessages().stream().skip(announced).map(raw->gravitySync(raw,destination)).anyMatch(sync->sync!=null&&!sync.footGravity()
                 &&Math.abs(sync.localUx())<1e-6&&sync.localUy()>.99999&&Math.abs(sync.localUz())<1e-6),"actual world-change transport retires the foot camera/movement mirror with world up");
             c.assertTrue(player.getServerWorld()==destination&&!FootGravitySystem.isActive(player),"real native world transition invokes authoritative old-field cleanup");
             c.assertTrue(!player.hasNoGravity()&&player.getFinalGravity()>0,"dimension exit cannot retain an orphaned torch NoGravity flag");
@@ -272,9 +291,12 @@ public final class FootGravityRecoveryGameTests {
                 && player.getBoundingBox().getLengthX() > 1.7, "native death starts from a real acquired wall frame");
 
             player.damage(world.getDamageSources().genericKill(), Float.MAX_VALUE);
-            c.assertTrue(!player.isAlive() && !FootGravitySystem.isActive(player) && !player.hasNoGravity(),
-                "actual death invokes the native field-owner cleanup");
+            c.assertTrue(!player.isAlive(), "native kill completed");
+            // Forge defers non-cancelled death delivery to the level tick or Clone,
+            // whichever happens first. Exercise the same-tick Clone boundary.
             replacement = manager.respawnPlayer(player, false, net.minecraft.entity.Entity.RemovalReason.KILLED);
+            c.assertTrue(!FootGravitySystem.isActive(player) && !player.hasNoGravity(),
+                "native death cleanup has released the old actor before respawn returns");
             c.assertTrue(replacement != player && replacement.getUuid().equals(player.getUuid()) && replacement.isAlive(),
                 "ordinary PlayerManager respawn replaces the live server actor");
             c.assertTrue(!FootGravitySystem.isActive(replacement) && !replacement.hasNoGravity()
@@ -343,10 +365,17 @@ public final class FootGravityRecoveryGameTests {
         return gravityWalker(c, name, UUID.randomUUID());
     }
     private static GravityWalker gravityWalker(TestContext c, String name, UUID uuid) {
+        return gravityWalker(c,name,uuid,false);
+    }
+    private static GravityWalker gravityWalker(TestContext c,String name,UUID uuid,boolean local) {
         var world=c.getWorld();var profile=new com.mojang.authlib.GameProfile(uuid,name);
         var options=net.minecraft.server.network.ConnectedClientData.createDefault(profile,false);
         var player=new net.minecraft.server.network.ServerPlayerEntity(world.getServer(),world,profile,options.syncedOptions());
-        var connection=new net.minecraft.network.ClientConnection(net.minecraft.network.NetworkSide.SERVERBOUND);
+        // EmbeddedChannel has no Forge login handshake. A local connection uses the
+        // normal integrated-server send path without faking any received packet.
+        var connection=new net.minecraft.network.ClientConnection(net.minecraft.network.NetworkSide.SERVERBOUND) {
+            @Override public boolean isLocal() { return local || super.isLocal(); }
+        };
         var channel=new io.netty.channel.embedded.EmbeddedChannel(connection);
         world.getServer().getPlayerManager().onPlayerConnect(connection,player,options);
         return new GravityWalker(player,channel);

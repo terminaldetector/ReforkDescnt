@@ -82,12 +82,18 @@ final class TeleportFlyerTestProbe {
      * before this earlier GameTest callback yields to ordinary entity iteration. No new factory/tick/pose call. */
     static void captureAfterActualDamageReturn(TeleportFlyerFixture rig){
         var r=ACTIVE.get(rig);if(r==null||rig.closed||!rig.spawned)throw new IllegalStateException("actual active spawned fixture required for passive birth readback");
-        captureCorpse(rig,r,"AFTER_ACTUAL_DAMAGE_RETURN");
+        // Forge drains AFTER_DEATH and ENTITY_LOAD at the level boundary. The
+        // production factory has already registered the replacement synchronously
+        // by the time damage() returns. Waiting for that notification here lets
+        // the first entity tick resolve the overlap before the test can read it.
+        // Use the dead actor's real centre and leave the event receipt untouched.
+        if(rig.actor.isAlive()||!rig.actor.isInvisible())throw new IllegalStateException("missing physical replacement at damage return");
+        captureCorpse(rig,r,"AFTER_ACTUAL_DAMAGE_RETURN",rig.actor.getBoundingBox().getCenter());
     }
-    private static void captureCorpse(TeleportFlyerFixture rig,Record r,String phase){
-        if(r.death==null||r.corpse!=null)return;
+    private static void captureCorpse(TeleportFlyerFixture rig,Record r,String phase,Vec3d centre){
+        if(r.corpse!=null)return;
         var found=new ArrayList<RagdollEntity>(2);
-        rig.world.collectEntitiesByType(net.minecraft.util.TypeFilter.instanceOf(RagdollEntity.class),new Box(r.death.centre(),r.death.centre()).expand(6),Entity::isAlive,found,2);
+        rig.world.collectEntitiesByType(net.minecraft.util.TypeFilter.instanceOf(RagdollEntity.class),new Box(centre,centre).expand(6),Entity::isAlive,found,2);
         if(!found.isEmpty()){
             r.oneOwner=found.size()==1;r.corpse=found.getFirst();r.corpseAgeAtCapture=r.corpse.age;r.corpseCaptureTick=rig.world.getTime();r.corpseCapturePhase=phase;
             r.corpseRegisteredAtCapture=rig.world.getEntity(r.corpse.getUuid())==r.corpse;
@@ -100,7 +106,7 @@ final class TeleportFlyerTestProbe {
         if(a.teleportCount()>r.lastBlinks&&r.commitTick==Long.MIN_VALUE){r.commitTick=rig.world.getTime();r.arrived=a.getPos();r.commitVelocity=a.getVelocity();r.afterEnergy=a.getModEnergy();}
         else if(r.commitTick==Long.MIN_VALUE){r.beforeEnergy=a.getModEnergy();r.preCommitVelocity=a.getVelocity();}
         r.lastBlinks=a.teleportCount();
-        captureCorpse(rig,r,"END_WORLD_TICK");
+        if(r.death!=null)captureCorpse(rig,r,"END_WORLD_TICK",r.death.centre());
         var row=new JsonObject();row.addProperty("worldTick",rig.world.getTime());row.addProperty("actorAge",a.age);row.addProperty("phase",phase.name());row.addProperty("remaining",a.ability().remaining());row.addProperty("cooldown",a.ability().cooldown());
         row.addProperty("epoch",a.ability().epoch());row.addProperty("blinks",a.teleportCount());row.addProperty("energy",a.getModEnergy());row.addProperty("health",a.getHealth());row.addProperty("shield",a.getDroneShield());
         row.addProperty("x",a.getX());row.addProperty("y",a.getY());row.addProperty("z",a.getZ());row.addProperty("vx",a.getVelocity().x);row.addProperty("vy",a.getVelocity().y);row.addProperty("vz",a.getVelocity().z);

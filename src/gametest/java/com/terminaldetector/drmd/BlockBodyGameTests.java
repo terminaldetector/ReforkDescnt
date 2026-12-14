@@ -57,12 +57,13 @@ public class BlockBodyGameTests {
         world.setBlockState(p.east(),Blocks.GLASS.getDefaultState());
         var body=BlockBodyEntity.assemble(world,p,p.east());
         ctx.assertTrue(world.getBlockState(p).isAir() && world.getBlockState(p.east()).isAir(),"source blocks removed");
-        ctx.assertTrue(Math.abs(body.physics().mass()-2)<1e-9,"mass comes from blocks");
+        ctx.assertTrue(Math.abs(body.physics().mass()-1.5)<1e-9,"iron and glass contribute 1 and 0.5 mass units");
         body.physics().applyImpulse(new Vec3(2,0,0),new Vec3(0,1,0));
         var tag=new NbtCompound();body.writeNbt(tag);body.discard();
         var restored=new BlockBodyEntity(ModEntities.BLOCK_BODY,world);restored.readNbt(tag);
         ctx.assertTrue(restored.cells().size()==2,"shape survived NBT");
-        ctx.assertTrue(Math.abs(restored.physics().linearVelocity().x()-1)<1e-9,"velocity survived NBT");
+        ctx.assertTrue(Math.abs(restored.physics().mass()-1.5)<1e-9,"material mass survived NBT");
+        ctx.assertTrue(Math.abs(restored.physics().linearVelocity().x()-2.0/1.5)<1e-9,"velocity survived NBT");
         ctx.assertTrue(Math.abs(restored.physics().angularMomentum().z()+2)<1e-9,"spin survived NBT");
         restored.disassemble();
         ctx.assertTrue(world.getBlockState(p).isOf(Blocks.IRON_BLOCK),"iron restored at original position");
