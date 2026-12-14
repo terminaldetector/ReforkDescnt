@@ -24,7 +24,6 @@ public final class FlightSystem {
 	public static final float SPOOL_DOWN = 4f;
 	public static final float STRAFE_MULT = 0.72f;
 	public static final float VERT_MULT = 0.65f;
-	public static final float WALL_BOUNCE = 0.5f;
 	public static final float IDLE_GRAV_SEC = 45f;
 	public static final float IDLE_GRAV_RAMP = 5f;
 	public static final float MICRO_GRAV = 20f;
@@ -81,7 +80,7 @@ public final class FlightSystem {
             forceDisable(player, data);
             return;
         }
-		float dt = 1f / 20f;
+		float dt = FlightMotionStep.DT;
 		InputState in = input(player);
 		float forward = steering == null ? in.forward : steering.forward();
 		float strafe = steering == null ? in.strafe : steering.strafe();
@@ -178,9 +177,7 @@ public final class FlightSystem {
 					com.terminaldetector.drmd.world.smoke.SmokeSystem.Source.ENGINE,
 					afterburner ? 0.7f : 0.4f, afterburner ? 0.4f : 0.25f, afterburner ? 28 : 18);
 		}
-		float spool = data.getThrustSpool();
-		if (thrusting) spool = Math.min(1f, spool + SPOOL_UP * dt);
-		else spool = Math.max(0f, spool - SPOOL_DOWN * dt);
+		float spool = FlightMotionStep.spool(data.getThrustSpool(), thrusting);
 		data.setThrustSpool(spool);
 
 		float engAlloc = data.getAllocEngines();
@@ -200,12 +197,8 @@ public final class FlightSystem {
 			data.setGravityFactor(0f);
 		}
 
-		double accel = DescentMod.su(effAccel) * accelMult * spool;
-		Vec3d wish = look.multiply(forward)
-				.add(rolledRight.multiply(strafe * STRAFE_MULT))
-				.add(rolledUp.multiply(vertical * VERT_MULT));
-		if (wish.lengthSquared() > 1e-6) wish = wish.normalize().multiply(accel * dt);
-
+		Vec3d wish = FlightMotionStep.thrust(look, rolledRight, rolledUp, forward, strafe,
+				vertical, effAccel, accelMult, spool);
 		Vec3d vel = data.getFlightVelocity().add(wish);
 
 		// Micro gravity + idle gravity — NEVER from station torches while piloting Pyro GX
@@ -266,32 +259,9 @@ public final class FlightSystem {
 			if (grip != anchor) data.setHookAnchor(grip);
 		}
 
-		// Drag / Flight Assist — scaled by atmosphere air density
-		double speed = vel.length();
-		double dragK = environment.dragCoefficient();
-		if (data.isFlightAssist()) {
-			// Quadratic drag + linear brake when no input
-			if (speed > 1e-4) {
-				double qDrag = dragK * speed * speed * DescentMod.UNIT_SCALE * dt;
-				vel = vel.multiply(Math.max(0, 1.0 - qDrag / speed));
-			}
-			if (!thrusting) {
-				vel = vel.multiply(Math.max(0, 1.0 - BRAKE_MULT * 60 * dt));
-			}
-		} else {
-			if (speed > 1e-4) {
-				double qDrag = dragK * speed * speed * DescentMod.UNIT_SCALE * dt;
-				vel = vel.multiply(Math.max(0, 1.0 - qDrag / speed));
-			}
-		}
-
-		// Inertia retention (Source tick-rate based)
-		double inertiaKeep = Math.pow(INERTIA, dt * 60.0);
-		vel = vel.multiply(inertiaKeep);
-
-		// Soft speed cap
 		double maxSpd = DescentMod.su(effMaxSpeed) * speedMult;
-		if (vel.length() > maxSpd) vel = vel.normalize().multiply(maxSpd);
+		vel = FlightMotionStep.dampAndLimit(vel, environment.dragCoefficient(),
+				data.isFlightAssist() && !thrusting, maxSpd);
 		if (afterburner && steering != null && anchor == null && data.getDashTimer() <= 0) {
 			int shaft = ShaftTransit.direction(pilotForward, strafe, vertical, look.y, rolledUp.y);
 			if (shaft != 0) vel = ShaftTransit.apply(player, data.getFlightVelocity(), vel, maxSpd, shaft);
@@ -315,17 +285,8 @@ public final class FlightSystem {
             connection.drmd$freeFlightStep();
         }
 
-		// Native command steps resolve collisions after thrust, in the shared body sweep.
-		if (steering == null && (player.horizontalCollision || player.verticalCollision)) {
-			Vec3d bounced = data.getFlightVelocity().multiply(-WALL_BOUNCE);
-			if (player.horizontalCollision) {
-				bounced = new Vec3d(bounced.x, data.getFlightVelocity().y * WALL_BOUNCE, bounced.z);
-			}
-			if (player.verticalCollision) {
-				bounced = new Vec3d(data.getFlightVelocity().x * WALL_BOUNCE, -Math.abs(data.getFlightVelocity().y) * WALL_BOUNCE, data.getFlightVelocity().z * WALL_BOUNCE);
-			}
-			data.setFlightVelocity(data.getFlightVelocity().multiply(WALL_BOUNCE).add(bounced).multiply(0.5));
-		}
+		// Travel already resolved the previous sweep. Its collision flags must
+		// not cancel this tick's steering away from the wall.
 
 		// Half-rate sync while flying — every-tick SyncPayload was a hitch source during rolls.
 		if ((player.age & 1) == 0) {

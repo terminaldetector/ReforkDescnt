@@ -35,8 +35,59 @@ public final class SurfaceRelief {
 
     // A high narrow tower must stay a high tower, not turn the entire surrounding
     // plain into a hole. Accept only a substantial cap at the winning height.
+    static boolean substantial(int topColumns) { return topColumns >= 64; }
+
     static long finish(long packed, int topColumns) {
-        return topColumns >= 64 ? packed : 0;
+        return substantial(topColumns) ? packed : 0;
+    }
+
+    /** Rolling histogram of the four highest rows in a single WORLD_SURFACE scan.
+     * One 16-bit lane per quadrant. Each contains at most 64 columns, so none
+     * of the additions, subtractions or multiplications can spill into a peer.
+     * No positional or chunk data survives the current observation. */
+    static final class HeightBands {
+        private static final long COLUMNS = 0x0040004000400040L;
+        private long top, second, third, fourth;
+        private int peak = Integer.MIN_VALUE;
+        private int count;
+
+        void add(int x, int z, int y) {
+            if (y == Integer.MIN_VALUE) return;
+            if (y > peak) {
+                // The first sample can be positive and the old peak a sentinel.
+                long rise = (long)y - peak;
+                fourth = rise == 1 ? third : rise == 2 ? second : rise == 3 ? top : 0;
+                third = rise == 1 ? second : rise == 2 ? top : 0;
+                second = rise == 1 ? top : 0;
+                top = 0;
+                peak = y;
+                count = 0;
+            }
+            long column = 1L << (((x >> 3) + 2 * (z >> 3)) * 16);
+            switch (peak - y) {
+                case 0 -> { top += column; count++; }
+                case 1 -> second += column;
+                case 2 -> third += column;
+                case 3 -> fourth += column;
+            }
+        }
+
+        boolean hasCap() { return substantial(count); }
+
+        long wholeBlockDetail(int bottomY) {
+            if (!hasCap() || count == 256) return 0;
+            // A column contributes one missing block for each surveyed row
+            // strictly above its first solid block. Stop at the world floor.
+            int depth = Math.min(4, peak - bottomY + 1);
+            // 64 missing microvoxels / 16 units of quantisation = 4 per block.
+            return switch (depth) {
+                case 1 -> (COLUMNS - top) * 4;
+                case 2 -> (2 * (COLUMNS - top) - second) * 4;
+                case 3 -> (3 * (COLUMNS - top) - 2 * second - third) * 4;
+                case 4 -> (4 * (COLUMNS - top) - 3 * second - 2 * third - fourth) * 4;
+                default -> 0;
+            };
+        }
     }
 
     /** One child is one quadrant at the next pitch. Only peers of the winning

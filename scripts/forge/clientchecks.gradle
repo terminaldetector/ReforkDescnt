@@ -8,7 +8,7 @@ def clientChecks = tasks.register('packageForgeClientChecks') {
     description = 'Package isolated Forge diagnostics for boarding, cubic worlds, rendering and projectiles.'
 }
 
-['boardingcheck', 'cubiccheck', 'rendercheck', 'shootcheck', 'routecheck'].each { fixture ->
+['boardingcheck', 'cubiccheck', 'rendercheck', 'shootcheck', 'routecheck', 'flightcheck'].each { fixture ->
     def fixtureSources = sourceSets.create(fixture) {
         compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
         runtimeClasspath += sourceSets.main.runtimeClasspath
@@ -50,7 +50,7 @@ def clientChecks = tasks.register('packageForgeClientChecks') {
         destinationDirectory = layout.buildDirectory.dir('forge-checks')
         from(zipTree(remapped)) { include '**/*.class' }
         from(fixtureSources.output.resourcesDir)
-        if (fixture != 'rendercheck') manifest.attributes('MixinConfigs': "drmd.${fixture}.mixins.json")
+        if (!(fixture in ['rendercheck', 'flightcheck'])) manifest.attributes('MixinConfigs': "drmd.${fixture}.mixins.json")
     }
     clientChecks.configure { dependsOn bundle }
 }

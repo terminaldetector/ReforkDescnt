@@ -178,6 +178,10 @@ public final class SurfaceIngest {
 		boolean continuum = ContinuumAltitudeProfile.applies(world);
 		var orbital = orbitalColumns.get(chunk.getPos().toLong());
 		int[] orbitalPeaks = orbital == null ? null : new int[256];
+		// Only a complete ordinary column guarantees WORLD_SURFACE is the first
+		// non-air block. Orbital exclusions and sparse cubes need the palette walk.
+		var bands = orbital == null && CubicAvailability.backend(world) == CubicAvailability.Backend.STOCK
+				? new SurfaceRelief.HeightBands() : null;
 		if (orbitalPeaks != null) Arrays.fill(orbitalPeaks, Integer.MIN_VALUE);
 
 		for (int sx = 0; sx < 16; sx++) {
@@ -197,6 +201,7 @@ public final class SurfaceIngest {
 					orbitalPeaks[sx * 16 + sz] = y;
 					continue;
 				}
+				if (bands != null) bands.add(sx, sz, y);
 				if (y > bestY) {
 					bestY = y;
 					bestX = x;
@@ -240,7 +245,7 @@ public final class SurfaceIngest {
 		var peak = peakAt(chunk, top, orbital);
 		int rgb = colourAt(world, chunk, peak.pos());
 		if (live.set(baseX, baseZ, storedSurfaceHeight(bestY, world.getBottomY()), rgb, peak.drop(),
-				surveyRelief(world, chunk, peak, orbital)))
+				surveyRelief(world, chunk, peak, orbital, bands)))
 			SurfaceStreamer.invalidate(SectionKey.of(0,SectionKey.sectionOf(baseX,0),SectionKey.sectionOf(baseZ,0)));
 		if (world == storeWorld) nativePending.acknowledge(chunk.getPos().toLong());
 	}
@@ -293,7 +298,7 @@ public final class SurfaceIngest {
 		var peak = top == null ? null : peakAt(chunk, top, null);
 		boolean changed = peak == null ? live.forget(x, z)
 				: live.set(x, z, storedSurfaceHeight(top.getY(), world.getBottomY()),
-						residentColourAt(chunk, peak.pos()), peak.drop(), surveyRelief(world, chunk, peak, null));
+						residentColourAt(chunk, peak.pos()), peak.drop(), surveyRelief(world, chunk, peak, null, null));
 		if (changed) SurfaceStreamer.invalidate(SectionKey.of(0, SectionKey.sectionOf(x, 0), SectionKey.sectionOf(z, 0)));
 		if (world == storeWorld) nativePending.acknowledge(pos.toLong());
 	}
@@ -335,11 +340,20 @@ public final class SurfaceIngest {
 	/** Survey four rows below the peak, never crossing into an unknown section.
 	 * A solid column terminates immediately. Undercuts below it cannot change a top view.
 	 * The winning height and material remain available to silhouette consumers. */
-	private static long surveyRelief(ServerWorld world, WorldChunk chunk, Peak peak, OrbitalGroundColumns orbital) {
+	private static long surveyRelief(ServerWorld world, WorldChunk chunk, Peak peak, OrbitalGroundColumns orbital,
+			SurfaceRelief.HeightBands bands) {
+		if (bands != null && !bands.hasCap()) return 0;
 		int y = peak.pos().getY();
 		var pos = chunk.getPos();
 		var upper = chunk.getSection(world.getSectionIndex(y));
 		if (upper == null || upper.isEmpty()) return 0;
+		if (bands != null && peak.drop() == 0 && !upper.hasAny(s -> s.getBlock() instanceof CarvedBlock)) {
+			int floor = Math.max(y - 3, world.getBottomY());
+			if ((floor >> 4) == (y >> 4)) return bands.wholeBlockDetail(floor);
+			var base = chunk.getSection(world.getSectionIndex(floor));
+			if (base != null && !base.hasAny(s -> s.getBlock() instanceof CarvedBlock))
+				return bands.wholeBlockDetail(floor);
+		}
 		net.minecraft.world.chunk.ChunkSection lower = null;
 		boolean checked = false;
 		var at = new BlockPos.Mutable();

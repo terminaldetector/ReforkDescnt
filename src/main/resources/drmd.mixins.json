@@ -28,6 +28,7 @@
     "CubicDhCarvedSnapshotMixin",
     "MicroExplosionMixin",
     "NaturalGeometryMixin",
+    "CanopyUpdateMixin",
     "ConstructionBlockItemMixin",
     "ServerPlayerFlightTravelMixin",
     "LivingEntityMixin",

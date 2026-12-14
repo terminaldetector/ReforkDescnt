@@ -54,10 +54,23 @@ public final class HybridTerrain {
 
     private static boolean occludes(BlockState neighbour, BlockState source) {
         if (neighbour.isOpaque() || neighbour == source) return true;
+        return sameLeafMaterial(neighbour, source);
+    }
+
+    private static boolean sameLeafMaterial(BlockState neighbour, BlockState source) {
         if (neighbour.getBlock() != source.getBlock() || !(source.getBlock() instanceof LeavesBlock)) return false;
         // Decay distance and persistence change across a continuous canopy without changing its material.
         return neighbour.with(LeavesBlock.DISTANCE, source.get(LeavesBlock.DISTANCE))
                 .with(LeavesBlock.PERSISTENT, source.get(LeavesBlock.PERSISTENT)) == source;
+    }
+
+    /** Both sides of a listener update sample the same live neighbours. For vanilla
+     * leaves only, the two decay properties change neither the centre descriptor
+     * nor neighbour occlusion. Preserve modded providers and waterlogging changes. */
+    public static boolean unchangedCanopy(BlockView view, BlockState before, BlockState after) {
+        return before != after && sameLeafMaterial(before, after)
+                && "minecraft".equals(before.getBlock().getRegistryEntry().registryKey().getValue().getNamespace())
+                && NaturalGeometry.usesLiveShape(before, view) && NaturalGeometry.usesLiveShape(after, view);
     }
 
     /** A moving grid provides its own immutable cut data independently of Forge chunk attachments. */

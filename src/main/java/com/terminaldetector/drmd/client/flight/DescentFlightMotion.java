@@ -5,6 +5,8 @@ import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.input.DescentKeybinds;
 import com.terminaldetector.drmd.flight.FlightSystem;
+import com.terminaldetector.drmd.flight.FlightMotionStep;
+import com.terminaldetector.drmd.world.micro.TerrainClassifier;
 import com.terminaldetector.drmd.flight.ShaftTransit;
 import com.terminaldetector.drmd.flight.FlightEnvironment;
 import net.minecraft.client.MinecraftClient;
@@ -36,8 +38,7 @@ import net.minecraft.util.math.Vec3d;
  * of which quietly dismantles a 6DoF velocity vector.
  */
 public final class DescentFlightMotion {
-	/** Speed kept after scraping a surface; the rest is spent on the hull. */
-	private static final double SCRAPE_KEEP = 0.86;
+	private static float thrustSpool;
 	/**
 	 * Share of the gap to the server's velocity closed per tick.
 	 *
@@ -75,6 +76,7 @@ public final class DescentFlightMotion {
 
 	public static void clear() {
 		FlightBodyClient.clear();
+		thrustSpool = 0;
 		predicted = Vec3d.ZERO;
 		primed = false;
 	}
@@ -100,7 +102,7 @@ public final class DescentFlightMotion {
 		// stop; this only bleeds the speed that survived along the surface so a graze costs
 		// something. The prediction is pulled back in step so it does not keep pushing into stone.
 		if (player.horizontalCollision || player.verticalCollision) {
-			Vec3d after = player.getVelocity().multiply(SCRAPE_KEEP);
+			Vec3d after = FlightMotionStep.scrape(player.getVelocity(), TerrainClassifier.classify(player.getBlockPos()));
 			player.setVelocity(after);
 			predicted = after.multiply(DescentMod.TICKS_PER_SECOND);
 		}
@@ -116,7 +118,7 @@ public final class DescentFlightMotion {
 	 * opinion — anything it gets wrong is corrected by the authority within a few ticks.
 	 */
 	private static Vec3d integrate(Vec3d vel) {
-		float dt = 1f / (float) DescentMod.TICKS_PER_SECOND;
+		float dt = FlightMotionStep.DT;
 		if (!DescentClientState.attitudeValid || !ShipAttitudeClient.isPrimed()) {
 			MinecraftClient mc = MinecraftClient.getInstance();
 			if (mc != null && mc.player != null) {
@@ -156,13 +158,9 @@ public final class DescentFlightMotion {
 		accelMult=environment.accelerationMultiplier();
 		speedMult=environment.speedMultiplier();
 
-		double accel = DescentMod.su(DescentClientState.accel) * accelMult;
-		Vec3d wish = look.multiply(fwd)
-				.add(right.multiply(strafe * FlightSystem.STRAFE_MULT))
-				.add(up.multiply(vert * FlightSystem.VERT_MULT));
-		if (wish.lengthSquared() > 1e-6) {
-			vel = vel.add(wish.normalize().multiply(accel * dt));
-		}
+		thrustSpool = FlightMotionStep.spool(thrustSpool, thrusting);
+		vel = vel.add(FlightMotionStep.thrust(look, right, up, fwd, strafe, vert,
+				DescentClientState.accel, accelMult, thrustSpool));
 
 		// Match server micro-g + idle gravity ramp so the predictor does not fight SyncPayload sink.
 		boolean subspace = com.terminaldetector.drmd.network.SubspaceSync.inside(mc.world.getRegistryKey().getValue(),
@@ -183,18 +181,9 @@ public final class DescentFlightMotion {
 			if (wind != Vec3d.ZERO) vel = vel.add(wind);
 		}
 
-		double speed = vel.length();
-		if (speed > 1e-4) {
-			double qDrag = environment.dragCoefficient() * speed * speed * DescentMod.UNIT_SCALE * dt;
-			vel = vel.multiply(Math.max(0, 1.0 - qDrag / speed));
-		}
-		if (DescentClientState.flightAssist && !thrusting) {
-			vel = vel.multiply(Math.max(0, 1.0 - FlightSystem.BRAKE_MULT * 60 * dt));
-		}
-		vel = vel.multiply(Math.pow(FlightSystem.INERTIA, dt * 60.0));
-
 		double maxSpd = DescentMod.su(DescentClientState.maxSpeed) * speedMult;
-		if (vel.length() > maxSpd) vel = vel.normalize().multiply(maxSpd);
+		vel = FlightMotionStep.dampAndLimit(vel, environment.dragCoefficient(),
+				DescentClientState.flightAssist && !thrusting, maxSpd);
 		return shaft == 0 ? vel : ShaftTransit.apply(mc.player, previous, vel, maxSpd, shaft);
 	}
 

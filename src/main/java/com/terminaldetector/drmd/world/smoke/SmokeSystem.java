@@ -128,8 +128,11 @@ public final class SmokeSystem {
         private boolean coverDirty;
         private int coverCount;
         private static final int INDEX_AFTER = 8;
+        private static final int REPEAT_AFTER = 2;
+        private static final int BUSY_SCENE = 4;
         private static final int INDEX_MIN = 24;
-        private int sightQueries;
+        private int sightQueries, indexAfter;
+        private boolean indexed;
         private final SightIntervals[] intervals = new SightIntervals[(cover.length + 63) / 64];
         private double minX, minY, minZ, maxX, maxY, maxZ;
 
@@ -199,20 +202,30 @@ public final class SmokeSystem {
         private void indexCover(ArrayDeque<Cloud> clouds) {
             for (var cloud : clouds) {
                 if (!cloud.source.conceals) continue;
-                double r = Math.max(0, cloud.radius);
-                minX = Math.min(minX, cloud.x - r);
-                minY = Math.min(minY, cloud.y - r);
-                minZ = Math.min(minZ, cloud.z - r);
-                maxX = Math.max(maxX, cloud.x + r);
-                maxY = Math.max(maxY, cloud.y + r);
-                maxZ = Math.max(maxZ, cloud.z + r);
+                // Keep zero-radius entries so growth on the next tick still invalidates cover.
+                double r = cloud.radius > 0 ? cloud.radius : 0;
+                if (cloud.x - r < minX) minX = cloud.x - r;
+                if (cloud.y - r < minY) minY = cloud.y - r;
+                if (cloud.z - r < minZ) minZ = cloud.z - r;
+                if (cloud.x + r > maxX) maxX = cloud.x + r;
+                if (cloud.y + r > maxY) maxY = cloud.y + r;
+                if (cloud.z + r > maxZ) maxZ = cloud.z + r;
                 cover[coverCount++] = cloud;
             }
         }
 
         boolean obscures(Vec3d from, Vec3d to) {
             if (size() == 0) return false;
+            double dx = to.x - from.x;
+            double dy = to.y - from.y;
+            double dz = to.z - from.z;
+            double distanceSquared = dx * dx + dy * dy + dz * dz;
+            if (distanceSquared <= CONTACT_RANGE_SQUARED || !Double.isFinite(distanceSquared)) return false;
             if (coverDirty) {
+                // A moving cloud invalidates the masks, but a busy area usually
+                // stays busy. Only the query count survives a cover change.
+                indexAfter = sightQueries >= BUSY_SCENE ? REPEAT_AFTER : INDEX_AFTER;
+                indexed = false;
                 coverCount = sightQueries = 0;
                 minX = minY = minZ = Double.POSITIVE_INFINITY;
                 maxX = maxY = maxZ = Double.NEGATIVE_INFINITY;
@@ -224,14 +237,10 @@ public final class SmokeSystem {
                     || Math.max(from.x, to.x) < minX || Math.min(from.x, to.x) > maxX
                     || Math.max(from.y, to.y) < minY || Math.min(from.y, to.y) > maxY
                     || Math.max(from.z, to.z) < minZ || Math.min(from.z, to.z) > maxZ) return false;
-            double dx = to.x - from.x;
-            double dy = to.y - from.y;
-            double dz = to.z - from.z;
-            double distanceSquared = dx * dx + dy * dy + dz * dz;
-            if (distanceSquared <= CONTACT_RANGE_SQUARED || !Double.isFinite(distanceSquared)) return false;
             // With just a few observers, the compact list is cheaper. Build at most
             // once between cover changes, and only for queries reaching this envelope.
-            if (coverCount >= INDEX_MIN && sightQueries < INDEX_AFTER && ++sightQueries == INDEX_AFTER) {
+            if (coverCount >= INDEX_MIN && sightQueries < INDEX_AFTER && ++sightQueries == indexAfter) {
+                indexed = true;
                 for (int base = 0; base < coverCount; base += 64) {
                     int word = base >>> 6;
                     if (intervals[word] == null) intervals[word] = new SightIntervals();
@@ -245,7 +254,7 @@ public final class SmokeSystem {
             double uz = dz / length;
             double depth = 0;
             for (int base = 0; base < coverCount; base += 64) {
-                long candidates = sightQueries == INDEX_AFTER
+                long candidates = indexed
                         ? intervals[base >>> 6].query(from, to)
                         : -1L >>> (64 - Math.min(64, coverCount - base));
                 // Ascending bits preserve the original order of optical depth additions.

@@ -248,7 +248,7 @@ public final class DescentHud {
 				abColor);
 		line(ctx, mc, tx, ty + 33, "DAMPENERS: " + (DescentClientState.flightAssist ? "ON" : "OFF"),
 				DescentClientState.flightAssist ? GREEN : AMBER);
-		line(ctx, mc, tx, ty + 44, String.format(Locale.ROOT, "SPEED: %.1f m/s", DescentClientState.speed * 20f), GREEN);
+		line(ctx, mc, tx, ty + 44, String.format(Locale.ROOT, "SPEED: %.1f m/s", DescentClientState.speed), GREEN);
 		line(ctx, mc, tx, ty + 55, clip(mc, layer.title().getString().toUpperCase(Locale.ROOT), w - 8), layer.color() | 0xFF000000);
 		return y + h;
 	}

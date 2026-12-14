@@ -8,7 +8,7 @@ import net.minecraft.util.math.BlockPos;
  * Which of two collision-feel styles a position belongs to — a built structure (CUBIC, reads exactly
  * as solid as vanilla always has) or natural mantle/cave/corridor context (SMOOTH, where the same
  * bump against a chamfered wall shouldn't cost a flight as much speed). See
- * {@code ServerPlayerFlightTravelMixin} for what actually differs between the two, and
+ * {@code FlightMotionStep} for what actually differs between the two, and
  * {@code docs/MOVEMENT.md} for why the split lives in collision *response* rather than in geometry.
  *
  * <p>Reuses {@link MacroWorld}, the existing structure catalogue built for radar/HUD contacts — no new
@@ -36,8 +36,8 @@ public final class TerrainClassifier {
 	private TerrainClassifier() {}
 
 	public static Zone classify(BlockPos pos) {
-		for (MacroEntry entry : MacroWorld.nearby(pos, SEARCH_RADIUS)) {
-			if (entry.bounds().contains(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5)) {
+		for (MacroEntry entry : MacroWorld.all()) {
+			if (entry.distanceSq(pos) <= SEARCH_RADIUS * SEARCH_RADIUS && entry.bounds().contains(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5)) {
 				return Zone.CUBIC;
 			}
 		}

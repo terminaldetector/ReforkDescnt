@@ -1,0 +1,15 @@
+modLoader="javafml"
+loaderVersion="[52,53)"
+license="MIT"
+
+[[mods]]
+modId="drmd_flightcheck"
+version="0.0.1"
+displayName="Ungravity flight timing probe"
+
+[[dependencies.drmd_flightcheck]]
+modId="drmd"
+mandatory=true
+versionRange="[1,)"
+ordering="AFTER"
+side="BOTH"

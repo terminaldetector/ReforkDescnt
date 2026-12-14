@@ -181,4 +181,36 @@ class SmokeBudgetTest {
             clouds.emit(100 + i, ORIGIN, SmokeSystem.Source.ENGINE, 2, 1, 80, Vec3d.ZERO);
         for (int i = 0; i < 20; i++) assertFalse(clouds.obscures(c, d));
     }
+
+    @Test
+    void compactAndIndexedScansAgreeAcrossBusyAndQuietTicks() {
+        var live = scatteredSmoke();
+        var centre = new Vec3d(-12345.75, 523200.25, 22.5);
+        var random = new java.util.Random(40);
+        int ticks = 0;
+        for (int count : new int[]{32, 2, 1, 16, 4, 16, 0, 3, 48}) {
+            live.tick();
+            ticks++;
+            // Contact-range requests must not bring an old index back into use.
+            assertFalse(live.obscures(centre, centre.add(1, 0, 0)));
+            for (int request = 0; request < count; request++) {
+                var from = centre.add(-56, random.nextDouble(-24,24), random.nextDouble(-48,48));
+                var to = centre.add(56, random.nextDouble(-24,24), random.nextDouble(-48,48));
+                var cold = scatteredSmoke();
+                for (int i = 0; i < ticks; i++) cold.tick();
+                assertEquals(cold.obscures(from, to), live.obscures(from, to));
+            }
+        }
+    }
+
+    @Test
+    void zeroRadiusCanGrowIntoCoverAfterAQuietTick() {
+        var clouds = new SmokeSystem.Clouds();
+        var a = ORIGIN.add(-4, 0, 0);
+        var b = ORIGIN.add(4, 0, 0);
+        clouds.emit(0, ORIGIN, SmokeSystem.Source.FIRE, 0, 1, 80, Vec3d.ZERO);
+        assertFalse(clouds.obscures(a, b));
+        clouds.tick();
+        assertTrue(clouds.obscures(a, b));
+    }
 }

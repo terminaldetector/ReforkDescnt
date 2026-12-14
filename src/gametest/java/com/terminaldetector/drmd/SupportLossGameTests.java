@@ -5,6 +5,9 @@ import com.terminaldetector.drmd.world.enclave.OrbitalSurveyFixture;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.LeavesBlock;
+import net.minecraft.state.property.Properties;
+import com.terminaldetector.drmd.world.geometry.HybridTerrain;
 import net.minecraft.test.GameTest;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.shape.VoxelShapes;
@@ -224,6 +227,34 @@ public final class SupportLossGameTests {
                 throw failure;
             }
         });
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="canopy-listeners")
+    public void leafDecayUpdatesKeepTheirLiveShape(TestContext c) {
+        var world=c.getWorld();
+        var pos=c.getAbsolutePos(new BlockPos(4,5,4));
+        var initial=Blocks.OAK_LEAVES.getDefaultState().with(LeavesBlock.DISTANCE,1);
+        world.setBlockState(pos.east(),initial,2);
+        world.setBlockState(pos,initial,2);
+        var shape=initial.getCollisionShape(world,pos);
+        c.assertTrue(shape instanceof BoundedHybridShape && !shape.isEmpty(),"live canopy required");
+        int updates=0;
+        for(int i=1;i<=14;i++) {
+            var previous=world.getBlockState(pos);
+            var next=initial.with(LeavesBlock.DISTANCE,i%7+1).with(LeavesBlock.PERSISTENT,i>=7 && i<14);
+            c.assertTrue(HybridTerrain.unchangedCanopy(world,previous,next),"same canopy despite decay");
+            world.setBlockState(pos,next,2);
+            c.assertTrue(world.getBlockState(pos)==next && next.getCollisionShape(world,pos)==shape,
+                    "leaf state must update and retain the actual occupied volume");
+            updates++;
+        }
+        for(var changed:java.util.List.of(initial.with(Properties.WATERLOGGED,true),
+                Blocks.BIRCH_LEAVES.getDefaultState(),Blocks.OAK_LOG.getDefaultState(),Blocks.AIR.getDefaultState()))
+            c.assertTrue(!HybridTerrain.unchangedCanopy(world,initial,changed),"provider change must be compared");
+        world.setBlockState(pos,Blocks.AIR.getDefaultState(),2);
+        c.assertTrue(world.getBlockState(pos).getCollisionShape(world,pos).isEmpty(),"removed leaves leave no collider");
+        System.out.println("CANOPY_UPDATE_PASS updates="+updates+" waterSpeciesAndRemoval=true");
+        c.complete();
     }
 
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="fluid-boundary")

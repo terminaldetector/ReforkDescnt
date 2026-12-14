@@ -1,22 +1,19 @@
 package com.terminaldetector.drmd;
 
+import com.terminaldetector.drmd.flight.FlightMotionStep;
+import com.terminaldetector.drmd.world.micro.TerrainClassifier.Zone;
+import net.minecraft.util.math.Vec3d;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Mirrors {@code ServerPlayerFlightTravelMixin}'s {@code SCRAPE_KEEP_CUBIC}/{@code SCRAPE_KEEP_SMOOTH}
- * split ({@code ServerPlayerEntity} is unavailable here, same mirroring approach as
- * {@code LevelBuilderPriorityStreamTest}). Pins the actual, narratively load-bearing claim behind the
- * fix: {@code Entity.move} already zeroes whichever axis a collision sweep blocked, so what compounds
- * across repeated grazes down a non-axis-aligned corridor is this multiplier applied to whatever
- * velocity survived — not how finely the wall geometry is chamfered.
- */
+/** Entity.move removes blocked axes before damping the surviving tangent. */
 class FlightScrapeDampingTest {
-	private static final double SCRAPE_KEEP_CUBIC = 0.86;
-	private static final double SCRAPE_KEEP_SMOOTH = 0.95;
+    private static final Vec3d TANGENT = new Vec3d(0,0,1);
+    private static final double SCRAPE_KEEP_CUBIC = FlightMotionStep.scrape(TANGENT,Zone.CUBIC).z;
+    private static final double SCRAPE_KEEP_SMOOTH = FlightMotionStep.scrape(TANGENT,Zone.SMOOTH).z;
 
 	@Test
 	@DisplayName("ten consecutive grazes against a structure leave about 22% of speed — the reported discomfort")
