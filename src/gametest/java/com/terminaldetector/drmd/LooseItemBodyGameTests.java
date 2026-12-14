@@ -34,6 +34,23 @@ public final class LooseItemBodyGameTests {
     private static final double FIELD_ACCELERATION = 16; // metres/second squared, .04 blocks/tick squared.
     private static final Quat SIDE = ImmPtlQuaternions.rotationByDegrees(new Vec3(0, 0, 1), 90);
 
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "loose-item-wall-deck", tickLimit = 160)
+    public void aDropOnASidewaysDeckDampsOnlyItsRelativeVelocity(TestContext c) {
+        var f = new Fixture(c, 512, true, SIDE, new Vec3d(0,0,2), Vec3d.ZERO,
+            new Vec3d(2,1.125,2), new Vec3d(0,0,.1), false, true);
+        f.drive(8, r -> {
+            var access=(com.terminaldetector.drmd.world.contraption.boarding.LooseItemBodyAccess)r.item;
+            c.assertTrue(access.drmd$dropField()==r.body.getId() && access.drmd$dropSupport()==r.body.getId()
+                    && r.item.isOnGround(), "local down is +X and the wall is the support: "+r.state());
+            var carrier=r.body.surfaceVelocityAt(r.item.getPos());
+            c.assertTrue(Math.abs(20*r.item.getVelocity().z-carrier.z)<.01,
+                    "world drag must not bleed the velocity shared with the deck: "+r.state());
+            c.assertTrue(Math.abs(r.body.worldToLocal(r.item.getPos()).z-2)<.015,
+                    "co-moving stack does not creep backwards: "+r.state());
+            System.out.println("LOOSE_DECK_PASS localDown=+X samples="+r.samples);
+        });
+    }
+
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "loose-item-moving-deck", tickLimit = 160)
     public void aNativeDropContactsATranslatingYawingMaterialDeckWithoutFollowingAPose(TestContext c) {
         var f = new Fixture(c, 0, true, Quat.IDENTITY, new Vec3d(2, 0, 0), new Vec3d(0, .2, 0),

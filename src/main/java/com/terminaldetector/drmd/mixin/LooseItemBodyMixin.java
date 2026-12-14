@@ -27,6 +27,16 @@ public abstract class LooseItemBodyMixin extends Entity implements LooseItemBody
     @Shadow private int itemAge;
     @Shadow private int pickupDelay;
     @Unique private LooseItemBodySystem.Phase drmd$itemPhase = LooseItemBodySystem.Phase.NATIVE;
+    // IDs are only tie breakers among live, overlapping surfaces. Never persist
+    // these across world changes or hold references to unloaded hulls.
+    @Unique private int drmd$field = -1, drmd$support = -1;
+    @Override public int drmd$dropField() {return drmd$field;}
+    @Override public int drmd$dropSupport() {return drmd$support;}
+    @Override public void drmd$rememberDeck(int field,int support) {
+        drmd$field=field;
+        drmd$support=support;
+    }
+
     protected LooseItemBodyMixin(EntityType<?> type, World world) {super(type, world);}
     @Invoker("canMerge") public abstract boolean drmd$nativeCanMerge();
     @Invoker("tryMerge") public abstract void drmd$nativeTryMerge();
@@ -86,6 +96,7 @@ public abstract class LooseItemBodyMixin extends Entity implements LooseItemBody
     private void drmd$nativeItemComplete(CallbackInfo callback) {
         if (drmd$itemPhase == LooseItemBodySystem.Phase.DEFERRED)
             LooseItemBodySystem.nativeFinished((ItemEntity)(Object)this);
+        else if (drmd$itemPhase == LooseItemBodySystem.Phase.NATIVE) drmd$rememberDeck(-1,-1);
     }
     @Override public void drmd$finishBodyMove() {
         drmd$itemPhase = LooseItemBodySystem.Phase.NATIVE;

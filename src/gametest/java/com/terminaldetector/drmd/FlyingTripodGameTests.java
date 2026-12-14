@@ -3,6 +3,8 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.entity.mob.TripodClass;
 import com.terminaldetector.drmd.entity.mob.TripodEntity;
+import com.terminaldetector.drmd.d6.D6ChunkPos;
+import com.terminaldetector.drmd.world.access.WorldAccess;
 import net.minecraft.block.Blocks;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.test.GameTest;
@@ -24,6 +26,19 @@ public final class FlyingTripodGameTests {
             TripodEntity single,dual;
             int hoverTicks,controlledTicks;
             long started,failed;
+
+            // The pad centres need not share a column with either diagonal corner.
+            // Admit the full flight corridor, including the collision halo, before spawning.
+            private boolean ready() {
+                var access=WorldAccess.of(world);
+                for (int x=(at.getX()-21)>>4;x<=(at.getX()+21)>>4;x++)
+                    for (int z=(at.getZ()-9)>>4;z<=(at.getZ()+9)>>4;z++) {
+                        if (!chunks.entityTicking(new BlockPos(x<<4,at.getY(),z<<4))) return false;
+                        for (int y=(at.getY()-2)>>4;y<=(at.getY()+16)>>4;y++)
+                            if (!access.isVolumeAvailable(new D6ChunkPos(x,y,z))) return false;
+                    }
+                return true;
+            }
 
             private TripodEntity spawn(int x,float yaw) {
                 var pad=at.add(x,-1,0);
@@ -71,13 +86,15 @@ public final class FlyingTripodGameTests {
             @Override public void run() {
                 world.resetIdleTimeout();
                 if(single==null){
-                    if(!chunks.entityTicking(at,at.add(-21,0,-8),at.add(21,0,8)))return;
+                    if(!ready())return;
                     single=spawn(-12,33);dual=spawn(12,-52);started=world.getTime();
                     return;
                 }
                 long age=world.getTime()-started;
                 c.assertTrue(age<130&&single.isAlive()&&dual.isAlive(),"flight and touchdown "+age+" single="
-                    +single.getPos()+" dual="+dual.getPos()+" controlled="+controlledTicks+" hover="+hoverTicks);
+                    +single.getPos()+" dual="+dual.getPos()+" controlled="+controlledTicks+" hover="+hoverTicks
+                    +" ages="+single.age+"/"+dual.age+" thrust="+single.underThrust()+"/"+dual.underThrust()
+                    +" columns="+chunks.readiness(single.getBlockPos(),dual.getBlockPos()));
                 if(failed==0){
                     if(single.underThrust()&&dual.underThrust()&&single.hasNoGravity()&&dual.hasNoGravity()
                         &&Math.abs(single.getY()-at.getY()-4)<.2&&Math.abs(dual.getY()-at.getY()-4)<.2

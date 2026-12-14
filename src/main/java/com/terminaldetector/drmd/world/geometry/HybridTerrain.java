@@ -37,6 +37,21 @@ public final class HybridTerrain {
         return NATURAL[NaturalGeometry.logAxis(source).ordinal()][relief.ordinal()][occludes ? 1 : 0];
     }
 
+    // Vanilla slabs and stairs have state-only collision shapes on the half
+    // grid. Bake each orientation once, leaving dynamic modded providers alone.
+    private static final java.util.concurrent.ConcurrentMap<BlockState,HybridMesh.Block> TRIM =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static HybridMesh.Block trim(BlockState state) {
+        var boxes=state.getCollisionShape(EmptyBlockView.INSTANCE,BlockPos.ORIGIN).getBoundingBoxes();
+        long mask=MicroGrid.build((x,y,z)->{
+            for (var box:boxes) if (box.contains((x+.5)*.25,(y+.5)*.25,(z+.5)*.25)) return true;
+            return false;
+        });
+        if (mask==MicroGrid.FULL) return state.isOpaque() ? SOLID_ANCHOR : TRANSPARENT_ANCHOR;
+        return new HybridMesh.Block(mask,false,true,state.isOpaque(),List.of(),HybridMesh.LogAxis.NONE,
+                HybridMaterialPolicy.Relief.DENSE,true);
+    }
+
     /** Immutable snapshot; a mesh worker must never retain a live block entity. */
     public record Data(BlockState source,long mask,boolean organic,java.util.List<com.terminaldetector.drmd.world.micro.ThermalBore> bores,int heat,
                        long revision, boolean rigid) {
@@ -129,6 +144,9 @@ public final class HybridTerrain {
         }
         // A moving machine supplies its own shape. Only pin the neighbouring interface.
         if (HybridOwnership.dynamic(state)) return DYNAMIC_ANCHOR;
+        var type=state.getBlock().getClass();
+        if (type==net.minecraft.block.SlabBlock.class || type==net.minecraft.block.StairsBlock.class)
+            return TRIM.computeIfAbsent(state,HybridTerrain::trim);
         boolean full=state.isFullCube(world,p);
         if (collision) return full ? SOLID_ANCHOR : DYNAMIC_ANCHOR;
         boolean hides=state.isOpaqueFullCube(world,p) || (full && state==source);

@@ -64,7 +64,7 @@ public final class DynamicBodyAttachment {
         });
     }
     public static State step(State state,Input input,List<BodyMotion> bodies,double width,double height,double seconds,Motion world) {
-        return step(state,input,bodies,width,height,seconds,world,false,false,1);
+        return step(state,input,bodies,width,height,seconds,world,false,false,1,null);
     }
     /** Already integrated suit velocity: shared moving-hull CCD without a second gravity,
      * walking motor, automatic frame turn or tangential foot friction. The flight model
@@ -78,7 +78,7 @@ public final class DynamicBodyAttachment {
             var allowed=world.move(state.feet,state.frame,state.velocity.scaled(seconds));
             return new State(state.feet.plus(allowed.displacement()),blockedVelocity(state.velocity,allowed.blockingNormals()),false,-1,state.frame,-1);
         }
-        return step(state,Input.idle(),bodies,width,height,seconds,world,true,false,1);
+        return step(state,Input.idle(),bodies,width,height,seconds,world,true,false,1,null);
     }
     /** Native loose-body forces were integrated already. Share the contact trajectory and
      * friction/reaction, without a walking motor, another gravity step or automatic frame turn. */
@@ -87,9 +87,15 @@ public final class DynamicBodyAttachment {
     }
     static State passiveContact(State state,List<BodyMotion> bodies,double width,double height,double seconds,Motion world,double mass) {
         if(!(mass>0)||!Double.isFinite(mass))throw new IllegalArgumentException("invalid actor mass");
-        return step(state,Input.idle(),bodies,width,height,seconds,world,true,true,mass);
+        return step(state,Input.idle(),bodies,width,height,seconds,world,true,true,mass,null);
     }
-    private static State step(State state,Input input,List<BodyMotion> bodies,double width,double height,double seconds,Motion world,boolean flight,boolean passive,double mass) {
+    /** Drops retain the native axis-aligned box. Only their bearing and the
+     * reference velocity for native damping depend on the local gravity field. */
+    static State dropContact(State state,List<BodyMotion> bodies,double width,double height,Motion world,Vec3 drag) {
+        return step(state,Input.idle(),bodies,width,height,.05,world,true,true,1,drag);
+    }
+
+    private static State step(State state,Input input,List<BodyMotion> bodies,double width,double height,double seconds,Motion world,boolean flight,boolean passive,double mass,Vec3 dropDrag) {
         if(!Double.isFinite(seconds)||seconds<=0||seconds>.05)throw new IllegalArgumentException("one bounded tick required");
         BodyBounds.finite(state.feet);BodyBounds.finite(state.velocity);
         Quat frame=state.frame;
@@ -107,7 +113,7 @@ public final class DynamicBodyAttachment {
             // Compare both velocities at the same material point. With a rolling
             // deck the toe has a normal velocity even if the feet centre does not.
             Vec3 spin=owner==null?ZERO:PassengerFrame.angularVelocity(owner.rotation(0),owner.rotation(1),seconds);
-            var bearing = bearing(bodies, 0, feet, frame, velocity, spin, width, height, state.support);
+            var bearing = bearing(bodies, 0, feet, frame, velocity, spin, width, height, state.support, PassengerFrame.up(frame), feet);
             if (!input.jump) {
                 if(bearing!=null)platform=bearing.body;
             } else if (bearing != null) {
@@ -226,7 +232,17 @@ public final class DynamicBodyAttachment {
         // Grounding belongs to the final pose, not the start of the last angular substep. A small
         // resting margin preserves a genuine near contact while still letting an opening jump go.
         if(flight&&!passive)return new State(feet,velocity,false,-1,frame,-1);
-        var support = bearing(bodies, 1, feet, frame, velocity, lastSpin, width, height, state.support);
+        if (dropDrag != null) {
+            Vec3 middle=feet.plus(UP.scaled(height/2));
+            var field=gravityAt(bodies,middle,1,state.gravityOwner,state.support);
+            Vec3 surfaceUp=field==null?UP:field.gravityUp(1);
+            var deck=bearing(bodies,1,feet,frame,velocity,ZERO,width,height,state.support,surfaceUp,middle);
+            Vec3 carrier=deck==null?ZERO:deck.body.surfaceVelocity(deck.point,1);
+            Vec3 relative=velocity.minus(carrier);
+            Vec3 damped=new Vec3(relative.x()*dropDrag.x(),relative.y()*dropDrag.y(),relative.z()*dropDrag.z());
+            return new State(feet,carrier.plus(damped),deck!=null,deck==null?-1:deck.body.id,frame,field==null?-1:field.id);
+        }
+        var support = bearing(bodies, 1, feet, frame, velocity, lastSpin, width, height, state.support,PassengerFrame.up(frame),feet);
         // A rotating slider can briefly lift the sole off both touching edges.
         // Keep walking authority through a short step only if the sole spans
         // two real floors and gravity can arrest separation within one tick.
@@ -276,8 +292,7 @@ public final class DynamicBodyAttachment {
     }
 
     private static Bearing bearing(List<BodyMotion> bodies, double time, Vec3 feet, Quat frame, Vec3 velocity,
-                                   Vec3 spin, double width, double height, int previous) {
-        Vec3 up = PassengerFrame.up(frame);
+                                   Vec3 spin, double width, double height, int previous, Vec3 up, Vec3 reference) {
         var box = PassengerFrame.box(feet, width, height, frame);
         Bearing best = null;
         for (var body : bodies) {
@@ -287,7 +302,7 @@ public final class DynamicBodyAttachment {
                 if (alignment <= .6 || contact.penetration() > .2) continue;
                 Vec3 relative = velocity.plus(spin.cross(contact.point().minus(feet))).minus(body.surfaceVelocity(contact.point(), time));
                 if (relative.dot(contact.normal()) >= .1) continue;
-                double distance = query.closestPoint(contact.localShape(), feet).minus(feet).lengthSquared();
+                double distance = query.closestPoint(contact.localShape(), reference).minus(reference).lengthSquared();
                 // Prefer the actual nearest bearing surface, then its alignment and previous owner.
                 boolean tied = best != null && Math.abs(distance - best.distance) <= 1e-8;
                 if (best == null || distance < best.distance - 1e-8 || tied && (alignment > best.alignment + 1e-7
@@ -307,7 +322,7 @@ public final class DynamicBodyAttachment {
         if(owner!=null&&owner.gravity(centre,time).isPresent())return owner;
         return gravityAt(bodies,centre,time,-1,support);
     }
-    private static BodyMotion gravityAt(List<BodyMotion> bodies,Vec3 centre,double time,int retained,int support){
+    static BodyMotion gravityAt(List<BodyMotion> bodies,Vec3 centre,double time,int retained,int support){
         BodyMotion best=null;
         for(var body:bodies) {
             if(!body.hasGravity()||body.gravity(centre,time).isEmpty())continue;

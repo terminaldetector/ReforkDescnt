@@ -141,11 +141,11 @@ final class EarthSurfaceProxy {
         var vertices = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
         // Scaled worlds already encode the curvature in their measured heights.
         boolean curved = PlanetScale.of(sourceWorld) != null;
-        sampled.mesh().forEachFacet((x, z, size, rgb, northwest, southwest, southeast, northeast) -> {
+        sampled.mesh().forEachFacet((x, z, width, depth, rgb, northwest, southwest, southeast, northeast) -> {
             vertex(vertices, x, northwest, z, rgb, curved);
-            vertex(vertices, x, southwest, z + size, rgb, curved);
-            vertex(vertices, x + size, southeast, z + size, rgb, curved);
-            vertex(vertices, x + size, northeast, z, rgb, curved);
+            vertex(vertices, x, southwest, z + depth, rgb, curved);
+            vertex(vertices, x + width, southeast, z + depth, rgb, curved);
+            vertex(vertices, x + width, northeast, z, rgb, curved);
         });
         var data = vertices.endNullable();
         if (data == null) closeBuffer();

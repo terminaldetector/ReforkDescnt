@@ -92,7 +92,7 @@ public final class HybridMesh {
     }
     private final Neighbourhood neighbours;
     private final Block self;
-    private final boolean thermal, axisAware, fracture, shoreline;
+    private final boolean thermal, axisAware, fracture, shoreline, partialFrame;
     private final boolean smoothLighting;
     private Point[] vertices;
     private Point[] cornerOffsets;
@@ -106,16 +106,18 @@ public final class HybridMesh {
         this.neighbours = neighbours;
         self = neighbours.at(0,0,0);
         if (self.rigid) {
-            thermal = axisAware = fracture = shoreline = smoothLighting = false;
+            thermal = axisAware = fracture = shoreline = partialFrame = smoothLighting = false;
             return;
         }
-        boolean hasBore = false, hasLog = false, hasCut = false, hasFluid = false;
+        boolean hasBore = false, hasLog = false, hasCut = false, hasFluid = false, hasFrame=false;
         for (Block block : neighbours.blocks) {
+            hasFrame |= halfGridFrame(block);
             hasFluid |= block.fluid;
             hasBore |= !block.bores.isEmpty();
             hasLog |= block.logAxis != LogAxis.NONE;
             hasCut |= block.mask != 0 && block.mask != MicroGrid.FULL && block.bores.isEmpty();
         }
+        partialFrame=self.organic && hasFrame;
         shoreline = self.organic && hasFluid;
         thermal = hasBore;
         axisAware = self.organic && hasLog;
@@ -311,7 +313,9 @@ public final class HybridMesh {
         int ox=0, oy=0, oz=0;
         boolean parallel=true, spanX=false, spanY=false, spanZ=false;
         for(int dy=y==0?-1:0;dy<=(y==4?1:0);dy++)for(int dz=z==0?-1:0;dz<=(z==4?1:0);dz++)for(int dx=x==0?-1:0;dx<=(x==4?1:0);dx++) {
-            var block=neighbours.at(dx,dy,dz);pinned|=block.anchor||!block.bores.isEmpty();
+            var block=neighbours.at(dx,dy,dz);
+            if (halfGridFrame(block) && !touches(block,x-4*dx,y-4*dy,z-4*dz)) continue;
+            pinned|=block.anchor||!block.bores.isEmpty();
             if(block.logAxis==LogAxis.NONE || !touches(block,x-4*dx,y-4*dy,z-4*dz))continue;
             if(axis==LogAxis.NONE) {
                 axis=block.logAxis;
@@ -502,6 +506,8 @@ public final class HybridMesh {
         double smoothing = 0;
         for (int dy=0;dy<2;dy++) for (int dz=0;dz<2;dz++) for (int dx=0;dx<2;dx++) {
             Block block = neighbours.at(x+dx-1,y+dy-1,z+dz-1);
+            // The unoccupied half above a slab must not flatten the bank.
+            if (halfGridFrame(block) && !touches(block,4-4*dx,4-4*dy,4-4*dz)) continue;
             // prepareCorners initialises normals to ZERO before this call.
             if (block.anchor || !block.bores.isEmpty()
                     || (block.mask != 0 && block.mask != MicroGrid.FULL)) return ZERO;
@@ -551,6 +557,27 @@ public final class HybridMesh {
         return a==p.x && b==p.y && c==p.z ? p : new Point(a,b,c);
     }
 
+    // A quarter-thick cut needs its existing rigid rim. Only a complete
+    // 2x2x2 group of quarters per octant leaves room for a curved transition.
+    private static boolean halfGridFrame(Block block) {
+        if (!block.rigid || block.mask==0 || block.mask==MicroGrid.FULL) return false;
+        long m=block.mask;
+        return ((m ^ (m>>>1)) & 0x5555555555555555L)==0
+                && ((m ^ (m>>>4)) & 0x0f0f0f0f0f0f0f0fL)==0
+                && ((m ^ (m>>>16)) & 0x0000ffff0000ffffL)==0;
+    }
+
+    /** A step can own a mid-face vertex without owning all four corners. */
+    private boolean frameContact(int x,int y,int z) {
+        for (int dy=y==0?-1:0;dy<=(y==4?1:0);dy++)
+            for (int dz=z==0?-1:0;dz<=(z==4?1:0);dz++)
+                for (int dx=x==0?-1:0;dx<=(x==4?1:0);dx++) {
+                    Block block=neighbours.at(dx,dy,dz);
+                    if (block.rigid && touches(block,x-4*dx,y-4*dy,z-4*dz)) return true;
+                }
+        return false;
+    }
+
     public Point vertex(int x,int y,int z) {
         if (self.rigid) return LATTICE[index(x,y,z)];
         if (vertices == null) vertices = new Point[125];
@@ -558,6 +585,7 @@ public final class HybridMesh {
         Point point = vertices[index];
         if (point != null) return point;
         prepareCorners();
+        if (partialFrame && frameContact(x,y,z)) return vertices[index]=LATTICE[index];
         if (canopyTips==255) return vertices[index]=LEAF_BALL[index].position;
         var grid = LATTICE[index];
         point = grid.plus(interpolate(cornerOffsets,grid.x,grid.y,grid.z));

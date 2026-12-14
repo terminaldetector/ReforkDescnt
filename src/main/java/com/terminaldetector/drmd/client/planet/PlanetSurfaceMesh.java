@@ -156,7 +156,7 @@ public final class PlanetSurfaceMesh {
 
 		// A detailed patch replaces one quad with nine. Reserve all original
 		// coverage first, including the outer ring and space for landmarks.
-		b.detailBudget = Math.max(0, Math.min(2048, (MAX_QUADS - terrainQuads - 4096) / 8));
+		b.detailBudget = Math.max(0, Math.min(SurveyPatch.MAX_DETAILED, (MAX_QUADS - terrainQuads - 4096) / 8));
 
 		var patches = new ArrayList<HorizonPatch>(rings.length);
 		HorizonGrid.Bounds inner = null;
@@ -213,7 +213,6 @@ public final class PlanetSurfaceMesh {
 		private int detailBudget;
 		private final double[] patch = new double[16];
         private final int[] detailColours = new int[4];
-		private static final double[] STEPS = {0, .25, .75, 1};
 
 		Builder(long seed, double camX, double camY, double camZ, Set<Long> scarCells,
 				int terrainQuads, boolean observedOnly, MeshSurfaceReader observations) {
@@ -368,27 +367,18 @@ public final class PlanetSurfaceMesh {
 		 * Subtract from the peak once, not from the already lowered mean. */
 		private void emitRelief(int x, int z, int cell, double nw, double ne, double se, double sw,
 								float mean, long profile, int rgb, boolean children) {
-			double peak = mean + SurfaceRelief.mean(profile);
-			for (int i = 0; i < 4; i++) {
-				patch[i] = interpolate(nw, ne, STEPS[i]);
-				patch[12 + i] = interpolate(sw, se, STEPS[i]);
-				patch[4 * i] = interpolate(nw, sw, STEPS[i]);
-				patch[4 * i + 3] = interpolate(ne, se, STEPS[i]);
-				if (!children) patch[5 + (i & 1) + 4 * (i >> 1)] = peak - SurfaceRelief.units(profile, i) / 256.0;
-			}
+            SurveyPatch.fill(patch,nw,ne,se,sw,mean,profile,children);
 			for (int row = 0; row < 3; row++) {
-				double z0 = z + cell * STEPS[row], z1 = z + cell * STEPS[row + 1];
+				double z0 = z + SurveyPatch.offset(cell,row), z1 = z + SurveyPatch.offset(cell,row + 1);
 				int north = (row >> 1) * 2, south = ((row + 1) >> 1) * 2;
 				for (int col = 0; col < 3; col++) {
-					double x0 = x + cell * STEPS[col], x1 = x + cell * STEPS[col + 1];
+					double x0 = x + SurveyPatch.offset(cell,col), x1 = x + SurveyPatch.offset(cell,col + 1);
 					int i = col + 4 * row;
 					// Blend only measured loss across quadrant borders. The edge vertices
 					// contain neighbouring elevations, which would darken intact slopes.
 					int left = col >> 1, right = (col + 1) >> 1;
-					float loss = (SurfaceRelief.units(profile, north + left) + SurfaceRelief.units(profile, north + right)
-							+ SurfaceRelief.units(profile, south + left) + SurfaceRelief.units(profile, south + right)) * .25f;
                     int colour = children ? average(detailColours[north+left],detailColours[north+right],
-                            detailColours[south+left],detailColours[south+right]) : SurfaceRelief.shade(rgb, loss);
+                            detailColours[south+left],detailColours[south+right]) : SurveyPatch.colour(rgb,profile,col,row);
 					quad(x0, patch[i], z0, x1, patch[i + 1], z0, x1, patch[i + 5], z1,
 							x0, patch[i + 4], z1, 0xff000000 | colour);
 				}

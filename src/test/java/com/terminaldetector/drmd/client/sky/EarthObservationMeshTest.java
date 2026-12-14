@@ -61,25 +61,46 @@ class EarthObservationMeshTest {
         var detailed = EarthObservationMesh.sample(-16, -16, 2, -64, 320,
                 (x,z) -> 80, (x,z) -> 0x888888, (x,z) -> x == -16 && z == -16 ? 256L : 0L);
         var pieces = new ArrayList<Patch>();
-        detailed.forEachFacet((x,z,size,rgb,nw,sw,se,ne) -> {
-            assertEquals(x < 0 && z < 0 ? 8 : 16, size);
+        int[] area = {0};
+        detailed.forEachFacet((x,z,width,depth,rgb,nw,sw,se,ne) -> {
+            area[0] += width*depth;
+            if (x>=0 || z>=0) {
+                assertEquals(16,width);
+                assertEquals(16,depth);
+            }
             pieces.add(new Patch(x,z,rgb,nw,sw,se,ne));
         });
-        assertEquals(7, pieces.size());
-        assertEquals(79.75f, pieces.getFirst().southeast());
+        assertEquals(32*32,area[0],"the subdivided cell never overlaps its neighbours");
+        assertEquals(12, pieces.size());
+        assertEquals(79f, pieces.getFirst().southeast());
         assertTrue(pieces.getFirst().colour() < 0x888888);
-        assertEquals(0x888888, pieces.get(1).colour());
-        assertEquals(pieces.get(1).northeast(), pieces.get(4).northwest());
-        assertEquals(pieces.get(3).southeast(), pieces.get(4).southwest());
-        assertEquals((pieces.get(4).northwest() + pieces.get(4).southwest()) / 2, pieces.get(1).southeast());
+        assertEquals(0x888888, pieces.get(2).colour());
+        assertEquals(pieces.get(2).northeast(), pieces.get(9).northwest());
+        assertEquals(pieces.get(8).southeast(), pieces.get(9).southwest());
+        assertEquals((3*pieces.get(9).northwest() + pieces.get(9).southwest()) / 4, pieces.get(2).southeast());
+    }
+
+    @Test void allFourCutDepthsMatchTheGroundSurveyDuringHandoff() {
+        var mesh = EarthObservationMesh.sample(0,0,1,-64,320,
+                (x,z) -> 74.75f,(x,z) -> 0x997744,(x,z) -> 0x0300_0200_0100_0000L);
+        var facets = new ArrayList<Patch>();
+        mesh.forEachFacet((x,z,width,depth,rgb,nw,sw,se,ne) -> facets.add(new Patch(x,z,rgb,nw,sw,se,ne)));
+        var centre = facets.get(4);
+        assertEquals(4,centre.x());
+        assertEquals(4,centre.z());
+        assertEquals(74.75f,centre.northwest());
+        assertEquals(73.75f,centre.northeast());
+        assertEquals(72.75f,centre.southwest());
+        assertEquals(71.75f,centre.southeast());
+        assertEquals(com.terminaldetector.drmd.world.store.SurfaceRelief.shade(0x997744,384),centre.colour());
     }
 
     @Test void fullCellCraterKeepsItsMeasuredFloorAndJoinedRim() {
         var mesh = EarthObservationMesh.sample(-16, -16, 3, -64, 320,
                 (x,z) -> x == 0 && z == 0 ? 40 : 80, (x,z) -> 0x888888);
         var facets = new ArrayList<Patch>();
-        mesh.forEachFacet((x,z,size,rgb,nw,sw,se,ne) -> facets.add(new Patch(x,z,rgb,nw,sw,se,ne)));
-        assertEquals(12, facets.size(), "only the crater needs four facets");
+        mesh.forEachFacet((x,z,width,depth,rgb,nw,sw,se,ne) -> facets.add(new Patch(x,z,rgb,nw,sw,se,ne)));
+        assertEquals(17, facets.size(), "only the crater needs nine facets");
         Patch west = facets.get(3), floor = facets.get(4);
         assertEquals(40, floor.southeast());
         assertEquals(70, floor.northwest());

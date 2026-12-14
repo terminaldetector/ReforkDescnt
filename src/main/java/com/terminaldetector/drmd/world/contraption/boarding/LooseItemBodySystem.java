@@ -132,32 +132,33 @@ public final class LooseItemBodySystem {
             if (item == null || item.getWorld() != world || !item.isAlive() || p.tick != world.getTime()) continue;
             // External teleport/piston/transfer/pickup wins. Never rewind a real item to an old pose.
             if (!p.nativeFinished || p.drag == null || !item.getPos().equals(p.start) || !eligible(item)) continue;
-            var bodies = nearby(item, p.velocity); if (bodies.size() > MAX_BODIES) continue;
+            // A late impulse changes both the hull candidates and the loaded envelope.
+            var moving = p.velocity.add(item.getVelocity().subtract(p.nativeEndVelocity));
+            if (!Double.isFinite(moving.lengthSquared())) continue;
+            var bodies = nearby(item, moving); if (bodies.size() > MAX_BODIES) continue;
             var near = new ArrayList<BodyMotion>();
             for (var body : bodies) {near.add(motions.computeIfAbsent(body.getId(), id -> body.boardingMotion())); changed.put(body.getId(), body);}
             var geometry = new LooseItemWorldMotion(item);
             if (!geometry.available(item.getBoundingBox())) continue;
             double reach = near.stream().mapToDouble(BodyMotion::travelBound).max().orElse(0) + .5;
             // Prove the whole prospective envelope before a contact can react on a hull.
-            if (!geometry.available(item.getBoundingBox().stretch(p.velocity).expand(reach))) {
-                item.setVelocity(p.velocity.add(item.getVelocity().subtract(p.nativeEndVelocity)));
+            if (!geometry.available(item.getBoundingBox().stretch(moving).expand(reach))) {
+                item.setVelocity(moving);
                 item.velocityModified = true; item.velocityDirty = true;
                 continue;
             }
-            Vec3 acceleration = new Vec3(0, -p.gravity * 400, 0);
-            for (var b : near) {
-                if (!b.hasGravity()) continue;
-                var field = b.gravity(BoardingSystem.pure(item.getBoundingBox().getCenter()), 1);
-                if (field.isPresent()) {acceleration = field.orElseThrow(); break;}
-            }
-            // Native launch/knockback received after tick is an external delta, not a new owner or carrier addition.
-            var external = item.getVelocity().subtract(p.nativeEndVelocity);
-            var velocity = BoardingSystem.pure(p.velocity.add(external)).scaled(20).plus(acceleration.scaled(.05));
-            var state = new DynamicBodyAttachment.State(BoardingSystem.pure(item.getPos()), velocity, false, -1);
-            var after = DynamicBodyAttachment.passiveContact(state, near, item.getWidth(), item.getHeight(), .05, geometry);
-            var result = BoardingSystem.mc(after.velocity().scaled(.05));
-            item.setVelocity(result.multiply(p.drag.x, p.drag.y, p.drag.z));
+            var access=(LooseItemBodyAccess)item;
+            var field=DynamicBodyAttachment.gravityAt(near,BoardingSystem.pure(item.getBoundingBox().getCenter()),
+                    1,access.drmd$dropField(),access.drmd$dropSupport());
+            var acceleration=field==null ? new Vec3(0,-p.gravity*400,0) : field.acceleration(1);
+            var velocity=BoardingSystem.pure(moving).scaled(20).plus(acceleration.scaled(.05));
+            var state=new DynamicBodyAttachment.State(BoardingSystem.pure(item.getPos()),velocity,false,
+                    access.drmd$dropSupport(),Quat.IDENTITY,field==null?-1:field.id);
+            var after=DynamicBodyAttachment.dropContact(state,near,item.getWidth(),item.getHeight(),geometry,BoardingSystem.pure(p.drag));
+            access.drmd$rememberDeck(after.gravityOwner(),after.support());
+            item.setVelocity(BoardingSystem.mc(after.velocity().scaled(.05)));
             item.setOnGround(item.isOnGround() || after.grounded());
+            if (after.grounded()) item.fallDistance=0;
             if (!geometry.blockedUnknown()) ((LooseItemBodyAccess)item).drmd$finishBodyMove();
             item.velocityModified = true; item.velocityDirty = true;
             com.terminaldetector.drmd.world.portal.PortalTravel.afterDeferredMove(world, item, p.start);

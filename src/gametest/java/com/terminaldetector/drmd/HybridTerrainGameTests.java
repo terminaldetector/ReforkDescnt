@@ -22,6 +22,30 @@ import net.minecraft.world.GameMode;
 
 @GameTestPrefix("drmd.hybridterraingametests")
 public class HybridTerrainGameTests {
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "trim-states")
+    public void vanillaTrimFollowsOccupiedHalfAfterReplacement(TestContext ctx) {
+        var world=ctx.getWorld();
+        var origin=ctx.getAbsolutePos(new BlockPos(4,5,4));
+        var material=new HybridTerrain.Data(Blocks.STONE.getDefaultState(),MicroGrid.FULL,true);
+        world.setBlockState(origin,material.source(),2);
+        var lower=Blocks.STONE_SLAB.getDefaultState();
+        var upper=lower.with(net.minecraft.block.SlabBlock.TYPE,net.minecraft.block.enums.SlabType.TOP);
+        var stair=Blocks.STONE_STAIRS.getDefaultState().with(net.minecraft.block.StairsBlock.FACING,Direction.SOUTH);
+        for (var state:java.util.List.of(lower,upper,stair,lower)) {
+            world.setBlockState(origin.east(),state,2);
+            var capture=HybridTerrain.snapshot(world,origin,material);
+            long expected=MicroGrid.build((x,y,z)-> state==upper ? y>=2 : y<2 || state==stair && z>=2);
+            ctx.assertTrue(capture.at(1,0,0).mask()==expected,"trim occupancy after placement "+state);
+            var mesh=new HybridMesh(capture);
+            int fixed=state==upper?4:0;
+            ctx.assertTrue(mesh.vertex(4,fixed,0).x()==1 && mesh.vertex(4,4-fixed,0).x()<1,
+                    "the open corner stays rounded beside "+state);
+            if(state==stair) ctx.assertTrue(mesh.vertex(4,4,4).x()==1,"upper tread meets the bank");
+        }
+        DescentMod.LOGGER.info("HYRENDER_TRIM_PASS lower upper stair lower");
+        ctx.complete();
+    }
+
     @GameTest(templateName = EMPTY_STRUCTURE)
     public void flightWindowReusesOnlyOneCaptureAndPreservesOccupiedVolume(TestContext ctx) {
         var world = ctx.getWorld();
