@@ -2,10 +2,13 @@
 <canvas width="129" height="129"></canvas>
 <pre id="result">running</pre>
 <script type="module">
+  import { writeLeaf, NODE_LIMIT } from '../world/detail.js'
   import { Renderer } from '../render/renderer.js'
   import { Body, patch, cast, contact } from '../world/grid.js'
   import { axis, Y, F, rot } from '../world/math.js'
   import { save, restore } from '../world/save.js'
+  import { model } from '../sandbox/models.js'
+  import { pathRay } from '../world/space.js'
   const r = new Renderer(document.querySelector('canvas')),
     gl = r.g
   const q = axis(Y, 0.41)
@@ -48,5 +51,48 @@
   check(read(w) === 'wall', 'undo on GPU')
   const world = restore(fixture, saved)
   check(read(world) === 'target', 'breach after restore')
+  const entry = model('gate', [0, 0, -5]),
+    exit = model('gate', [31, 0, 0], axis(Y, Math.PI / 2))
+  const target = new Body('target', [37, 0, 0], 0.25)
+  target.box(0, -6, -6, 2, 6, 6, 11)
+  const rear = new Body('rear', [0, 0, -7], 0.25)
+  rear.box(-6, -6, 0, 6, 6, 2, 10)
+  const decoys = Array.from({ length: 124 }, (_, i) => {
+    const d = new Body('decoy', [i + 18, 33, 12])
+    d.set(0, 0, 0, 11)
+    return d
+  })
+  const w2 = { bodies: [...decoys, entry, exit, rear, target] }
+  cam.p = [0, 0, 0]
+  cam.q = [0, 0, 0, 1]
+  check(
+    read(w2) === 'wall' && pathRay(w2.bodies, cam.p, F).hit.b === target,
+    '128-body BVH and view into rotated portal',
+  )
+  target.box(0, -6, -6, 2, 6, 6, 10)
+  check(read(w2) === 'target' && r.uploads === 4, 'remote edit updates four pages through portal')
+  rear.p = [0, 0, -2]
+  target.box(0, -6, -6, 2, 6, 6, 11)
+  check(
+    read(w2) === 'target' && pathRay(w2.bodies, cam.p, F).hit.b === rear,
+    'foreground occludes portal on GPU and CPU',
+  )
+  const fine = new Body('fine'),
+    w3 = { bodies: [fine] }
+  const step = 1 / 4096
+  cam.p = [0.5 + step / 2, 0.5 + step / 2, 2]
+  cam.fov = 0.2
+  const leaf = (root, m) => writeLeaf(root, 2048, 2048, 4095, 12, m, !!m)
+  fine.set(0, 0, 0, leaf(11, 10))
+  check(read(w3) === 'target' && cast(fine, cam.p, F).m === 10, 'one level-12 leaf on CPU and GPU')
+  fine.set(0, 0, 0, leaf(fine.tree(0, 0, 0), 0))
+  check(
+    read(w3) === 'wall' && r.uploads === 1 && cast(fine, cam.p, F).t === 1 + step,
+    'level-12 excavation, one dirty brick',
+  )
+  fine.set(0, 0, 0, writeLeaf(0, 2048, 2048, 0, 12, 11))
+  check(read(w3) === 'wall' && cast(fine, cam.p, F).t === 2 - step, 'skip empty octants to one solid leaf')
+  fine.set(0, 0, 0, 10)
+  check(read(w3) === 'target' && r.detail.free.length === NODE_LIMIT, 'detail pool reclamation')
   document.querySelector('#result').textContent = log.join('\n')
 </script>

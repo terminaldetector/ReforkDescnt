@@ -1,3 +1,8 @@
+import { DetailPool } from './detailPool.js'
+import { makeBloom } from './bloom.js'
+import { buildTree, skipPages } from './tree.js'
+import { sources, lighting } from './emission.js'
+import { BODY_LIMIT, linked } from '../world/space.js'
 import { X, Y, Z, rot, inv, sub } from '../world/math.js'
 import { palette } from '../world/grid.js'
 import { fragment } from './light.js'
@@ -12,7 +17,8 @@ export class Renderer {
       preserveDrawingBuffer: true,
     }))
     if (!g) throw Error('Для запуска нужен WebGL 2')
-    const program = g.createProgram()
+    let vertex
+    const program = (this.program = g.createProgram())
     for (const [type, src] of [
       [
         g.VERTEX_SHADER,
@@ -26,6 +32,7 @@ export class Renderer {
       g.compileShader(shader)
       if (!g.getShaderParameter(shader, g.COMPILE_STATUS)) throw Error(g.getShaderInfoLog(shader))
       g.attachShader(program, shader)
+      if (type === g.VERTEX_SHADER) vertex = shader
     }
     g.linkProgram(program)
     if (!g.getProgramParameter(program, g.LINK_STATUS)) throw Error(g.getProgramInfoLog(program))
@@ -41,14 +48,23 @@ export class Renderer {
       g.activeTexture(g.TEXTURE0 + i)
       g.bindTexture(t, g.createTexture())
       for (const f of [g.TEXTURE_MIN_FILTER, g.TEXTURE_MAG_FILTER]) g.texParameteri(t, f, g.NEAREST)
-      if (i) g.texStorage2D(t, 1, g.R16UI, 256, 640)
-      else g.texStorage3D(t, 1, g.R8UI, 256, 256, 256)
+      if (i) g.texStorage2D(t, 1, g.R16UI, 256, BODY_LIMIT * 16)
+      else g.texStorage3D(t, 1, g.R16UI, 256, 256, 256)
     }
     g.uniform1i(u('pool'), 0)
     g.uniform1i(u('pages'), 1)
+    g.activeTexture(g.TEXTURE2)
+    g.bindTexture(g.TEXTURE_2D, g.createTexture())
+    for (const f of [g.TEXTURE_MIN_FILTER, g.TEXTURE_MAG_FILTER]) g.texParameteri(g.TEXTURE_2D, f, g.NEAREST)
+    g.texStorage2D(g.TEXTURE_2D, 1, g.RGBA32F, 8, 2 * BODY_LIMIT)
+    g.uniform1i(u('tree'), 2)
+    this.detail = new DetailPool(g, program)
+    this.bloom = makeBloom(g, vertex)
+    g.useProgram(program)
     this.reset()
   }
   reset() {
+    this.detail.reset()
     this.tables = new Map()
     this.free = Array.from({ length: 4096 }, (_, i) => 4096 - i)
   }
@@ -57,20 +73,25 @@ export class Renderer {
     for (const [b, t] of tables)
       if (!bodies.includes(b)) {
         for (const k of t.data) if (k) free.push(k)
+        for (const k of t.slots.keys()) this.detail.drop(t, k)
         tables.delete(b)
       }
+    for (const [b, t] of tables) for (const k of b.dirty) this.detail.drop(t, k)
     this.uploads = 0
     g.activeTexture(g.TEXTURE0)
     for (const [i, b] of bodies.entries()) {
       let t = tables.get(b)
       if (!t) {
-        t = { data: new Uint16Array(4096) }
+        t = { slots: new Map(), lights: new Map(), data: new Uint16Array(4096) }
         tables.set(b, t)
         for (const k of b.chunks.keys()) b.dirty.add(k)
       }
       let changed = i !== t.i
       for (const k of b.dirty) {
         const c = b.chunks.get(k)
+        const emit = sources(c, k)
+        if (emit.length) t.lights.set(k, emit)
+        else t.lights.delete(k)
         if (c) {
           if (!t.data[k]) {
             if (!free.length) throw Error('Атлас заполнен')
@@ -88,8 +109,8 @@ export class Renderer {
             16,
             16,
             g.RED_INTEGER,
-            g.UNSIGNED_BYTE,
-            c.data,
+            g.UNSIGNED_SHORT,
+            this.detail.page(t, k, c),
           )
           this.uploads++
         } else if (t.data[k]) {
@@ -102,14 +123,26 @@ export class Renderer {
       if (changed) {
         t.i = i
         g.activeTexture(g.TEXTURE1)
-        g.texSubImage2D(g.TEXTURE_2D, 0, 0, i * 16, 256, 16, g.RED_INTEGER, g.UNSIGNED_SHORT, t.data)
+        g.texSubImage2D(
+          g.TEXTURE_2D,
+          0,
+          0,
+          i * 16,
+          256,
+          16,
+          g.RED_INTEGER,
+          g.UNSIGNED_SHORT,
+          skipPages(t.data),
+        )
         g.activeTexture(g.TEXTURE0)
       }
     }
   }
   draw(bodies, cam, env) {
     const { g, u } = this
+    g.useProgram(this.program)
     this.sync(bodies)
+    this.detail.flush()
     const w = g.canvas.width,
       h = g.canvas.height
     g.viewport(0, 0, w, h)
@@ -119,24 +152,35 @@ export class Renderer {
     g.uniform3fv(u('skyColor'), env.sky)
     g.uniform1f(u('air'), env.air)
     g.uniformMatrix3fv(u('view'), false, matrix(cam.q))
-    g.uniform1i(u('count'), bodies.length)
-    g.uniform4fv(
-      u('origin'),
-      bodies.flatMap((b) => [...sub(b.p, cam.p), 1 / b.s]),
-    )
-    g.uniform4fv(
-      u('low'),
-      bodies.flatMap((b) => [...b.lo, b.flash || 0]),
-    )
-    g.uniform4fv(
-      u('high'),
-      bodies.flatMap((b) => [...b.hi, 0]),
-    )
-    g.uniformMatrix3fv(
-      u('local'),
-      false,
-      bodies.flatMap((b) => matrix(inv(b.q))),
-    )
+    const { data, count } = buildTree(bodies, cam.p)
+    g.uniform1i(u('count'), count)
+    g.activeTexture(g.TEXTURE2)
+    if (count) g.texSubImage2D(g.TEXTURE_2D, 0, 0, 0, 8, count, g.RGBA, g.FLOAT, data.subarray(0, count * 32))
+    const gates = linked(bodies)
+    g.uniform2i(u('gates'), ...(gates.length ? gates.map((b) => bodies.indexOf(b)) : [-1, -1]))
+    const lamps = lighting(this.tables, cam.p, gates)
+    g.uniform1i(u('lit'), lamps.length)
+    if (lamps.length) {
+      g.uniform4fv(
+        u('lamps'),
+        lamps.flatMap((l) => [...l.p, l.radius]),
+      )
+      g.uniform3fv(
+        u('energy'),
+        lamps.flatMap((l) => l.color),
+      )
+    }
+    const focus = env.brush
+    g.uniform1i(u('selected'), focus ? bodies.indexOf(focus.b) : -1)
+    if (focus) {
+      g.uniform3fv(u('inspect'), focus.inspect || [0, 0, 0])
+      g.uniform1f(u('magnification'), focus.scale || 1)
+      g.uniform4f(u('brushCell'), ...focus.cell, focus.r)
+      g.uniform1i(u('square'), focus.square ? 1 : 0)
+    }
+    this.bloom.begin(w, h)
     g.drawArrays(g.TRIANGLES, 0, 3)
+    this.bloom.end()
+    g.useProgram(this.program)
   }
 }

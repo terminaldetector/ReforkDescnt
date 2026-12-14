@@ -2,16 +2,17 @@ import { Body } from '../world/grid.js'
 import { axis, X, unit, noise, O } from '../world/math.js'
 function planet(seed) {
   const b = new Body('planet')
+  const phase = seed === 42017 ? 0 : noise(4, 5, 13, seed) * Math.PI * 2
   Object.assign(b, { fixed: true, radius: 80, g: 10, name: 'Кальдера', atmo: 1 })
   for (let x = -88; x < 88; x++)
     for (let z = -88; z < 88; z++) {
       const u = x + 0.5,
         v = z + 0.5
       const waves =
-        3 * Math.sin(u * 0.19 + v * 0.08) +
-        2 * Math.cos(v * 0.31 - u * 0.11) +
+        3 * Math.sin(u * 0.19 + v * 0.08 + phase) +
+        2 * Math.cos(v * 0.31 - u * 0.11 - phase) +
         1.5 * Math.sin(u * 0.52 + v * 0.24)
-      const ravine = Math.max(0, 1 - Math.abs(u + 14 + Math.sin(v * 0.2) * 3) / 5)
+      const ravine = Math.max(0, 1 - Math.abs(u + 14 + Math.sin(v * 0.2 + phase) * 3) / 5)
       const mesa = Math.max(0, 1 - Math.hypot(u - 14, v + 22) / 17)
       const ridge = Math.max(0, 1 - Math.hypot(u + 31, v + 22) / 15)
       const r = 79 + waves * 0.62
@@ -100,6 +101,14 @@ function planet(seed) {
   return b
 }
 function moon(seed) {
+  const craters = []
+  if (seed !== 42017)
+    for (let i = 0; i < 15; i++) {
+      const a = noise(i, 1, 1, seed) * Math.PI * 2,
+        y = noise(i, 2, 2, seed) * 80 - 40,
+        r = Math.sqrt(44 ** 2 - y ** 2)
+      craters.push([r * Math.cos(a), y, r * Math.sin(a), noise(i, 3, 3, seed) * 6 + 3])
+    }
   const b = new Body('moon', [4, 218, -412], 1.5)
   Object.assign(b, { fixed: true, radius: 66, g: 2.4, name: 'Луна' })
   for (let x = -44; x < 44; x++)
@@ -110,6 +119,8 @@ function moon(seed) {
           w = z + 0.5,
           r = Math.sqrt(u * u + v * v + w * w)
         if (r > 44) continue
+        if (r > 34 && craters.some(([x, y, z, r]) => (u - x) ** 2 + (v - y) ** 2 + (w - z) ** 2 < r * r))
+          continue
         const basin = Math.hypot(u + 12, v - 8, w - 44)
         if (basin < 16 || Math.hypot(u - 21, v - 14, w - 33) < 7 || Math.hypot(u + 3, v + 29, w - 35) < 10)
           continue
@@ -154,7 +165,13 @@ export function orbit(seed = 42017) {
       [[239, 197, -261], 13],
       [[-101, 161, -216], 11],
       [[151, 174, -307], 11],
-    ].map(([p, r], i) => rock(p, r, seed, i)),
+    ].map(([p, r], i) => {
+      if (seed !== 42017 && i > 0) {
+        p = p.map((v, j) => v + (noise(i, j, 93, seed) - 0.5) * 34)
+        r += Math.floor(noise(i, 0, 151, seed) * 8) - 4
+      }
+      return rock(p, r, seed, i)
+    }),
   ]
   bodies.forEach((b, i) => (b.baseId = i))
   return {

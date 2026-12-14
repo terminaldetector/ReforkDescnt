@@ -1,3 +1,5 @@
+import { walkLeaves } from '../world/detail.js'
+import { linked, crossing } from '../world/space.js'
 import {
   X,
   Y,
@@ -21,11 +23,21 @@ import {
 } from '../world/math.js'
 import { contact, cast, base } from '../world/grid.js'
 export const dt = 1 / 90
-export function field(bodies, p) {
+export function field(bodies, p, skip) {
   let g = 0,
     up = Y,
     body,
     air = 0
+  let plate
+  for (const b of bodies) {
+    if (!b.fieldRadius || b === skip || !b.get(0, 1, 0)) continue
+    const radius = len(sub(p, b.p))
+    if (radius < b.fieldRadius && (!plate || radius < plate.radius)) plate = { b, radius }
+  }
+  if (plate) {
+    const { b, radius } = plate
+    return { g: b.fieldG * clamp((b.fieldRadius - radius) / 1.5, 0, 1), up: rot(b.q, Y), body: b, air: 0 }
+  }
   for (const b of bodies) {
     if (b.flat) return { g: b.flat, up: Y, body: b, air: 1 }
     if (!b.g) continue
@@ -55,6 +67,19 @@ export function skin(b) {
         const u = x + (i & 15),
           v = y + ((i >> 4) & 15),
           w = z + (i >> 8)
+        const tree = c.trees?.get(i)
+        if (tree) {
+          walkLeaves(tree, [u, v, w], 1, (min, size) => {
+            const pt = mul(
+              min.map((t) => t + size * 0.5),
+              b.s,
+            )
+            pt.edge = size
+            points.push(pt)
+            radius = Math.max(radius, len(pt) + b.s * size * 0.9)
+          })
+          continue
+        }
         if (
           b.get(u - 1, v, w) &&
           b.get(u + 1, v, w) &&
@@ -90,23 +115,26 @@ function touch(obj, other) {
   let best = null
   for (const pt of points) {
     const r = rot(obj.q, pt),
-      h = contact(other, add(obj.p, r), obj.s * 0.51)
+      h = contact(other, add(obj.p, r), obj.s * 0.51 * (pt.edge || 1))
     if (h && (!best || h.depth > best.depth)) best = { ...h, r }
   }
   return best
 }
 export function fits(bodies, obj) {
-  return !bodies.some((b) => b !== obj && touch(obj, b))
+  return !bodies.some((b) => b !== obj && !b.projectile && touch(obj, b))
 }
 export function integrate(bodies, obj, dt, up, driven = false) {
   const steps = Math.max(1, Math.ceil((len(obj.v) * dt) / (obj.walk ? 0.22 : obj.s * 0.42)))
+  const gates = linked(bodies)
   if (obj.walk) obj.up = up
   obj.grounded = false
   for (let i = 0; i < steps; i++) {
     const prev = obj.p
     obj.p = add(obj.p, mul(obj.v, dt / steps))
     if (len(obj.w) > 0.001) obj.q = quat(axis(obj.w, (len(obj.w) * dt) / steps), obj.q)
+    if (gates.length && obj.kind !== 'gate') transit(bodies, obj, prev, gates)
     for (const other of bodies) {
+      if (other.projectile) continue
       if (other === obj) continue
       const h = touch(obj, other)
       if (!h) continue
@@ -127,9 +155,7 @@ export function integrate(bodies, obj, dt, up, driven = false) {
         const j = -speed * (driven ? 1 : 1.28) * ratio
         obj.v = add(obj.v, mul(n, j))
         if (movable) {
-          other.sleep = false
-          other.quiet = 0
-          other.v = sub(other.v, mul(n, (j * obj.mass) / other.mass))
+          pushAt(other, r ? add(obj.p, r) : obj.p, mul(n, -j * obj.mass))
         }
         if (!driven && r) obj.w = add(mul(obj.w, 0.86), mul(cross(r, n), j * 0.25))
       }
@@ -175,4 +201,50 @@ export function movePlayer(actor, bodies, input, f) {
       actor.v = mul(unit(actor.v), Math.max(max, len(actor.v) - dt * 18))
   }
   integrate(bodies, actor, dt, up, true)
+}
+
+// A rigid cluster crosses as a unit at its pivot. A blocked exit rejects the
+// crossing before it can move any material into a wall.
+export function transit(bodies, obj, old, gates = linked(bodies)) {
+  const delta = sub(obj.p, old),
+    travel = len(delta)
+  if (!gates.length || travel < 1e-10) return false
+  const h = crossing(gates, old, mul(delta, 1 / travel), travel)
+  if (!h) return false
+  const dst = h.map.point(obj.p),
+    q = quat(h.map.q, obj.q)
+  const test = Object.assign(Object.create(Object.getPrototypeOf(obj)), obj, { p: dst, q })
+  if (obj.walk) test.up = h.map.direction(obj.up || Y)
+  if (
+    !fits(
+      bodies.filter((b) => b !== obj),
+      test,
+    )
+  ) {
+    obj.p = old
+    obj.v = sub(obj.v, mul(h.n, 1.05 * dot(obj.v, h.n)))
+    return false
+  }
+  obj.p = dst
+  obj.q = q
+  obj.v = add(h.dst.v, h.map.direction(sub(obj.v, h.src.v)))
+  obj.w = h.map.direction(obj.w)
+  if (obj.walk) {
+    obj.up = test.up
+    obj.lastUp = field(bodies, dst).up
+  }
+  obj.onFloor = false
+  obj.grounded = false
+  obj.transits = (obj.transits || 0) + 1
+  return true
+}
+export function pushAt(obj, p, impulse) {
+  if (obj.fixed || obj.frozen || obj.mass < 1e-6) return
+  obj.sleep = false
+  obj.quiet = 0
+  const v = mul(impulse, 1 / obj.mass)
+  obj.v = add(obj.v, v)
+  const r2 = Math.max(0.15, skin(obj).radius ** 2)
+  const spin = mul(cross(sub(p, obj.p), impulse), 2.5 / (r2 * obj.mass))
+  obj.w = add(obj.w, mul(spin, Math.min(1, 6 / (len(spin) || 1))))
 }

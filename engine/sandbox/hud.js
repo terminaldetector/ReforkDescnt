@@ -82,7 +82,7 @@ export function hud(canvas, g, state) {
     }
   }
   const { body, g: accel } = g.env
-  if (state.nav)
+  if (state.nav && g.zoom === 1)
     for (const id of g.world.nav) {
       const b = g.bodies.find((a) => a.baseId === id)
       const dist = len(sub(b.p, eye)),
@@ -219,7 +219,38 @@ export function hud(canvas, g, state) {
       muted,
     )
   }
+  if (g.tool === 2) {
+    const h = g.target(38),
+      step = h ? h.b.s / (1 << g.depth) : null
+    const size =
+      step == null
+        ? '—'
+        : step < 0.001
+          ? (step * 1e6).toFixed(1) + ' мкм'
+          : step < 0.1
+            ? (step * 1e3).toFixed(2) + ' мм'
+            : step.toFixed(3) + ' м'
+    panel(x - 205, 75, 410, 32)
+    mono(
+      (g.depth === 12 ? 'ЭКСТРИМ' : 'L' + g.depth) +
+        '   ×' +
+        (1 << g.depth) +
+        '   /   ' +
+        size +
+        '   /   M  ' +
+        (g.zoom > 1 ? '×' + Math.round(g.zoom) : 'ЛУПА'),
+      x,
+      96,
+      14,
+      mint,
+      'center',
+    )
+  }
   if (g.god || !g.ai) mono([g.god ? 'GOD' : '', !g.ai ? 'AI OFF' : ''].join(' '), 32, 136, 14, amber)
+  if (!g.caption && g.world.site) {
+    panel(x - 117, 21, 234, 39)
+    mono('ВЕРФЬ   /   ' + g.world.seed, x, 46, 13, mint, 'center')
+  }
   if (g.caption) {
     panel(x - 192, 24, 384, 39)
     text(g.caption, x, 49, 15, mint, 'center')
@@ -245,8 +276,8 @@ export function hud(canvas, g, state) {
   mono(len(g.actor.v).toFixed(1) + ' м/с', W - 39, by + 28, 17, white, 'right')
   rect(W - 201, by + 43, 160, 6, '#384358')
   rect(W - 201, by + 43, 160 * Math.min(1, len(g.actor.v) / 24), 6, amber)
-  for (let i = 0; i < 4; i++) {
-    const u = x - 207 + i * 105,
+  for (let i = 0; i < 6; i++) {
+    const u = x - 312 + i * 105,
       col = g.tool === i ? mint : muted
     panel(u, by, 100, 66, g.tool === i ? 'rgba(9,43,53,.94)' : dark)
     if (g.tool === i) rect(u, by, 100, 3, mint)
@@ -302,6 +333,26 @@ export function hud(canvas, g, state) {
       line([0, 0], [0, 11], col)
       rect(19, -4, 9, 9, '#' + palette[g.material][1])
     }
+    if (i === 4) {
+      for (const m of [-1, 1])
+        path(
+          [
+            [-14, m * 8],
+            [-4, m * 3],
+            [14, m * 1],
+          ],
+          g.tool === 4 ? '#ffe989' : col,
+          2,
+        )
+      line([-14, 0], [14, 0], col)
+    }
+    if (i === 5) {
+      c.strokeStyle = g.tool === 5 ? '#ff8eaf' : col
+      c.beginPath()
+      c.arc(0, 0, 10, 0, Math.PI * 2)
+      c.stroke()
+      rect(-3, -3, 6, 6, '#ff568b')
+    }
     if (i === 3) {
       for (let j of [-1, 1])
         path(
@@ -323,7 +374,14 @@ export function hud(canvas, g, state) {
       ? g.held
         ? 'R + мышь  Поворот     G  Заморозить     ЛКМ  Отпустить'
         : g.tool === 2
-          ? 'ЛКМ  Снять    ПКМ  Поставить    ' + palette[g.material][0]
+          ? (g.shape === 'sphere' ? 'Сфера' : 'Куб') +
+            ' ' +
+            (2 * g.size + 1) +
+            '   /   ' +
+            palette[g.material][0] +
+            '   •   ПКМ  ' +
+            (g.paint ? 'Красить' : 'Ставить') +
+            '    B / T'
           : g.tool === 3
             ? 'ЛКМ  Захват     G  Заморозить     Del  Удалить'
             : 'WASD  Тяга     Пробел  Вверх     Shift  Форсаж     X  Тормоз'

@@ -161,6 +161,29 @@
     [hidden] {
       display: none !important;
     }
+    #seed {
+      font: 600 14px monospace;
+      color: #86ffe6;
+      background: #101c2f;
+      border: 1px solid #33425a;
+      min-width: 118px;
+      padding: 10px 6px;
+    }
+    #openFile {
+      flex: 2;
+    }
+    .items button {
+      padding: 10px 8px;
+    }
+    #orb {
+      color: #ff93b9;
+    }
+    #arsenal {
+      color: #ffdc81;
+    }
+    #brush {
+      margin-top: 11px;
+    }
   </style>
   <canvas id="view"></canvas
   ><canvas id="hud"></canvas>
@@ -174,24 +197,74 @@
       ><button id="help">Управление</button>
     </section>
     <div id="createPane">
+      <div class="row"><button id="arsenal">5　Резак</button><button id="orb">6　Нова</button></div>
+      <h2>ГЛУБИНА ВОКСЕЛЕЙ</h2>
+      <div class="row">
+        <select id="depth" aria-label="Глубина вокселей">
+          <option value="0">0　Базовая　×1</option>
+          <option value="1">1　Детальная　×2</option>
+          <option value="2">2　Детальная　×4</option>
+          <option value="3">3　Детальная　×8</option>
+          <option value="4">4　Детальная　×16</option>
+          <option value="5">5　Точная　×32</option>
+          <option value="6">6　Точная　×64</option>
+          <option value="7">7　Точная　×128</option>
+          <option value="8">8　Точная　×256</option>
+          <option value="9">9　Микро　×512</option>
+          <option value="10">10　Микро　×1024</option>
+          <option value="11">11　Микро　×2048</option>
+          <option value="12">12　Экстрим　×4096</option></select
+        ><button id="magnify">Лупа · M</button>
+      </div>
+      <h2>КИСТЬ / <span id="diameter">1</span> ВОКС.</h2>
+      <div class="row">
+        <select id="form">
+          <option value="sphere">Сфера</option>
+          <option value="box">Куб</option></select
+        ><button id="paint">Постройка</button>
+      </div>
+      <input id="brush" type="range" min="0" max="8" value="0" aria-label="Радиус кисти" />
       <h2>МАТЕРИАЛЫ</h2>
       <div class="items" id="materials"></div>
       <h2>ОБЪЕКТЫ</h2>
       <div class="items" id="objects"></div>
-      <p>Объект появится у прицела. Для пары разместите два кольца в разных местах.</p>
+      <div class="row">
+        <button id="openFile">Импорт NBT / VOX / JSON</button>
+        <select id="scale" aria-label="Размер вокселя">
+          <option value=".1">10 см</option>
+          <option value=".2" selected>20 см</option>
+          <option value=".5">50 см</option>
+          <option value="1">1 м</option>
+        </select>
+      </div>
+      <div class="row"><button id="export">Экспорт цели в VOX · O</button></div>
+      <input hidden type="file" id="file" accept=".json,.nbt,.gz,.vox" />
       <div class="row"><button id="undo">↶ Отменить · Z</button><button id="save">Сохранить · K</button></div>
     </div>
     <div id="settingsPane" hidden>
       <h2>СЦЕНА</h2>
-      <div class="row"><button id="orbit">Орбита</button><button id="lab">Лаборатория</button></div>
+      <div class="row">
+        <button id="foundry">Верфь</button><button id="orbit">Орбита</button
+        ><button id="lab">Лаборатория</button>
+      </div>
+      <div id="seedRow">
+        <h2>ГЕНЕРАЦИЯ / SEED</h2>
+        <div class="row">
+          <input id="seed" type="number" min="0" max="4294967295" aria-label="Seed" /><button id="random">
+            Случайный</button
+          ><button id="generate">Создать</button>
+        </div>
+      </div>
       <div id="labTools" hidden>
         <div class="row">
           <button id="cam">Камера A/B</button><button id="before">До</button><button id="after">После</button>
         </div>
       </div>
+      <h2>ПОВТОРЫ И СБРОС</h2>
       <div class="row">
-        <button id="replay">▶ Повтор маршрута</button><button id="reset">Сбросить сцену</button>
+        <button id="replay">Полёт</button><button id="trial">Порталы</button><button id="micro">Микро</button>
       </div>
+      <div class="row"><button id="reset">Сбросить сцену</button></div>
       <h2>ИЗОБРАЖЕНИЕ</h2>
       <div class="row"><button id="profile">Профиль</button><button id="nav">Метки</button></div>
       <div class="row">
@@ -232,10 +305,22 @@
         <dd>ЛКМ снять, ПКМ поставить</dd>
         <dt>4</dt>
         <dd>ЛКМ взять или отпустить, ПКМ бросить</dd>
+        <dt>5 / 6</dt>
+        <dd>Лучевой резак / плазменная сфера</dd>
+        <dt>[ / ]</dt>
+        <dd>Глубина 0–12, также Shift + колесо</dd>
+        <dt>M</dt>
+        <dd>Лупа на поверхности под прицелом</dd>
+        <dt>B / T</dt>
+        <dd>Форма кисти / режим покраски</dd>
+        <dt>O</dt>
+        <dd>Экспорт цели в VOX</dd>
+        <dt>J</dt>
+        <dd>Скрыть интерфейс</dd>
         <dt>R + мышь</dt>
         <dd>Поворот в захвате</dd>
         <dt>Колесо</dt>
-        <dd>Дистанция захвата</dd>
+        <dd>Размер кисти или дистанция захвата</dd>
         <dt>G / Delete</dt>
         <dd>Заморозить / удалить</dd>
         <dt>Z / K</dt>

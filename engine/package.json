@@ -1,7 +1,7 @@
 {
   "type": "module",
   "scripts": {
-    "test": "node tests/check.js && node tests/play.js && node tests/route.js",
+    "test": "node tests/check.js && node tests/play.js && node tests/route.js && node tests/systems.js && node tests/depth.js",
     "build": "node build.js"
   }
 }

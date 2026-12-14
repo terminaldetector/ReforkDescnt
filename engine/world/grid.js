@@ -1,3 +1,4 @@
+import { leafAt, contactTree, summary } from './detail.js'
 import { O, I, add, sub, mul, rot, inv, len, clamp } from './math.js'
 // Albedo in sRGB, resistance, relative density, emission.
 export const palette = [
@@ -40,6 +41,7 @@ export class Body {
       dirty: new Set(),
       changed: new Set(),
       mass: 0,
+      nodes: 0,
       revision: 0,
       lo: [128, 128, 128],
       hi: [-128, -128, -128],
@@ -55,18 +57,35 @@ export class Body {
   get(x, y, z) {
     return valid(x, y, z) ? this.chunks.get(key(x, y, z))?.data[index(x, y, z)] || 0 : 0
   }
+  tree(x, y, z) {
+    if (!valid(x, y, z)) return 0
+    const c = this.chunks.get(key(x, y, z)),
+      j = index(x, y, z)
+    return c?.trees?.get(j) ?? c?.data[j] ?? 0
+  }
   set(x, y, z, m, edit = false) {
     if (!valid(x, y, z)) return
     const k = key(x, y, z),
       i = index(x, y, z)
     let c = this.chunks.get(k)
     const old = c?.data[i] || 0
-    if (old === m) return
+    const previous = c?.trees?.get(i)
+    if ((previous ?? old) === m) return
     if (!c) {
       c = { data: new Uint8Array(4096), count: 0 }
       this.chunks.set(k, c)
     }
-    this.mass += (palette[m][3] - palette[old][3]) * this.s ** 3
+    if (previous || Array.isArray(m)) {
+      const before = summary(previous ?? old, palette),
+        after = summary(m, palette)
+      this.nodes += after.n - before.n
+      this.mass += (after.density - before.density) * this.s ** 3
+      if (Array.isArray(m)) {
+        c.trees ??= new Map()
+        c.trees.set(i, m)
+        m = after.m
+      } else c.trees.delete(i)
+    } else this.mass += (palette[m][3] - palette[old][3]) * this.s ** 3
     c.data[i] = m
     c.count += Number(!!m) - Number(!!old)
     if (!c.count) this.chunks.delete(k)
@@ -108,26 +127,33 @@ export function cast(b, p, d, limit = 1e5) {
     end = Math.min(end, Math.max(x, y))
   }
   if (end <= t) return null
-  let cell = add(a, mul(v, t + 1e-6)).map(Math.floor)
+  let cell = add(a, mul(v, t + 1e-8)).map(Math.floor)
   while (t < end) {
     const c = b.chunks.get(key(...cell)),
-      m = c?.data[index(...cell)]
+      idx = index(...cell)
+    const tree = c?.trees?.get(idx)
+    const leaf = tree ? leafAt(tree, cell, add(a, mul(v, t + 1e-8))) : null
+    const m = leaf ? leaf.m : c?.data[idx]
     if (m) {
       const n = [0, 0, 0]
       n[side] = -Math.sign(v[side])
-      return { b, t, m, n, cell, point: add(p, mul(d, t)), normal: rot(b.q, n) }
+      return { b, t, m, n, cell, edge: leaf?.size || 1, point: add(p, mul(d, t)), normal: rot(b.q, n) }
     }
     let next = Infinity
     for (let j = 0; j < 3; j++) {
-      const h = c ? cell[j] + (v[j] > 0) : ((cell[j] >> 4) + (v[j] > 0)) * 16
+      const h = leaf
+        ? leaf.min[j] + (v[j] > 0 ? leaf.size : 0)
+        : c
+          ? cell[j] + (v[j] > 0)
+          : ((cell[j] >> 4) + (v[j] > 0)) * 16
       const u = (h - a[j]) / v[j]
       if (u < next) {
         next = u
         side = j
       }
     }
-    t = Math.max(next, t + 1e-7)
-    cell = add(a, mul(v, t + 1e-6)).map(Math.floor)
+    t = Math.max(next, t + 1e-10)
+    cell = add(a, mul(v, t + 1e-8)).map(Math.floor)
   }
   return null
 }
@@ -153,6 +179,15 @@ export function contact(b, p, r) {
     for (let y = Math.floor(a[1] - s); y < a[1] + s; y++)
       for (let z = Math.floor(a[2] - s); z < a[2] + s; z++)
         if (b.get(x, y, z)) {
+          const tree = b.nodes ? b.tree(x, y, z) : null
+          if (Array.isArray(tree)) {
+            const hit = contactTree(tree, [x, y, z], 1, a, s)
+            if (hit && hit.depth > depth) {
+              depth = hit.depth
+              n = hit.n
+            }
+            continue
+          }
           let delta = sub(a, [clamp(a[0], x, x + 1), clamp(a[1], y, y + 1), clamp(a[2], z, z + 1)]),
             l = len(delta)
           if (s - l > depth) {
@@ -165,7 +200,7 @@ export function contact(b, p, r) {
 export function patch(b, edits) {
   const undo = []
   for (const [x, y, z, m] of edits) {
-    const old = b.get(x, y, z)
+    const old = b.tree(x, y, z)
     if (old !== m && valid(x, y, z)) {
       undo.push([x, y, z, old])
       b.set(x, y, z, m, true)
