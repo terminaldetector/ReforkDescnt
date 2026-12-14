@@ -304,7 +304,7 @@ final class BodyLanding {
     // A heap may absorb several small shards before it falls. Remember its origin
     // through entity saves without mistaking a matching authored slab for a heap.
     // New assemblies start at revision zero. Any local edit invalidates the exception.
-    private static final String LOOSE_PILE = "drmd.rubble.intact";
+    private static final String LOOSE_PILE = com.terminaldetector.drmd.world.micro.RubbleRecovery.MOVING_TAG;
     static void markLoosePile(BlockBodyEntity body) {
         body.addCommandTag(LOOSE_PILE);
     }
@@ -328,6 +328,9 @@ final class BodyLanding {
         if (!PhysicsProfileState.expanded(world) || !FragmentCarry.candidate(body)
                 || body.materialDamage(piece.pos()) != 0 || GravyPhysics.held(body.getUuid())
                 || BodyJointRegistry.get(world).containsBody(body.getUuid())) return 0;
+        // Do not replace a player's mining target halfway through a slow
+        // harvest. This postpones ownership transfer only, never motion.
+        if (BodyBlockInteraction.mining(body,world)) return REST_TICKS - 1;
         return BUDGETS.computeIfAbsent(world, ignored -> new Budget()).claim(world.getTime())
                 ? REST_TICKS : REST_TICKS - 1;
     }

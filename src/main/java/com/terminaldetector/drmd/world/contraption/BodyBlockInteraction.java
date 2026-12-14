@@ -6,6 +6,7 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.WorldChisel;
+import com.terminaldetector.drmd.world.micro.RubbleRecovery;
 import com.terminaldetector.drmd.world.mega.UfoControlSystem;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.SlabBlock;
@@ -280,6 +281,18 @@ public final class BodyBlockInteraction {
         };
         if(edited){LAST_ACTION.put(p.getUuid(),now);MINING.remove(p.getUuid());}return edited;
     }
+    /** Called only when a stationary shard is ready to change owners.
+     * Stale clicks and mining a previous shape must not keep debris awake. */
+    static boolean mining(BlockBodyEntity body, ServerWorld world) {
+        long now = world.getServer().getTicks();
+        for (var mine : MINING.values()) {
+            if (mine.dimension == world.getRegistryKey() && mine.edit.body().equals(body.getUuid())
+                    && mine.edit.revision() == body.shapeRevision() && now - mine.lastPulse <= 4
+                    && mine.progress > 0) return true;
+        }
+        return false;
+    }
+
     public static void tick(ServerPlayerEntity p) {
         FragmentCarry.tick(p);
         PartGrip.tick(p);
@@ -323,12 +336,15 @@ public final class BodyBlockInteraction {
         }
         state=OrganicMaterials.materialSource(state);
         var at=new Vec3d(t.hit().worldPoint().x(),t.hit().worldPoint().y(),t.hit().worldPoint().z());
-        // A partial masonry cell has no whole-block item equivalent. Mining consumes the
-        // remainder as fines, just like the same rigid cut after landing in the world.
-        var drops=t.body().localCut(t.hit().localBlock())==null&&!creative(p)&&p.canHarvest(state)&&p.getWorld().getGameRules().getBoolean(GameRules.DO_TILE_DROPS)
+        // Authored cuts give no full-block item. An intact loose heap instead
+        // contributes exactly its surviving volume to the player's material balance.
+        var cut=t.body().localCut(t.hit().localBlock());
+        var rubble=cut==null?null:RubbleRecovery.captureMoving(p,t.body(),t.hit().localBlock(),t.hit().revision());
+        var drops=cut==null&&!creative(p)&&p.canHarvest(state)&&p.getWorld().getGameRules().getBoolean(GameRules.DO_TILE_DROPS)
             ?Block.getDroppedStacks(state,p.getServerWorld(),BlockPos.ofFloored(at),null,p,tool):List.<ItemStack>of();
         Vec3d velocity=t.body().surfaceVelocityAt(at).multiply(.05);
         if(!new BlockBodyWorldAccess(t.body()).breakLocalBlock(t.hit().localBlock()))return false;
+        if(rubble!=null)drops=rubble.redeem(p.getServerWorld(),BlockPos.ofFloored(at));
         if(!creative(p)&&state.getHardness(p.getWorld(),BlockPos.ofFloored(at))>0&&tool.isDamageable())tool.damage(1,p,EquipmentSlot.MAINHAND);
         for(var stack:drops)if(!stack.isEmpty()) {var item=new ItemEntity(p.getWorld(),at.x,at.y,at.z,stack);item.setVelocity(velocity);item.setToDefaultPickupDelay();p.getWorld().spawnEntity(item);}
         return true;

@@ -80,6 +80,31 @@ public final class LivingBodyContactGameTests {
         });
     }
 
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "living-body-field", tickLimit = 180)
+    public void localFieldPullsANativeCowOntoASideDeckAndReleasesIt(TestContext c) {
+        var f = new Fixture(c, 384, true, true);
+        f.wall = true;
+        f.drive(r -> {
+            if (r.samples == 1) {
+                c.assertTrue(Math.abs(r.cow.getVelocity().x-.04*.98)<.002 && Math.abs(r.cow.getVelocity().y)<.002,
+                        "one ship-local post-travel acceleration replaces vanilla Y: "+r.state());
+            }
+            if (r.samples == 12) {
+                double local=r.body.worldToLocal(r.cow.getPos()).y;
+                c.assertTrue(r.cow.isOnGround() && r.contactSamples>=4
+                        && Math.abs(local-1-r.cow.getWidth()*.5)<.02
+                        && Math.abs(r.cow.getY()-r.cowStart.y)<.05,
+                        "side contact uses the width of a standing mob and keeps it off the world floor: "+r.state());
+                r.body.setPassengerGravity(new Vec3(0,0,0));
+            }
+            if (r.samples < 16) return;
+            c.assertTrue(!r.cow.isOnGround() && r.cow.getVelocity().y<-.15 && r.cow.getY()<r.cowStart.y-.15,
+                    "switching off the field restores normal falling beside the still solid wall: "+r.state());
+            System.out.println("LIVING_DECK_PASS samples="+r.samples+" supported="+r.contactSamples);
+            r.complete();
+        });
+    }
+
     private static final class Fixture implements AutoCloseable {
         final TestContext c;
         final ServerWorld world;
@@ -94,7 +119,7 @@ public final class LivingBodyContactGameTests {
         int admissionTicks, samples, lastAge, spawnAge, bodyAge, contactSamples, jumpAge;
         long spawnTime;
         double minimumLocalY = Double.POSITIVE_INFINITY, maximumStep;
-        boolean spawned, closed, jumpRequested;
+        boolean spawned, closed, jumpRequested, wall;
         Fixture(TestContext c, int offset, boolean withBody, boolean straight) {
             this.c = c; world = c.getWorld(); this.withBody = withBody; this.straight = straight;
             base = c.getAbsolutePos(new BlockPos(242000 + offset, 100, 28000));
@@ -122,8 +147,11 @@ public final class LivingBodyContactGameTests {
                 var cells = new ArrayList<BlockBodyEntity.Cell>();
                 for (int x = 0; x < 8; x++) for (int z = 0; z < 8; z++)
                     cells.add(new BlockBodyEntity.Cell(new BlockPos(x, 0, z), Blocks.IRON_BLOCK.getDefaultState()));
-                body = BlockBodyEntity.createLocal(world, cells, Vec3d.of(base), Quat.IDENTITY,
-                    new Vec3d(2, 0, 0), straight ? Vec3d.ZERO : new Vec3d(0, .2, 0));
+                var frame=wall ? com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions.rotationByDegrees(
+                        new Vec3(0,0,1),90) : Quat.IDENTITY;
+                body = BlockBodyEntity.createLocal(world, cells, Vec3d.of(base), frame,
+                    wall ? new Vec3d(0,0,.8) : new Vec3d(2, 0, 0), straight ? Vec3d.ZERO : new Vec3d(0, .2, 0));
+                if (wall) body.setPassengerGravity(new Vec3(0,-16,0));
                 c.assertTrue(BodySpatialIndex.find(world, body.getId()).orElse(null) == body,
                     "ADMISSION: actual registered material body identity");
                 bodyAge = body.age; bodyStart = body.getPos();
@@ -133,7 +161,7 @@ public final class LivingBodyContactGameTests {
             }
             cow = EntityType.COW.create(world);
             c.assertTrue(cow != null && !cow.isAiDisabled() && !cow.hasNoGravity(), "ADMISSION: native enabled Cow factory");
-            cow.setPersistent(); cow.setPosition(Vec3d.of(base).add(4, 1.2, 4));
+            cow.setPersistent(); cow.setPosition(wall ? body.localToWorld(new Vec3d(4,1.75,4)) : Vec3d.of(base).add(4, 1.2, 4));
             c.assertTrue(world.spawnEntity(cow) && world.getEntity(cow.getUuid()) == cow,
                 "ADMISSION: real native Cow spawn, no passenger bootstrap");
             c.assertTrue(chunks.entityTicking(cow.getBlockPos(), body == null ? base : body.getBlockPos()),
@@ -145,7 +173,7 @@ public final class LivingBodyContactGameTests {
         boolean supported() {
             if (body == null) return false;
             return body.collisionQuery().contacts(DynamicBodyAttachment.box(BoardingSystem.pure(cow.getPos()),
-                cow.getWidth(), cow.getHeight()), .012).stream().anyMatch(h -> h.normal().y() > .95 && h.penetration() <= .012);
+                cow.getWidth(), cow.getHeight()), .012).stream().anyMatch(h -> (wall ? -h.normal().x() : h.normal().y()) > .95 && h.penetration() <= .012);
         }
         void drive(Consumer<Fixture> assertions) {
             c.runAtEveryTick(() -> {

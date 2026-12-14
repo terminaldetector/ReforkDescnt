@@ -9,6 +9,12 @@ import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import net.minecraft.nbt.NbtCompound;
 import com.terminaldetector.drmd.world.micro.MicroStore;
+import com.terminaldetector.drmd.world.micro.RubbleRecovery;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.util.Hand;
+import net.minecraft.world.GameMode;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.ItemEntity;
@@ -128,6 +134,102 @@ public final class RubbleGameTests {
             }
             c.complete();
         });
+    }
+
+    @GameTest(templateName=ForgeGameTests.EMPTY_STRUCTURE,batchId="hyrender-rubble-moving-harvest",tickLimit=400)
+    public void liftedAndSettledHalvesShareOneMaterialBalance(TestContext c) {
+        var world = c.getWorld();
+        var at = c.getAbsolutePos(new BlockPos(608064,141,65000));
+        var chunks = new AiFixtureChunks(world,at,1);
+        var area = new Box(at).expand(3);
+        var rule = world.getGameRules().get(net.minecraft.world.GameRules.DO_TILE_DROPS);
+        boolean original = rule.get();
+        var cut = new CellSnapshot(RubblePile.combine(0,0xffffffffL),22,91);
+        var material = Blocks.BRICKS.getDefaultState();
+        class Harvest {
+            ServerPlayerEntity player;
+            BlockBodyEntity body;
+            BodyBlockInteraction.Edit mine;
+            RubbleRecovery replay;
+            long start;
+
+            void heap() {
+                c.assertTrue(CarvedBlock.restoreRigid(world,at,material,cut)
+                        && world.getBlockEntity(at) instanceof CarvedBlockEntity pile && pile.markRubble(world,cut),
+                        "a real half heap");
+            }
+
+            void begin() {
+                rule.set(true,world.getServer());
+                player = c.createMockCreativeServerPlayerInWorld();
+                player.changeGameMode(GameMode.SURVIVAL);
+                DescentPlayerData.get(player).setEnabled(false);
+                player.setNoGravity(true);
+                player.setStackInHand(Hand.MAIN_HAND,ItemStack.EMPTY);
+                player.setStackInHand(Hand.OFF_HAND,ItemStack.EMPTY);
+                player.setPosition(Vec3d.of(at).add(.5,.125+player.getY()-player.getEyeY(),-2));
+                player.setYaw(0);
+                player.setPitch(0);
+                world.setBlockState(at.down(),Blocks.BEDROCK.getDefaultState(),2);
+                heap();
+                c.assertTrue(player.interactionManager.tryBreakBlock(at) && world.getBlockState(at).isAir(),
+                        "bare hands collect the first stationary half");
+                heap();
+                player.setSneaking(true);
+                c.assertTrue(FragmentCarry.liftRubble(player,at),"lift second half without mining");
+                body = world.getEntitiesByClass(BlockBodyEntity.class,area,Entity::isAlive).getFirst();
+                long revision = body.shapeRevision();
+                c.assertTrue(BodyBlockInteraction.receive(player,new BodyBlockInteraction.Edit(body.getUuid(),
+                        revision,BlockPos.ORIGIN,BodyBlockInteraction.RELEASE)),"release loose body");
+                player.setSneaking(false);
+                // This ordinary slow tool can take longer than the automatic
+                // settlement deadline. Continued mining must retain its owner.
+                player.setStackInHand(Hand.MAIN_HAND,new ItemStack(Items.WOODEN_PICKAXE));
+                mine = new BodyBlockInteraction.Edit(body.getUuid(),revision,BlockPos.ORIGIN,BodyBlockInteraction.MINE);
+                replay = RubbleRecovery.captureMoving(player,body,BlockPos.ORIGIN,revision);
+                c.assertTrue(replay!=null && replay.redeem(world,at).isEmpty()
+                        && RubbleRecovery.captureMoving(player,body,BlockPos.ORIGIN,revision+1)==null
+                        && world.getEntitiesByClass(ItemEntity.class,area,Entity::isAlive).isEmpty(),
+                        "neither a live body nor a stale edit pays out");
+                start = world.getTime();
+            }
+
+            void tick() {
+                try {
+                    if (!chunks.entityTicking(at)) return;
+                    if (player==null) { begin(); return; }
+                    c.assertTrue(world.getTime()-start<220,"continued mining must complete even across the settlement deadline");
+                    if (!body.isRemoved()) {
+                        c.assertTrue(BodyBlockInteraction.receive(player,mine),"real mining ray still sees the lifted heap");
+                        BodyBlockInteraction.tick(player);
+                        if (!body.isRemoved()) return;
+                    }
+                    c.assertTrue(body.cells().isEmpty() && player.getMainHandStack().getDamage()==1
+                            && !BodyBlockInteraction.receive(player,mine) && replay.redeem(world,at).isEmpty(),
+                            "a consumed body cannot be mined or redeemed twice");
+                    var loot = world.getEntitiesByClass(ItemEntity.class,area,Entity::isAlive);
+                    c.assertTrue(loot.size()==1 && loot.getFirst().getStack().isOf(Items.BRICKS)
+                            && loot.getFirst().getStack().getCount()==1,"one ordinary payout for 32+32 occupied cells");
+                    heap();
+                    c.assertTrue(player.interactionManager.tryBreakBlock(at)
+                            && world.getEntitiesByClass(ItemEntity.class,area,Entity::isAlive).size()==1,
+                            "replay did not add a hidden half to the next balance");
+                    System.out.println("HYRENDER_RUBBLE_MOVING_HARVEST_PASS settled=32 moving=32 items=1 replay=false ticks="+(world.getTime()-start));
+                    close();
+                    c.complete();
+                } catch (Throwable failure) { close(); throw failure; }
+            }
+
+            void close() {
+                rule.set(original,world.getServer());
+                for (var item : world.getEntitiesByClass(ItemEntity.class,area,Entity::isAlive)) item.discard();
+                if (body!=null) body.discard();
+                if (player!=null) player.discard();
+                chunks.close();
+            }
+        }
+        var harvest = new Harvest();
+        c.runAtEveryTick(harvest::tick);
     }
 
     @GameTest(templateName=ForgeGameTests.EMPTY_STRUCTURE, batchId="hyrender-rubble-resettle", tickLimit=1650)

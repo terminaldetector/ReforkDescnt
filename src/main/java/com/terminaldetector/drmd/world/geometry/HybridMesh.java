@@ -92,11 +92,11 @@ public final class HybridMesh {
     }
     private final Neighbourhood neighbours;
     private final Block self;
-    private final boolean thermal, axisAware, fracture, shoreline, partialFrame;
+    private final boolean thermal, axisAware, mixedAxes, fracture, shoreline, partialFrame;
     private final boolean smoothLighting;
     private Point[] vertices;
     private Point[] cornerOffsets;
-    private Point[] cornerNormals;
+    private Point[] cornerNormals, junctionNormals;
     private int ridgeCorners, tunnelCorners, canopyTips;
     private record Bend(int start, int axis, Point from, Point to) {}
     private Bend[] bends;
@@ -106,21 +106,23 @@ public final class HybridMesh {
         this.neighbours = neighbours;
         self = neighbours.at(0,0,0);
         if (self.rigid) {
-            thermal = axisAware = fracture = shoreline = partialFrame = smoothLighting = false;
+            thermal = axisAware = mixedAxes = fracture = shoreline = partialFrame = smoothLighting = false;
             return;
         }
-        boolean hasBore = false, hasLog = false, hasCut = false, hasFluid = false, hasFrame=false;
+        int logAxes=0;
+        boolean hasBore = false, hasCut = false, hasFluid = false, hasFrame=false;
         for (Block block : neighbours.blocks) {
             hasFrame |= halfGridFrame(block);
             hasFluid |= block.fluid;
             hasBore |= !block.bores.isEmpty();
-            hasLog |= block.logAxis != LogAxis.NONE;
+            if (block.logAxis!=LogAxis.NONE) logAxes |= 1 << block.logAxis.ordinal();
             hasCut |= block.mask != 0 && block.mask != MicroGrid.FULL && block.bores.isEmpty();
         }
         partialFrame=self.organic && hasFrame;
         shoreline = self.organic && hasFluid;
         thermal = hasBore;
-        axisAware = self.organic && hasLog;
+        axisAware = self.organic && logAxes!=0;
+        mixedAxes = Integer.bitCount(logAxes)>1;
         fracture = (self.organic || self.mask != MicroGrid.FULL) && hasCut;
         // A feature anywhere in the 3x3x3 halo must not change the lighting on the
         // opposite edge, where the next block does not have the same halo.
@@ -304,11 +306,30 @@ public final class HybridMesh {
         return length == 0 ? ZERO : new Point(gx/length, gy/length, gz/length);
     }
 
+    // Each square-to-disk profile (radius 3/8) has just 25 lattice sites.
+    // Use local displacements to make the joint independent of its owner.
+    private record Bark(double du,double dv,double radialU,double radialV,double weight) {}
+    private static final Bark[] BARK = barkProfiles();
+    private static Bark[] barkProfiles() {
+        var profiles=new Bark[25];
+        for (int j=0;j<5;j++) for (int i=0;i<5;i++) {
+            double u=i*.25-.5,v=j*.25-.5;
+            double a=.75*u*Math.sqrt(1-2*v*v), b=.75*v*Math.sqrt(1-2*u*u);
+            double du=a-u,dv=b-v;
+            // Weight the nearer cylinder more strongly. The squared inset
+            // of the bark (1/8 block) keeps the centreline finite.
+            profiles[5*j+i]=new Bark(du,dv,a,b,1/(.125*.125+du*du+dv*dv));
+        }
+        return profiles;
+    }
+
     /** The same incident log axes choose a shared point on either side of a seam, including
      * perpendicular branches. Only cross-sections contract; a straight trunk keeps its length.
      * Engineered anchors and thermal cells pin their interface; bore projection stays authoritative. */
     private Point logVertex(Point p,int x,int y,int z) {
-        Point best=null;double distance=Double.POSITIVE_INFINITY;boolean pinned=false;
+        boolean pinned=false;
+        int profiles=0;
+        double sx=0,sy=0,sz=0,nx=0,ny=0,nz=0,total=0;
         LogAxis axis=LogAxis.NONE;
         int ox=0, oy=0, oz=0;
         boolean parallel=true, spanX=false, spanY=false, spanZ=false;
@@ -336,29 +357,57 @@ public final class HybridMesh {
                 if (!spanZ && axis!=LogAxis.Z && z!=2)
                     spanZ = joined(block,dx,dy,dz,0,0,p.z>dz+.5?1:-1,x,y,z);
             }
-            double a,b;
-            if(block.logAxis==LogAxis.X){a=p.y-dy-.5;b=p.z-dz-.5;}
-            else if(block.logAxis==LogAxis.Y){a=p.x-dx-.5;b=p.z-dz-.5;}
-            else {a=p.x-dx-.5;b=p.y-dy-.5;}
-            // Square-to-disk cross-section on the existing quarter lattice: radius 3/8 m.
-            double ca=.75*a*Math.sqrt(Math.max(0,1-2*b*b));
-            double cb=.75*b*Math.sqrt(Math.max(0,1-2*a*a));
-            Point candidate=block.logAxis==LogAxis.X?new Point(p.x,dy+.5+ca,dz+.5+cb)
-                :block.logAxis==LogAxis.Y?new Point(dx+.5+ca,p.y,dz+.5+cb):new Point(dx+.5+ca,dy+.5+cb,p.z);
-            double d=squared(candidate,p);
-            if(best==null||d<distance-1e-12||Math.abs(d-distance)<=1e-12&&before(candidate,best)) {best=candidate;distance=d;}
+            if (!mixedAxes || pinned) continue;
+            int u=block.logAxis==LogAxis.X ? y-4*dy : x-4*dx;
+            int v=block.logAxis==LogAxis.Z ? y-4*dy : z-4*dz;
+            // Collinear logs stacked end to end are a single cylinder.
+            // Count that profile only once at a T or three-way junction.
+            int bit=1 << (4*(block.logAxis.ordinal()-1)+(u>2?1:0)+(v>2?2:0));
+            if ((profiles&bit)!=0) continue;
+            profiles|=bit;
+            Bark bark=BARK[v*5+u];
+            double w=bark.weight;
+            total+=w;
+            if (block.logAxis==LogAxis.X) {
+                sy+=w*bark.du; sz+=w*bark.dv;
+                ny+=w*bark.radialU; nz+=w*bark.radialV;
+            } else if (block.logAxis==LogAxis.Y) {
+                sx+=w*bark.du; sz+=w*bark.dv;
+                nx+=w*bark.radialU; nz+=w*bark.radialV;
+            } else {
+                sx+=w*bark.du; sy+=w*bark.dv;
+                nx+=w*bark.radialU; ny+=w*bark.radialV;
+            }
         }
-        if (best==null || pinned) return best==null ? null : p;
+        if (axis==LogAxis.NONE || pinned) return axis==LogAxis.NONE ? null : p;
+        // A hard nearest-cylinder decision switches sides in the middle
+        // of an elbow. Blend the surface and its gradient with the same
+        // weights, without preferring any world axis on an equal distance.
+        if (!parallel) {
+            double length=nx*nx+ny*ny+nz*nz;
+            if (self.logAxis!=LogAxis.NONE && length>1e-16) {
+                if (junctionNormals==null) junctionNormals=new Point[125];
+                double inv=1/Math.sqrt(length);
+                junctionNormals[index(x,y,z)]=new Point(nx*inv,ny*inv,nz*inv);
+            }
+            return new Point(p.x+sx/total,p.y+sy/total,p.z+sz/total);
+        }
         // Parallel logs in a large trunk share a cross-section. Selecting
         // the nearest individual cylinder biases every joint toward the
         // negative world axis. Preserve the shared plane and contract only
         // the remaining transverse coordinate, like a capsule's straight side.
-        if (parallel && (spanX && axis!=LogAxis.X || spanY && axis!=LogAxis.Y || spanZ && axis!=LogAxis.Z)) {
+        if (spanX && axis!=LogAxis.X || spanY && axis!=LogAxis.Y || spanZ && axis!=LogAxis.Z) {
             return new Point(spanX || axis==LogAxis.X ? p.x : ox+.5+.75*(p.x-ox-.5),
                     spanY || axis==LogAxis.Y ? p.y : oy+.5+.75*(p.y-oy-.5),
                     spanZ || axis==LogAxis.Z ? p.z : oz+.5+.75*(p.z-oz-.5));
         }
-        return best;
+        // The common straight-trunk path never accumulates joint weights.
+        int u=axis==LogAxis.X ? y-4*oy : x-4*ox;
+        int v=axis==LogAxis.Z ? y-4*oy : z-4*oz;
+        Bark bark=BARK[v*5+u];
+        return axis==LogAxis.X ? new Point(p.x,oy+.5+bark.radialU,oz+.5+bark.radialV)
+                : axis==LogAxis.Y ? new Point(ox+.5+bark.radialU,p.y,oz+.5+bark.radialV)
+                : new Point(ox+.5+bark.radialU,oy+.5+bark.radialV,p.z);
     }
 
     // Each quarter voxel contributes exactly eight lattice vertices.
@@ -405,9 +454,6 @@ public final class HybridMesh {
     }
 
     private static double squared(Point a,Point b){double x=a.x-b.x,y=a.y-b.y,z=a.z-b.z;return x*x+y*y+z*z;}
-    private static boolean before(Point a,Point b) {
-        return a.x<b.x-1e-12||Math.abs(a.x-b.x)<=1e-12&&(a.y<b.y-1e-12||Math.abs(a.y-b.y)<=1e-12&&a.z<b.z);
-    }
     /** Nonlinear cross-sections need their shared cell bounds, rather than one corner-only box. */
     public boolean axisAware(){
         if (axisAware) return true;
@@ -682,7 +728,8 @@ public final class HybridMesh {
             return new Vertex(vertex(x,y,z),tex,ZERO);
         if (shared!=null && shared[key]!=null) return shared[key];
         Point position=vertex(x,y,z);
-        Point normal=self.logAxis==LogAxis.NONE?smoothNormal(tex):barkNormal(tex,position);
+        Point normal=junctionNormals==null ? null : junctionNormals[key];
+        if (normal==null) normal=self.logAxis==LogAxis.NONE?smoothNormal(tex):barkNormal(tex,position);
         Vertex vertex=new Vertex(position,tex,normal);
         if (shared!=null) shared[key]=vertex;
         return vertex;

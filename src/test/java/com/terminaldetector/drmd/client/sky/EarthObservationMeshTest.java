@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.client.sky;
 
 import com.terminaldetector.drmd.world.store.SurfaceSection;
+import com.terminaldetector.drmd.client.planet.SurveyPatch;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -107,6 +108,56 @@ class EarthObservationMeshTest {
         assertEquals(west.northeast(), floor.northwest());
         assertEquals((west.northeast()+west.southeast())/2, floor.southwest());
         assertTrue(floor.colour() < west.colour(), "a stone-on-stone crater is visible");
+    }
+
+    @Test void denseReliefMovesTheDetailBudgetToThePilotWithoutChangingCoverage() {
+        var mesh = EarthObservationMesh.sample(-512,-512,64,-64,320,
+                (x,z) -> 80,(x,z) -> 0x556677,(x,z) -> 256L);
+        var southEast = mesh.detailPlan(480,480);
+        assertFalse(southEast.needsMove(479.99,480.01));
+        assertFalse(southEast.needsMove(417,480));
+        assertTrue(southEast.needsMove(416,480));
+        assertTrue(southEast.sameSelection(mesh.detailPlan(479.99,480.01)));
+        var updated = EarthObservationMesh.sample(-512,-512,64,-64,320,
+                (x,z) -> 80,(x,z) -> 0x556677,(x,z) -> x==0 && z==0 ? 512L : 256L);
+        var refreshed = updated.detailPlan(425,480,southEast);
+        assertTrue(refreshed.sameSelection(southEast),"a terrain edit must not move the detail centre");
+        assertTrue(refreshed.needsMove(416,480),"edits do not reset the pilot's movement threshold");
+        var northWest = mesh.detailPlan(-480,-480,southEast);
+        assertFalse(southEast.sameSelection(northWest));
+        assertNearest(mesh,southEast,480,480);
+        assertNearest(mesh,northWest,-480,-480);
+    }
+
+    private static void assertNearest(EarthObservationMesh mesh, EarthObservationMesh.DetailPlan plan,
+                                      int eyeX, int eyeZ) {
+        int[] coverage = {0,0};
+        int[] limits = {0,Integer.MAX_VALUE};
+        mesh.forEachFacet(plan,(x,z,width,depth,rgb,nw,sw,se,ne) -> {
+            coverage[0] += width*depth;
+            if (Math.floorMod(x,16)!=0 || Math.floorMod(z,16)!=0) return;
+            int dx=x+8-eyeX, dz=z+8-eyeZ;
+            int dist=dx*dx+dz*dz;
+            if (width==4) {
+                coverage[1]++;
+                limits[0] = Math.max(limits[0],dist);
+            } else {
+                limits[1] = Math.min(limits[1],dist);
+            }
+        });
+        assertEquals(1024*1024,coverage[0]);
+        assertEquals(SurveyPatch.MAX_DETAILED,coverage[1]);
+        assertTrue(limits[0]<=limits[1],"no farther patch displaced a nearer one");
+    }
+
+    @Test void sparseOrInvisibleMeasurementsNeverTriggerMovementReuploads() {
+        var mesh = EarthObservationMesh.sample(1008,0,2,-64,320,
+                (x,z) -> 70,(x,z) -> 0x778899,(x,z) -> 256L);
+        var plan = mesh.detailPlan(-65536,65536);
+        assertFalse(plan.needsMove(65536,-65536));
+        int[] area = {0};
+        mesh.forEachFacet(plan,(x,z,w,d,rgb,nw,sw,se,ne) -> area[0] += w*d);
+        assertEquals(16*32,area[0],"fully transparent cells are excluded");
     }
 
     private static List<Patch> patches(EarthObservationMesh mesh) {

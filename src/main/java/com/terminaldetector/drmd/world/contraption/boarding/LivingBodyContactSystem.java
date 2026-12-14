@@ -25,7 +25,7 @@ import java.util.UUID;
 import java.util.WeakHashMap;
 
 /** Native dry upright ground travel, followed by existing material contacts.
- * AI, jump, native acceleration and post-move gravity keep their ordinary owners. No pose anchor.
+ * AI, jump and native acceleration run as usual. A hull field replaces only post-move gravity.
  * Riders, fluids and active local fields retain their original movement owner.
  * Like existing hull/player/item contact, this core collision path remains active in STANDARD;
  * PhysicsProfile controls optional destruction/conversion, not already existing hull material. */
@@ -34,16 +34,20 @@ public final class LivingBodyContactSystem {
     private static final double REACH = 4 + 512 * .05;
     private static final Map<ServerWorld, Map<UUID, Pending>> PENDING = new WeakHashMap<>();
     private static final Map<ServerWorld, Map<UUID, Support>> SUPPORTS = new WeakHashMap<>();
-    private record Support(WeakReference<LivingEntity> actor, long tick, Vec3d surfaceVelocity) {}
+    private record Support(WeakReference<LivingEntity> actor, long tick, Vec3d surfaceVelocity, int deck, int field) {}
     private static final class Pending {
         final WeakReference<LivingEntity> actor;
         final long tick;
         final Vec3d start, moving, previousSurface;
-        final double drag;
+        final double drag, gravity;
+        final int deck, field;
         Vec3d nativeEnd;
         Pending(LivingEntity actor, Vec3d moving, double drag, Support support) {
             this.actor = new WeakReference<>(actor); tick = actor.getWorld().getTime();
             start = actor.getPos(); this.moving = moving; this.drag = drag;
+            gravity = actor.getFinalGravity();
+            deck = support == null ? -1 : support.deck;
+            field = support == null ? -1 : support.field;
             previousSurface = support == null ? Vec3d.ZERO : support.surfaceVelocity;
         }
     }
@@ -72,20 +76,20 @@ public final class LivingBodyContactSystem {
     private static List<BlockBodyEntity> nearby(LivingEntity actor, Vec3d delta) {
         return BodySpatialIndex.querySwept(actor.getWorld(), actor.getBoundingBox(), delta, REACH);
     }
-    private static boolean nativeGravity(BodyMotion body) {
-        // Material may rotate freely under the world-up actor. passiveContact already casts
-        // the actual oriented hull and returns real normals/reactions without turning the actor.
-        // Refuse artificial body fields: their local-up actor/force ownership is not implemented here.
-        return !body.hasGravity();
-    }
     private static boolean interacts(LivingEntity actor, BodyMotion body, Vec3d delta) {
+        if (body.hasGravity()) {
+            var centre=BoardingSystem.pure(actor.getBoundingBox().getCenter());
+            if (body.gravity(centre,0).isPresent() || body.gravity(centre,1).isPresent()
+                    || body.gravity(centre.plus(BoardingSystem.pure(delta)),1).isPresent()) return true;
+        }
         var box = DynamicBodyAttachment.box(BoardingSystem.pure(actor.getPos()), actor.getWidth(), actor.getHeight());
         double margin = .01 + body.travelBound();
-        return !body.query(0).contacts(box, margin).isEmpty() || !body.query(1).contacts(box, margin).isEmpty()
-            || body.query(0).sweep(box, BoardingSystem.pure(delta), body.position(1).minus(body.position(0))).isPresent();
+        var start = body.query(0);
+        return start.hasContact(box, margin) || body.query(1).hasContact(box, margin)
+            || start.sweep(box, BoardingSystem.pure(delta), body.position(1).minus(body.position(0))).isPresent();
     }
     /** One actual native applyMovementInput move; its acceleration and later drag/gravity still run.
-     * False means unowned native behavior, including UNKNOWN and unsupported actors/artificial fields. */
+     * False means unowned native behavior, including UNKNOWN and unsupported actors. */
     public static boolean deferMove(LivingEntity actor, Vec3d delta, float slipperiness, boolean grounded) {
         if (!(actor.getWorld() instanceof ServerWorld world) || !(actor instanceof net.minecraft.entity.mob.MobEntity)
             || !world.getServer().isOnThread() || !Double.isFinite(delta.lengthSquared()) || delta.lengthSquared()>64) return false;
@@ -101,7 +105,6 @@ public final class LivingBodyContactSystem {
         for (var body : bodies) {
             var motion = body.boardingMotion();
             if (interacts(actor, motion, delta)) {
-                if (!nativeGravity(motion)) return false;
                 touched = true;
                 reach = Math.max(reach, .5 + motion.travelBound());
             }
@@ -147,49 +150,43 @@ public final class LivingBodyContactSystem {
             if (actor.getWorld() != world || !actor.isAlive() || p.tick != world.getTime() || p.nativeEnd == null
                 || !actor.getPos().equals(p.start)) continue; // external transfer/pose wins, never rewind
             if (!eligible(actor)) {nativeFallback(actor, p); continue;}
-            var bodies = nearby(actor, p.moving);
+            var external = actor.getVelocity().subtract(p.nativeEnd);
+            var moving = p.moving.add(external);
+            if (!Double.isFinite(moving.lengthSquared()) || moving.lengthSquared()>64) {nativeFallback(actor, p); continue;}
+            var bodies = nearby(actor, moving);
             if (bodies.size() > MAX_BODIES) {nativeFallback(actor, p); continue;}
-            var near = new ArrayList<BodyMotion>(); boolean supported = true;
+            var near = new ArrayList<BodyMotion>();
             for (var body : bodies) {
                 var motion = motions.computeIfAbsent(body.getId(), ignored -> body.boardingMotion());
-                if (interacts(actor, motion, p.moving)) {
-                    if (!nativeGravity(motion)) {supported = false; break;}
+                if (interacts(actor, motion, moving)) {
                     near.add(motion); changed.put(body.getId(), body);
                 }
             }
-            if (!supported) {nativeFallback(actor, p); continue;}
             var geometry = new LooseItemWorldMotion(actor);
-            var external = actor.getVelocity().subtract(p.nativeEnd);
-            var moving = p.moving.add(external);
             double reach = near.stream().mapToDouble(BodyMotion::travelBound).max().orElse(0) + .5;
             if (!geometry.available(actor.getBoundingBox().stretch(moving).expand(reach))) {nativeFallback(actor, p); continue;}
             var state = new DynamicBodyAttachment.State(BoardingSystem.pure(actor.getPos()),
-                BoardingSystem.pure(moving).scaled(20), false, -1);
+                BoardingSystem.pure(moving).scaled(20), false, p.deck, Quat.IDENTITY, p.field);
             double mass=actor instanceof TripodEntity walker?walker.physicsMass():1;
-            var after = DynamicBodyAttachment.passiveContact(state, near, actor.getWidth(), actor.getHeight(), .05, geometry,mass);
-            Vec3d carrier = p.previousSurface;
-            boolean contact = false;
-            if (after.grounded()) for (var body : near) if (body.id == after.support()) {
-                var hits = body.query(1).contacts(DynamicBodyAttachment.box(after.feet(), actor.getWidth(), actor.getHeight()), .01);
-                var hit = hits.stream().filter(h -> h.normal().y() > .95 && h.penetration() <= .01)
-                    .min(Comparator.comparingDouble(h -> h.point().minus(after.feet()).lengthSquared())).orElse(null);
-                if (hit != null) {
-                    carrier = BoardingSystem.mc(body.surfaceVelocity(hit.point(), 1).scaled(.05));
-                    contact = true;
-                }
+            var drag = new Vec3d(p.drag, .98F, p.drag);
+            var contact = DynamicBodyAttachment.nativeContact(state, near, actor.getWidth(), actor.getHeight(),
+                    geometry, mass, BoardingSystem.pure(drag), BoardingSystem.pure(p.previousSurface).scaled(20));
+            var after = contact.state();
+            // Vanilla applies scalar gravity after movement. Keep all unrelated
+            // travel effects and late impulses, replacing only the gravity term.
+            var next = p.nativeEnd.add(external).subtract(moving.multiply(drag))
+                    .add(BoardingSystem.mc(after.velocity().scaled(.05)));
+            if (contact.field()!=null) {
+                var local = BoardingSystem.mc(contact.field().acceleration(1).scaled(.05*.05));
+                next = next.add(local.add(0,p.gravity,0).multiply(.98F));
             }
-            // Native post-move gravity/effects retain their result. Only real contact velocity
-            // changes are damped, in the surface's rest frame. The carrier is NEVER added twice.
-            var resolved = BoardingSystem.mc(after.velocity().scaled(.05));
-            var drag = new Vec3d(p.drag, .98, p.drag);
-            var next = p.nativeEnd.add(external).add(resolved.subtract(moving).multiply(drag))
-                .add(carrier.multiply(1 - p.drag, 0, 1 - p.drag));
             actor.setVelocity(next);
-            actor.setOnGround(actor.isOnGround() || contact);
-            if (contact) {
-                actor.fallDistance = 0;
-                if (supports.size() < MAX_ACTORS)
-                    supports.put(actor.getUuid(), new Support(new WeakReference<>(actor), world.getTime(), carrier));
+            actor.setOnGround(actor.isOnGround() || after.grounded());
+            if (after.grounded()) actor.fallDistance=0;
+            if ((after.grounded() || contact.field()!=null) && supports.size()<MAX_ACTORS) {
+                Vec3d carrier=after.grounded()?BoardingSystem.mc(contact.carrier().scaled(.05)):Vec3d.ZERO;
+                supports.put(actor.getUuid(),new Support(new WeakReference<>(actor),world.getTime(),
+                        carrier,after.support(),after.gravityOwner()));
             }
             actor.velocityModified = true; actor.velocityDirty = true;
         }

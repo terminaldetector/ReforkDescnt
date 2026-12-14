@@ -64,7 +64,7 @@ public final class DynamicBodyAttachment {
         });
     }
     public static State step(State state,Input input,List<BodyMotion> bodies,double width,double height,double seconds,Motion world) {
-        return step(state,input,bodies,width,height,seconds,world,false,false,1,null);
+        return step(state,input,bodies,width,height,seconds,world,false,false,1,false);
     }
     /** Already integrated suit velocity: shared moving-hull CCD without a second gravity,
      * walking motor, automatic frame turn or tangential foot friction. The flight model
@@ -78,7 +78,7 @@ public final class DynamicBodyAttachment {
             var allowed=world.move(state.feet,state.frame,state.velocity.scaled(seconds));
             return new State(state.feet.plus(allowed.displacement()),blockedVelocity(state.velocity,allowed.blockingNormals()),false,-1,state.frame,-1);
         }
-        return step(state,Input.idle(),bodies,width,height,seconds,world,true,false,1,null);
+        return step(state,Input.idle(),bodies,width,height,seconds,world,true,false,1,false);
     }
     /** Native loose-body forces were integrated already. Share the contact trajectory and
      * friction/reaction, without a walking motor, another gravity step or automatic frame turn. */
@@ -87,15 +87,31 @@ public final class DynamicBodyAttachment {
     }
     static State passiveContact(State state,List<BodyMotion> bodies,double width,double height,double seconds,Motion world,double mass) {
         if(!(mass>0)||!Double.isFinite(mass))throw new IllegalArgumentException("invalid actor mass");
-        return step(state,Input.idle(),bodies,width,height,seconds,world,true,true,mass,null);
+        return step(state,Input.idle(),bodies,width,height,seconds,world,true,true,mass,false);
     }
-    /** Drops retain the native axis-aligned box. Only their bearing and the
-     * reference velocity for native damping depend on the local gravity field. */
+    /** Native actors keep their axis-aligned box. The selected surface and field
+     * are independent, e.g. a moving child platform in its parent's gravity. */
+    record NativeContact(State state, Vec3 carrier, BodyMotion field) {}
+    static NativeContact nativeContact(State state,List<BodyMotion> bodies,double width,double height,
+                                       Motion world,double mass,Vec3 drag,Vec3 departure) {
+        if(!(mass>0)||!Double.isFinite(mass))throw new IllegalArgumentException("invalid actor mass");
+        var raw=step(state,Input.idle(),bodies,width,height,.05,world,true,true,mass,true);
+        Vec3 middle=raw.feet.plus(UP.scaled(height/2));
+        var field=gravityAt(bodies,middle,1,state.gravityOwner,state.support);
+        Vec3 surfaceUp=field==null?UP:field.gravityUp(1);
+        var deck=bearing(bodies,1,raw.feet,raw.frame,raw.velocity,ZERO,width,height,state.support,surfaceUp,middle);
+        Vec3 carrier=deck==null?departure:deck.body.surfaceVelocity(deck.point,1);
+        Vec3 relative=raw.velocity.minus(carrier);
+        Vec3 damped=new Vec3(relative.x()*drag.x(),relative.y()*drag.y(),relative.z()*drag.z());
+        var result=new State(raw.feet,carrier.plus(damped),deck!=null,deck==null?-1:deck.body.id,
+                raw.frame,field==null?-1:field.id);
+        return new NativeContact(result,carrier,field);
+    }
     static State dropContact(State state,List<BodyMotion> bodies,double width,double height,Motion world,Vec3 drag) {
-        return step(state,Input.idle(),bodies,width,height,.05,world,true,true,1,drag);
+        return nativeContact(state,bodies,width,height,world,1,drag,ZERO).state;
     }
 
-    private static State step(State state,Input input,List<BodyMotion> bodies,double width,double height,double seconds,Motion world,boolean flight,boolean passive,double mass,Vec3 dropDrag) {
+    private static State step(State state,Input input,List<BodyMotion> bodies,double width,double height,double seconds,Motion world,boolean flight,boolean passive,double mass,boolean deferBearing) {
         if(!Double.isFinite(seconds)||seconds<=0||seconds>.05)throw new IllegalArgumentException("one bounded tick required");
         BodyBounds.finite(state.feet);BodyBounds.finite(state.velocity);
         Quat frame=state.frame;
@@ -231,17 +247,7 @@ public final class DynamicBodyAttachment {
         }
         // Grounding belongs to the final pose, not the start of the last angular substep. A small
         // resting margin preserves a genuine near contact while still letting an opening jump go.
-        if(flight&&!passive)return new State(feet,velocity,false,-1,frame,-1);
-        if (dropDrag != null) {
-            Vec3 middle=feet.plus(UP.scaled(height/2));
-            var field=gravityAt(bodies,middle,1,state.gravityOwner,state.support);
-            Vec3 surfaceUp=field==null?UP:field.gravityUp(1);
-            var deck=bearing(bodies,1,feet,frame,velocity,ZERO,width,height,state.support,surfaceUp,middle);
-            Vec3 carrier=deck==null?ZERO:deck.body.surfaceVelocity(deck.point,1);
-            Vec3 relative=velocity.minus(carrier);
-            Vec3 damped=new Vec3(relative.x()*dropDrag.x(),relative.y()*dropDrag.y(),relative.z()*dropDrag.z());
-            return new State(feet,carrier.plus(damped),deck!=null,deck==null?-1:deck.body.id,frame,field==null?-1:field.id);
-        }
+        if(flight&&(!passive||deferBearing))return new State(feet,velocity,false,-1,frame,-1);
         var support = bearing(bodies, 1, feet, frame, velocity, lastSpin, width, height, state.support,PassengerFrame.up(frame),feet);
         // A rotating slider can briefly lift the sole off both touching edges.
         // Keep walking authority through a short step only if the sole spans

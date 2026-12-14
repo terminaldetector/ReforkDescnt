@@ -33,6 +33,7 @@ final class EarthSurfaceProxy {
     private static final int CELL = EarthObservationMesh.CELL_SIZE;
     private static final int RADIUS = EarthSurfaceWindow.RADIUS;
     private static final double FADE_START = EarthSurfaceWindow.FADE_START;
+    private static final double RIM_START = RADIUS * 0.85;
     private static final double FADE_END = 960;
     private static final int REFRESH_TICKS = 20;
     private static final AtomicBoolean BUILDING = new AtomicBoolean();
@@ -79,7 +80,7 @@ final class EarthSurfaceProxy {
             if (alpha < 1 / 255f) return;
         }
 
-        requestSamples(world.getTime());
+        requestSamples(world.getTime(),eye.x,eye.z);
         var sampled = ready;
         if (sampled == null && buffer == null) return;
 
@@ -107,23 +108,26 @@ final class EarthSurfaceProxy {
         }
     }
 
-    private static void requestSamples(long tick) {
-        if (sampledAt != Long.MIN_VALUE && tick - sampledAt < REFRESH_TICKS) return;
+    private static void requestSamples(long tick, double eyeX, double eyeZ) {
+        if (sampledAt != Long.MIN_VALUE && tick >= sampledAt && tick - sampledAt < REFRESH_TICKS) return;
         var observations = PlanetClientState.INSTANCE;
         var latest = ready;
         long epoch = worldEpoch;
         long revision = observations.earthRevision();
-        if (latest != null && latest.epoch() == epoch && latest.observationRevision() == revision) return;
+        boolean reuse = latest != null && latest.epoch() == epoch && latest.observationRevision() == revision;
+        if (reuse && !latest.detail().needsMove(eyeX,eyeZ)) return;
         if (!BUILDING.compareAndSet(false, true)) return;
         sampledAt = tick;
         WORKER.execute(() -> {
             try {
-                var mesh = EarthObservationMesh.sample(-RADIUS, -RADIUS, 2 * RADIUS / CELL,
+                var mesh = reuse ? latest.mesh() : EarthObservationMesh.sample(-RADIUS, -RADIUS, 2 * RADIUS / CELL,
                         LunarTerrain.GROUND_MIN_Y, ContinuumTerrain.SURFACE_LIMIT_Y,
                         (x, z) -> observations.observedSurfaceY(x, z, 0),
                         observations::earthColour, observations::observedRelief);
+                var anchor = latest != null && latest.epoch() == epoch ? latest.detail() : null;
+                var detail = mesh.detailPlan(eyeX,eyeZ,anchor);
                 if (epoch == worldEpoch && revision == observations.earthRevision()) {
-                    ready = new SurfaceTiles(epoch, revision, mesh);
+                    ready = new SurfaceTiles(epoch, revision, mesh, detail);
                 }
             } catch (RuntimeException failure) {
                 DiagProblems.record("sky", "Earth surface samples unavailable: " + failure);
@@ -134,14 +138,15 @@ final class EarthSurfaceProxy {
     }
 
     private static void prepare(SurfaceTiles sampled) {
-        if (displayed != null && displayed.mesh().sameSurface(sampled.mesh())) {
+        if (displayed != null && displayed.detail().sameSelection(sampled.detail())
+                && (displayed.mesh() == sampled.mesh() || displayed.mesh().sameSurface(sampled.mesh()))) {
             displayed = sampled;
             return;
         }
         var vertices = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
         // Scaled worlds already encode the curvature in their measured heights.
         boolean curved = PlanetScale.of(sourceWorld) != null;
-        sampled.mesh().forEachFacet((x, z, width, depth, rgb, northwest, southwest, southeast, northeast) -> {
+        sampled.mesh().forEachFacet(sampled.detail(), (x, z, width, depth, rgb, northwest, southwest, southeast, northeast) -> {
             vertex(vertices, x, northwest, z, rgb, curved);
             vertex(vertices, x, southwest, z + depth, rgb, curved);
             vertex(vertices, x + width, southeast, z + depth, rgb, curved);
@@ -161,7 +166,14 @@ final class EarthSurfaceProxy {
         // A presentation curve at sky depth leaves the saved terrain and physics untouched.
         // Evaluate the chord at half-cell vertices so curved and unsplit edges meet.
         float drop = curved ? 0f : (chord(x) + chord(z)) / 32_768f;
-        float opacity = (float) (1 - LunarCelestialRenderer.smoothstep(RADIUS * 0.85, RADIUS, Math.hypot(x, z)));
+        // Movement can change the VBO without changing terrain. Most vertices lie
+        // wholly inside the airglow margin and need no distance or colour blend.
+        if (x*x + z*z <= RIM_START*RIM_START) {
+            out.vertex(x, y - ContinuumAltitudeProfile.EARTH_REFERENCE_Y - drop, z)
+                    .color(rgb>>16 & 255, rgb>>8 & 255, rgb & 255, 255);
+            return;
+        }
+        float opacity = (float) (1 - LunarCelestialRenderer.smoothstep(RIM_START, RADIUS, Math.hypot(x, z)));
         // Keep the same air colour on the surveyed projection outside the local LOD footprint.
         float rim = 2.6f * opacity * (1 - opacity);
         int red = Math.round(MathHelper.lerp(rim, (float)(rgb >> 16 & 255), 78f));
@@ -192,5 +204,6 @@ final class EarthSurfaceProxy {
         buffer = null;
     }
 
-    private record SurfaceTiles(long epoch, long observationRevision, EarthObservationMesh mesh) {}
+    private record SurfaceTiles(long epoch, long observationRevision, EarthObservationMesh mesh,
+                                EarthObservationMesh.DetailPlan detail) {}
 }
