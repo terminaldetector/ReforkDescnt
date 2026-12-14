@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.weapon.fx;
 
 import com.terminaldetector.drmd.weapon.core.DamageClass;
+import com.terminaldetector.drmd.weapon.core.DescentRocketFire;
 import com.terminaldetector.drmd.weapon.core.WeaponCore;
 import com.terminaldetector.drmd.pickup.BlastBlockDrops;
 import com.terminaldetector.drmd.world.atmosphere.AtmosphereRules;
@@ -197,12 +198,21 @@ public final class WeaponFx {
 
 	public static void explode(Entity attacker, ServerWorld world, Vec3d pos, float splashDamage,
 			float splashRadiusBlocks, DamageClass dmgClass, boolean breakBlocks, Runnable structuralImpact) {
+		explode(attacker, world, pos, splashDamage, splashRadiusBlocks, dmgClass, breakBlocks, structuralImpact, null);
+	}
+
+	public static void explode(Entity attacker, ServerWorld world, Vec3d pos, float splashDamage,
+			float splashRadiusBlocks, DamageClass dmgClass, boolean breakBlocks, Runnable structuralImpact,
+			DescentRocketFire.Kind rocket) {
 		if (splashDamage > 0 && splashRadiusBlocks > 0) {
 			WeaponCore.splashDamage(attacker, world, pos, splashDamage, splashRadiusBlocks, dmgClass);
 		}
 		// The splash already acted on existing bodies. Newly detached material gets the
 		// structural impulse and is not shredded by a second pass from this same rocket.
-		if(structuralImpact!=null)structuralImpact.run();
+		boolean protectTerrain = (attacker instanceof net.minecraft.entity.boss.WitherEntity
+				|| attacker instanceof net.minecraft.entity.boss.dragon.EnderDragonEntity)
+				&& !world.getGameRules().getBoolean(net.minecraft.world.GameRules.DO_MOB_GRIEFING);
+		if (!protectTerrain && structuralImpact != null) structuralImpact.run();
 		float power = AtmosphereRules.scaleBlast(pos.y,
 				MathHelper.clamp(splashRadiusBlocks * 0.55f, 1.15f, 7.5f));
 		SmokeSystem.emitExplosion(world, pos, power);
@@ -212,8 +222,14 @@ public final class WeaponFx {
 		}
 		world.playSound(null, pos.x, pos.y, pos.z, SoundEvents.ENTITY_GENERIC_EXPLODE, SoundCategory.PLAYERS,
 				0.7f + power * 0.08f, 0.85f + world.getRandom().nextFloat() * 0.2f);
+		if (protectTerrain) return;
 		if (breakBlocks) {
 			int r = MathHelper.clamp((int) (splashRadiusBlocks * 0.65f), 1, 5);
+			// Only the named player missiles can breach these two materials. Keep bedrock,
+			// portal frames and other high-resistance blocks on the usual material path.
+			double breach = rocket == DescentRocketFire.Kind.SMART ? 1.25
+					: rocket == DescentRocketFire.Kind.HEAVY ? 2.5
+					: rocket == DescentRocketFire.Kind.MEGA ? 5.0 : 0;
 			BlockPos center = BlockPos.ofFloored(pos);
             var affected=new java.util.ArrayList<BlockPos>();
             boolean expanded=com.terminaldetector.drmd.physics.PhysicsProfileState.expanded(world);
@@ -227,20 +243,29 @@ public final class WeaponFx {
 				double pressure=power*24*Math.max(0,1-p.toCenterPos().distanceTo(pos)/(r+.75));
 				boolean breaks=expanded?com.terminaldetector.drmd.world.contraption.BlastStructuralCollapse.canBreak(world,p,st,pressure)
 				    :hardness>=0&&hardness<15&&world.getRandom().nextFloat()<.55f;
+				if (breach > 0 && (st.isOf(Blocks.OBSIDIAN) || st.isOf(Blocks.CRYING_OBSIDIAN))
+						&& p.toCenterPos().squaredDistanceTo(pos) <= breach * breach) breaks = true;
 				if(breaks)affected.add(p.toImmutable());
 			}
-            var structuralCuts=com.terminaldetector.drmd.world.contraption.BlastStructuralCollapse.capture(world,affected);
-            if(expanded)com.terminaldetector.drmd.world.contraption.StructureCollapse.explosion(world,affected,pos,power,
-                p->com.terminaldetector.drmd.world.edit.WorldEditSafety.mayChange(world,p,attacker));
-            BlastBlockDrops.breakBlocks(world, affected, attacker);
-            com.terminaldetector.drmd.world.contraption.BlastStructuralCollapse.finish(world,structuralCuts,pos,power,
-                p->com.terminaldetector.drmd.world.edit.WorldEditSafety.mayChange(world,p,attacker));
+			breakTerrain(world, affected, attacker, pos, power);
+			if (rocket == DescentRocketFire.Kind.MEGA && attacker instanceof net.minecraft.entity.player.PlayerEntity player)
+				AtomicCrater.start(world, player, pos, power);
 		}
 		if (dmgClass == DamageClass.EXPLOSIVE && power > 2.4f) {
 			FireSystem.igniteBlast(world, BlockPos.ofFloored(pos),
 					3 + (int) power, Math.max(2, (int) (splashRadiusBlocks * 0.35f)));
 		}
 	}
+
+    static void breakTerrain(ServerWorld world, java.util.List<BlockPos> affected,
+                             Entity attacker, Vec3d pos, float power) {
+        var structuralCuts=com.terminaldetector.drmd.world.contraption.BlastStructuralCollapse.capture(world,affected);
+        if(com.terminaldetector.drmd.physics.PhysicsProfileState.expanded(world))com.terminaldetector.drmd.world.contraption.StructureCollapse.explosion(world,affected,pos,power,
+            p->com.terminaldetector.drmd.world.edit.WorldEditSafety.mayChange(world,p,attacker));
+        BlastBlockDrops.breakBlocks(world, affected, attacker);
+        com.terminaldetector.drmd.world.contraption.BlastStructuralCollapse.finish(world,structuralCuts,pos,power,
+            p->com.terminaldetector.drmd.world.edit.WorldEditSafety.mayChange(world,p,attacker));
+    }
 
 	/** Soft carve — default 3×3×3 (radius 1). */
 	public static void drillCarve(ServerWorld world, BlockPos center, Entity breaker) {

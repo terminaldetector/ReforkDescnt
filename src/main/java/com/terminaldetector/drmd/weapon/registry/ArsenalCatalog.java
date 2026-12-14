@@ -51,7 +51,7 @@ public final class ArsenalCatalog {
 		put("concussion", Family.ROCKET, "Concussion", "CONC");
 		put("homing", Family.ROCKET, "Homing", "HOMING");
 		put("smart_missile", Family.ROCKET, "Smart", "SMART");
-		put("mega_missile", Family.ROCKET, "Mega", "MEGA-M");
+		put("mega_missile", Family.ROCKET, "Атомная ракета", "ATOM");
 
 		// 3b) Descent 2 super secondaries — one older brother per D1 secondary, same as the primaries.
 		// The fifth pair is Proximity Bomb → Smart Mine, and both of those are laid, so they sit in

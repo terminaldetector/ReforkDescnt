@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.client.screen;
 
 import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
+import com.terminaldetector.drmd.world.level.BestiarySpawns;
 import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.level.WorldGenerationProfile.Mode;
 import com.terminaldetector.drmd.world.level.WorldGenerationProfile.Preset;
@@ -11,6 +12,7 @@ import net.minecraft.client.gui.screen.world.CreateWorldScreen;
 import net.minecraft.client.gui.screen.world.WorldCreator;
 import net.minecraft.client.gui.tooltip.Tooltip;
 import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.client.gui.widget.CheckboxWidget;
 import net.minecraft.client.gui.widget.CyclingButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.registry.RegistryKey;
@@ -46,7 +48,8 @@ public final class DrmdWorldGenScreen extends Screen {
     // Empty identifies the original Continuum key, including a world reopened on a HUGE client.
     private Optional<PlanetScale> scale = Optional.of(PlanetScale.REALISM);
     private String seed;
-    private boolean bonusChest;
+    private boolean bonusChest, bestiary;
+    private CheckboxWidget bestiaryBox;
     private boolean nativeAvailable;
     private CyclingButtonWidget<Preset> presetButton;
     private CyclingButtonWidget<Optional<PlanetScale>> scaleButton;
@@ -85,12 +88,13 @@ public final class DrmdWorldGenScreen extends Screen {
         originalLegacy = scale.isEmpty();
         seed = creator.getSeed();
         bonusChest = creator.isBonusChestEnabled();
+        bestiary = creator.getGameRules().getBoolean(BestiarySpawns.RULE);
     }
 
     @Override protected void init() {
         int width = Math.min(290, this.width - 24);
         int left = (this.width - width) / 2;
-        top = Math.max(42, (height - 150) / 2);
+        top = Math.max(42, (height - 190) / 2);
         var scales = new ArrayList<Optional<PlanetScale>>();
         for (var variant : PlanetScale.values()) {
             if (resolveScale(variant).isPresent()) scales.add(Optional.of(variant));
@@ -145,6 +149,10 @@ public final class DrmdWorldGenScreen extends Screen {
         addDrawableChild(seedField);
         chestButton = addDrawableChild(CyclingButtonWidget.onOffBuilder(bonusChest).build(left, top, width, 20,
                 Text.translatable("selectWorld.bonusItems"), (button, value) -> bonusChest = value));
+        bestiaryBox = addDrawableChild(CheckboxWidget.builder(Text.translatable("gamerule.drmdBestiary"), textRenderer)
+                .pos(left, top).maxWidth(width).checked(bestiary)
+                .tooltip(Tooltip.of(Text.translatable("gamerule.drmdBestiary.description")))
+                .callback((box, value) -> bestiary = value).build());
         preview = addDrawableChild(ButtonWidget.builder(PlanetSurveyScreen.label("open"), b->preview())
                 .dimensions(left+width/2+3,top,width/2-3,20).build());
         apply = addDrawableChild(ButtonWidget.builder(Text.translatable("gui.done"), button -> apply())
@@ -173,8 +181,9 @@ public final class DrmdWorldGenScreen extends Screen {
         preview.setY(seedY+24);
         chestButton.setWidth(dimensions ? preview.getWidth() : seedField.getWidth());
         chestButton.setY(seedY + 24);
-        apply.setY(seedY + 52);
-        cancel.setY(seedY + 52);
+        bestiaryBox.setY(seedY + 48);
+        apply.setY(seedY + 72);
+        cancel.setY(seedY + 72);
         apply.active = keepParentType() || selected().isPresent();
         preview.active = apply.active;
         String key;
@@ -256,6 +265,11 @@ public final class DrmdWorldGenScreen extends Screen {
         }
         if (!seed.equals(creator.getSeed())) creator.setSeed(seed);
         if (bonusChest != creator.isBonusChestEnabled()) creator.setBonusChestEnabled(bonusChest);
+        if (bestiary != creator.getGameRules().getBoolean(BestiarySpawns.RULE)) {
+            var rules = creator.getGameRules().copy();
+            rules.get(BestiarySpawns.RULE).set(bestiary, null);
+            creator.setGameRules(rules);
+        }
         close();
     }
 

@@ -23,10 +23,21 @@ public final class BlastBlockDrops {
     private final Grid grid;
     private final BlockPos.Mutable lookup = new BlockPos.Mutable();
     private BlockPos cutting;
+    private int effectsLeft;
+
+    public static boolean skipExtraEffect(ServerWorld world, BlockPos pos) {
+        var batch = ACTIVE.get();
+        if (batch == null || world != batch.world || !pos.equals(batch.cutting)) return false;
+        if (batch.effectsLeft == 0) return true;
+        batch.effectsLeft--;
+        return false;
+    }
 
     private BlastBlockDrops(ServerWorld world, List<BlockPos> positions) {
         this.world = world;
         grid = Grid.covering(positions);
+        // A single vanilla break event may schedule dozens of particle collision traces per frame.
+        effectsLeft = positions.size() >= 32 ? 1 : 4;
     }
 
     // Keep the existing maximum displacement per axis (1 or 3 blocks), but align cells to
@@ -48,7 +59,7 @@ public final class BlastBlockDrops {
     }
 
     public static void breakBlocks(ServerWorld world, List<BlockPos> positions, Entity breaker) {
-        if (positions.size() < 2 || !world.getGameRules().getBoolean(GameRules.DO_TILE_DROPS)) {
+        if (positions.size() < 2) {
             for (var pos : positions) world.breakBlock(pos, true, breaker);
             return;
         }

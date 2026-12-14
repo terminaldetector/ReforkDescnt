@@ -1,9 +1,11 @@
 package com.terminaldetector.drmd.entity;
 
 import com.terminaldetector.drmd.physics.PhysicsTarget;
+import com.terminaldetector.drmd.weapon.core.CombatContacts;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
 import com.terminaldetector.drmd.weapon.core.MissileSteering;
+import com.terminaldetector.drmd.weapon.core.DescentRocketFire;
 import com.terminaldetector.drmd.weapon.core.WeaponCore;
 import com.terminaldetector.drmd.weapon.fx.WeaponFx;
 import com.terminaldetector.drmd.world.LocalOrientation;
@@ -70,6 +72,8 @@ public class ProjectileEntity extends Entity {
 	private Entity homeTarget;
 	private int pierceCount;
 	private boolean worldBlast;
+	private DescentRocketFire.Kind rocket;
+	public void setRocket(DescentRocketFire.Kind kind) { rocket = kind; }
 	private boolean fusionPortalCharge;
 	private boolean drillCarve;
 
@@ -167,6 +171,9 @@ public class ProjectileEntity extends Entity {
 		if(defenseSource==null||!isAlive()||contact==null)return;
 		if(contact.entityUuid()!=null&&getWorld() instanceof ServerWorld world){
 			Entity entity=world.getEntity(contact.entityUuid());
+			// Dragon parts are registered by runtime ID only. UUID validation below
+			// still prevents a stale contact from damaging a recycled ID.
+			if(entity==null)entity=world.getDragonPart(contact.entityId());
 			if(entity==null)entity=com.terminaldetector.drmd.world.contraption.BodySpatialIndex.find(world,contact.entityId()).orElse(null);
 			if(entity!=null&&entity.isAlive()&&entity.getUuid().equals(contact.entityUuid()))
 				onEntityHit(new MovingBodyHit(entity,new PhysicsTarget.ProjectileHit(contact.tracePoint(),contact.materialPoint())));
@@ -451,7 +458,7 @@ public class ProjectileEntity extends Entity {
 		Entity best = null;
 		double bestDist = radius * radius;
 		for (Entity e : com.terminaldetector.drmd.world.contraption.BodySpatialIndex.otherEntities(getWorld(), this, getBoundingBox().expand(radius),
-					ent -> (ent instanceof LivingEntity || ent instanceof PhysicsTarget) && ent.isAlive() && ent != own)) {
+					ent -> CombatContacts.accepts(ent, own))) {
 			double d = (e instanceof PhysicsTarget physics?physics.physicsCentre():e.getPos()).squaredDistanceTo(getPos());
 			if (d < bestDist) {
 				bestDist = d;
@@ -479,7 +486,7 @@ public class ProjectileEntity extends Entity {
 		double best = 64 * 64;
 		Entity found = null;
 		for (Entity e : com.terminaldetector.drmd.world.contraption.BodySpatialIndex.otherEntities(getWorld(), this, getBoundingBox().expand(48),
-					ent -> (ent instanceof LivingEntity || ent instanceof PhysicsTarget) && ent.isAlive() && ent != own)) {
+					ent -> CombatContacts.accepts(ent, own))) {
 			double d = (e instanceof PhysicsTarget physics?physics.physicsCentre():e.getPos()).squaredDistanceTo(getPos());
 			if (d < best) { best = d; found = e; }
 		}
@@ -496,8 +503,8 @@ public class ProjectileEntity extends Entity {
 		EntityHitResult best = null;
 		double bestDist = Double.MAX_VALUE;
 		for (Entity e : com.terminaldetector.drmd.world.contraption.BodySpatialIndex.otherEntities(getWorld(), this, getBoundingBox().stretch(end.subtract(start)).expand(0.5),
-					ent -> (ent instanceof LivingEntity || ent instanceof PhysicsTarget) && ent.isAlive() && ent != own && !pierced.contains(ent.getId()))) {
-			var opt = e instanceof PhysicsTarget target ? target.physicsProjectileRaycast(start,end) : e.getBoundingBox().expand(0.3).raycast(start, end).map(p->new PhysicsTarget.ProjectileHit(p,p));
+					ent -> CombatContacts.accepts(ent, own) && !pierced.contains(CombatContacts.hitId(ent)))) {
+			var opt = e instanceof PhysicsTarget target ? target.physicsProjectileRaycast(start,end) : CombatContacts.traceBox(e, start, end).map(p->new PhysicsTarget.ProjectileHit(p,p));
 			if (opt.isPresent()) {
 				double d = start.squaredDistanceTo(opt.get().tracePoint());
 				if (d < bestDist) {
@@ -524,7 +531,7 @@ public class ProjectileEntity extends Entity {
 			hit.getEntity().setOnFireFor(4);
 		}
 		if (onHit != null) onHit.accept(new WeaponCore.HitContext(this, hit.getEntity(), impact, getVelocity().negate().normalize(), false));
-		pierced.add(hit.getEntity().getId());
+		pierced.add(CombatContacts.hitId(hit.getEntity()));
 		if (pierceCount > 0) {
 			pierceCount--;
 			setPosition(impact.add(getVelocity().normalize().multiply(0.5)));
@@ -617,7 +624,7 @@ public class ProjectileEntity extends Entity {
 		float splash = splashDamage > 0 ? splashDamage : directDamage * 0.5f;
 		if (worldBlast || dmgClass == DamageClass.EXPLOSIVE) {
 			boolean crater = worldBlast || splashRadius >= 3.5f;
-			WeaponFx.explode(own, sw, pos, splash, splashRadius, dmgClass, crater, structuralImpact);
+			WeaponFx.explode(own, sw, pos, splash, splashRadius, dmgClass, crater, structuralImpact, rocket);
 		} else {
 			WeaponCore.splashDamage(own, sw, pos, splash, splashRadius, dmgClass);
 		}
@@ -644,6 +651,11 @@ public class ProjectileEntity extends Entity {
 		splashRadius = nbt.getFloat("radius");
 		dmgClass = DamageClass.fromId(nbt.getString("class"));
 		worldBlast = nbt.getBoolean("blast");
+		rocket = null;
+		if (nbt.contains("drmdRocket")) {
+			try { rocket = DescentRocketFire.Kind.valueOf(nbt.getString("drmdRocket")); }
+			catch (IllegalArgumentException ignored) { /* Unknown variants retain the ordinary blast. */ }
+		}
 		fusionPortalCharge = nbt.getBoolean("fusionPortalCharge");
 		ownerUuid = nbt.containsUuid("owner") ? nbt.getUuid("owner") : null;
 		owner = null;
@@ -688,6 +700,7 @@ public class ProjectileEntity extends Entity {
 		nbt.putFloat("radius", splashRadius);
 		nbt.putString("class", dmgClass.id);
 		nbt.putBoolean("blast", worldBlast);
+		if (rocket != null) nbt.putString("drmdRocket", rocket.name());
 		nbt.putBoolean("fusionPortalCharge", fusionPortalCharge);
 		if (ownerUuid != null) nbt.putUuid("owner", ownerUuid);
 		nbt.putBoolean("drill", drillCarve);

@@ -8,6 +8,9 @@ import com.terminaldetector.drmd.physics.PhysicsTarget;
 import com.terminaldetector.drmd.shield.ShieldSystem;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.boss.dragon.EnderDragonEntity;
+import net.minecraft.entity.boss.dragon.EnderDragonPart;
+import net.minecraft.entity.decoration.EndCrystalEntity;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -27,6 +30,10 @@ import java.util.function.Consumer;
  */
 public final class WeaponCore {
 	private WeaponCore() {}
+
+	public static float radiusBlocks(float value) {
+		return value > 20f ? (float) DescentMod.su(value) : value;
+	}
 
 	public static class FireConfig {
 		public boolean fusionPortalCharge;
@@ -68,6 +75,7 @@ public final class WeaponCore {
 		public float visualScale = 1f;
 		/** True → createExplosion crater (heavy ordinance). */
 		public boolean worldBlast = false;
+		public DescentRocketFire.Kind rocket;
 		/** True → 3×3 soft carve on block hit (drill charge). */
 		public boolean drillCarve = false;
 		/** Fuse: when the warhead is allowed to go off. */
@@ -152,9 +160,7 @@ public final class WeaponCore {
 		proj.setDirectDamage(cfg.directDamage);
 		proj.setSplashDamage(cfg.splashDamage);
 		// Splash radii from GMod are Source units when > ~20
-		float splashR = cfg.splashRadius;
-		if (splashR > 20f) splashR = (float) DescentMod.su(splashR);
-		proj.setSplashRadius(splashR);
+		proj.setSplashRadius(radiusBlocks(cfg.splashRadius));
 		proj.setLifeTicks((int) (cfg.life * 20));
 		proj.setFusionPortalCharge(cfg.fusionPortalCharge);
 		proj.setGravityStrength(cfg.gravity);
@@ -167,6 +173,7 @@ public final class WeaponCore {
 		proj.setVisualScale(cfg.visualScale);
 		proj.setMeshKind(cfg.meshKind);
 		proj.setWorldBlast(cfg.worldBlast);
+		proj.setRocket(cfg.rocket);
 		proj.setDrillCarve(cfg.drillCarve);
 		proj.setFuse(cfg.fuse, cfg.fuseSeconds, cfg.armSeconds, cfg.proximityRadius);
 		proj.setIgniteOnHit(cfg.igniteOnHit);
@@ -215,7 +222,7 @@ public final class WeaponCore {
 	public static void splashDamage(Entity attacker, ServerWorld world, Vec3d pos, float amount, float radius, DamageClass dmgClass) {
 		if (amount <= 0 || radius <= 0) return;
 		Box box = new Box(pos, pos).expand(radius);
-		List<LivingEntity> list = world.getEntitiesByClass(LivingEntity.class, box, e -> e.isAlive() && e != attacker);
+		List<LivingEntity> list = world.getEntitiesByClass(LivingEntity.class, box, e -> e.isAlive() && e != attacker && !(e instanceof EnderDragonEntity));
 		for (LivingEntity e : list) {
 			double dist = e.getPos().distanceTo(pos);
 			if (dist > radius) continue;
@@ -225,10 +232,38 @@ public final class WeaponCore {
 			e.addVelocity(knock.x, knock.y + 0.1, knock.z);
 			e.velocityModified = true;
 		}
-		// A physical launcher remains vulnerable to its own returning blast.
-		for (Entity e : com.terminaldetector.drmd.world.contraption.BodySpatialIndex.otherEntities(world, attacker instanceof LivingEntity?attacker:null, box, entity -> entity instanceof PhysicsTarget && entity.isAlive())) {
-            ((PhysicsTarget)e).weaponBlast(pos, amount, radius);
+		// Living physical targets still receive their hull impulse. A physical
+		// launcher remains vulnerable to its own returning blast.
+		Entity shooter = attacker instanceof LivingEntity ? attacker : null;
+		for (Entity e : com.terminaldetector.drmd.world.contraption.BodySpatialIndex.otherEntities(world, shooter, box,
+				entity -> (entity instanceof PhysicsTarget || entity instanceof EndCrystalEntity || entity instanceof EnderDragonPart)
+						&& CombatContacts.accepts(entity, shooter))) {
+			if (e instanceof PhysicsTarget target) {
+				target.weaponBlast(pos, amount, radius);
+				continue;
+			}
+			double distanceSq = e.getBoundingBox().squaredMagnitude(pos);
+			if (distanceSq >= radius * radius) continue;
+			if (e instanceof EnderDragonPart part && !nearestPart(part, pos, distanceSq)) continue;
+			if (e instanceof EndCrystalEntity crystal) {
+				// A hit on the outside of intact bars must not erase the crystal
+				// behind them. Let vanilla damage handle the fight callback.
+				Vec3d centre = crystal.getBoundingBox().getCenter();
+				if (!com.terminaldetector.drmd.world.edit.WorldEditSafety.loadedSegment(world, pos, centre)
+						|| world.raycast(new RaycastContext(pos, centre, RaycastContext.ShapeType.COLLIDER,
+						RaycastContext.FluidHandling.NONE, crystal)).getType() != HitResult.Type.MISS) continue;
+			}
+			directDamage(attacker, e, amount * (float)(1 - Math.sqrt(distanceSq) / radius), dmgClass);
 		}
+	}
+
+	private static boolean nearestPart(EnderDragonPart part, Vec3d pos, double distanceSq) {
+		for (EnderDragonPart other : part.owner.getBodyParts()) {
+			if (other == part) continue;
+			double otherSq = other.getBoundingBox().squaredMagnitude(pos);
+			if (otherSq < distanceSq || (otherSq == distanceSq && other.getId() < part.getId())) return false;
+		}
+		return true;
 	}
 
 	public static void hitscan(LivingEntity owner, Vec3d start, Vec3d dir, float rangeSource, float damage, DamageClass dmgClass, Consumer<HitContext> onHit) {
@@ -277,14 +312,14 @@ public final class WeaponCore {
 	}
 
 	private static EntityHitResult raycastEntities(LivingEntity owner, Vec3d start, Vec3d end) {
-		Box box = owner.getBoundingBox().stretch(end.subtract(start)).expand(1.0);
+		Box box = new Box(start, end).expand(1.0);
 		EntityHitResult best = null;
 		double bestDist = Double.MAX_VALUE;
 		for (Entity e : com.terminaldetector.drmd.world.contraption.BodySpatialIndex.otherEntities(owner.getWorld(), owner, box,
-				ent -> (ent instanceof LivingEntity || ent instanceof PhysicsTarget) && ent.isAlive())) {
+				ent -> CombatContacts.accepts(ent, owner))) {
 			var opt = e instanceof PhysicsTarget target
 					? target.physicsRaycast(start, end)
-					: e.getBoundingBox().expand(0.3).raycast(start, end);
+					: CombatContacts.traceBox(e, start, end);
 			if (opt.isPresent()) {
 				double d = start.squaredDistanceTo(opt.get());
 				if (d < bestDist) {

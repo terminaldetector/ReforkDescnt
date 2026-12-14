@@ -45,7 +45,20 @@ public final class LunarHostileEncounters {
     private static final Map<ServerWorld,Frame> FRAMES=new WeakHashMap<>();
     private static boolean registered;
     private enum Special { NONE, SHAPES_ROCKET, KEEPER, BOSS }
-    private record Variant(String key,EntityType<? extends MobEntity> type,AiRole role,boolean flying,Special special) {}
+    record Variant(String key,EntityType<? extends MobEntity> type,AiRole role,boolean flying,Special special) {
+        boolean ambient() { return special != Special.BOSS && special != Special.KEEPER; }
+
+        MobEntity create(ServerWorld world) {
+            var mob = type.create(world);
+            if (mob instanceof TripodEntity walker) {
+                walker.setTripodClass(key.equals("tripod") ? TripodClass.LIGHT : TripodClass.parse(key.substring(7)));
+            }
+            if (mob instanceof DroneEntity drone && role != null) drone.applyRole(role);
+            if (mob instanceof ShapesInfantryEntity && special == Special.SHAPES_ROCKET)
+                mob.equipStack(EquipmentSlot.MAINHAND, new ItemStack(ModItems.ROCKET_DUAL));
+            return mob;
+        }
+    }
     private static final List<Variant> ROSTER=roster();
     private record Lease(UUID owner,String kind,long born,long until) {}
     private record Cursor(int variant,int site) {}
@@ -95,6 +108,7 @@ public final class LunarHostileEncounters {
         out.add(new Variant("end_reactor_boss",ModEntities.END_REACTOR_BOSS,null,true,Special.BOSS));
         return List.copyOf(out);
     }
+    static List<Variant> ambientRoster() { return ROSTER.stream().filter(Variant::ambient).toList(); }
     private static Variant variant(String key){for(var v:ROSTER)if(v.key.equals(key))return v;return null;}
     private static boolean eligible(ServerWorld world,ServerPlayerEntity player){
         return !player.isRemoved()&&player.getWorld()==world&&player.isAlive()&&!player.isCreative()&&!player.isSpectator()
@@ -127,9 +141,7 @@ public final class LunarHostileEncounters {
         var frame=FRAMES.computeIfAbsent(world,w->new Frame());long tick=world.getServer().getTicks();if(frame.tick==tick)return;frame.tick=tick;
         frame.sites=frame.reads=frame.spawned=0;var state=saved(world);if(!state.available())return;
         long now=world.getTime();cleanup(world,state,frame,now);
-        if(now<0||now>Long.MAX_VALUE-LIFETIME||world.getDifficulty()==Difficulty.PEACEFUL
-            ||!world.getGameRules().getBoolean(GameRules.DO_MOB_SPAWNING)
-            ||!com.terminaldetector.drmd.world.fate.WorldEndings.allowMachineSpawn(world.getServer()))return;
+        if(now<0||now>Long.MAX_VALUE-LIFETIME||!BestiarySpawns.enabled(world))return;
         // Rotate over the actual connection roster: no permanent first128-player cutoff.
         var players=world.getServer().getPlayerManager().getPlayerList();if(players.isEmpty())return;
         for(int i=0;i<Math.min(PLAYER_CHECKS,players.size())&&frame.spawned<MAX_SPAWNS&&frame.sites<MAX_SITES;i++){
@@ -185,14 +197,8 @@ public final class LunarHostileEncounters {
             }
             var at=new Vec3d(x+.5,y,z+.5);
             if(!LunarPatrol.inRange(scale,at))continue;
-            var mob=choice.type.create(world);if(mob==null)continue;
+            var mob=choice.create(world);if(mob==null)continue;
             boolean close=false;for(var other:world.getServer().getPlayerManager().getPlayerList())if(other.getWorld()==world&&!other.isRemoved()&&other.isAlive()&&other.squaredDistanceTo(at)<20*20){close=true;break;}if(close){mob.discard();continue;}
-            if(mob instanceof TripodEntity walker){
-                var size=choice.key.equals("tripod")?TripodClass.LIGHT:TripodClass.parse(choice.key.substring(7));
-                walker.setTripodClass(size);
-            }
-            if(mob instanceof DroneEntity drone&&choice.role!=null)drone.applyRole(choice.role);
-            if(mob instanceof ShapesInfantryEntity&&choice.special==Special.SHAPES_ROCKET)mob.equipStack(EquipmentSlot.MAINHAND,new ItemStack(ModItems.ROCKET_DUAL));
             if(mob instanceof ReactorKeeperEntity keeper){keeper.setLunarEncounter();keeper.setAnchor(at);}
             if(mob instanceof EndReactorBossEntity boss){boss.setLunarEncounter();boss.setAnchor(at);}
             mob.refreshPositionAndAngles(at.x,at.y,at.z,player.getYaw()+180,0);
@@ -234,7 +240,7 @@ public final class LunarHostileEncounters {
         }
         return null;
     }
-    private static boolean volumeLoaded(ServerWorld world,Box box,boolean walker){
+    static boolean volumeLoaded(ServerWorld world,Box box,boolean walker){
         if(box.minY<world.getBottomY()||box.maxY>=world.getTopY())return false;
         int x0=MathHelper.floor(box.minX),x1=MathHelper.floor(box.maxX);
         int y0=MathHelper.floor(box.minY),y1=MathHelper.floor(box.maxY);
@@ -248,7 +254,7 @@ public final class LunarHostileEncounters {
         }
         return true;
     }
-    private static boolean overlap(ServerWorld world,MobEntity mob,Box box){
+    static boolean overlap(ServerWorld world,MobEntity mob,Box box){
         var living=new ArrayList<LivingEntity>(1);world.collectEntitiesByType(TypeFilter.instanceOf(LivingEntity.class),box.expand(.4),e->e!=mob&&e.isAlive(),living,1);if(!living.isEmpty())return true;
         var bodies=BodySpatialIndex.query(world,box.expand(.1));if(bodies.size()>16)return true;
         var lo=new com.terminaldetector.drmd.client.portal.PortalTransform.Vec3(box.minX,box.minY,box.minZ);var hi=new com.terminaldetector.drmd.client.portal.PortalTransform.Vec3(box.maxX,box.maxY,box.maxZ);

@@ -78,7 +78,9 @@ public class OblivionSeekerEntity extends CyberMobEntity {
 
 	@Override
 	public boolean cannotDespawn() {
-		return true;
+        // Only ambient seekers follow vanilla distance despawn. Scripted escorts keep their lease.
+        return !getCommandTags().contains(com.terminaldetector.drmd.world.level.BestiarySpawns.TAG)
+                || super.cannotDespawn();
 	}
 
 	@Override

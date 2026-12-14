@@ -73,6 +73,7 @@
     "BodySpatialRemovalMixin",
     "LooseItemBodyMixin",
     "BlastBlockDropsMixin",
+    "BlastDebrisMixin",
     "ContainerSuppliesMixin",
     "LivingBodyContactMixin",
     "VanillaChunkUnloadBudgetMixin"
@@ -108,6 +109,8 @@
     "client.CubicDhCloudOptionsMixin",
     "client.InGameHudMixin",
     "client.LivingEntityRendererMixin",
+    "client.DragonPoseMixin",
+    "client.DragonArmourMixin",
     "client.MouseMixin",
     "client.PlayerFlightTravelMixin",
     "client.PortalProjectorInputMixin",

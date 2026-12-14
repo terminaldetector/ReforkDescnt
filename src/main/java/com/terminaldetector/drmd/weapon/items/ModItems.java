@@ -6,6 +6,8 @@ import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.entity.TripodSpawnEggItem;
 import com.terminaldetector.drmd.entity.mob.TripodClass;
 import com.terminaldetector.drmd.world.mega.SkyUfoBeaconItem;
+import com.terminaldetector.drmd.world.end.PrimeCallItem;
+import com.terminaldetector.drmd.weapon.core.DescentRocketFire;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
 import com.terminaldetector.drmd.weapon.registry.ArsenalCatalog;
 import com.terminaldetector.drmd.weapon.registry.WeaponDef;
@@ -134,6 +136,7 @@ public final class ModItems {
     public static Item SUBSPACE_CALIBRATOR;
     public static Item SECOND_ARTIFACT;
 	public static Item TACTICAL_MAP_MODULE;
+	public static Item PRIME_DRAGON_CALL, PRIME_WITHER_CALL;
 	public static Item EGG_TRIPOD;
 	public static Item EGG_TRIPOD_MEDIUM;
 	public static Item EGG_TRIPOD_HEAVY;
@@ -193,7 +196,7 @@ public final class ModItems {
 		CONCUSSION = wep("weapon_d6_concussion", new WeaponDef("concussion", "Concussion", "rocket", 8f, 0.9f, 70f, 55f, 220f, 3000f, 18f, DamageClass.EXPLOSIVE, "concussion"));
 		HOMING = wep("weapon_d6_homing", new WeaponDef("homing", "Homing", "rocket", 12f, 1.2f, 110f, 85f, 280f, 2400f, 22f, DamageClass.EXPLOSIVE, "homing"));
 		SMART_MISSILE = wep("weapon_d6_smart_missile", new WeaponDef("smart_missile", "Smart", "rocket", 20f, 1.3f, 85f, 70f, 260f, 2500f, 36f, DamageClass.EXPLOSIVE, "smart_missile"));
-		MEGA_MISSILE = wep("weapon_d6_mega_missile", new WeaponDef("mega_missile", "Mega", "rocket", 55f, 3.5f, 420f, 360f, 720f, 1600f, 70f, DamageClass.EXPLOSIVE, "mega_missile"));
+		MEGA_MISSILE = wep("weapon_d6_mega_missile", new WeaponDef("mega_missile", "Атомная ракета", "rocket", 55f, 3.5f, 420f, 360f, DescentRocketFire.Kind.MEGA.splashR, 1600f, 70f, DamageClass.EXPLOSIVE, "mega_missile"));
 
 		// --- Descent 2 super secondaries (4) — each the D1 missile taken a step, not rescaled ---
 		FLASH = wep("weapon_d6_flash", new WeaponDef("flash", "Flash", "rocket", 20f, 1.0f, 12f, 18f, 200f, 3200f, 6f, DamageClass.EXPLOSIVE, "flash"));
@@ -204,7 +207,7 @@ public final class ModItems {
 		// --- Two weights that predate the port; no canon weapon answers to either ---
 		ROCKET_DUAL = wep("weapon_d6_rockets", new WeaponDef("rocket_dual", "Ракета сдвоенная", "rocket", 16f, 1.0f, 95f, 80f, 300f, 2600f, 28f, DamageClass.EXPLOSIVE, "rocket_dual"));
 		ROCKETS = ROCKET_DUAL;
-		ROCKET_HEAVY = wep("weapon_d6_frag", new WeaponDef("rocket_heavy", "Ракета тяжёлая", "rocket", 28f, 1.8f, 180f, 160f, 480f, 2000f, 45f, DamageClass.EXPLOSIVE, "rocket_heavy"));
+		ROCKET_HEAVY = wep("weapon_d6_frag", new WeaponDef("rocket_heavy", "Ракета тяжёлая", "rocket", 28f, 1.8f, 180f, 160f, DescentRocketFire.Kind.HEAVY.splashR, 2000f, 45f, DamageClass.EXPLOSIVE, "rocket_heavy"));
 		FRAG = ROCKET_HEAVY;
 
 		// --- Air mines (4, no gravity) ---
@@ -304,6 +307,8 @@ public final class ModItems {
 		SURVEY_MAP_MODULE = register("survey_map_module", new Item(new Item.Settings().maxCount(1)));
 		TACTICAL_MAP_MODULE = register("tactical_map_module", new Item(new Item.Settings().maxCount(1)));
         SKY_UFO_BEACON = register("sky_ufo_beacon", new SkyUfoBeaconItem(new Item.Settings().maxCount(1)));
+		PRIME_DRAGON_CALL = register("prime_dragon_call", new PrimeCallItem(true));
+		PRIME_WITHER_CALL = register("prime_wither_call", new PrimeCallItem(false));
 		EGG_TRIPOD = register("spawn_egg_tripod", new net.minecraft.item.SpawnEggItem(
 				com.terminaldetector.drmd.entity.ModEntities.TRIPOD, 0x3A4450, 0xFF3366, new Item.Settings()));
 		EGG_TRIPOD_MEDIUM = register("spawn_egg_tripod_medium", new TripodSpawnEggItem(TripodClass.MEDIUM));
@@ -369,6 +374,7 @@ public final class ModItems {
 	/** All creative-visible spawn eggs (drones + surface mobs). */
 	public static Item[] creativeSpawnEggs() {
 		return new Item[]{
+                PRIME_DRAGON_CALL, PRIME_WITHER_CALL,
                 EGG_ORB,EGG_ROCKET,EGG_JET,
 				EGG_ASSAULT, EGG_INTERCEPTOR, EGG_ARTILLERY, EGG_SUPPORT, EGG_HEAVY_ELITE,
 				EGG_MG, EGG_LASER, EGG_RPG, EGG_HEAVY, EGG_SEEKER,

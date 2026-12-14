@@ -3,10 +3,16 @@ package com.terminaldetector.drmd.weapon.core;
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.weapon.projectile.ProjectileFramework;
 import com.terminaldetector.drmd.weapon.projectile.ProjectileKind;
+import com.terminaldetector.drmd.physics.PhysicsTarget;
+import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
+import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
+import com.terminaldetector.drmd.world.edit.WorldEditSafety;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.server.world.ServerWorld;
-import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.TypeFilter;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.RaycastContext;
@@ -217,7 +223,8 @@ public final class DescentLaserFire {
 	}
 
 	/**
-	 * Reticle aim point: first block under the nose, else a fixed converge distance.
+	 * Reticle aim point shared by plasma and lasers. Use the nearest loaded contact,
+	 * falling back to fixed convergence if the query is crowded or the ray misses.
 	 *
 	 * <p>Floored at {@link #MIN_CONVERGE_SU} from the eye. A raw raycast hit can land closer to the
 	 * muzzles than the muzzles are to each other — see {@link #MIN_CONVERGE_SU} for why that is the
@@ -225,18 +232,33 @@ public final class DescentLaserFire {
 	 */
 	public static Vec3d resolveAimPoint(PlayerEntity user) {
 		Vec3d start = user.getEyePos();
-		Vec3d dir = WeaponCore.aimDir(user);
-		double probe = DescentMod.su(AIM_PROBE_SU);
-		double minDist = DescentMod.su(MIN_CONVERGE_SU);
-		Vec3d end = start.add(dir.multiply(probe));
-		if (user.getWorld() instanceof ServerWorld sw) {
-			BlockHitResult hit = sw.raycast(new RaycastContext(start, end,
-					RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, user));
-			if (hit.getType() != HitResult.Type.MISS) {
-				Vec3d hitPos = hit.getPos();
-				return start.distanceTo(hitPos) >= minDist ? hitPos : start.add(dir.multiply(minDist));
+		Vec3d dir = WeaponCore.aimDir(user).normalize();
+		Vec3d fallback = start.add(dir.multiply(DescentMod.su(CONVERGE_SU)));
+		if (!(user.getWorld() instanceof ServerWorld world)) return fallback;
+		Vec3d end = WorldEditSafety.loadedEnd(world, start, start.add(dir.multiply(DescentMod.su(AIM_PROBE_SU))));
+		if (start.squaredDistanceTo(end) < 1e-10) return fallback;
+		var terrain = world.raycast(new RaycastContext(start, end,
+				RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, user));
+		boolean hit = terrain.getType() != HitResult.Type.MISS;
+		if (hit) end = terrain.getPos();
+		Box line = new Box(start, end).expand(.01);
+		var bodies = BodySpatialIndex.query(world, line);
+		if (bodies.size() > 32) return fallback;
+		var actors = new ArrayList<Entity>();
+		world.collectEntitiesByType(TypeFilter.instanceOf(Entity.class), line,
+				e -> !(e instanceof BlockBodyEntity) && CombatContacts.accepts(e, user), actors, 33);
+		if (actors.size() > 32) return fallback;
+		actors.addAll(bodies);
+		for (Entity actor : actors) {
+			var point = actor instanceof PhysicsTarget target ? target.physicsRaycast(start, end)
+					: actor.getBoundingBox().raycast(start, end);
+			if (point.isPresent() && start.squaredDistanceTo(point.get()) < start.squaredDistanceTo(end)) {
+				end = point.get();
+				hit = true;
 			}
 		}
-		return start.add(dir.multiply(DescentMod.su(CONVERGE_SU)));
+		if (!hit) return fallback;
+		double minDist = DescentMod.su(MIN_CONVERGE_SU);
+		return start.distanceTo(end) >= minDist ? end : start.add(dir.multiply(minDist));
 	}
 }

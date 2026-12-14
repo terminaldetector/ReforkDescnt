@@ -114,6 +114,10 @@ public class DescentMod {
         com.terminaldetector.drmd.world.level.ArchonReactor.register();
         com.terminaldetector.drmd.world.level.LunarDefenseSystem.register();
         com.terminaldetector.drmd.world.level.LunarHostileEncounters.register();
+        com.terminaldetector.drmd.world.level.BestiarySpawns.register();
+        com.terminaldetector.drmd.world.end.PrimeBosses.register();
+        ServerTickEvents.END_WORLD_TICK.register(com.terminaldetector.drmd.world.end.PrimeBosses::tick);
+        ServerTickEvents.END_WORLD_TICK.register(com.terminaldetector.drmd.weapon.fx.AtomicCrater::tick);
         // Ability authority follows actual contacts, boarding and mounted damage in the same END phase.
         com.terminaldetector.drmd.ai.TeleportAbilityRelay.register();
         com.terminaldetector.drmd.world.compat.NativeDeferredFluids.register();

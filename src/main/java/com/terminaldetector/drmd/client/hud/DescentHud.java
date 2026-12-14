@@ -756,7 +756,7 @@ public final class DescentHud {
 			line(ctx, mc, x + 4, y + 4, clip(mc, def.displayName.toUpperCase(Locale.ROOT), w - 8), AMBER);
 			line(ctx, mc, x + 4, y + 15, def.category.toUpperCase(Locale.ROOT) + " · " + def.dmgClass.name(), GREEN);
 			line(ctx, mc, x + 4, y + 26, String.format(Locale.ROOT, "DAMAGE: %.0f", def.damage), GREEN);
-			line(ctx, mc, x + 4, y + 36, String.format(Locale.ROOT, "RADIUS: %.0fm", def.splashRadius / 16f), GREEN);
+			line(ctx, mc, x + 4, y + 36, String.format(Locale.ROOT, "RADIUS: %.0fm", com.terminaldetector.drmd.weapon.core.WeaponCore.radiusBlocks(def.splashRadius)), GREEN);
 			line(ctx, mc, x + 4, y + 46, String.format(Locale.ROOT, "ENERGY: %.0f", def.energyCost),
 					def.energyCost > DescentClientState.energy ? RED : GREEN);
 			ctx.drawItem(held, x + w - 20, y + h - 22);

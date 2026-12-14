@@ -58,7 +58,7 @@ public final class DescentRocketFire {
 		/** 4 — modest on impact; the blobs it sheds are the weapon. */
 		SMART(1, 85f, 70f, 260f, 2500f, 1.1f, Guidance.NONE, Warhead.SEEKERS, 6.5f, 36f, 20f),
 		/** 5 — one very large hole. */
-		MEGA(1, 420f, 360f, 720f, 1600f, 1.9f, Guidance.NONE, Warhead.PLAIN, 6.5f, 70f, 55f),
+		MEGA(1, 420f, 360f, sourceRadius(100), 1600f, 1.9f, Guidance.NONE, Warhead.PLAIN, 6.5f, 70f, 55f),
 
 		// ---- Descent 2 supers ------------------------------------------------------------------
 		/** Concussion's brother: trades the kill for taking the fight away from the target. */
@@ -73,7 +73,7 @@ public final class DescentRocketFire {
 
 		// ---- Weights that predate the port and answer to nothing in the canon -------------------
 		DUAL(2, 95f, 80f, 300f, 2600f, 0.95f, Guidance.NONE, Warhead.PLAIN, 6.5f, 28f, 16f),
-		HEAVY(1, 180f, 160f, 480f, 2000f, 1.45f, Guidance.NONE, Warhead.PLAIN, 6.5f, 45f, 28f);
+		HEAVY(1, 180f, 160f, sourceRadius(8), 2000f, 1.45f, Guidance.NONE, Warhead.PLAIN, 6.5f, 45f, 28f);
 
 		public final int count;
 		public final float direct;
@@ -132,6 +132,10 @@ public final class DescentRocketFire {
 
 	private DescentRocketFire() {}
 
+	private static float sourceRadius(int blocks) {
+		return (float) (blocks / com.terminaldetector.drmd.DescentMod.UNIT_SCALE);
+	}
+
 	public static boolean fire(PlayerEntity user, Kind kind) {
 		if (user.getWorld().isClient) return false;
 		Vec3d aim = WeaponCore.aimDir(user);
@@ -146,6 +150,7 @@ public final class DescentRocketFire {
 			cfg.directDamage = kind.direct;
 			cfg.splashDamage = kind.splash;
 			cfg.splashRadius = kind.splashR;
+			cfg.rocket = kind;
 			cfg.homing = kind.guidance == Guidance.SEEK;
 			cfg.pilotGuided = kind.guidance == Guidance.PILOT;
 			cfg.turnRate = switch (kind.guidance) {

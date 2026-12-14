@@ -231,10 +231,10 @@ public final class PointDefenseInterception {
         for(var body:bodies){b.hulls--;var hit=body.physicsProjectileRaycast(from,to);if(hit.isPresent()&&from.squaredDistanceTo(hit.get().tracePoint())<nearest){
             nearest=from.squaredDistanceTo(hit.get().tracePoint());best=new ProjectileEntity.DefenseContact(hit.get().tracePoint(),hit.get().materialPoint(),body.getUuid(),body.getId(),null,null);}}
         var actors=new ArrayList<Entity>();
-        world.collectEntitiesByType(TypeFilter.instanceOf(Entity.class),area,e->e!=shot&&!(e instanceof BlockBodyEntity)&&(e instanceof LivingEntity||e instanceof PhysicsTarget)&&e.isAlive(),actors,b.actors+1);
+        world.collectEntitiesByType(TypeFilter.instanceOf(Entity.class),area,e->!(e instanceof BlockBodyEntity)&&CombatContacts.accepts(e,shot),actors,b.actors+1);
         if(actors.size()>b.actors)return new Trace(false,null);
         for(var actor:actors){b.actors--;var hit=actor instanceof PhysicsTarget physical?physical.physicsProjectileRaycast(from,to)
-            :actor.getBoundingBox().expand(.3).raycast(from,to).map(p->new PhysicsTarget.ProjectileHit(p,p));
+            :CombatContacts.traceBox(actor,from,to).map(p->new PhysicsTarget.ProjectileHit(p,p));
             if(hit.isPresent()&&from.squaredDistanceTo(hit.get().tracePoint())<nearest){nearest=from.squaredDistanceTo(hit.get().tracePoint());best=new ProjectileEntity.DefenseContact(hit.get().tracePoint(),hit.get().materialPoint(),actor.getUuid(),actor.getId(),null,null);}}
         return new Trace(true,best);
     }

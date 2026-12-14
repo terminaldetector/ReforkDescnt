@@ -88,4 +88,12 @@ public class LivingEntityRendererMixin {
 			ci.cancel();
 		}
 	}
+
+	@Inject(method = "render(Lnet/minecraft/entity/LivingEntity;FFLnet/minecraft/client/util/math/MatrixStack;Lnet/minecraft/client/render/VertexConsumerProvider;I)V",
+			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/util/math/MatrixStack;pop()V", ordinal = 0))
+	private void drmd$primePods(LivingEntity entity, float yaw, float delta, MatrixStack matrices,
+								VertexConsumerProvider buffers, int light, CallbackInfo ci) {
+		if (entity instanceof net.minecraft.entity.boss.WitherEntity wither)
+			com.terminaldetector.drmd.client.render.PrimeArmour.wither(wither, matrices.peek(), buffers, light);
+	}
 }
