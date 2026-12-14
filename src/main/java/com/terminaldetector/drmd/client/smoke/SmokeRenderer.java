@@ -35,7 +35,7 @@ public final class SmokeRenderer {
     private static final Vector3f FORWARD = new Vector3f(), RIGHT = new Vector3f(), UP = new Vector3f();
     private static final Identifier TEXTURE = Identifier.of("drmd", "textures/misc/smoke.png");
     private static final SmokeFootprint FOOTPRINT = new SmokeFootprint();
-    private static volatile float inset;
+    private static volatile SmokeFootprint.Bounds bounds = SmokeFootprint.Bounds.FULL;
     private static ClientWorld world;
     private static int snapshotAge;
 
@@ -45,11 +45,11 @@ public final class SmokeRenderer {
         ResourceManagerHelper.get(ResourceType.CLIENT_RESOURCES).registerReloadListener(new SimpleSynchronousResourceReloadListener() {
             @Override public Identifier getReloadId() { return Identifier.of("drmd", "smoke_footprint"); }
             @Override public void reload(ResourceManager resources) {
-                inset = 0;
+                bounds = SmokeFootprint.Bounds.FULL;
                 var texture = resources.getResource(TEXTURE);
                 if (texture.isEmpty()) return;
                 try (var stream = texture.get().getInputStream(); var image = NativeImage.read(stream)) {
-                    inset = SmokeFootprint.inset(image.getWidth(), image.getHeight(), image::getColor);
+                    bounds = SmokeFootprint.bounds(image.getWidth(), image.getHeight(), image::getColor);
                 } catch (java.io.IOException | RuntimeException failure) {
                     DiagProblems.record("smoke", "Using full smoke texture: " + failure);
                 }
@@ -86,6 +86,9 @@ public final class SmokeRenderer {
 
     private static void render(WorldRenderContext context) {
         if (world == null || world != context.world() || BATCH.size() == 0 || context.matrixStack() == null) return;
+        var sprite = bounds;
+        if (sprite == SmokeFootprint.Bounds.EMPTY) return;
+        float extent = sprite.extent();
         var camera = context.camera();
         var cameraPos = camera.getPos();
         var rotation = camera.getRotation();
@@ -93,7 +96,6 @@ public final class SmokeRenderer {
         var right = RIGHT.set(1, 0, 0).rotate(rotation);
         var up = UP.set(0, 1, 0).rotate(rotation);
         FOOTPRINT.begin(context.projectionMatrix(), context.positionMatrix(), right, up);
-        float lo = inset, hi = 1f - lo;
         int drawLimit = switch (MinecraftClient.getInstance().options.getParticles().getValue()) {
             case MINIMAL -> 8;
             case DECREASED -> 16;
@@ -126,10 +128,9 @@ public final class SmokeRenderer {
             double area = angularRadius * angularRadius;
             if (coverage + area > coverageLimit) continue;
             // Keep the original coverage budget, even when the transparent border is removed.
-            float size = radius * (hi - lo);
-            if (!FOOTPRINT.visible(x, y, z, size)) continue;
+            if (!FOOTPRINT.visible(x, y, z, radius * extent)) continue;
             coverage += area;
-            BATCH.add(cloud, depth, x, y, z, size, alpha);
+            BATCH.add(cloud, depth, x, y, z, radius, alpha);
             if (BATCH.drawCount() == drawLimit) break;
         }
 
@@ -138,25 +139,35 @@ public final class SmokeRenderer {
         var matrix = context.matrixStack().peek().getPositionMatrix();
         for (int i = 0; i < BATCH.drawCount(); i++) {
             var puff = BATCH.puff(i);
-            float size = puff.size;
-            float r = (puff.color >> 16 & 255) / 255f;
-            float g = (puff.color >> 8 & 255) / 255f;
-            float b = (puff.color & 255) / 255f;
-            float rx = right.x * size, ry = right.y * size, rz = right.z * size;
-            float ux = up.x * size, uy = up.y * size, uz = up.z * size;
-            vertex(buffer, matrix, puff, -rx - ux, -ry - uy, -rz - uz, lo, hi, r, g, b);
-            vertex(buffer, matrix, puff, rx - ux, ry - uy, rz - uz, hi, hi, r, g, b);
-            vertex(buffer, matrix, puff, rx + ux, ry + uy, rz + uz, hi, lo, r, g, b);
-            vertex(buffer, matrix, puff, -rx + ux, -ry + uy, -rz + uz, lo, lo, r, g, b);
+            int argb = ((int) (puff.alpha * 255f) << 24) | (puff.color & 0xffffff);
+            float l = sprite.left(), r = sprite.right(), t = sprite.top(), b = sprite.bottom();
+            if (sprite.trimCorners(puff.size, puff.depth)) {
+                float upper = sprite.topCut(), lower = sprite.bottomCut();
+                if (upper > 0) strip(buffer, matrix, puff, argb, t, l + upper, r - upper, t + upper, l, r);
+                if (lower > 0) strip(buffer, matrix, puff, argb, b - lower, l, r, b, l + lower, r - lower);
+                t += upper;
+                b -= lower;
+            }
+            strip(buffer, matrix, puff, argb, t, l, r, b, l, r);
         }
         var built = buffer.endNullable();
         if (built != null) SmokeLayer.LAYER.draw(built);
     }
 
+    private static void strip(BufferBuilder buffer, Matrix4f matrix, SmokeBatch.Cloud puff, int argb,
+                              float top, float tl, float tr, float bottom, float bl, float br) {
+        vertex(buffer, matrix, puff, bl, bottom, argb);
+        vertex(buffer, matrix, puff, br, bottom, argb);
+        vertex(buffer, matrix, puff, tr, top, argb);
+        vertex(buffer, matrix, puff, tl, top, argb);
+    }
+
     private static void vertex(BufferBuilder buffer, Matrix4f matrix, SmokeBatch.Cloud puff,
-                               float x, float y, float z, float u, float v, float r, float g, float b) {
-        buffer.vertex(matrix, puff.x + x, puff.y + y, puff.z + z)
-                .texture(u, v).color(r, g, b, puff.alpha);
+                               float u, float v, int argb) {
+        // Keep the original centre even for an asymmetric replacement texture.
+        float x = (2 * u - 1) * puff.size, y = (1 - 2 * v) * puff.size;
+        buffer.vertex(matrix, puff.x + (RIGHT.x * x + UP.x * y), puff.y + (RIGHT.y * x + UP.y * y),
+                puff.z + (RIGHT.z * x + UP.z * y)).texture(u, v).color(argb);
     }
 
     private static final class SmokeLayer extends RenderLayer {

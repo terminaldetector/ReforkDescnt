@@ -16,22 +16,53 @@ class SmokeFootprintTest {
         try (var resource = getClass().getResourceAsStream("/assets/drmd/textures/misc/smoke.png")) {
             assertNotNull(resource);
             var image = ImageIO.read(resource);
-            float inset = SmokeFootprint.inset(image.getWidth(), image.getHeight(), image::getRGB);
+            var bounds = SmokeFootprint.bounds(image.getWidth(), image.getHeight(), image::getRGB);
+            float inset = bounds.left();
             assertEquals(.125f, inset);
             assertEquals(.5625f, (1 - 2 * inset) * (1 - 2 * inset));
+            assertEquals(.75f, bounds.extent());
+            assertTrue(bounds.trimCorners(2, 15));
+            assertFalse(bounds.trimCorners(2, 30));
+            float w = bounds.right() - bounds.left(), h = bounds.bottom() - bounds.top();
+            assertEquals(2006f / 4096, w * h - bounds.topCut() * bounds.topCut() - bounds.bottomCut() * bounds.bottomCut());
             for (int y = 0; y < image.getHeight(); y++) {
                 for (int x = 0; x < image.getWidth(); x++) {
                     if ((image.getRGB(x, y) >>> 24) == 0) continue;
                     assertTrue(x >= 9 && x <= 54 && y >= 9 && y <= 54);
+                    checkSupport(bounds, x, y, 64);
                 }
             }
         }
     }
 
     @Test void replacementsWithEdgeContentRemainFullSizeEvenAtLowOpacity() {
-        assertEquals(0f, SmokeFootprint.inset(64, 64, (x, y) -> x == 62 && y == 50 ? 0x01ffffff : 0));
-        assertEquals(0f, SmokeFootprint.inset(128, 64, (x, y) -> 0));
-        assertEquals(0f, SmokeFootprint.inset(2048, 2048, (x, y) -> fail("large image must not be scanned")));
+        assertEquals(SmokeFootprint.Bounds.FULL, SmokeFootprint.bounds(64, 64, (x, y) -> x == 62 && y == 50 ? 0x01ffffff : 0));
+        assertEquals(SmokeFootprint.Bounds.FULL, SmokeFootprint.bounds(128, 64, (x, y) -> 0));
+        assertEquals(SmokeFootprint.Bounds.FULL, SmokeFootprint.bounds(2048, 2048, (x, y) -> fail("large image must not be scanned")));
+    }
+
+    private static void checkSupport(SmokeFootprint.Bounds bounds, int x, int y, int width) {
+        float dx = Math.min(x - 1 - bounds.left() * width, bounds.right() * width - (x + 2));
+        float above = y - 1 - bounds.top() * width;
+        float below = bounds.bottom() * width - (y + 2);
+        assertTrue(dx >= -.0001f && above >= -.0001f && below >= -.0001f);
+        assertTrue(dx + above + .0001f >= bounds.topCut() * width);
+        assertTrue(dx + below + .0001f >= bounds.bottomCut() * width);
+    }
+
+    @Test void asymmetricPacksRetainBilinearSupportAndTransparentPackSkipsDrawing() {
+        assertSame(SmokeFootprint.Bounds.EMPTY, SmokeFootprint.bounds(64, 64, (x, y) -> 0));
+        var random = new java.util.Random(41);
+        for (int n = 5; n < 100; n++) {
+            var pixels = new int[n][n];
+            for (int i = 0; i < 8; i++)
+                pixels[2 + random.nextInt(n - 4)][2 + random.nextInt(n - 4)] = 0x01000000;
+            var bounds = SmokeFootprint.bounds(n, n, (x, y) -> pixels[x][y]);
+            assertTrue(bounds.topCut() + bounds.bottomCut() < bounds.bottom() - bounds.top());
+            assertTrue(2 * Math.max(bounds.topCut(), bounds.bottomCut()) < bounds.right() - bounds.left());
+            for (int x = 0; x < n; x++) for (int y = 0; y < n; y++)
+                if (pixels[x][y] != 0) checkSupport(bounds, x, y, n);
+        }
     }
 
     @Test void tiltedOffAxisViewMatchesFourCornerClippingAndResetsForNextView() {

@@ -126,6 +126,18 @@ public final class DescentHud {
 		int centreWidth = Math.max(0, sw - 2 * (TARGET_PANEL_WIDTH + SIDE_MARGIN * 2));
 
 		maybeCombatLog();
+		if (TerrainMap3d.isOpen()) {
+			// Don't draw the radar, reticle and panel labels through the map.
+			// Leave the flight readout visible when the chart clears it.
+			if (sw >= TerrainMap3d.PANEL_W + 140) {
+				var pos = mc.player.getPos();
+				int next = drawFlightStatus(ctx, mc, SIDE_MARGIN, top, WorldLayer.display(mc.world, pos));
+				drawCoords(ctx, mc, SIDE_MARGIN, next + 4, ContinuumAltitudeProfile.applies(mc.world)
+						? SkyContinuum.sample(mc.world, pos) : null);
+			}
+			TerrainMap3d.render(ctx, mc);
+			return;
+		}
 		List<Entity> contacts = scanContacts(mc);
 		TargetInfo target = resolveTarget(mc);
 		var layer = WorldLayer.display(mc.world, mc.player.getPos());
@@ -181,7 +193,6 @@ public final class DescentHud {
 		if (!mc.options.getPerspective().isFirstPerson()) {
 			ctx.drawCenteredTextWithShadow(mc.textRenderer, Text.literal("EXTERNAL · SHIP CAM"), cx, sh - 96, GREEN_DIM);
 		}
-		TerrainMap3d.render(ctx, mc);
 
 		if (DescentClientState.gravityFactor > 0.05f) {
 			Text warning = DescentClientState.gravityFactor >= 1f
@@ -411,37 +422,39 @@ public final class DescentHud {
 		double step = local ? span / half : MAP_STEP;
 		double py = mc.player.getY();
 
-		// Ship-up blit from the north-up cache — turning only rotates the view, not the sampler.
-		for (int gz = 0; gz < MAP_CELLS; gz++) {
-			for (int gx = 0; gx < MAP_CELLS; gx++) {
-				double lx = (gx - half) * step;
-				double lz = -(gz - half) * step;
-				double wx = mc.player.getX() + lx * cos + lz * sin;
-				double wz = mc.player.getZ() - lx * sin + lz * cos;
-				int col = local ? sections.color(LocalTerrainSections.Plane.XZ, MathHelper.floor(wx),
-						mc.player.getBlockY(), MathHelper.floor(wz)) : sampleMapColor(wx, wz, py);
-				if (col == 0) continue;
-				ctx.fill(ox + gx * 2, oy + gz * 2, ox + gx * 2 + 2, oy + gz * 2 + 2, col);
+		ctx.draw(() -> {
+			// Ship-up blit from the north-up cache — turning only rotates the view, not the sampler.
+			for (int gz = 0; gz < MAP_CELLS; gz++) {
+				for (int gx = 0; gx < MAP_CELLS; gx++) {
+					double lx = (gx - half) * step;
+					double lz = -(gz - half) * step;
+					double wx = mc.player.getX() + lx * cos + lz * sin;
+					double wz = mc.player.getZ() - lx * sin + lz * cos;
+					int col = local ? sections.color(LocalTerrainSections.Plane.XZ, MathHelper.floor(wx),
+							mc.player.getBlockY(), MathHelper.floor(wz)) : sampleMapColor(wx, wz, py);
+					if (col == 0) continue;
+					ctx.fill(ox + gx * 2, oy + gz * 2, ox + gx * 2 + 2, oy + gz * 2 + 2, col);
+				}
 			}
-		}
-		// Contacts in live ship frame.
-		for (Entity e : contacts) {
-			double dx = e.getX() - mc.player.getX();
-			double dz = e.getZ() - mc.player.getZ();
-			double lx = dx * cos - dz * sin;
-			double lz = dx * sin + dz * cos;
-			if (Math.abs(lx) > span || Math.abs(lz) > span) continue;
-			int px = ox + (int) ((lx + span) / (span * 2) * size);
-			int pz = oy + (int) ((-lz + span) / (span * 2) * size);
-			ctx.fill(px - 1, pz - 1, px + 2, pz + 2, hostile(e) ? RED : CYAN);
-		}
-		// Own ship always centred — terrain slides under the marker as the cache reanchors.
-		int mx = ox + size / 2;
-		int my = oy + size / 2;
-		ctx.fill(mx - 1, my - 2, mx + 2, my + 3, 0xFFFFFFFF);
-		ctx.fill(mx, my - 4, mx + 1, my - 1, GREEN);
-		// Heading notch.
-		ctx.fill(mx, my - 6, mx + 1, my - 4, AMBER);
+			// Contacts in live ship frame.
+			for (Entity e : contacts) {
+				double dx = e.getX() - mc.player.getX();
+				double dz = e.getZ() - mc.player.getZ();
+				double lx = dx * cos - dz * sin;
+				double lz = dx * sin + dz * cos;
+				if (Math.abs(lx) > span || Math.abs(lz) > span) continue;
+				int px = ox + (int) ((lx + span) / (span * 2) * size);
+				int pz = oy + (int) ((-lz + span) / (span * 2) * size);
+				ctx.fill(px - 1, pz - 1, px + 2, pz + 2, hostile(e) ? RED : CYAN);
+			}
+			// Own ship always centred — terrain slides under the marker as the cache reanchors.
+			int mx = ox + size / 2;
+			int my = oy + size / 2;
+			ctx.fill(mx - 1, my - 2, mx + 2, my + 3, 0xFFFFFFFF);
+			ctx.fill(mx, my - 4, mx + 1, my - 1, GREEN);
+			// Heading notch.
+			ctx.fill(mx, my - 6, mx + 1, my - 4, AMBER);
+		});
 		// Armament strip under the wireframe terrain (not only contact blips).
 		int stripY = y + size + 10;
 		int rockets = countAll(mc, ArsenalCatalog.hudMissileOrder());
@@ -544,12 +557,14 @@ public final class DescentHud {
 		int oy = y + 14 + size / 2;
 		int r = size / 2 - 4;
 
-		ring(ctx, ox, oy, r, GREEN_DIM);
-		ring(ctx, ox, oy, r * 2 / 3, GREEN_DIM);
-		ring(ctx, ox, oy, r / 3, GREEN_DIM);
-		ctx.fill(ox - r, oy, ox + r + 1, oy + 1, GREEN_DIM);
-		ctx.fill(ox, oy - r, ox + 1, oy + r + 1, GREEN_DIM);
+		ctx.draw(() -> {
+			ring(ctx, ox, oy, r, GREEN_DIM);
+			ring(ctx, ox, oy, r * 2 / 3, GREEN_DIM);
+			ring(ctx, ox, oy, r / 3, GREEN_DIM);
+			ctx.fill(ox - r, oy, ox + r + 1, oy + 1, GREEN_DIM);
+			ctx.fill(ox, oy - r, ox + 1, oy + r + 1, GREEN_DIM);
 
+		});
 		var tr = mc.textRenderer;
 		ctx.drawText(tr, Text.literal("+Y"), ox - 5, y + 4, GREEN, false);
 		ctx.drawText(tr, Text.literal("-Y"), ox - 5, oy + r + 1, GREEN, false);
@@ -647,7 +662,8 @@ public final class DescentHud {
     }
 
 	private static int drawDefense(DrawContext ctx, MinecraftClient mc, int x, int y, int w) {
-		int h = 74;
+		int available = mc.getWindow().getScaledHeight() - SIDE_MARGIN - y;
+		int h = available < 68 ? 43 : Math.min(available, 74);
 		panel(ctx, x, y, w, h);
 		float shield = DescentClientState.shield / Math.max(1f, DescentClientState.shieldMax);
 		float armor = mc.player.getHealth() / Math.max(1f, mc.player.getMaxHealth());
@@ -656,7 +672,7 @@ public final class DescentHud {
 		line(ctx, mc, x + 4, y + 23, String.format(Locale.ROOT, "ARMOR: %d%%", Math.round(armor * 100)),
 				armor < 0.34f ? RED : GREEN);
 		segBar(ctx, x + 4, y + 33, w - 8, 5, armor, armor < 0.34f ? RED : GREEN);
-		drawShipWireframe(ctx, x + w / 2, y + 56);
+		if (h >= 68) ctx.draw(() -> drawShipWireframe(ctx, x + w / 2, y + (h + 40) / 2));
 		return y + h;
 	}
 
@@ -790,14 +806,16 @@ public final class DescentHud {
 		int mx = x0 + w + gap;
 		panel(ctx, mx, y, w, h);
 		int mcx = mx + w / 2, mcy = y + 20;
-		ring(ctx, mcx, mcy, 13, GREEN_DIM);
-		ctx.fill(mcx - 13, mcy, mcx + 14, mcy + 1, GREEN_DIM);
-		ctx.fill(mcx, mcy - 13, mcx + 1, mcy + 14, GREEN_DIM);
-		float roll = DescentCamera.hudRoll();
-		double rr = Math.toRadians(roll);
-		int hx = (int) (Math.cos(rr) * 11);
-		int hy = (int) (Math.sin(rr) * 11);
-		lineTo(ctx, mcx - hx, mcy - hy, mcx + hx, mcy + hy, GREEN);
+		ctx.draw(() -> {
+			ring(ctx, mcx, mcy, 13, GREEN_DIM);
+			ctx.fill(mcx - 13, mcy, mcx + 14, mcy + 1, GREEN_DIM);
+			ctx.fill(mcx, mcy - 13, mcx + 1, mcy + 14, GREEN_DIM);
+			float roll = DescentCamera.hudRoll();
+			double rr = Math.toRadians(roll);
+			int hx = (int) (Math.cos(rr) * 11);
+			int hy = (int) (Math.sin(rr) * 11);
+			lineTo(ctx, mcx - hx, mcy - hy, mcx + hx, mcy + hy, GREEN);
+		});
 		boolean lock = lastTargetId != -1;
 		ctx.drawCenteredTextWithShadow(mc.textRenderer, Text.literal("LOCK"), mcx, y + h - 11,
 				lock ? RED : GREEN_DIM);
@@ -817,14 +835,16 @@ public final class DescentHud {
 	private static void drawReticle(DrawContext ctx, MinecraftClient mc, int cx, int cy, TargetInfo t) {
 		boolean lock = t != null;
 		int c = lock ? RED : GREEN;
-		ring(ctx, cx, cy, 11, c);
-		ctx.fill(cx - 16, cy, cx - 12, cy + 1, c);
-		ctx.fill(cx + 13, cy, cx + 17, cy + 1, c);
-		ctx.fill(cx, cy - 16, cx + 1, cy - 12, c);
-		ctx.fill(cx, cy + 13, cx + 1, cy + 17, c);
-		ctx.fill(cx, cy, cx + 1, cy + 1, 0xFFFFFFFF);
+		ctx.draw(() -> {
+			ring(ctx, cx, cy, 11, c);
+			ctx.fill(cx - 16, cy, cx - 12, cy + 1, c);
+			ctx.fill(cx + 13, cy, cx + 17, cy + 1, c);
+			ctx.fill(cx, cy - 16, cx + 1, cy - 12, c);
+			ctx.fill(cx, cy + 13, cx + 1, cy + 17, c);
+			ctx.fill(cx, cy, cx + 1, cy + 1, 0xFFFFFFFF);
+			if (lock) ring(ctx, cx, cy, 17, RED_DARK);
+		});
 		if (lock) {
-			ring(ctx, cx, cy, 17, RED_DARK);
 			ctx.drawCenteredTextWithShadow(mc.textRenderer, Text.literal("LOCK"), cx, cy - 30, RED);
 		}
 	}
@@ -838,8 +858,8 @@ public final class DescentHud {
 		int hx = (int) (Math.cos(rad) * hw);
 		int hy = (int) (Math.sin(rad) * hw);
 		int py = (int) MathHelper.clamp(pitch * 0.35f, -22, 22);
-		lineTo(ctx, cx - hx - 24, cy + py - hy, cx - hx, cy + py - hy, GREEN_DIM);
-		lineTo(ctx, cx + hx, cy + py + hy, cx + hx + 24, cy + py + hy, GREEN_DIM);
+		ctx.fill(cx - hx - 24, cy + py - hy, cx - hx + 1, cy + py - hy + 1, GREEN_DIM);
+		ctx.fill(cx + hx, cy + py + hy, cx + hx + 25, cy + py + hy + 1, GREEN_DIM);
 	}
 
 	// =============================================================== targeting
@@ -982,6 +1002,10 @@ public final class DescentHud {
 
 	// =============================================================== primitives
 
+	// DrawContext.fill ordinarily flushes the immediate provider after each
+	// rectangle. Batch consecutive GUI quads only. Text and item renderers
+	// stay outside these scopes so that their layer/depth ordering is unchanged.
+
 	private static void panel(DrawContext ctx, int x, int y, int w, int h) {
 		ctx.fill(x, y, x + w, y + h, PANEL);
 		ctx.fill(x, y, x + w, y + 1, PANEL_EDGE);
@@ -1001,15 +1025,16 @@ public final class DescentHud {
 	}
 
 	private static void segBar(DrawContext ctx, int x, int y, int w, int h, float pct, int color) {
-		pct = MathHelper.clamp(pct, 0f, 1f);
-		ctx.fill(x, y, x + w, y + h, BAR_EMPTY);
 		int segs = 12;
-		int filled = Math.round(segs * pct);
-		int segW = Math.max(1, (w - (segs - 1)) / segs);
-		for (int i = 0; i < segs; i++) {
-			int sx = x + i * (segW + 1);
-			ctx.fill(sx, y, sx + segW, y + h, i < filled ? color : 0xFF1A2A22);
-		}
+		int filled = Math.round(segs * MathHelper.clamp(pct, 0f, 1f));
+		ctx.draw(() -> {
+			ctx.fill(x, y, x + w, y + h, BAR_EMPTY);
+			int segW = Math.max(1, (w - (segs - 1)) / segs);
+			for (int i = 0; i < segs; i++) {
+				int sx = x + i * (segW + 1);
+				ctx.fill(sx, y, sx + segW, y + h, i < filled ? color : 0xFF1A2A22);
+			}
+		});
 	}
 
 	private static void vertBar(DrawContext ctx, int x, int y, int w, int h, float pct, int color) {
@@ -1021,14 +1046,7 @@ public final class DescentHud {
 	}
 
 	private static void ring(DrawContext ctx, int cx, int cy, int r, int color) {
-		if (r <= 0) return;
-		int steps = Math.max(16, r * 6);
-		for (int i = 0; i < steps; i++) {
-			double rad = Math.PI * 2 * i / steps;
-			int x = cx + (int) Math.round(Math.cos(rad) * r);
-			int y = cy + (int) Math.round(Math.sin(rad) * r);
-			ctx.fill(x, y, x + 1, y + 1, color);
-		}
+		HudRaster.ring(ctx::fill, cx, cy, r, color);
 	}
 
 	private static void wireBox(DrawContext ctx, int x, int y, int w, int h, int color) {

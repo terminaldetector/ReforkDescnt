@@ -1,10 +1,78 @@
 package com.terminaldetector.drmd.client.render.terrain;
 
+import com.terminaldetector.drmd.world.geometry.HybridMesh;
 import com.terminaldetector.drmd.world.geometry.HybridMesh.Point;
+import java.util.ArrayList;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class HybridLightingTest {
+    private static Point area(HybridMesh.Face face,int i,int j) {
+        var a=face.vertices().get(0).position();
+        var b=face.vertices().get(i).position();
+        var c=face.vertices().get(j).position();
+        return new Point((b.y()-a.y())*(c.z()-a.z())-(b.z()-a.z())*(c.y()-a.y()),
+                (b.z()-a.z())*(c.x()-a.x())-(b.x()-a.x())*(c.z()-a.z()),
+                (b.x()-a.x())*(c.y()-a.y())-(b.y()-a.y())*(c.x()-a.x()));
+    }
+
+    @Test void quarterPatchesOnAllOneStepLedgesKeepBothTriangleNormals() {
+        var earth=new HybridMesh.Block(-1,true,false,true);
+        int packed=0, split=0;
+        for (int mask=0;mask<256;mask++) {
+            var blocks=new ArrayList<HybridMesh.Block>(27);
+            int bit=1;
+            for(int y=-1;y<=1;y++) for(int z=-1;z<=1;z++) for(int x=-1;x<=1;x++) {
+                boolean ground=y<0 || y==0 && (x==0 && z==0 || (mask & bit)!=0);
+                if (y==0 && (x!=0 || z!=0)) bit<<=1;
+                blocks.add(ground ? earth : HybridMesh.Block.AIR);
+            }
+            var faces=new HybridMesh(new HybridMesh.Neighbourhood(blocks)).faces();
+            if (mask==255) {
+                assertEquals(1,faces.size());
+                assertTrue(HybridLighting.canPackQuad(faces.getFirst()));
+            }
+            for(var face:faces) {
+                if (HybridLighting.canPackQuad(face)) {
+                    packed++;
+                    var first=area(face,1,2);
+                    var second=area(face,2,3);
+                    assertEquals(first.x(),second.x(),0);
+                    assertEquals(first.y(),second.y(),0);
+                    assertEquals(first.z(),second.z(),0);
+                } else split++;
+            }
+        }
+        assertTrue(packed>0 && split>0);
+    }
+
+    @Test void diagonalReusesOnlyPositionTextureAndLightAtEveryStride() {
+        for(int stride:new int[]{8,9,14}) {
+            int[] first=new int[4*stride], second=new int[4*stride];
+            for(int i=0;i<first.length;i++) {
+                first[i]=i+1;
+                second[i]=-i-1;
+            }
+            HybridLighting.copyDiagonal(first,second,0,stride);
+            HybridLighting.copyDiagonal(first,second,1,stride);
+            for(int i=0;i<second.length;i++) {
+                int slot=i%stride;
+                boolean shared=i<2*stride && slot!=3 && slot<7;
+                int expected=shared ? first[(i<stride ? 0 : 2)*stride+slot] : -i-1;
+                assertEquals(expected,second[i]);
+            }
+        }
+    }
+
+    @Test void evenAShallowBendKeepsItsOwnDiagonal() {
+        var up=new Point(0,1,0);
+        var vertices=new ArrayList<HybridMesh.Vertex>();
+        for(var p:java.util.List.of(up,new Point(0,1,1),new Point(1,1,1),new Point(1,Math.nextDown(1d),0))) {
+            vertices.add(new HybridMesh.Vertex(p,p,up));
+        }
+        assertFalse(HybridLighting.canPackQuad(new HybridMesh.Face(1,vertices)));
+    }
+
     @Test void packedLightIsBitExactWithIndependentTrilinearChannelsAtAllQuarterSites() {
         var random=new java.util.Random(393207);
         for (int trial=0;trial<64;trial++) {

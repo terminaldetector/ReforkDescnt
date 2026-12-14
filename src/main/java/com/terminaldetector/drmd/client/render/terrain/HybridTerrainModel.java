@@ -168,6 +168,8 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         // Every smoothed face has already been culled against the true shape of its neighbours.
         if (side != null) return List.of();
         if (layer != null) return batch.quads().getOrDefault(layer, List.of());
+        if (batch.quads().isEmpty()) return List.of();
+        if (batch.quads().size() == 1) return batch.quads().values().iterator().next();
         return batch.quads().values().stream().flatMap(List::stream).toList();
     }
 
@@ -200,6 +202,9 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         // A rigid patch is exactly planar, including around holes. Preserve the
         // source UVs and flat normals in one quad instead of two padded triangles.
         boolean triangulate = !data.rigid() && (data.organic() || data.mask() != MicroGrid.FULL);
+        // Only combine fully lit natural patches. For ordinary AO, the renderer may
+        // compute different brightness from the bounds of each padded triangle.
+        boolean pack = lighting != null && data.bores().isEmpty();
         var out = new ArrayList<BakedQuad>(faces.size() * (triangulate ? 2 : 1));
         var client = MinecraftClient.getInstance();
         // HybridMesh groups faces by direction. Resolve template quads only for visible sides.
@@ -234,22 +239,25 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
                     colours[i]=ThermalDrillCell.tint(tint,data.heat());
                 }
             }
+            if (templates.isEmpty()) continue;
+            boolean split = triangulate && !(pack && HybridLighting.canPackQuad(face));
             for (int index=0;index<templates.size();index++) {
                 var template=templates.get(index);
                 int colour=colours[index];
-                if (triangulate) {
-                    emit(out, face, TRIANGLE_A, template, colour, source, data.heat() > 0, lighting);
-                    emit(out, face, TRIANGLE_B, template, colour, source, data.heat() > 0, lighting);
+                if (split) {
+                    var first = emit(out, face, TRIANGLE_A, template, colour, source, data.heat() > 0, lighting, null);
+                    emit(out, face, TRIANGLE_B, template, colour, source, data.heat() > 0, lighting, first);
                 } else {
-                    emit(out, face, QUAD, template, colour, source, data.heat() > 0, lighting);
+                    emit(out, face, QUAD, template, colour, source, data.heat() > 0, lighting, null);
                 }
             }
         }
-        return List.copyOf(out);
+        return out.size() == 1 ? List.of(out.getFirst()) : List.copyOf(out);
     }
 
-    private static void emit(List<BakedQuad> out, HybridMesh.Face face, int[] order, BakedQuad template,
-                             int colour, BakedModel source, boolean emissive, HybridLighting lighting) {
+    private static int[] emit(List<BakedQuad> out, HybridMesh.Face face, int[] order, BakedQuad template,
+                              int colour, BakedModel source, boolean emissive, HybridLighting lighting,
+                              int[] firstTriangle) {
         var a = face.vertices().get(order[0]).position();
         var b = face.vertices().get(order[1]).position();
         var c = face.vertices().get(order[2]).position();
@@ -257,23 +265,30 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         double vx = c.x()-a.x(), vy = c.y()-a.y(), vz = c.z()-a.z();
         double nx = uy*vz-uz*vy, ny = uz*vx-ux*vz, nz = ux*vy-uy*vx;
         double length = Math.sqrt(nx*nx + ny*ny + nz*nz);
-        if (length < 1e-10) return;
+        if (length < 1e-10) return null;
         var sprite = template != null ? template.getSprite() : source.getParticleSprite();
         int[] packed = new int[STRIDE * 4];
         int count=order.length;
         for (int i = 0; i < count; i++) {
             var vertex = face.vertices().get(order[i]);
-            var p = vertex.position();
-            var t = vertex.texturePosition();
             int offset = i * STRIDE;
-            packed[offset] = Float.floatToRawIntBits((float)p.x());
-            packed[offset+1] = Float.floatToRawIntBits((float)p.y());
-            packed[offset+2] = Float.floatToRawIntBits((float)p.z());
             var n = vertex.normal();
             boolean smooth = n.x()*nx + n.y()*ny + n.z()*nz > length * .15;
             double ax=smooth?n.x():nx/length, ay=smooth?n.y():ny/length, az=smooth?n.z():nz/length;
             int rgb = lighting==null ? colour : HybridLighting.shade(colour,ax,ay,az);
             packed[offset+3] = Integer.reverseBytes((rgb << 8) | 255);
+            packed[offset+7] = normal(ax,ay,az);
+            if (firstTriangle != null && i < 2) {
+                // Triangle 0,2,3 reuses the position, atlas coordinates and lightmap
+                // of 0,1,2. Keep its own normal and directional shade across a bend.
+                HybridLighting.copyDiagonal(firstTriangle, packed, i, STRIDE);
+                continue;
+            }
+            var p = vertex.position();
+            var t = vertex.texturePosition();
+            packed[offset] = Float.floatToRawIntBits((float)p.x());
+            packed[offset+1] = Float.floatToRawIntBits((float)p.y());
+            packed[offset+2] = Float.floatToRawIntBits((float)p.z());
             double u = face.direction() < 4 ? t.x() : t.z();
             double v = face.direction() < 2 ? t.z() : t.y();
             double texU = 0, texV = 0;
@@ -298,11 +313,11 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
             packed[offset+4] = Float.floatToRawIntBits((float)texU);
             packed[offset+5] = Float.floatToRawIntBits((float)texV);
             packed[offset+6] = emissive ? 0x00f000f0 : lighting==null ? 0 : lighting.light(t);
-            packed[offset+7] = normal(ax,ay,az);
         }
         // BakedQuad stores a triangle with its final vertex repeated.
         if (count==3) System.arraycopy(packed,2*STRIDE,packed,3*STRIDE,STRIDE);
         out.add(new BakedQuad(packed, -1, DIRECTIONS[face.direction()], sprite, !emissive && lighting==null, !emissive && lighting==null));
+        return packed;
     }
 
     private static int normal(double x, double y, double z) {

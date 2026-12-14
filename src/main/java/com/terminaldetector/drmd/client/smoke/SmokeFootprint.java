@@ -34,18 +34,49 @@ final class SmokeFootprint {
         return true;
     }
 
-    // Trim geometry and UVs together, leaving a transparent texel for bilinear sampling.
-    // A resource pack with opaque edges keeps its entire quad.
-    static float inset(int width, int height, IntBinaryOperator rgba) {
-        if (width != height || width > 512 || width < 5) return 0;
-        int margin = width / 2;
+    /** All distances in texture coordinates. Both corners on a row share a cut,
+     * so the two end caps and the middle strip have exactly matching edges. */
+    record Bounds(float left, float top, float right, float bottom, float topCut, float bottomCut) {
+        static final Bounds FULL = new Bounds(0,0,1,1,0,0);
+        static final Bounds EMPTY = new Bounds(0,0,0,0,0,0);
+
+        float extent() {
+            return Math.max(1 - 2 * left, Math.max(1 - 2 * top, 2 * bottom - 1));
+        }
+
+        boolean trimCorners(float radius, double depth) {
+            return (topCut > 0 || bottomCut > 0) && radius >= .12 * depth;
+        }
+    }
+
+    // Support includes a full texel on each side for bilinear sampling. If a pack
+    // paints near a wrapping edge, keep the whole sprite, including its corners.
+    static Bounds bounds(int width, int height, IntBinaryOperator rgba) {
+        if (width != height || width > 512 || width < 5) return Bounds.FULL;
+        int side = width, top = width, bottom = width, topDiagonal = width, bottomDiagonal = width;
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
                 if ((rgba.applyAsInt(x, y) >>> 24) == 0) continue;
-                margin = Math.min(margin, Math.min(Math.min(x, width - 1 - x), Math.min(y, height - 1 - y)));
-                if (margin < 2) return 0;
+                int dx = Math.min(x, width - 1 - x), dy = height - 1 - y;
+                if (dx < 2 || y < 2 || dy < 2) return Bounds.FULL;
+                side = Math.min(side, dx);
+                top = Math.min(top, y);
+                bottom = Math.min(bottom, dy);
+                topDiagonal = Math.min(topDiagonal, dx + y);
+                bottomDiagonal = Math.min(bottomDiagonal, dx + dy);
             }
         }
-        return (margin - 1) / (float) width;
+        if (side == width) return Bounds.EMPTY;
+        // For each non-transparent texel, its nearest corner is at least
+        // topDiagonal - side - top pixels from the cropped rectangle's corner.
+        int w = width - 2 * (side - 1), h = height - top - bottom + 2;
+        int cap = (Math.min(w, h) - 1) / 2;
+        int a = Math.min(cap, topDiagonal - side - top);
+        int b = Math.min(cap, bottomDiagonal - side - bottom);
+        // Only spend extra vertices when this saves at least 5% of the rectangle.
+        if (20 * (a * a + b * b) < w * h) a = b = 0;
+        float n = width;
+        return new Bounds((side - 1) / n, (top - 1) / n, (width - side + 1) / n,
+                (height - bottom + 1) / n, a / n, b / n);
     }
 }

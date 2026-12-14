@@ -31,7 +31,7 @@ import net.minecraft.world.World;
 public final class TerrainMap3d {
 	private static final int GRID = 28;          // samples per side
 	private static final int STEP = 3;           // blocks between samples
-	private static final int PANEL_W = 220;
+	static final int PANEL_W = 220;
 	private static final int PANEL_H = 160;
 
 	private static final LocalTerrainSections SECTIONS = new LocalTerrainSections();
@@ -41,6 +41,8 @@ public final class TerrainMap3d {
 	private static byte[][] kinds;               // 0 air/void, 1 solid, 2 liquid, 3 industrial
 	private static int scanAge;
 	private static float yawView;
+	private static final long[] PROJECTED = new long[GRID * GRID];
+	private static BlockPos scanOrigin;
 
 	private TerrainMap3d() {}
 
@@ -66,7 +68,7 @@ public final class TerrainMap3d {
 		}
 	}
 
-	public static void close() { open = false; SECTIONS.clear(); impactMap = null; InfrastructureNavigation.reset(); }
+	public static void close() { open = false; scanOrigin = null; SECTIONS.clear(); impactMap = null; InfrastructureNavigation.reset(); }
 
 	public static void registerImpactMarkers() {
 		ClientPlayNetworking.registerGlobalReceiver(TerrainImpactSync.Snapshot.ID, (payload, context) -> {
@@ -117,7 +119,8 @@ public final class TerrainMap3d {
 		scanAge++;
 		// Slower + lighter during hard rolls; heightmap-only (no vertical solid hunt).
 		int period = Math.abs(ShipAttitudeClient.rollSpeed()) > 90f ? 16 : 10;
-		if (scanAge < period && heights != null) return;
+		if (scanAge < period && scanOrigin != null
+				&& scanOrigin.isWithinDistance(mc.player.getBlockPos(), GRID * STEP / 4.0)) return;
 		scanAge = 0;
 		rescan(mc.world, mc.player);
 	}
@@ -128,6 +131,7 @@ public final class TerrainMap3d {
 			kinds = new byte[GRID][GRID];
 		}
 		BlockPos origin = player.getBlockPos();
+		scanOrigin = origin.toImmutable();
 		int half = (GRID * STEP) / 2;
 		BlockPos.Mutable m = new BlockPos.Mutable();
 		for (int ix = 0; ix < GRID; ix++) {
@@ -139,7 +143,9 @@ public final class TerrainMap3d {
 					kinds[ix][iz] = 0;
 					continue;
 				}
-				int top = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, wx, wz);
+				// NO_LEAVES is a server heightmap. On the client it can read the
+				// dimension floor. Use the transmitted solid/fluid surface.
+				int top = world.getTopY(Heightmap.Type.MOTION_BLOCKING, wx, wz);
 				heights[ix][iz] = top - origin.getY();
 				m.set(wx, Math.max(world.getBottomY(), top - 1), wz);
 				BlockState st = world.getBlockState(m);
@@ -155,14 +161,14 @@ public final class TerrainMap3d {
 	public static void render(DrawContext ctx, MinecraftClient mc) {
 		if (!open || mc.player == null) return;
 		boolean local = usesLocalSections(mc);
-		if (!local && heights == null) return;
+		if (!local && scanOrigin == null) return;
 		int sw = mc.getWindow().getScaledWidth();
 		int sh = mc.getWindow().getScaledHeight();
 		int px = sw - PANEL_W - 10;
 		int py = sh / 2 - PANEL_H / 2;
 
 		// Panel
-		ctx.fill(px - 2, py - 14, px + PANEL_W + 2, py + PANEL_H + 2, 0xCC000810);
+		ctx.fill(px - 2, py - 14, px + PANEL_W + 2, py + PANEL_H + 2, 0xEB000810);
 		ctx.fill(px - 2, py - 14, px + PANEL_W + 2, py - 13, 0xFF1AFF7A);
 		ctx.fill(px - 2, py + PANEL_H + 1, px + PANEL_W + 2, py + PANEL_H + 2, 0xFF1AFF7A);
 		ctx.drawText(mc.textRenderer, Text.literal("PYRO GX · 3D MAP"), px, py - 11, 0xFF33FF88, false);
@@ -178,27 +184,51 @@ public final class TerrainMap3d {
 			return;
 		}
 
+		ctx.draw(() -> drawMesh(ctx, mc, px, py));
+
+		var layer = WorldRules.practicalLayer(mc.player.getY());
+		ctx.drawText(mc.textRenderer, Text.literal(WorldRules.biomeLabel(layer)), px + 4, py + PANEL_H - 10, 0xAA22AA55, false);
+		String mode = mc.player.getVehicle() instanceof PyroShipEntity ? "PILOT" : "LINK";
+		ctx.drawText(mc.textRenderer, Text.literal(mode), px + PANEL_W - 28, py + PANEL_H - 10, 0xFF33FF88, false);
+	}
+
+	private static void drawMesh(DrawContext ctx, MinecraftClient mc, int px, int py) {
 		float yaw = yawView * ((float) Math.PI / 180f);
 		float cos = MathHelper.cos(yaw);
 		float sin = MathHelper.sin(yaw);
 		// Isometric projection factors
-		float sx = 3.2f;
-		float sy = 1.55f;
+		float sx = 4.65f;
+		float sy = 2.05f;
 		int ox = px + PANEL_W / 2;
-		int oy = py + PANEL_H / 2 + 8;
+		int oy = py + PANEL_H / 2 - 3;
 
 		ShipAttitude att = DescentClientState.attitudeValid ? ShipAttitudeClient.get() : null;
 		Vec3d up = att != null ? att.up() : new Vec3d(0, 1, 0);
 
-		// Heightfield wire mesh
-		for (int ix = 0; ix < GRID - 1; ix++) {
-			for (int iz = 0; iz < GRID - 1; iz++) {
-				int[] a = project(ix, iz, heights[ix][iz], cos, sin, sx, sy, ox, oy);
-				int[] b = project(ix + 1, iz, heights[ix + 1][iz], cos, sin, sx, sy, ox, oy);
-				int[] c = project(ix, iz + 1, heights[ix][iz + 1], cos, sin, sx, sy, ox, oy);
-				int col = colorFor(kinds[ix][iz], heights[ix][iz], up.y);
-				if (inPanel(a, px, py) || inPanel(b, px, py)) line(ctx, a[0], a[1], b[0], b[1], col);
-				if (inPanel(a, px, py) || inPanel(c, px, py)) line(ctx, a[0], a[1], c[0], c[1], col);
+		// The survey is fixed in world coordinates between scans. Project each
+		// shared vertex once and keep impact markers in the same pilot frame.
+		var pilot = mc.player.getBlockPos();
+		float shiftX = (scanOrigin.getX() - pilot.getX()) / (float)STEP;
+		float shiftZ = (scanOrigin.getZ() - pilot.getZ()) / (float)STEP;
+		int shiftY = scanOrigin.getY() - pilot.getY();
+		int ground = heights[GRID / 2][GRID / 2] + shiftY;
+		int offset = HudRaster.heightOffset(ground);
+		for (int ix = 0; ix < GRID; ix++) {
+			for (int iz = 0; iz < GRID; iz++) {
+				PROJECTED[ix * GRID + iz] = project(ix + shiftX, iz + shiftZ,
+						heights[ix][iz] + shiftY - offset, cos, sin, sx, sy, ox, oy);
+			}
+		}
+		HudRaster.Fill out = ctx::fill;
+		for (int ix = 0; ix < GRID; ix++) {
+			for (int iz = 0; iz < GRID; iz++) {
+				if (kinds[ix][iz] == 0) continue;
+				int index = ix * GRID + iz;
+				int col = colorFor(kinds[ix][iz], heights[ix][iz] + shiftY - ground, up.y);
+				if (ix + 1 < GRID && kinds[ix+1][iz] != 0)
+					line(out, PROJECTED[index], PROJECTED[index + GRID], col, px, py);
+				if (iz + 1 < GRID && kinds[ix][iz+1] != 0)
+					line(out, PROJECTED[index], PROJECTED[index + 1], col, px, py);
 			}
 		}
 
@@ -210,18 +240,19 @@ public final class TerrainMap3d {
 				int dx = contact.getX() - center.getX(), dz = contact.getZ() - center.getZ();
 				if (Math.abs(dx) >= GRID * STEP / 2 || Math.abs(dz) >= GRID * STEP / 2) continue;
 				var point = project(GRID / 2f + dx / (float)STEP, GRID / 2f + dz / (float)STEP,
-						contact.getY() - center.getY(), cos, sin, sx, sy, ox, oy);
-				if (inPanel(point, px, py)) ctx.fill(point[0]-1, point[1]-1, point[0]+2, point[1]+2, 0xffffa345);
+						contact.getY() - center.getY() - offset, cos, sin, sx, sy, ox, oy);
+				int x = (int)(point >> 32), y = (int)point;
+				if (x > px && x < px + PANEL_W - 1 && y > py && y < py + PANEL_H - 1)
+					ctx.fill(x-1, y-1, x+2, y+2, 0xffffa345);
 			}
 		}
 
+		// A capped height difference keeps distant ground on the chart.
+		int floorY = oy - (int)((ground - offset) * 0.45f);
+		if (kinds[GRID / 2][GRID / 2] != 0)
+			ctx.fill(ox, Math.min(oy, floorY), ox + 1, Math.max(oy, floorY) + 1, 0xff88ddff);
 		ctx.fill(ox - 2, oy - 2, ox + 3, oy + 3, 0xFFFFFFFF);
 		ctx.fill(ox - 1, oy - 5, ox + 2, oy - 2, 0xFF33FF88);
-
-		var layer = WorldRules.practicalLayer(mc.player.getY());
-		ctx.drawText(mc.textRenderer, Text.literal(WorldRules.biomeLabel(layer)), px + 4, py + PANEL_H - 10, 0xAA22AA55, false);
-		String mode = mc.player.getVehicle() instanceof PyroShipEntity ? "PILOT" : "LINK";
-		ctx.drawText(mc.textRenderer, Text.literal(mode), px + PANEL_W - 28, py + PANEL_H - 10, 0xFF33FF88, false);
 	}
 
 	private static void drawLocalSections(DrawContext ctx, MinecraftClient mc, int x, int y) {
@@ -236,33 +267,35 @@ public final class TerrainMap3d {
 			int left = x + 4 + plane.ordinal() * (side * pixel + 4);
 			int top = y + 39;
 			ctx.drawText(mc.textRenderer, Text.literal(plane.name()), left, top - 12, 0xff99ffbb, false);
-			for (int v = 0; v < side; v++) {
-				int run = 0, color = 0;
-				for (int u = 0; u <= side; u++) {
-					int next = 0;
-					if (u < side) {
-						LocalTerrainSections.samplePosition(plane, center, u, v, pos);
-						next = scan.color(plane, pos.getX(), pos.getY(), pos.getZ());
+			ctx.draw(() -> {
+				for (int v = 0; v < side; v++) {
+					int run = 0, color = 0;
+					for (int u = 0; u <= side; u++) {
+						int next = 0;
+						if (u < side) {
+							LocalTerrainSections.samplePosition(plane, center, u, v, pos);
+							next = scan.color(plane, pos.getX(), pos.getY(), pos.getZ());
+						}
+						if (run < u && next != color) {
+							ctx.fill(left + run * pixel, top + v * pixel, left + u * pixel, top + (v + 1) * pixel, color);
+							run = u;
+						}
+						color = next;
 					}
-					if (run < u && next != color) {
-						ctx.fill(left + run * pixel, top + v * pixel, left + u * pixel, top + (v + 1) * pixel, color);
-						run = u;
+				}
+				if (hasImpacts(mc)) {
+					for (var marker : impactMap.markers()) {
+						var contact = marker.contact();
+						int index = LocalTerrainSections.sampleIndex(plane, contact.getX() - center.getX(),
+								contact.getY() - center.getY(), contact.getZ() - center.getZ());
+						if (index < 0) continue;
+						int u = left + index % side * pixel, v = top + index / side * pixel;
+						ctx.fill(u, v, u+pixel, v+pixel, 0xffffa345);
 					}
-					color = next;
 				}
-			}
-			if (hasImpacts(mc)) {
-				for (var marker : impactMap.markers()) {
-					var contact = marker.contact();
-					int index = LocalTerrainSections.sampleIndex(plane, contact.getX() - center.getX(),
-							contact.getY() - center.getY(), contact.getZ() - center.getZ());
-					if (index < 0) continue;
-					int u = left + index % side * pixel, v = top + index / side * pixel;
-					ctx.fill(u, v, u+pixel, v+pixel, 0xffffa345);
-				}
-			}
-			int mid = side / 2 * pixel + 1;
-			ctx.fill(left + mid, top + mid, left + mid + 2, top + mid + 2, 0xffffffff);
+				int mid = side / 2 * pixel + 1;
+				ctx.fill(left + mid, top + mid, left + mid + 2, top + mid + 2, 0xffffffff);
+			});
 		}
 		ctx.drawText(mc.textRenderer, Text.translatable("hud.drmd.local_sections"), x + 4, y + 116, 0xff99ffbb, false);
 		ctx.fill(x + 4, y + 132, x + 12, y + 140, LocalTerrainSections.UNKNOWN);
@@ -274,18 +307,14 @@ public final class TerrainMap3d {
 				&& impactMap.world().equals(mc.world.getRegistryKey().getValue());
 	}
 
-	private static int[] project(float ix, float iz, int h, float cos, float sin, float sx, float sy, int ox, int oy) {
+	private static long project(float ix, float iz, int h, float cos, float sin, float sx, float sy, int ox, int oy) {
 		float cx = (ix - GRID / 2f) * STEP;
 		float cz = (iz - GRID / 2f) * STEP;
 		float rx = cx * cos - cz * sin;
 		float rz = cx * sin + cz * cos;
 		int x = ox + (int) ((rx - rz) * sx * 0.22f);
 		int y = oy + (int) ((rx + rz) * sy * 0.22f - h * 0.45f);
-		return new int[]{x, y};
-	}
-
-	private static boolean inPanel(int[] p, int px, int py) {
-		return p[0] >= px && p[0] <= px + PANEL_W && p[1] >= py && p[1] <= py + PANEL_H;
+		return ((long)x << 32) | (y & 0xffffffffL);
 	}
 
 	private static int colorFor(byte kind, int h, double upY) {
@@ -296,26 +325,14 @@ public final class TerrainMap3d {
 			case 3 -> alpha | 0xFFAA44;
 			case 0 -> alpha | 0x224433;
 			default -> {
-				int g = MathHelper.clamp(80 + h * 3, 40, 200);
-				yield alpha | (g << 8) | 0x330000 | MathHelper.clamp(60 + h, 20, 120);
+				int g = MathHelper.clamp(158 + h * 4, 76, 246);
+				yield alpha | (g << 8) | 0x330000 | MathHelper.clamp(104 + h * 2, 60, 180);
 			}
 		};
 	}
 
-	private static void line(DrawContext ctx, int x0, int y0, int x1, int y1, int color) {
-		int dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
-		int sx = x0 < x1 ? 1 : -1;
-		int sy = y0 < y1 ? 1 : -1;
-		int err = dx - dy;
-		int x = x0, y = y0;
-		int steps = 0;
-		while (true) {
-			ctx.fill(x, y, x + 1, y + 1, color);
-			if (x == x1 && y == y1) break;
-			if (++steps > 200) break;
-			int e2 = 2 * err;
-			if (e2 > -dy) { err -= dy; x += sx; }
-			if (e2 < dx) { err += dx; y += sy; }
-		}
+	private static void line(HudRaster.Fill out, long a, long b, int color, int px, int py) {
+		HudRaster.segment(out, (int)(a >> 32), (int)a, (int)(b >> 32), (int)b, color,
+				px, py, PANEL_W, PANEL_H);
 	}
 }

@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.client.render.terrain;
 
+import com.terminaldetector.drmd.world.geometry.HybridMesh.Face;
 import com.terminaldetector.drmd.world.geometry.HybridMesh.Point;
 
 /** One chunk-worker-local stencil per visible block. Coordinates are the original lattice,
@@ -57,6 +58,32 @@ final class HybridLighting {
         int sum=0x00200020;
         for (int entry:row) sum+=corner(entry&7)*(entry>>3);
         return (sum>>>6)&0x00ff00ff;
+    }
+
+    /** The block renderer splits a quad on 0–2. For an exact parallelogram both triangles
+     * can share the two diagonal vertices, including fallback normals and directional shade.
+     * Check the actual cross products too, since rounding a tilted patch can change the
+     * smooth/flat normal decision. No tolerance here – a shallow bend still needs its seam. */
+    static boolean canPackQuad(Face face) {
+        var vertices = face.vertices();
+        var a = vertices.get(0).position();
+        var b = vertices.get(1).position();
+        var c = vertices.get(2).position();
+        var d = vertices.get(3).position();
+        double ux = b.x()-a.x(), uy = b.y()-a.y(), uz = b.z()-a.z();
+        if (ux != c.x()-d.x() || uy != c.y()-d.y() || uz != c.z()-d.z()) return false;
+        double vx = c.x()-a.x(), vy = c.y()-a.y(), vz = c.z()-a.z();
+        double wx = d.x()-a.x(), wy = d.y()-a.y(), wz = d.z()-a.z();
+        return uy*vz-uz*vy == vy*wz-vz*wy
+                && uz*vx-ux*vz == vz*wx-vx*wz
+                && ux*vy-uy*vx == vx*wy-vy*wx;
+    }
+
+    static void copyDiagonal(int[] first, int[] second, int vertex, int stride) {
+        int to = vertex * stride;
+        int from = to * 2;
+        System.arraycopy(first, from, second, to, 3);
+        System.arraycopy(first, from + 4, second, to + 4, 3);
     }
 
     /** Continuous form of Minecraft directional shading, without a face-enum discontinuity. */
