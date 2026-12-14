@@ -30,7 +30,10 @@ public final class HybridTerrain {
     }
 
     private static HybridMesh.Block naturalBlock(BlockState source, boolean occludes) {
-        var relief = HybridMaterialPolicy.Relief.forHardness(source.getHardness(EmptyBlockView.INSTANCE, BlockPos.ORIGIN));
+        // Leaf transparency and decay distance vary independently of shape.
+        // Both the collision window and the render snapshot use this descriptor.
+        var relief = source.getBlock() instanceof LeavesBlock ? HybridMaterialPolicy.Relief.CANOPY
+                : HybridMaterialPolicy.Relief.forHardness(source.getHardness(EmptyBlockView.INSTANCE, BlockPos.ORIGIN));
         return NATURAL[NaturalGeometry.logAxis(source).ordinal()][relief.ordinal()][occludes ? 1 : 0];
     }
 

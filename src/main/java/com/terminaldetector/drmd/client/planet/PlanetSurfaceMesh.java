@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.client.planet;
 import com.terminaldetector.drmd.world.planet.PlanetMap;
 import com.terminaldetector.drmd.world.planet.OrbitalObjectGeometry;
 import com.terminaldetector.drmd.world.store.SurfaceSection;
+import com.terminaldetector.drmd.world.store.SectionKey;
 import com.terminaldetector.drmd.world.store.SurfaceRelief;
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 
@@ -204,6 +205,7 @@ public final class PlanetSurfaceMesh {
         private HorizonSeedHeights noise;
 		private int detailBudget;
 		private final double[] patch = new double[16];
+        private final int[] detailColours = new int[4];
 		private static final double[] STEPS = {0, .25, .75, 1};
 
 		Builder(long seed, double camX, double camY, double camZ, Set<Long> scarCells,
@@ -277,9 +279,19 @@ public final class PlanetSurfaceMesh {
 					double y01 = terrainHeight(x0, z1, bounds, cell, outsidePitch);
 					if (observedOnly && !Double.isFinite(y00 + y10 + y11 + y01)) continue;
 					long relief = measured == SurfaceSection.NO_HEIGHT ? 0L : observations.relief(x0, z0, level);
-					if (relief != 0 && level <= 1 && detailBudget > 0) {
-						detailBudget--;
-						emitRelief(x0, z0, cell, y00, y10, y11, y01, measured, relief, rgb);
+                    // A full-cell excavation can lose all micro-relief when a new flat
+                    // floor is exposed. Do not flatten it back to the four rim heights.
+                    double depth = Math.min(Math.min(y00,y10), Math.min(y11,y01))
+                            - (measured + SurfaceRelief.mean(relief));
+                    var surveyed = measured != SurfaceSection.NO_HEIGHT && (level > 0 && detailBudget > 0 || depth >= .25)
+                            ? observations.surveyed(x0,z0,level) : null;
+                    boolean children = detailBudget > 0 && surveyed != null && level > 0
+                            && readChildren(x0,z0,cell,level,surveyed);
+                    boolean pit = surveyed != null && depth >= .25;
+                    if (pit && !children) rgb = SurfaceRelief.shade(rgb, (float)Math.min(16,depth)*16);
+                    if (detailBudget > 0 && (children || pit || relief != 0 && level <= 1)) {
+                        detailBudget--;
+                        emitRelief(x0, z0, cell, y00, y10, y11, y01, measured, relief, rgb, children);
 					} else {
 						int shaded = relief == 0 ? rgb : SurfaceRelief.shade(rgb, SurfaceRelief.mean(relief) * 256f);
 						quad(x0, y00, z0, x1, y10, z0, x1, y11, z1, x0, y01, z1, 0xff000000 | shaded);
@@ -288,18 +300,57 @@ public final class PlanetSurfaceMesh {
 			}
 		}
 
+        /** A max-height mip conceals deep changes to any of its three lower children.
+         * Recover their true centres only if all four cells are known and still agree
+         * with the measured parent silhouette. A flat area retains its single quad. */
+        private boolean readChildren(int x, int z, int cell, int level, SurfaceSection parent) {
+            if (cell != SectionKey.cellSize(level)) return false;
+            var finer = observations.surveyed(x,z,level-1);
+            if (finer == null) return false;
+            int u = SectionKey.cellInSection(x,level-1), v = SectionKey.cellInSection(z,level-1);
+            float high = Float.NEGATIVE_INFINITY, low = Float.POSITIVE_INFINITY;
+            int peakColour = 0;
+            // Same tie order as SurfaceSection.mipFrom.
+            for (int i=0; i<4; i++) {
+                int a = u+(i>>1), b = v+(i&1);
+                if (!finer.known(a,b)) return false;
+                float y = finer.surfaceY(a,b);
+                low = Math.min(low,y);
+                if (y > high) {
+                    high = y;
+                    peakColour = finer.colour(a,b);
+                }
+            }
+            if (high-low < cell/8f) return false;
+            int px = SectionKey.cellInSection(x,level), pz = SectionKey.cellInSection(z,level);
+            if (parent.surfaceY(px,pz) != high || parent.colour(px,pz) != peakColour) return false;
+            for (int i=0; i<4; i++) {
+                int dx=i&1, dz=i>>1, a=u+dx, b=v+dz;
+                patch[5+dx+4*dz] = finer.reliefY(a,b);
+                int rgb = impacts.tint(x+dx*cell/2,z+dz*cell/2,level-1,finer.colour(a,b));
+                detailColours[i] = SurfaceRelief.shade(rgb, SurfaceRelief.mean(finer.relief(a,b))*256f);
+            }
+            return true;
+        }
+
+        private static int average(int a,int b,int c,int d) {
+            int rb=(a&0xff00ff)+(b&0xff00ff)+(c&0xff00ff)+(d&0xff00ff);
+            int g=(a&0xff00)+(b&0xff00)+(c&0xff00)+(d&0xff00);
+            return ((rb>>2)&0xff00ff) | ((g>>2)&0xff00);
+        }
+
 		/** Keep every outer edge on the original source-space line. The four interior
 		 * vertices are the real quadrant samples, never displaced by a deferred marker.
 		 * Subtract from the peak once, not from the already lowered mean. */
 		private void emitRelief(int x, int z, int cell, double nw, double ne, double se, double sw,
-								float mean, long profile, int rgb) {
+								float mean, long profile, int rgb, boolean children) {
 			double peak = mean + SurfaceRelief.mean(profile);
 			for (int i = 0; i < 4; i++) {
 				patch[i] = interpolate(nw, ne, STEPS[i]);
 				patch[12 + i] = interpolate(sw, se, STEPS[i]);
 				patch[4 * i] = interpolate(nw, sw, STEPS[i]);
 				patch[4 * i + 3] = interpolate(ne, se, STEPS[i]);
-				patch[5 + (i & 1) + 4 * (i >> 1)] = peak - SurfaceRelief.units(profile, i) / 256.0;
+				if (!children) patch[5 + (i & 1) + 4 * (i >> 1)] = peak - SurfaceRelief.units(profile, i) / 256.0;
 			}
 			for (int row = 0; row < 3; row++) {
 				double z0 = z + cell * STEPS[row], z1 = z + cell * STEPS[row + 1];
@@ -312,8 +363,10 @@ public final class PlanetSurfaceMesh {
 					int left = col >> 1, right = (col + 1) >> 1;
 					float loss = (SurfaceRelief.units(profile, north + left) + SurfaceRelief.units(profile, north + right)
 							+ SurfaceRelief.units(profile, south + left) + SurfaceRelief.units(profile, south + right)) * .25f;
+                    int colour = children ? average(detailColours[north+left],detailColours[north+right],
+                            detailColours[south+left],detailColours[south+right]) : SurfaceRelief.shade(rgb, loss);
 					quad(x0, patch[i], z0, x1, patch[i + 1], z0, x1, patch[i + 5], z1,
-							x0, patch[i + 4], z1, 0xff000000 | SurfaceRelief.shade(rgb, loss));
+							x0, patch[i + 4], z1, 0xff000000 | colour);
 				}
 			}
 		}

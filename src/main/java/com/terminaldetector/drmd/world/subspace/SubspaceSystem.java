@@ -572,6 +572,13 @@ public final class SubspaceSystem extends PersistentState {
             chart=new SubspaceSync.Chart(entry,exit,null,null,null,true);
         SubspaceSync.send(player,view(player),inside?exit:null,chart);
     }
+    public static Vec3d mirrorHint(ServerPlayerEntity player) {
+        var origin=insideOrigin(player);
+        if(origin==null)return null;
+        var s=get(player.getServerWorld());
+        return s.variant<0?null:s.mirrors.hint(player,origin);
+    }
+
     static boolean surveyWall(ServerPlayerEntity player, BlockPos origin, int wall) {
         var s=get(player.getServerWorld());
         if(wall==0 || s.variant<0 || !origin.equals(insideOrigin(player))

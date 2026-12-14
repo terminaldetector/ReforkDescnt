@@ -28,7 +28,7 @@ public final class SupporterEntity extends PathAwareEntity {
     private Vec3d anchor;
     private int searchAfter,lightAfter,defendAfter,flareAfter;
     private boolean returning;
-    private boolean waiting,trail;
+    private boolean waiting,trail,mirrorWatch;
     private HostileEntity threat;
 
     public SupporterEntity(EntityType<? extends SupporterEntity> type,World world){
@@ -59,7 +59,7 @@ public final class SupporterEntity extends PathAwareEntity {
     void stopRoute(){
         if(route!=null)route.cancel();
         route=null;
-        waiting=trail=false;
+        waiting=trail=mirrorWatch=false;
         flag(4,false);
     }
     boolean order(ServerPlayerEntity player,int id){
@@ -209,7 +209,9 @@ public final class SupporterEntity extends PathAwareEntity {
             SupporterService.report(owner,route.expedition() ?
                     !found?"unavailable":route.mirrors()?"mirrors_arrived":route.cache()?"cache_arrived":route.returnGate()?"at_gate":"goal_arrived"
                     : !found?"no_exit":route.trailOnly()?"returned":"arrived");
+            boolean watch=found && route.mirrors();
             stopRoute();
+            mirrorWatch=watch;
             if(found){anchor=getPos();flag(8,true);}
             return null;
         }
@@ -253,7 +255,15 @@ public final class SupporterEntity extends PathAwareEntity {
             var hostile=defend(world,owner);
             Vec3d goal;
             if(route!=null)goal=guide(owner);
-            else if(holding())goal=anchor;
+            else if(holding()){
+                goal=anchor;
+                if(mirrorWatch && age%8==0 && squaredDistanceTo(owner)<64
+                        && owner.isHolding(com.terminaldetector.drmd.weapon.items.ModItems.SUBSPACE_CALIBRATOR)){
+                    var target=com.terminaldetector.drmd.world.subspace.SubspaceSystem.mirrorHint(owner);
+                    if(target!=null)world.spawnParticles(owner,ParticleTypes.END_ROD,false,
+                            target.x,target.y,target.z,1,0,0,0,0);
+                }
+            }
             else if(hostile!=null)goal=hostile;
             else {
                 signalReturn(owner);

@@ -87,6 +87,49 @@ public final class RubbleGameTests {
         });
     }
 
+    @GameTest(templateName=ForgeGameTests.EMPTY_STRUCTURE,batchId="hyrender-rubble-harvest",tickLimit=300)
+    public void harvestingThreeHalvesReturnsOneMatchingBlockWithoutDuplicateLoot(TestContext c) {
+        var world = c.getWorld();
+        var at = c.getAbsolutePos(new BlockPos(608048,141,65000));
+        var chunks = new AiFixtureChunks(world,at,1);
+        var half = new CellSnapshot(RubblePile.combine(0,0xffffffffL),22,91);
+        c.runAtEveryTick(() -> {
+            if (!chunks.entityTicking(at)) return;
+            var player = c.createMockCreativeServerPlayerInWorld();
+            var area = new Box(at).expand(2);
+            var rule = world.getGameRules().get(net.minecraft.world.GameRules.DO_TILE_DROPS);
+            boolean original = rule.get();
+            try {
+                rule.set(true,world.getServer());
+                player.changeGameMode(net.minecraft.world.GameMode.SURVIVAL);
+                player.setPosition(Vec3d.ofCenter(at).add(0,0,-2.5));
+                player.setStackInHand(net.minecraft.util.Hand.MAIN_HAND,net.minecraft.item.ItemStack.EMPTY);
+                world.setBlockState(at.down(),Blocks.BEDROCK.getDefaultState(),2);
+                for (int i=0; i<3; i++) {
+                    var material = (i==1 ? Blocks.OAK_PLANKS : Blocks.BRICKS).getDefaultState();
+                    c.assertTrue(CarvedBlock.restoreRigid(world,at,material,half)
+                            && world.getBlockEntity(at) instanceof CarvedBlockEntity pile && pile.markRubble(world,half),
+                            "a real half-block of loose material");
+                    if (i==2) player.setStackInHand(net.minecraft.util.Hand.MAIN_HAND,
+                            new net.minecraft.item.ItemStack(net.minecraft.item.Items.IRON_PICKAXE));
+                    c.assertTrue(player.interactionManager.tryBreakBlock(at) && world.getBlockState(at).isAir(),
+                            "ordinary player break consumes the heap");
+                    var loot = world.getEntitiesByClass(ItemEntity.class,area,Entity::isAlive);
+                    if (i<2) c.assertTrue(loot.isEmpty(),"incomplete balances of different materials cannot combine");
+                    else c.assertTrue(loot.size()==1 && loot.getFirst().getStack().isOf(Blocks.BRICKS.asItem())
+                            && loot.getFirst().getStack().getCount()==1,"two matching halves yield one block");
+                }
+                System.out.println("HYRENDER_RUBBLE_HARVEST_PASS brick=64/64 wood=32/64 items=1");
+            } finally {
+                rule.set(original,world.getServer());
+                for (var item : world.getEntitiesByClass(ItemEntity.class,area,Entity::isAlive)) item.discard();
+                player.discard();
+                chunks.close();
+            }
+            c.complete();
+        });
+    }
+
     @GameTest(templateName=ForgeGameTests.EMPTY_STRUCTURE, batchId="hyrender-rubble-resettle", tickLimit=1650)
     public void fullPileSleepsAgainAfterLosingItsSupport(TestContext c) {
         var world = c.getWorld();

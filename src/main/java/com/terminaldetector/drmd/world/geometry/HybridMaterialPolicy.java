@@ -9,7 +9,7 @@ public record HybridMaterialPolicy(Mask mask, boolean smooth, boolean anchor,
 
     /** Relative displacement of the shared surface vertices within the collider grid. */
     public enum Relief {
-        SOFT(1.16), DENSE(1.0), HARD(.70);
+        SOFT(1.16), DENSE(1.0), HARD(.70), CANOPY(1.16);
 
         private final double smoothing;
 

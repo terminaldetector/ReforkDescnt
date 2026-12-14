@@ -234,6 +234,19 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 		return rigidMaterial(source) && !NaturalGeometry.applies(source);
 	}
 
+    /** Forge invokes this after the break permission event, including bare-hand
+     * removal where the stone carrier itself cannot be harvested. */
+    @Override
+    public boolean onDestroyedByPlayer(BlockState state, World world, BlockPos pos,
+                                       net.minecraft.entity.player.PlayerEntity player, boolean willHarvest,
+                                       net.minecraft.fluid.FluidState fluid) {
+        var claim = world instanceof ServerWorld server && player instanceof net.minecraft.server.network.ServerPlayerEntity actor
+                ? RubbleRecovery.capture(server,pos,actor) : null;
+        boolean removed = super.onDestroyedByPlayer(state,world,pos,player,willHarvest,fluid);
+        if (removed && claim != null) claim.commit((ServerWorld)world,pos);
+        return removed;
+    }
+
 	/** What it drops is what the block it used to be drops. */
 	@Override
 	public List<ItemStack> getDroppedStacks(BlockState state, LootContextParameterSet.Builder builder) {

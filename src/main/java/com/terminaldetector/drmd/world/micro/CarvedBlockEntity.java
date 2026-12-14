@@ -159,6 +159,15 @@ public class CarvedBlockEntity extends BlockEntity {
 
     public boolean rubble() { return rubble && transferableRigid() && RubblePile.isPile(mask()); }
 
+    /** Consume only the removed owner captured by the successful player break.
+     * A late callback or a second claim cannot redeem the same material twice. */
+    boolean claimRemovedRubble(CellSnapshot expected, BlockState material) {
+        if (!isRemoved() || !rubble || geometry != expected || source != material
+                || !RubblePile.isPile(expected.mask())) return false;
+        rubble = false;
+        return true;
+    }
+
     /** Called under the body's transfer guard, after placing a fresh rigid carrier. */
     public boolean markRubble(ServerWorld server, CellSnapshot expected) {
         if (!currentOwner(server) || geometry != expected || !transferableRigid() || !RubblePile.isPile(mask()))

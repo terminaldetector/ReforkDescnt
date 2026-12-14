@@ -287,6 +287,23 @@ public final class SubspaceMissionGameTests {
                 && CACHE.equals(chart.cache()) && pair.getFirst().equals(chart.near()) && pair.getLast().equals(chart.far()),
                 "chart corresponds to both physical apertures and the shared cache");
         SupporterGameTests.checkExpeditionGuide(c,player,EXIT,ENERGY);
+        var saved=player.getPos();
+        var centrePanel=EXIT.add(7,0,28);
+        var mirror=c.getWorld().getBlockState(centrePanel);
+        c.assertTrue(SubspaceSystem.mirrorHint(player)==null,"no mirror guidance outside the pocket");
+        try {
+            player.setPosition(Vec3d.ofCenter(EXIT.add(10,0,28)).add(0,-player.getEyeHeight(player.getPose()),0));
+            var target=SubspaceSystem.mirrorHint(player);
+            c.assertTrue(target!=null && target.x>centrePanel.getX()+1 && target.x<centrePanel.getX()+1.5
+                    && target.z==centrePanel.getZ()+.5,"marker is on the inside of the centre mirror");
+            c.getWorld().setBlockState(centrePanel,Blocks.AIR.getDefaultState(),Block.NOTIFY_LISTENERS);
+            var fallback=SubspaceSystem.mirrorHint(player);
+            c.assertTrue(fallback!=null && !fallback.equals(target) && SubspaceSystem.chart(player).scannedWalls()==0,
+                    "lost centre redirects the marker without crediting a survey");
+        } finally {
+            c.getWorld().setBlockState(centrePanel,mirror,Block.NOTIFY_LISTENERS);
+            player.setPosition(saved);
+        }
         c.assertTrue(arrival.objective()==2 && ENERGY.equals(arrival.target()) && arrival.entered()
                 && !arrival.energy() && !arrival.claimed(),"entry alone gives no reward");
         interact(c,player,ENERGY,Direction.EAST,ModBlocks.SUBSPACE_ENERGY);

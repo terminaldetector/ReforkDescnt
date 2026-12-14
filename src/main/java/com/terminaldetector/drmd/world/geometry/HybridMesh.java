@@ -88,7 +88,7 @@ public final class HybridMesh {
     private Point[] vertices;
     private Point[] cornerOffsets;
     private Point[] cornerNormals;
-    private int ridgeCorners;
+    private int ridgeCorners, canopyTips;
     private record Bend(int start, int axis, Point from, Point to) {}
     private Bend[] bends;
     private int bendCount;
@@ -194,6 +194,42 @@ public final class HybridMesh {
             z+=weight*((1-t)*bend.from.z+t*bend.to.z);
         }
         return new Point(x,y,z);
+    }
+
+    // Spherify the existing shrunken leaf cube, preserving its eight corners.
+    // Each component is the delta from trilinear interpolation. Compute the
+    // square roots once for all crowns, irrespective of world or leaf species.
+    private static final Vertex[] LEAF_BALL = new Vertex[LATTICE.length];
+    private static final Point[] LEAF_CURVE = new Point[LATTICE.length];
+    static {
+        double half = .5 - .25 * HybridMaterialPolicy.Relief.CANOPY.smoothing();
+        for (int i=0; i<LATTICE.length; i++) {
+            var g = LATTICE[i];
+            double x=2*g.x-1, y=2*g.y-1, z=2*g.z-1;
+            var d = new Point(half*x*bulge(y*y,z*z),half*y*bulge(z*z,x*x),half*z*bulge(x*x,y*y));
+            LEAF_CURVE[i] = d;
+            var r = new Point(half*x+d.x,half*y+d.y,half*z+d.z);
+            // Only outer vertices are emitted on an intact leaf cluster.
+            LEAF_BALL[i] = new Vertex(new Point(.5+r.x,.5+r.y,.5+r.z),g,r.times(1/(half*Math.sqrt(3))));
+        }
+    }
+
+    private static double bulge(double a,double b) {
+        return Math.sqrt(3 - 1.5*(a+b) + a*b) - 1;
+    }
+
+    /** Only exposed tips carry the curvature. Every corner belonging to a
+     * neighbour has zero weight, so a branch, wall, cut or adjacent clump keeps
+     * exactly its shared face, including the intermediate quarter vertices. */
+    private Point canopy(Point p, int index, Point g) {
+        double weight=0;
+        for (int bits=canopyTips; bits!=0; bits&=bits-1) {
+            int i=Integer.numberOfTrailingZeros(bits);
+            weight+=((i&1)==0?1-g.x:g.x)*((i&4)==0?1-g.y:g.y)*((i&2)==0?1-g.z:g.z);
+        }
+        if (weight==0) return p;
+        Point d=LEAF_CURVE[index];
+        return new Point(p.x+weight*d.x,p.y+weight*d.y,p.z+weight*d.z);
     }
 
     private static Point interpolate(Point[] corners, double x, double y, double z) {
@@ -330,7 +366,12 @@ public final class HybridMesh {
         return a.x<b.x-1e-12||Math.abs(a.x-b.x)<=1e-12&&(a.y<b.y-1e-12||Math.abs(a.y-b.y)<=1e-12&&a.z<b.z);
     }
     /** Nonlinear cross-sections need their shared cell bounds, rather than one corner-only box. */
-    public boolean axisAware(){return axisAware;}
+    public boolean axisAware(){
+        if (axisAware) return true;
+        if (!self.organic || self.relief!=HybridMaterialPolicy.Relief.CANOPY) return false;
+        prepareCorners();
+        return canopyTips!=0 || bendCount!=0;
+    }
     long occupancy() { return self.mask; }
 
     /** Both sides of a block seam use the same incident cells and union field. Untouched engineered anchors remain sharp. */
@@ -425,6 +466,8 @@ public final class HybridMesh {
         // Two occupied cells sharing a face, never a concavity or diagonal contact.
         if (natural && Integer.bitCount(solid)==2 && squared(corner.normal, ZERO)==8)
             ridgeCorners |= 1 << site;
+        if (self.relief==HybridMaterialPolicy.Relief.CANOPY && self.mask==MicroGrid.FULL && natural && Integer.bitCount(solid)==1)
+            canopyTips |= 1 << site;
         if (corner.divisor == 0) return ZERO;
         double weight = corner.scale * smoothing / corner.divisor;
         return new Point(corner.x*weight, corner.y*weight, corner.z*weight);
@@ -438,9 +481,11 @@ public final class HybridMesh {
         Point point = vertices[index];
         if (point != null) return point;
         prepareCorners();
+        if (canopyTips==255) return vertices[index]=LEAF_BALL[index].position;
         var grid = LATTICE[index];
         point = grid.plus(interpolate(cornerOffsets,grid.x,grid.y,grid.z));
         if (bendCount != 0) point = curved(point,grid);
+        if (canopyTips != 0) point = canopy(point,index,grid);
         var rounded = axisAware ? logVertex(grid,x,y,z) : null;
         if (rounded != null) point = rounded;
         else if (fracture) point = point.plus(cavityOffset(x,y,z));
@@ -459,7 +504,7 @@ public final class HybridMesh {
             if (buried) return List.of();
         }
         if (!self.rigid) prepareCorners();
-        boolean featureAware=axisAware||thermal||fracture||bendCount!=0;
+        boolean featureAware=axisAware||thermal||fracture||bendCount!=0||canopyTips!=0;
         List<Face> out=new ArrayList<>();
         Vertex[] shared=null;
         for (int d=0;d<6;d++) {
@@ -484,12 +529,13 @@ public final class HybridMesh {
                     }
                     continue;
                 }
-                boolean merge = featureAware || !self.organic || planar(d,slice);
+                // A spherical patch has no straight edges to collapse.
+                boolean merge = canopyTips!=255 && (featureAware || !self.organic || planar(d,slice));
                 if (visible==0xffff && merge && !featureAware) {
                     out.add(face(d,plane,0,0,4,4,null));
                     continue;
                 }
-                if (shared==null) shared=new Vertex[125];
+                if (shared==null && canopyTips!=255) shared=new Vertex[125];
                 while (visible!=0) {
                     int first=Integer.numberOfTrailingZeros(visible);
                     int u=first&3,v=first>>2,width=1,height=1;
@@ -518,6 +564,7 @@ public final class HybridMesh {
         int x=d<4?u:plane, y=d<2?plane:v, z=d<2?v:d<4?plane:u;
         int key=index(x,y,z);
         if (self.rigid) return RIGID_VERTICES[key];
+        if (canopyTips==255) return LEAF_BALL[key];
         Point tex=LATTICE[key];
         // End grain shares positions with bark but has a sharp shading rim.
         // Do not let the first emitted face choose the other's normal.

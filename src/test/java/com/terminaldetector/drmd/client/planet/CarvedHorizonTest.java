@@ -59,6 +59,45 @@ class CarvedHorizonTest {
         assertEquals(2, mesh(true).quads);
     }
 
+    @Test void aFlatExcavationKeepsItsFloorWhenAllFourRimCornersAreHigher() {
+        var tile = new SurfaceSection();
+        for (int z=0;z<3;z++) for (int x=0;x<3;x++) tile.set(x,z,80,MATERIAL);
+        tile.set(1,1,40,MATERIAL);
+        state.acceptSection(SectionKey.of(0,0,0),tile.toBytes());
+        var actual = mesh(true);
+        assertEquals(17,actual.quads);
+        assertEquals(40,vertex(actual,20,20));
+        assertEquals(40,vertex(actual,28,28));
+        assertEquals(70,vertex(actual,16,16));
+        assertEquals(70,vertex(actual,16,20));
+        assertTrue((actual.colours[8]&0xffffff)<MATERIAL);
+    }
+
+    @Test void aLowerChildStillMovesInsideTheNextRingWhenThePeakIsUnchanged() {
+        var ring = mesh(true).patches.stream().filter(p -> p.pitch()==32).findFirst().orElseThrow();
+        int x = ring.inner().maxX()+32;
+        int u = SectionKey.cellInSection(x,0);
+        long key = SectionKey.of(0,SectionKey.sectionOf(x,0),0);
+        var tile = new SurfaceSection();
+        for (int z=0;z<2;z++) for (int a=0;a<2;a++) tile.set(u+a,z,80,MATERIAL);
+        tile.set(u,0,40,0x995533);
+        state.acceptSection(key,tile.toBytes());
+        var actual = mesh(true);
+        assertEquals(40,vertex(actual,x+8,8));
+        assertEquals(80,vertex(actual,x+24,8));
+        assertEquals(80,vertex(actual,x,0));
+        assertEquals(0xff995533,actual.colours[0]);
+        tile.set(u,0,63,0x123456);
+        state.acceptSection(key,tile.toBytes());
+        var changed = PlanetSurfaceMesh.build(17,0,EYE,0,0,350,Set.of(),List.of(),true,actual,new long[]{key});
+        assertEquals(63,vertex(changed,x+8,8));
+        assertEquals(0xff123456,changed.colours[0]);
+        assertArrayEquals(mesh(true).positions,changed.positions);
+        tile.set(u,0,80,MATERIAL);
+        state.acceptSection(key,tile.toBytes());
+        assertEquals(1,mesh(true).quads,"a repaired flat patch no longer needs extra geometry");
+    }
+
     @Test void flatWorldUsesTheConfiguredLayerAcrossTheSurveyBoundary() {
         var flat = com.terminaldetector.drmd.world.store.EarthRelief.flat(-60, MATERIAL);
         byte[] data = flat.encode();

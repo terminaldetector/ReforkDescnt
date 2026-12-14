@@ -117,6 +117,45 @@ public final class CitadelMountGameTests {
         c.complete();
     }
 
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="citadel-command",tickLimit=180)
+    public void commandLocksFollowIndividualMastsAndClearOnRelease(TestContext c) {
+        var world=c.getWorld();
+        var origin=Vec3d.of(c.getAbsolutePos(new BlockPos(0,90,0))).subtract(73,-7,0);
+        var captain=c.createMockCreativeServerPlayerInWorld();
+        var visitor=c.createMockCreativeServerPlayerInWorld();
+        var command=BlockBodyEntity.createLocal(world,CitadelWing.cells(3),origin);
+        try {
+            captain.setPosition(origin.add(67,-7,7));
+            visitor.setPosition(origin.add(67,-7,-7));
+            var state=new OrbitalStationState();state.started=true;
+            state.access(captain,command,3,()->{});
+            captain.setStackInHand(Hand.OFF_HAND,net.minecraft.item.Items.REDSTONE.getDefaultStack());
+            state.access(captain,command,3,()->{});
+            var tag=new NbtCompound();state.write(tag);
+            var restored=new OrbitalStationState();restored.read(tag);
+            var left=new BlockPos(69,-6,-6);
+            var right=new BlockPos(71,-6,6);
+            var leftDoor=new BlockPos(70,-7,-7);
+            var rightDoor=new BlockPos(70,-7,7);
+            restored.usePassage(visitor,command,3,left);
+            c.assertTrue(!command.getLocalBlock(leftDoor).get(Properties.OPEN),"command lock survives reload");
+            restored.usePassage(captain,command,3,right);
+            c.assertTrue(command.getLocalBlock(rightDoor).get(Properties.OPEN),"captain retains access");
+            c.assertTrue(command.setLocalBlock(new BlockPos(64,24,-11),net.minecraft.block.Blocks.AIR.getDefaultState()),
+                    "remove one antenna");
+            restored.usePassage(visitor,command,3,left);
+            restored.usePassage(visitor,command,3,right);
+            c.assertTrue(command.getLocalBlock(leftDoor).get(Properties.OPEN)
+                    && command.getLocalBlock(rightDoor).get(Properties.OPEN),"only the damaged side yields local control");
+            captain.setSneaking(true);
+            restored.access(captain,command,3,()->{});
+            restored.access(visitor,command,3,()->{});
+            restored.usePassage(captain,command,3,right);
+            c.assertTrue(!command.getLocalBlock(rightDoor).get(Properties.OPEN),"next captain does not inherit restrictions");
+        } finally {command.discard();visitor.discard();captain.discard();}
+        c.complete();
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="citadel-passage",tickLimit=180)
     public void archiveBypassAndWallSwitchFollowPhysicalHatches(TestContext c) {
         var world=c.getWorld();

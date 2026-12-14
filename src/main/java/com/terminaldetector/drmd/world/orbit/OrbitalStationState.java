@@ -34,7 +34,7 @@ final class OrbitalStationState {
     // Two bits per district. A zero mask is also the safe default for pre-circuit saves.
     private int failedCircuits;
     private final UUID[] owners = new UUID[4];
-    private boolean gravityBypass;
+    private boolean gravityBypass, passageLock;
     private final WeakHashMap<ServerPlayerEntity,Integer> briefed = new WeakHashMap<>();
     // Do not hold world references or scan the bridge conduits every five ticks.
     private final long[] revisions = new long[4];
@@ -98,6 +98,7 @@ final class OrbitalStationState {
     private void release(int wing) {
         owners[wing]=null;
         if (wing==0) gravityBypass=false;
+        if (wing==3) passageLock=false;
     }
 
     private static Text label(int wing) {
@@ -121,6 +122,11 @@ final class OrbitalStationState {
     void usePassage(ServerPlayerEntity player,BlockBodyEntity body,int wing,BlockPos local) {
         samplePanel(wing,body);
         if (!online(0) || !online(wing)) notice(player,"offline",label(wing));
+        // The two command masts transmit to independent lanes in the district's
+        // local frame. A severed lane falls back to local operation immediately.
+        else if (passageLock && online(3) && (circuits(3)&(local.getZ()<0?1:2))!=0
+                && !player.getUuid().equals(owners[3]) && !player.getUuid().equals(owners[wing]))
+            notice(player,"lock_denied");
         else if (!CitadelWing.togglePassage(player,body,wing,local)) notice(player,"passage_blocked");
     }
 
@@ -148,6 +154,7 @@ final class OrbitalStationState {
             notice(player,"claim",label(wing));
             notice(player,"service."+wing);
             if(wing==1)notice(player,"dock_hint");
+            if(wing==3)notice(player,"lock_hint");
             return;
         }
         // Keep emergency gravity and local diagnostics available even with the machines down.
@@ -163,6 +170,15 @@ final class OrbitalStationState {
                 readArchive.run();
             }
             case 3 -> {
+                if (player.getOffHandStack().isOf(Items.REDSTONE)) {
+                    if (!passageLock && circuits(3)==0) return;
+                    passageLock=!passageLock;
+                    if (passageLock) notice(player,"lock_enabled",Integer.bitCount(circuits(3)));
+                    else notice(player,"lock_disabled");
+                    return;
+                }
+                if (passageLock) notice(player,"lock_enabled",Integer.bitCount(circuits(3)));
+                notice(player,"lock_hint");
                 for(int i=0;i<4;i++) {
                     if (i!=wing) {
                         if (circuits(wing)==0) continue;
@@ -387,6 +403,7 @@ final class OrbitalStationState {
         station.putInt("failedCircuits",failedCircuits);
         for (int i=0;i<4;i++) if (owners[i]!=null) station.putUuid("districtOwner"+i,owners[i]);
         if (gravityBypass) station.putBoolean("gravityBypass",true);
+        if (passageLock) station.putBoolean("passageLock",true);
         station.putInt("offline",offline);station.putInt("deployed",deployed);
         if (frame != null) {
             var p = frame.pose();
@@ -408,6 +425,7 @@ final class OrbitalStationState {
         for (int i=0;i<4;i++) owners[i]=tag.containsUuid("districtOwner"+i) && (destroyed&(1<<i))==0
                 ? tag.getUuid("districtOwner"+i) : null;
         gravityBypass=owners[0]!=null && tag.getBoolean("gravityBypass");
+        passageLock=owners[3]!=null && tag.getBoolean("passageLock");
         offline=tag.getInt("offline")&15;deployed=tag.getInt("deployed")&15;
         welded = tag.getInt("welded"); broken = tag.getInt("broken");
         if (tag.contains("originX") && tag.contains("qw")) {

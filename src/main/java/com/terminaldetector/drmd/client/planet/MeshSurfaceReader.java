@@ -66,6 +66,13 @@ final class MeshSurfaceReader {
         return relief.flat() || relief.spherical() || estimate == SurfaceSection.NO_HEIGHT ? estimate : (short) Math.max(PlanetMap.SEA_LEVEL, estimate);
     }
 
+    /** No generated fallback. A finer reconstruction needs independent measurements. */
+    SurfaceSection surveyed(int x, int z, int level) {
+        var tile = section(x,z,level);
+        return tile != null && tile.known(SectionKey.cellInSection(x,level),SectionKey.cellInSection(z,level))
+                ? tile : null;
+    }
+
     long relief(int x, int z, int level) {
         var section = section(x, z, level);
         return section == null ? 0L : section.relief(SectionKey.cellInSection(x, level), SectionKey.cellInSection(z, level));
