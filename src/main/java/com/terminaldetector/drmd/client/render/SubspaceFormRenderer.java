@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.client.render;
 
 import com.terminaldetector.drmd.entity.mob.SubspaceFormEntity;
+import com.terminaldetector.drmd.world.subspace.SubspacePass;
 import net.minecraft.client.render.LightmapTextureManager;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
@@ -110,7 +111,7 @@ public final class SubspaceFormRenderer extends EntityRenderer<SubspaceFormEntit
         float age = entity.isAiDisabled() ? 0 : entity.age + delta;
         int ticks = entity.chargeTicks();
         float charge = entity.dashing() ? 1 : ticks <= 0 ? 0
-                : MathHelper.clamp((20 - ticks + delta) / 20f, 0, 1);
+                : MathHelper.clamp((SubspacePass.WINDUP - ticks + delta) / SubspacePass.WINDUP, 0, 1);
         if (!powered) charge = 0;
         float collapse = entity.deathTime == 0 ? 0 : Math.min(.99f, (entity.deathTime + delta) / 20f);
         float spin = (age * (boss ? 1.5f : 2.5f) + entity.getId() * 37f) % 360;

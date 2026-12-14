@@ -12,6 +12,16 @@ class RouteWorkBudgetTest {
         var b=new RouteWorkBudget(2,8,4);var a=new UUID(0,1);var c=new UUID(0,2);var d=new UUID(0,3);
         assertTrue(b.begin(a,0));assertTrue(b.begin(c,0));assertFalse(b.begin(d,0));b.release(a);assertTrue(b.begin(d,0));assertTrue(b.begin(a,21));assertEquals(1,b.activeSearches());
     }
+    @Test void vanishedFrontPilotDoesNotBlockOtherPilotsButAlternatingGoalsRetainTheirTurn() {
+        var b=new RouteWorkBudget(2,8,4,2);
+        var gone=new UUID(0,1);var pilot=new UUID(0,2);
+        assertTrue(b.begin(gone,10));assertTrue(b.begin(pilot,10));
+        assertEquals(0,b.take(pilot,12));
+        assertEquals(4,b.take(pilot,14));
+        assertEquals(1,b.activeSearches());
+        assertTrue(b.begin(gone,14));
+        assertEquals(4,b.take(pilot,16));assertEquals(4,b.take(gone,16));
+    }
     @Test void repeatedRequestsCannotExceedTheWorldBudget() {
         var b=new RouteWorkBudget(2,8,4);var id=new UUID(0,1);assertTrue(b.begin(id,10));int sum=0;for(int i=0;i<100;i++)sum+=b.take(id,10);assertEquals(8,sum);assertEquals(4,b.take(id,11));assertEquals(0,b.take(new UUID(0,2),11));
     }

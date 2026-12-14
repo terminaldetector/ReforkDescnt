@@ -5,7 +5,7 @@
     "Position",
     "Color"
   ],
-  "samplers": [],
+  "samplers": [{"name": "EarthSurvey"}],
   "uniforms": [
     {
       "name": "ModelViewMat",

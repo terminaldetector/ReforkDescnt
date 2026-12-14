@@ -56,7 +56,9 @@ public final class PlanetFloorRenderer {
 		if (!endDim && !overworld) return;
 		if (VoxyCoverage.covers(mc.world)) return;
 		boolean observedOnly = overworld && CubicAvailability.backend(mc.world) != CubicAvailability.Backend.STOCK;
-        boolean dh = overworld && DistantHorizonsCompat.coverage(mc.world) != DistantHorizonsCompat.Coverage.NONE;
+        // Actual DH activity wins over its tick-cached config during a hot toggle.
+        boolean dh = overworld && (DhTerrainCoverage.attempted(mc.world)
+                || DistantHorizonsCompat.coverage(mc.world) != DistantHorizonsCompat.Coverage.NONE);
         if (dh && !observedOnly && !DescentConfig.planetFloorWithDistantHorizons) return;
 		Vec3d cam = ctx.camera().getPos();
 		float observedGround = PlanetClientState.INSTANCE.reliefY((int)Math.floor(cam.x), (int)Math.floor(cam.z));
@@ -82,7 +84,7 @@ public final class PlanetFloorRenderer {
         var dhDepth = dh ? DhTerrainCoverage.depth(mc) : null;
         // The optional stock overlay remains a user choice. Native never draws
         // a second unmasked ground over an unrecognised third-party pass.
-        if (dh && observedOnly && dhDepth == null) return;
+        if (dh && observedOnly && dhDepth == null && !DhTerrainCoverage.skipped(mc.world)) return;
 
 		// Blend toward the orbit-band share by the same alpha the map itself faded in by, so the
 		// reach boost has no seam of its own — it grows in exactly as the map becomes visible.

@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.contraption;
 
 import com.terminaldetector.drmd.DescentPlayerData;
+import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
@@ -94,8 +95,19 @@ public final class BodyBlockInteraction {
         return target(p,from,direction,reach,b->new BodyPose(b.massPosition(),b.rotation()));
     }
     /** Player camera/network angles own interaction aim; animated LivingEntity head yaw may lag.
-     * Keep the existing gravity-aware rotation-vector method, without its head interpolation. */
-    public static Vec3d viewDirection(PlayerEntity player){return player.getRotationVector(player.getPitch(),player.getYaw());}
+     * A rolled pilot's wrench follows the same authoritative ray on the initial hit
+     * and when the door, hatch or terminal independently revalidates the interaction. */
+    public static Vec3d viewDirection(PlayerEntity player) {
+        if (player instanceof ServerPlayerEntity && player.getMainHandStack().isOf(ModWorldBlocks.MECHANISM_WRENCH)) {
+            var data=DescentPlayerData.get(player);
+            if (data.isEnabled() && data.hasShipAttitude()) return data.shipForward(player);
+        }
+        return player.getRotationVector(player.getPitch(),player.getYaw());
+    }
+
+    public static boolean flightControl(BlockState state) {
+        return state.isOf(net.minecraft.block.Blocks.LEVER) || BodyLocalDoors.supports(state) || BodyLocalHatches.supports(state);
+    }
     public static Optional<Target> target(PlayerEntity p,Vec3d from,Vec3d direction,double reach,java.util.function.Function<BlockBodyEntity,BodyPose> pose) {
         return Optional.ofNullable(sight(p,from,direction,reach,pose,false).body());
     }
@@ -132,8 +144,13 @@ public final class BodyBlockInteraction {
     }
     private static Optional<Target> validated(ServerPlayerEntity p,Edit e) {
         if(p.isSpectator()||!p.isAlive()||p.hasVehicle()||!(creative(p)||p.interactionManager.getGameMode()==GameMode.SURVIVAL))return Optional.empty();
+        boolean flightUse=e.action==USE && DescentPlayerData.get(p).isEnabled();
+        if (flightUse && (!p.getMainHandStack().isOf(ModWorldBlocks.MECHANISM_WRENCH)
+                || !DescentPlayerData.get(p).hasShipAttitude() || UfoControlSystem.controls(p)
+                || p.isUsingItem() || !p.getAbilities().allowModifyWorld)) return Optional.empty();
         var target=target(p,p.getEyePos(),viewDirection(p),Math.min(16,p.getBlockInteractionRange()));
         if(target.isEmpty())return Optional.empty();var t=target.get();
+        if(flightUse && !flightControl(t.body().getLocalBlock(t.hit().localBlock()))) return Optional.empty();
         if(!t.body().getUuid().equals(e.body)||t.hit().revision()!=e.revision||!t.hit().localBlock().equals(e.local)
             ||!p.getServerWorld().canPlayerModifyAt(p,BlockPos.ofFloored(t.hit().worldPoint().x(),t.hit().worldPoint().y(),t.hit().worldPoint().z())))return Optional.empty();
         return target;

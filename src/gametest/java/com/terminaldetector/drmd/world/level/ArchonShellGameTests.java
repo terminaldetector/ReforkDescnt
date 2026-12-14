@@ -99,7 +99,18 @@ public final class ArchonShellGameTests {
             int corner=scale.moonEdge()/2-100;
             c.assertTrue(density(terrain,ArchonMoon.CENTER_X+corner,scale.moonCenterY()+corner,corner)>0,scale.id()+" density(terrain,ArchonMoon.CENTER_X+corner,scale.moonCenterY()+corner,corner)>0");
             c.assertTrue(density(terrain,ArchonMoon.CENTER_X,scale.moonTopY(),0)<0,scale.id()+" density(terrain,ArchonMoon.CENTER_X,scale.moonTopY(),0)<0");
-            for(int h=10064;h<scale.moonCenterY();h+=8)
+            var transfer=LunarTransferRoute.of(scale);
+            for(int i=0;i<LunarTransferRoute.STATIONS;i++) {
+                var bench=transfer.repairDeck(i).north(4);
+                int bx=bench.getX(),by=bench.getY(),bz=bench.getZ();
+                c.assertTrue(density(terrain,bx,by,bz)>0 && (i==3 || density(legacy,bx,by,bz)<0),
+                        scale.id()+" only scaled profiles reserve orbital workstations");
+                c.assertTrue(PlanetMaterial.babelBlock(transfer.cell(bx,by,bz)).isOf(Blocks.CRAFTING_TABLE),
+                        scale.id()+" functional workbench");
+                c.assertTrue(density(terrain,ArchonMoon.CENTER_X,by,0)<0,
+                        scale.id()+" corridor clear at "+by);
+            }
+            for(int h=10064;h<scale.moonTopY();h+=8)
                 c.assertTrue(density(terrain,ArchonMoon.CENTER_X,h,0)<0,scale.id()+" density(terrain,ArchonMoon.CENTER_X,h,0)<0");
             c.assertTrue(density(legacy,r+100,cy,0)>0,scale.id()+" density(legacy,r+100,cy,0)>0");
         }

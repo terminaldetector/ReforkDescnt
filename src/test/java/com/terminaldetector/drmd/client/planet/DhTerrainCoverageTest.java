@@ -29,6 +29,32 @@ class DhTerrainCoverageTest {
         assertFalse(frame.ready(world));
     }
 
+    @Test void earlyReturnDiffersFromCancelledOrSplitPasses() {
+        var frame = new DhTerrainCoverage.Frame<Object>();
+        var world = new Object();
+        frame.begin(world);
+        assertFalse(frame.skipped(world));
+        frame.finish(new Object());
+        assertFalse(frame.skipped(world));
+        frame.finish(world);
+        assertTrue(frame.skipped(world));
+
+        frame.begin(world);
+        frame.enter(world);
+        frame.clear(world);
+        frame.enter(world);
+        frame.apply(world);
+        frame.finish(world);
+        assertTrue(frame.attempted(world));
+        assertFalse(frame.skipped(world));
+        assertFalse(frame.ready(world));
+        frame.clear(world);
+        frame.apply(world);
+        assertTrue(frame.ready(world));
+        frame.enter(world);
+        assertFalse(frame.ready(world));
+    }
+
     @Test void leavesLocalOpeningsToNearTerrainAndSmoothlyReachesTheCubicLimit() {
         assertEquals(0f, DhTerrainCoverage.altitudeWeight(9, 128));
         assertEquals(.5f, DhTerrainCoverage.altitudeWeight(96, 128));

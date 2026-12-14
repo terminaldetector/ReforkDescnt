@@ -16,6 +16,7 @@ final class CellLayer extends RenderLayer {
                     .texture(MIPMAP_BLOCK_ATLAS_TEXTURE)
                     .program(new RenderPhase.ShaderProgram(() -> program))
                     .lightmap(ENABLE_LIGHTMAP).overlay(DISABLE_OVERLAY_COLOR).build(false)));
+    private static final CellView DRAW_VIEW = new CellView();
     private static boolean reported;
 
     private CellLayer(RenderLayer nativeLayer) {
@@ -31,7 +32,10 @@ final class CellLayer extends RenderLayer {
             ATLAS.close();
             try {
                 ctx.register(Identifier.of("drmd", "hyrender_cell"),
-                        VertexFormats.POSITION_COLOR_TEXTURE_OVERLAY_LIGHT_NORMAL, shader -> program = shader);
+                        VertexFormats.POSITION_COLOR_TEXTURE_OVERLAY_LIGHT_NORMAL, shader -> {
+                            if (shader.getUniform("CellEye") != null) program = shader;
+                            else DescentMod.LOGGER.warn("HyRender cell shader lacks CellEye, using rigid meshes");
+                        });
             } catch (RuntimeException failure) {
                 DescentMod.LOGGER.warn("HyRender cell shader unavailable, using rigid meshes", failure);
             }
@@ -45,6 +49,10 @@ final class CellLayer extends RenderLayer {
         try {
             // A layer change may flush multiple times in one frame. Submit the exact
             // masks acquired so far before any queued proxy can sample its page.
+            var eye = DRAW_VIEW.perspectiveEye(RenderSystem.getProjectionMatrix(), RenderSystem.getModelViewMatrix());
+            // Only perspective draws are enqueued. Components stay in the same
+            // camera-relative frame as Position, even for distant terrain.
+            if (eye != null) program.getUniform("CellEye").set(eye.x(), eye.y(), eye.z());
             ATLAS.flush();
             RenderSystem.setShaderTexture(1, ATLAS.texture());
             super.draw(buffer);

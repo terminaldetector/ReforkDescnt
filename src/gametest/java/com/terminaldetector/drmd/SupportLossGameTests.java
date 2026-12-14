@@ -229,6 +229,62 @@ public final class SupportLossGameTests {
         });
     }
 
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="support-rebrace",tickLimit=1250)
+    public void aNewBraceStopsPendingSectionsUntilRemoved(TestContext c) {
+        var world = c.getWorld();
+        var base = new BlockPos(-7,141,1536262);
+        var brace = base.up(132);
+        var area = new Box(base).union(new Box(brace.add(1,0,1))).expand(2);
+        var chunks = AiFixtureChunks.request(world,base,1);
+        int[] moved = {-1};
+        long[] heldSince = {-1};
+        c.runAtEveryTick(() -> {
+            try {
+                world.resetIdleTimeout();
+                c.assertTrue(c.getTick()<1240,"waiting for tower transfer");
+                if (moved[0] < 0) {
+                    if (!chunks.entityTicking(base,brace)) return;
+                    world.setBlockState(base.down(),Blocks.BEDROCK.getDefaultState(),2);
+                    for (var p : BlockPos.iterate(base,brace.add(1,-1,1)))
+                        world.setBlockState(p,Blocks.BRICKS.getDefaultState(),2);
+                    world.setBlockState(base.down(),Blocks.AIR.getDefaultState(),3);
+                    moved[0] = 0;
+                    return;
+                }
+                if (moved[0] == 0) {
+                    if (!world.getBlockState(base).isAir()) return;
+                    var first = BodySpatialIndex.query(world,area).stream().filter(BlockBodyEntity::physicsGravity).toList();
+                    moved[0] = first.stream().mapToInt(body -> body.cells().size()).sum();
+                    c.assertTrue(moved[0]>384 && moved[0]<=512,"first section within 128-block span");
+                    first.forEach(BlockBodyEntity::discard);
+                    world.setBlockState(brace,Blocks.BEDROCK.getDefaultState(),2);
+                    heldSince[0] = world.getTime();
+                    return;
+                }
+                long elapsed = world.getTime() - heldSince[0];
+                if (elapsed == 12) {
+                    int retained = 0;
+                    for (var p : BlockPos.iterate(base,brace.add(1,-1,1)))
+                        if (world.getBlockState(p).isOf(Blocks.BRICKS)) retained++;
+                    c.assertTrue(retained + moved[0] == 528,"new brace holds every pending brick");
+                    world.setBlockState(brace,Blocks.AIR.getDefaultState(),3);
+                }
+                if (elapsed < 13 || !world.getBlockState(brace.down()).isAir()) return;
+                var last = BodySpatialIndex.query(world,area).stream().filter(BlockBodyEntity::physicsGravity).toList();
+                int released = last.stream().mapToInt(body -> body.cells().size()).sum();
+                c.assertTrue(released + moved[0] == 528,"each section transferred exactly once");
+                System.out.println("SUPPORT_REBRACE_PASS first=" + moved[0] + " retained=" + released);
+                last.forEach(BlockBodyEntity::discard);
+                chunks.close();
+                c.complete();
+            } catch (Throwable failure) {
+                for (var body : BodySpatialIndex.query(world,area)) body.discard();
+                chunks.close();
+                throw failure;
+            }
+        });
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="canopy-listeners")
     public void leafDecayUpdatesKeepTheirLiveShape(TestContext c) {
         var world=c.getWorld();

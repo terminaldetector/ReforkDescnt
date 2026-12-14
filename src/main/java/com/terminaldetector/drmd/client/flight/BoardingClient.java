@@ -1,6 +1,8 @@
 package com.terminaldetector.drmd.client.flight;
 
 import com.terminaldetector.drmd.DescentPlayerData;
+import com.terminaldetector.drmd.d6.D6PhysicsBody;
+import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.network.BoardingNetworking;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
@@ -23,60 +25,98 @@ public final class BoardingClient {
     private static final BoardingEpochBarrier TRANSFERS=new BoardingEpochBarrier();
     private static Vec3 correction=new Vec3(0,0,0);
     private static boolean jumpHeld;
-    private static BoardingNetworking.BodyState bodySnapshot;
     private static BoardingNetworking.State waitingForShape;
-    private static int snapshotId=-1;
     private static ClientPlayerEntity readyOwner;
     public record BodyView(Vec3 position,Quat rotation) {}
-    private static BodyView beforeView,currentView;
-    private static int viewBody=-1,viewAge=-1;
+
+    // The artificial gravity source, the bearing and a neighbouring deck can all
+    // move independently. Only FIXED joints share an extrapolated rigid frame.
+    private static final Map<Integer,PredictedDeck> ROOTS=new LinkedHashMap<>();
+    private static final Map<Integer,PredictedDeck> MEMBERS=new HashMap<>();
+    private static final class PredictedDeck {
+        final int id;
+        final BoardingNetworking.BodyState snapshot;
+        final boolean required;
+        final Map<Integer,BoardingNetworking.FixedBody> members=new HashMap<>();
+        BodyView previous,current;
+        int age=-1,advanced;
+        D6PhysicsBody dynamics;
+        PredictedDeck(int id, BoardingNetworking.BodyState snapshot, boolean required, PredictedDeck old) {
+            this.id=id;this.snapshot=snapshot;this.required=required;
+            for(var member:snapshot.fixed())members.put(member.id(),member);
+            if(old==null)return;
+            var anchor=members.get(id);var prior=old.members.get(id);
+            if(anchor!=null&&prior!=null&&anchor.uuid().equals(prior.uuid())&&anchor.portalEpoch()==prior.portalEpoch()) {
+                previous=old.previous;current=old.current;age=old.age;
+            }
+        }
+    }
     public static BodyView bodyView(BlockBodyEntity body,float delta) {
-        if(currentView==null||state==null||waitingForShape!=null||viewBody!=snapshotId||snapshotId<0||!fixedReady())return null;
+        var deck=MEMBERS.get(body.getId());
+        if(deck==null||deck.current==null||state==null||waitingForShape!=null||body.getWorld()!=world)return null;
+        var member=deck.members.get(body.getId());
+        if(!matches(body,member))return null;
         double alpha=Math.max(0,Math.min(1,delta));
-        var anchor=new BodyView(beforeView.position().plus(currentView.position().minus(beforeView.position()).scaled(alpha)),
-            com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions.interpolate(beforeView.rotation(),currentView.rotation(),alpha).normalized());
-        if(body.getId()==viewBody)return anchor;
-        var member=fixedBody(body);if(member==null||viewBody!=snapshotId)return null;
+        var anchor=new BodyView(deck.previous.position().plus(deck.current.position().minus(deck.previous.position()).scaled(alpha)),
+            ImmPtlQuaternions.interpolate(deck.previous.rotation(),deck.current.rotation(),alpha).normalized());
+        if(body.getId()==deck.id)return anchor;
         return new BodyView(anchor.position().plus(anchor.rotation().rotate(new Vec3(member.x(),member.y(),member.z()))),
-            com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions.hamiltonProduct(anchor.rotation(),new Quat(member.qx(),member.qy(),member.qz(),member.qw())).normalized());
+            ImmPtlQuaternions.hamiltonProduct(anchor.rotation(),new Quat(member.qx(),member.qy(),member.qz(),member.qw())).normalized());
     }
-    private static boolean matches(BlockBodyEntity body,BoardingNetworking.FixedBody member){return body!=null&&!body.cells().isEmpty()&&body.getUuid().equals(member.uuid())&&body.shapeRevision()==member.shapeRevision();}
-    private static boolean geometryReady(BoardingNetworking.State packet,int anchorId) {
-        if (packet.body()==null) return true;
-        // A large ship can span tracked cubes even when its pivot is no longer in the
-        // vanilla entity lookup. Resolve it through the same index as prediction.
-        var anchor=BodySpatialIndex.find(MinecraftClient.getInstance().world,anchorId).orElse(null);
-        return anchor!=null&&!anchor.cells().isEmpty()&&anchor.shapeRevision()==packet.body().shapeRevision()
-                &&fixedReady(packet.body(),anchorId);
+    private static boolean matches(BlockBodyEntity body,BoardingNetworking.FixedBody member) {
+        return body!=null&&!body.isRemoved()&&!body.cells().isEmpty()&&body.getUuid().equals(member.uuid())
+            &&body.shapeRevision()==member.shapeRevision()&&body.portalEpoch()==member.portalEpoch();
     }
-    private static boolean fixedReady(){return fixedReady(bodySnapshot,snapshotId);}
+    private static boolean geometryReady(BoardingNetworking.State packet) {
+        if(packet.body()==null)return true;
+        if(!fixedReady(packet.body(),packet.primaryId()))return false;
+        for(var deck:packet.decks())if(deck.id()==packet.support()&&!fixedReady(deck.motion(),deck.id()))return false;
+        return true;
+    }
+    private static boolean fixedReady() {
+        for(var deck:ROOTS.values())if(deck.required&&!fixedReady(deck.snapshot,deck.id))return false;
+        return true;
+    }
     private static boolean fixedReady(BoardingNetworking.BodyState snapshot,int anchorId){
-        if(snapshot==null)return true;if(snapshot.fixed()==null)return false;if(snapshot.fixed().isEmpty())return true;
+        if(snapshot.fixed()==null)return false;
         var client=MinecraftClient.getInstance();if(client.world==null)return false;boolean anchor=false;
         for(var member:snapshot.fixed()){
             var body=BodySpatialIndex.find(client.world,member.id()).orElse(null);if(!matches(body,member))return false;
-            if(member.id()==anchorId){if(member.x()*member.x()+member.y()*member.y()+member.z()*member.z()>1e-12||Math.abs(member.qw())<1-1e-6)return false;anchor=true;}
+            if(member.id()==anchorId){
+                if(member.shapeRevision()!=snapshot.shapeRevision()||member.x()*member.x()+member.y()*member.y()+member.z()*member.z()>1e-12||Math.abs(member.qw())<1-1e-6)return false;
+                anchor=true;
+            }
         }return anchor;
     }
-    private static BoardingNetworking.FixedBody fixedBody(BlockBodyEntity body){
-        if(bodySnapshot==null||bodySnapshot.fixed()==null)return null;
-        for(var member:bodySnapshot.fixed())if(member.id()==body.getId()&&matches(body,member))return member;return null;
+    private static void install(BoardingNetworking.State packet){
+        if(epoch!=packet.epoch())ROOTS.clear();
+        var next=new LinkedHashMap<Integer,PredictedDeck>();
+        if(packet.body()!=null) {
+            int id=packet.primaryId();
+            next.put(id,new PredictedDeck(id,packet.body(),true,ROOTS.get(id)));
+            for(var other:packet.decks()) {
+                boolean required=other.id()==packet.support();
+                // An untracked neighbouring hull must never hold up the actual support.
+                if(required||fixedReady(other.motion(),other.id()))
+                    next.put(other.id(),new PredictedDeck(other.id(),other.motion(),required,ROOTS.get(other.id())));
+            }
+        }
+        ROOTS.clear();ROOTS.putAll(next);MEMBERS.clear();
+        for(var deck:ROOTS.values())for(var id:deck.members.keySet())MEMBERS.put(id,deck);
     }
     private static void publishBodyView(ClientPlayerEntity player,java.util.List<BodyMotion> bodies) {
-        // The rendered support and predicted contact must share a timeline even without
-        // artificial gravity. Otherwise a loading stall leaves the visible deck behind
-        // the player while the contact solver already stands on the advanced hull.
-        for(var b:bodies)if(b.id==snapshotId) {
-            var next=new BodyView(b.position(1),b.rotation(1));
-            beforeView=currentView==null||viewBody!=b.id?new BodyView(b.position(0),b.rotation(0)):viewAge==player.age?beforeView:currentView;
-            currentView=next;viewBody=b.id;viewAge=player.age;return;
+        for(var b:bodies) {
+            var deck=ROOTS.get(b.id);if(deck==null||deck.dynamics==null)continue;
+            deck.previous=deck.current==null?new BodyView(b.position(0),b.rotation(0)):deck.age==player.age?deck.previous:deck.current;
+            deck.current=new BodyView(b.position(1),b.rotation(1));deck.age=player.age;
         }
     }
     private static void shapeChanged(BlockBodyEntity body,Vec3 oldCentre) {
-        if(body.getId()!=viewBody||currentView==null)return;
+        var deck=ROOTS.get(body.getId());
+        if(deck==null||deck.current==null||!deck.members.get(body.getId()).uuid().equals(body.getUuid()))return;
         Vec3 delta=body.localCentre().minus(oldCentre);
-        currentView=new BodyView(currentView.position().plus(currentView.rotation().rotate(delta)),currentView.rotation());
-        beforeView=new BodyView(beforeView.position().plus(beforeView.rotation().rotate(delta)),beforeView.rotation());
+        var v=deck.current;deck.current=new BodyView(v.position().plus(v.rotation().rotate(delta)),v.rotation());
+        v=deck.previous;deck.previous=new BodyView(v.position().plus(v.rotation().rotate(delta)),v.rotation());
     }
     private BoardingClient() {}
     public static void register() {
@@ -86,8 +126,8 @@ public final class BoardingClient {
         ClientPlayConnectionEvents.JOIN.register((h,s,c)->{clear();TRANSFERS.reset();BoardingPose.clearClient();readyOwner=null;});
         com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(c->{
             if(waitingForShape!=null&&c.world!=null) {
-                var pending=waitingForShape;int id=pending.pose().gravityOwner()>=0?pending.pose().gravityOwner():pending.support();
-                if(geometryReady(pending,id)){waitingForShape=null;apply(pending);}
+                var pending=waitingForShape;
+                if(geometryReady(pending)){waitingForShape=null;apply(pending);}
             }
             if(c.player!=null&&c.player!=readyOwner&&ClientPlayNetworking.canSend(BoardingNetworking.Ready.ID)) {
                 ClientPlayNetworking.send(new BoardingNetworking.Ready(BoardingNetworking.PROTOCOL));readyOwner=c.player;
@@ -111,7 +151,7 @@ public final class BoardingClient {
     public static DynamicBodyAttachment.State predictedState(int acknowledgment){
         var p=HISTORY.get(acknowledgment);return p==null?null:p.state();
     }
-    public static void clear(){var p=MinecraftClient.getInstance().player;if(p!=null)BoardingPose.clear(p);state=null;world=null;epoch=-1;sequence=0;HISTORY.clear();correction=new Vec3(0,0,0);jumpHeld=false;bodySnapshot=null;waitingForShape=null;snapshotId=-1;beforeView=null;currentView=null;viewBody=-1;viewAge=-1;}
+    public static void clear(){var p=MinecraftClient.getInstance().player;if(p!=null)BoardingPose.clear(p);state=null;world=null;epoch=-1;sequence=0;HISTORY.clear();correction=new Vec3(0,0,0);jumpHeld=false;waitingForShape=null;ROOTS.clear();MEMBERS.clear();}
     /** Vanilla owns an explicit transfer. Retire old corrections and pending geometry;
      * the next server boarding lease has a new epoch and may acquire normally. */
     public static void externalTeleport(){TRANSFERS.retireSeen();clear();}
@@ -133,10 +173,9 @@ public final class BoardingClient {
             }
             TRANSFERS.retireThrough(p.epoch());clear();return;
         }
-        int proposedId=p.pose().gravityOwner()>=0?p.pose().gravityOwner():p.support();
-        if(!geometryReady(p,proposedId)){waitingForShape=p;return;}
+        if(!geometryReady(p)){waitingForShape=p;return;}
         waitingForShape=null;
-        bodySnapshot=p.body();snapshotId=proposedId;
+        install(p);
         if(state==null||epoch!=p.epoch()) {
             world=mc.world;epoch=p.epoch();sequence=p.acknowledgment()+1;HISTORY.clear();correction=new Vec3(0,0,0);
             var origin=new DynamicBodyAttachment.State(BoardingSystem.pure(player.getPos()),velocity,p.grounded(),p.support(),authoritative.frame(),authoritative.gravityOwner());
@@ -192,25 +231,28 @@ public final class BoardingClient {
     }
     private static java.util.List<BodyMotion> nearby(ClientPlayerEntity player,DynamicBodyAttachment.State at,int lead) {
         var bodies=new ArrayList<BodyMotion>();
-        Vec3d shift=BoardingSystem.mc(at.feet()).subtract(player.getPos());
-        var entities=new ArrayList<>(BodySpatialIndex.query(player.getWorld(),player.getBoundingBox().offset(shift)
-            .expand(4+Math.min(8,at.velocity().length()*.05))));
-        if(bodySnapshot!=null&&bodySnapshot.fixed()!=null)for(var member:bodySnapshot.fixed()){
-            var body=BodySpatialIndex.find(player.getWorld(),member.id()).orElse(null);
-            if(matches(body,member)&&!entities.contains(body))entities.add(body);
-        }
-        boolean complete=fixedReady();var anchor=complete?BodySpatialIndex.find(player.getWorld(),snapshotId).orElse(null):null;
-        var trajectory=anchor==null?null:predictedMotion(anchor,lead);
-        var members=new HashMap<Integer,BoardingNetworking.FixedBody>();if(complete&&bodySnapshot!=null&&bodySnapshot.fixed()!=null)for(var member:bodySnapshot.fixed())members.put(member.id(),member);
-        entities.sort(Comparator.comparingInt(BlockBodyEntity::getId));for(var body:entities){
-            var member=members.get(body.getId());
-            if(body==anchor)bodies.add(trajectory);
-            else if(trajectory!=null&&member!=null&&matches(body,member)){
-                var material=new com.terminaldetector.drmd.d6.D6PhysicsBody().withMass(body.physicsMass()).withInertia(body.physics().inertia());
-                bodies.add(BodyMotion.fixed(body.getId(),body.collider(),body.localCentre(),material,body.passengerField(body.passengerGravity()),bodySnapshot.paused(),trajectory,
+        for(var deck:ROOTS.values()) {
+            if(!deck.required&&!fixedReady(deck.snapshot,deck.id)) {
+                deck.dynamics=null;deck.current=null;continue;
+            }
+            var anchor=BodySpatialIndex.find(player.getWorld(),deck.id).orElseThrow();
+            var trajectory=predictedMotion(anchor,lead,deck);
+            bodies.add(trajectory);
+            for(var member:deck.snapshot.fixed()) {
+                if(member.id()==deck.id)continue;
+                var body=BodySpatialIndex.find(player.getWorld(),member.id()).orElseThrow();
+                var material=new D6PhysicsBody().withMass(body.physicsMass()).withInertia(body.physics().inertia());
+                bodies.add(BodyMotion.fixed(body.getId(),body.collider(),body.localCentre(),material,body.passengerField(body.passengerGravity()),deck.snapshot.paused(),trajectory,
                     new Vec3(member.x(),member.y(),member.z()),new Quat(member.qx(),member.qy(),member.qz(),member.qw())));
-            }else bodies.add(predictedMotion(body,lead));
+            }
         }
+        Vec3d shift=BoardingSystem.mc(at.feet()).subtract(player.getPos());
+        for(var body:BodySpatialIndex.query(player.getWorld(),player.getBoundingBox().offset(shift)
+            .expand(4+Math.min(8,at.velocity().length()*.05)))) {
+            var deck=MEMBERS.get(body.getId());
+            if(deck==null||deck.dynamics==null)bodies.add(predictedMotion(body,0,null));
+        }
+        bodies.sort(Comparator.comparingInt(motion->motion.id));
         return bodies;
     }
     private static void orientLook(ClientPlayerEntity player,Quat before,Quat after,int gravityOwner) {
@@ -218,21 +260,27 @@ public final class BoardingClient {
         var angles=com.terminaldetector.drmd.client.portal.PortalTransform.vectorToYawPitch(look);
         player.setYaw((float)angles.yawDegrees());player.setPitch((float)angles.pitchDegrees());
     }
-    private static BodyMotion predictedMotion(BlockBodyEntity body,int ticks) {
-        var snapshot=body.getId()==snapshotId?bodySnapshot:null;
-        var p=new com.terminaldetector.drmd.d6.D6PhysicsBody().withLimits(com.terminaldetector.drmd.physics.collision.BodyStepBudget.MAX_LINEAR_SPEED,2).withMass(body.physicsMass()).withInertia(body.physics().inertia());
-        if(snapshot!=null)p.withPosition(new Vec3(snapshot.x(),snapshot.y(),snapshot.z()))
-            .withRotation(new Quat(snapshot.qx(),snapshot.qy(),snapshot.qz(),snapshot.qw()))
-            .withLinearVelocity(new Vec3(snapshot.vx(),snapshot.vy(),snapshot.vz()))
-            .withAngularMomentum(new Vec3(snapshot.lx(),snapshot.ly(),snapshot.lz()));
-        else p.withPosition(body.massPosition()).withRotation(body.rotation())
-            .withLinearVelocity(body.physics().linearVelocity()).withAngularMomentum(body.physics().angularMomentum());
+    private static BodyMotion predictedMotion(BlockBodyEntity body,int ticks,PredictedDeck deck) {
+        var snapshot=deck==null?null:deck.snapshot;
         boolean paused=snapshot==null?body.boardingMotionPaused():snapshot.paused();
-        // The actor replays the complete bounded input history. Its support must advance
-        // through that SAME history; a four-tick hull cap leaves the actor and its visible
-        // deck in different times after a load/render stall.
-        int lead=snapshot==null?0:Math.min(BoardingNetworking.PREDICTION_HISTORY,ticks);if(!paused)for(int i=0;i<lead;i++)p.step(.05);
+        int lead=deck==null?0:Math.min(BoardingNetworking.PREDICTION_HISTORY,ticks);
+        // Advance the same temporary dynamics across consecutive inputs. This keeps
+        // the previous passenger reaction and avoids replaying a triangular number
+        // of free-flight steps. A fresh acknowledgment always starts a new trajectory.
+        var p=deck==null||deck.advanced!=lead?null:deck.dynamics;
+        if(p==null) {
+            p=new D6PhysicsBody().withLimits(com.terminaldetector.drmd.physics.collision.BodyStepBudget.MAX_LINEAR_SPEED,2)
+                .withMass(body.physicsMass()).withInertia(body.physics().inertia());
+            if(snapshot!=null)p.withPosition(new Vec3(snapshot.x(),snapshot.y(),snapshot.z()))
+                .withRotation(new Quat(snapshot.qx(),snapshot.qy(),snapshot.qz(),snapshot.qw()))
+                .withLinearVelocity(new Vec3(snapshot.vx(),snapshot.vy(),snapshot.vz()))
+                .withAngularMomentum(new Vec3(snapshot.lx(),snapshot.ly(),snapshot.lz()));
+            else p.withPosition(body.massPosition()).withRotation(body.rotation())
+                .withLinearVelocity(body.physics().linearVelocity()).withAngularMomentum(body.physics().angularMomentum());
+            if(!paused)for(int i=0;i<lead;i++)p.step(.05);
+        }
         Vec3 from=p.position();Quat before=p.rotation();if(!paused)p.step(.05);
+        if(deck!=null){deck.dynamics=p;deck.advanced=lead+1;}
         Vec3 gravity=snapshot==null?body.passengerGravity():new Vec3(snapshot.gx(),snapshot.gy(),snapshot.gz());
         return new BodyMotion(body.getId(),body.collider(),body.localCentre(),from,before,p.position(),p.rotation(),p,body.passengerField(gravity),paused);
     }

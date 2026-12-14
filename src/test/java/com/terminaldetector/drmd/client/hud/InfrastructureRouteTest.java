@@ -55,4 +55,24 @@ class InfrastructureRouteTest {
         assertEquals(new InfrastructureRoute.Bearing(3,4,-12),upright);
         assertEquals(new InfrastructureRoute.Bearing(-4,3,-12),rolled);
     }
+
+    @Test void serviceDecksAndAllLunarBaysReachTheOppositePoleAndEarth() {
+        for (var scale:PlanetScale.values()) {
+            for (var target:InfrastructureRoute.Transfer.values()) {
+                if (target==InfrastructureRoute.Transfer.SHAFT) break;
+                var route=new InfrastructureRoute(scale,target);
+                for (var start:new Vec3d[]{new Vec3d(0,128,0),new Vec3d(2048,scale.moonTopY()+100,0),
+                        new Vec3d(1792,11000,0)}) {
+                    var leg=route.guide(start);
+                    for (int i=0; i<28 && !leg.arrived(); i++) {
+                        var next=route.guide(leg.next().point());
+                        assertTrue(next.remaining()<leg.remaining(),target.name());
+                        leg=next;
+                    }
+                    assertTrue(leg.arrived(),target.name());
+                    assertEquals(target,leg.next().transfer());
+                }
+            }
+        }
+    }
 }

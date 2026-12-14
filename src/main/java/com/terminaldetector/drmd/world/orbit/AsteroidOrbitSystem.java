@@ -258,7 +258,8 @@ public final class AsteroidOrbitSystem {
     /** This hook runs only for the existing lever interaction. Ordinary switches
      * outside the four authored physical assemblies retain vanilla handling. */
     public static boolean useTerminal(ServerPlayerEntity player, BlockBodyEntity body, BlockPos local) {
-        if (!local.equals(CitadelWing.switchPos(0)) || !player.getMainHandStack().isOf(ModWorldBlocks.MECHANISM_WRENCH))
+        boolean passage=CitadelWing.passageSwitch(body,local);
+        if (!passage && (!local.equals(CitadelWing.switchPos(0)) || !player.getMainHandStack().isOf(ModWorldBlocks.MECHANISM_WRENCH)))
             return false;
         var world=player.getServerWorld();
         if (!world.getServer().isOnThread() || body.getWorld()!=world || !eligible(world)) return false;
@@ -278,7 +279,8 @@ public final class AsteroidOrbitSystem {
         var dock=c.byId.get(c.stationId);
         if (!dock.station.started || c.byId.get(body.getUuid()).record.phase()!=AsteroidOrbitRecord.Phase.PHYSICAL)
             return true;
-        dock.station.access(player,body,wing,()->readArchive(world,c,player,
+        if (passage) dock.station.usePassage(player,body,wing,local);
+        else dock.station.access(player,body,wing,()->readArchive(world,c,player,
                 BlockPos.ofFloored(body.localToWorld(Vec3d.ofCenter(local)))));
         dock.markDirty();
         return true;
@@ -366,6 +368,8 @@ public final class AsteroidOrbitSystem {
         var catalogue = catalogue(world);
         var station = catalogue.byId.get(catalogue.stationId);
         sampleStation(world,catalogue);
+        if (world.getTime()%ATTEMPT_INTERVAL==0 && station.station.updateWelds(world, catalogue.stationId,
+                catalogue.engineeringId, catalogue.stationPages)) station.markDirty();
         if (station.station.sample(world, catalogue.stationPages)) station.markDirty();
         if(station.station.updateDistricts(world,catalogue.stationPages,
             id->catalogue.byId.get(id).record.phase()==AsteroidOrbitRecord.Phase.DESTROYED))station.markDirty();
@@ -375,7 +379,6 @@ public final class AsteroidOrbitSystem {
                     return frame == null ? OrbitalBeltSector.LASER_DOCK.poseAt(station.record, world.getTime()) : frame.sample(world.getTime());
                 } : null)) station.markDirty();
         if (world.getTime() % ATTEMPT_INTERVAL != 0) return;
-        if (station.station.updateWelds(world, catalogue.stationId, catalogue.engineeringId, catalogue.stationPages)) station.markDirty();
         if (world.getPlayers().isEmpty()) return;
         var saved = saved(world);
         if (orbiting(world, saved)) {

@@ -4,6 +4,8 @@ import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.network.BoardingNetworking;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
+import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
+import com.terminaldetector.drmd.physics.collision.BodyBounds;
 import com.terminaldetector.drmd.world.gravity.FootGravitySystem;
 import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
 import com.terminaldetector.drmd.forge.networking.v1.*;
@@ -13,7 +15,7 @@ import net.minecraft.util.math.*;
 import java.lang.ref.WeakReference;
 import java.util.*;
 
-/** Authoritative first boarding runtime: world-UP walking, only on genuine compound contacts. */
+/** Authoritative boarding and passenger motion on moving compound colliders. */
 public final class BoardingSystem {
     private record Previous(WeakReference<ServerWorld> world,Vec3 feet) {}
     private static final class Lease {
@@ -301,16 +303,72 @@ public final class BoardingSystem {
         var out=new ArrayList<BoardingNetworking.FixedBody>();Quat inverse=anchor.rotation().inverse();Vec3 origin=anchor.massPosition();
         for(var body:bodies.values()) {
             Vec3 relative=inverse.rotate(body.massPosition().minus(origin));Quat turn=com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions.hamiltonProduct(inverse,body.rotation()).normalized();
-            try{out.add(new BoardingNetworking.FixedBody(body.getId(),body.getUuid(),body.shapeRevision(),relative.x(),relative.y(),relative.z(),turn.x(),turn.y(),turn.z(),turn.w()));}
+            try{out.add(new BoardingNetworking.FixedBody(body.getId(),body.getUuid(),body.shapeRevision(),body.portalEpoch(),relative.x(),relative.y(),relative.z(),turn.x(),turn.y(),turn.z(),turn.w()));}
             catch(IllegalArgumentException invalid){return null;}
         }
         out.sort(Comparator.comparingInt(BoardingNetworking.FixedBody::id));return List.copyOf(out);
     }
+    // The gravity generator, the bearing surface and the surface under the next
+    // footstep can all be moving independently. Resolve them in the same world tick,
+    // after reactions, rather than mixing the owner pose with a vanilla entity lerp.
+    public static BoardingNetworking.State snapshot(ServerWorld world,int epoch,int sequence,boolean active,
+                                                      DynamicBodyAttachment.State s) {
+        int root=s.gravityOwner()>=0?s.gravityOwner():s.support();
+        var primary=active && root>=0?bodySnapshot(world,root):null;
+        var decks=primary==null || primary.fixed()==null?List.<BoardingNetworking.Deck>of():otherDecks(world,s,primary);
+        return new BoardingNetworking.State(epoch,sequence,active,s.support(),
+                s.feet().x(),s.feet().y(),s.feet().z(),s.velocity().x(),s.velocity().y(),s.velocity().z(),s.grounded(),
+                new BoardingNetworking.PassengerPose(s.frame().x(),s.frame().y(),s.frame().z(),s.frame().w(),s.gravityOwner()),
+                primary,world.getRegistryKey().getValue(),decks);
+    }
+
+    private static List<BoardingNetworking.Deck> otherDecks(ServerWorld world,DynamicBodyAttachment.State s,
+                                                            BoardingNetworking.BodyState primary) {
+        BoardingNetworking.Deck bearing=null;
+        if (s.support()>=0 && !primary.contains(s.support())) {
+            var actual=bodySnapshot(world,s.support());
+            if (actual==null) return List.of();
+            bearing=new BoardingNetworking.Deck(s.support(),actual);
+            if (actual.fixed()==null) return List.of(bearing);
+        }
+        // The preview is optional. Use a short reach in the real collider BVH.
+        // Large padded gravity volumes alone are not a neighbouring deck.
+        Vec3 feet=s.feet();
+        double reach=1.5,nearest=reach*reach;
+        var area=new Box(mc(feet),mc(feet)).expand(reach);
+        var pad=new Vec3(reach,reach,reach);
+        int next=-1;
+        for(var body:BodySpatialIndex.query(world,area)) {
+            int id=body.getId();
+            if(primary.contains(id) || bearing!=null && bearing.motion().contains(id)) continue;
+            var local=body.localCentre().plus(body.rotation().inverse().rotate(feet.minus(body.massPosition())));
+            var bounds=new BodyBounds(local.minus(pad),local.plus(pad));
+            for(var shape:body.collider().query(bounds)) {
+                double distance=distanceSquared(local,shape);
+                // The spatial index returns increasing IDs for stable equal-distance ties.
+                if(distance<nearest) {nearest=distance;next=id;}
+            }
+        }
+        if(next>=0) {
+            var candidate=bodySnapshot(world,next);
+            if(candidate!=null && candidate.fixed()!=null && candidate.fixed().size()<=8) {
+                var step=new BoardingNetworking.Deck(next,candidate);
+                return bearing==null?List.of(step):List.of(bearing,step);
+            }
+        }
+        return bearing==null?List.of():List.of(bearing);
+    }
+
+    private static double distanceSquared(Vec3 point,BodyBounds bounds) {
+        double x=point.x()-Math.clamp(point.x(),bounds.min().x(),bounds.max().x());
+        double y=point.y()-Math.clamp(point.y(),bounds.min().y(),bounds.max().y());
+        double z=point.z()-Math.clamp(point.z(),bounds.min().z(),bounds.max().z());
+        return x*x+y*y+z*z;
+    }
+
     private static void sync(ServerPlayerEntity p,Lease l,boolean active) {
         if(p.networkHandler==null||!ServerPlayNetworking.canSend(p,BoardingNetworking.State.ID))return;
-        var s=l.state;var snapshot=active?bodySnapshot(p.getServerWorld(),s.gravityOwner()>=0?s.gravityOwner():s.support()):null;
-        ServerPlayNetworking.send(p,new BoardingNetworking.State(l.epoch,l.sequence,active,s.support(),s.feet().x(),s.feet().y(),s.feet().z(),
-            s.velocity().x(),s.velocity().y(),s.velocity().z(),s.grounded(),new BoardingNetworking.PassengerPose(s.frame().x(),s.frame().y(),s.frame().z(),s.frame().w(),s.gravityOwner()),snapshot,p.getWorld().getRegistryKey().getValue()));
+        ServerPlayNetworking.send(p,snapshot(p.getServerWorld(),l.epoch,l.sequence,active,l.state));
     }
     public static Vec3 pure(Vec3d v){return new Vec3(v.x,v.y,v.z);}
     public static Vec3d mc(Vec3 v){return new Vec3d(v.x(),v.y(),v.z());}

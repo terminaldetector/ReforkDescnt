@@ -28,6 +28,8 @@ final class OrbitalStationState {
     AsteroidOrbitSystem.BeltStationFrame frame;
     private int welded, broken;
     private int offline, deployed;
+    // Two bits per district. A zero mask is also the safe default for pre-circuit saves.
+    private int failedCircuits;
     private final UUID[] owners = new UUID[4];
     private boolean gravityBypass;
     private final WeakHashMap<ServerPlayerEntity,Integer> briefed = new WeakHashMap<>();
@@ -38,7 +40,12 @@ final class OrbitalStationState {
     private static final Vec3 DECK_GRAVITY=new Vec3(0,-4,0), ZERO=new Vec3(0,0,0);
     private static final int FIRST_WING=OrbitalStationPage.COUNT+1;
 
-    boolean gridOnline(){return online(0)&&online(3);}
+    int circuits(int wing) { return ~(failedCircuits >>> (wing*2)) & 3; }
+
+    // House power and deck gravity are independent of autonomous operation.
+    boolean gridOnline(){
+        return online(0) && online(3) && owners[3]==null && circuits(0)!=0 && circuits(3)!=0;
+    }
     private boolean online(int wing){
         int severed=1<<(FIRST_WING+wing-1);
         return (broken&(severed|((1<<CitadelMount.PAGE)-1)))==0&&(offline&(1<<wing))==0;
@@ -64,14 +71,19 @@ final class OrbitalStationState {
         revisions[wing]=body.shapeRevision();
         indicatorDirty[wing]=true;
         var previous=owners[wing];
-        int old=offline;
+        int old=offline, oldCircuits=failedCircuits;
+        for (int lane=0;lane<2;lane++) {
+            int bit=1<<(wing*2+lane);
+            if (CitadelPlant.fault(body,wing,lane)==null) failedCircuits&=~bit;
+            else failedCircuits|=bit;
+        }
         if (CitadelWing.fed(body,wing)) offline&=~(1<<wing);
         else {
             offline|=1<<wing;
             // Loss of generation is temporary. A removed terminal itself loses its credentials.
             if (!CitadelWing.panel(body,wing)) release(wing);
         }
-        return old!=offline || previous!=owners[wing];
+        return old!=offline || oldCircuits!=failedCircuits || previous!=owners[wing];
     }
 
     boolean rememberPanel(int wing,BlockBodyEntity body) {
@@ -93,6 +105,22 @@ final class OrbitalStationState {
         player.sendMessage(Text.translatable("citadel.drmd."+key,values),false);
     }
 
+    private void reportFaults(ServerPlayerEntity player, int wing, BlockBodyEntity body) {
+        if (circuits(wing)==3 || (destroyed & (1<<wing))!=0) return;
+        notice(player,"circuits",Text.translatable("citadel.drmd.machine."+wing),Integer.bitCount(circuits(wing)));
+        if (body==null) return;
+        for (int lane=0;lane<2;lane++) {
+            var part=CitadelPlant.fault(body,wing,lane);
+            if (part!=null) notice(player,"repair_at",part.material().getName(),part.cell().toShortString());
+        }
+    }
+
+    void usePassage(ServerPlayerEntity player,BlockBodyEntity body,int wing,BlockPos local) {
+        samplePanel(wing,body);
+        if (!online(0) || !online(wing)) notice(player,"offline",label(wing));
+        else if (!CitadelWing.togglePassage(player,body,wing,local)) notice(player,"passage_blocked");
+    }
+
     /** Access is acquired in person. Repeated use services the selected function.
      * Power cycling and releasing a claim never reset the one-shot garrison budget. */
     void access(ServerPlayerEntity player, BlockBodyEntity body, int wing, Runnable readArchive) {
@@ -111,24 +139,31 @@ final class OrbitalStationState {
             notice(player,"offline",label(wing));
             return;
         }
+        reportFaults(player,wing,body);
         if(owners[wing]==null) {
             owners[wing]=actor;
             notice(player,"claim",label(wing));
             notice(player,"service."+wing);
             return;
         }
+        // Keep emergency gravity and local diagnostics available even with the machines down.
+        if ((wing==1 || wing==2) && circuits(wing)==0) return;
         switch(wing) {
             case 0 -> {
                 gravityBypass=!gravityBypass;
                 notice(player,gravityBypass?"gravity_off":"gravity_on");
             }
-            case 1 -> service(player);
+            case 1 -> service(player,Integer.bitCount(circuits(wing)));
             case 2 -> {
-                if(!CitadelWing.openBypass(player,body)) notice(player,"blocked");
+                if(!CitadelWing.openBypass(player,body,circuits(wing))) notice(player,"blocked");
                 readArchive.run();
             }
             case 3 -> {
                 for(int i=0;i<4;i++) {
+                    if (i!=wing) {
+                        if (circuits(wing)==0) continue;
+                        reportFaults(player,i,null);
+                    }
                     String status=districtStatus(i).toLowerCase(java.util.Locale.ROOT);
                     notice(player,"report",label(i),Text.translatable("citadel.drmd.state."+status),
                             Text.translatable("citadel.drmd."+((deployed&(1<<i))!=0?"deployed":"standby")));
@@ -137,7 +172,7 @@ final class OrbitalStationState {
         }
     }
 
-    private static void service(ServerPlayerEntity player) {
+    private static void service(ServerPlayerEntity player,int lines) {
         var tool=player.getOffHandStack();
         if (tool.getCount()!=1 || !tool.isDamageable() || !tool.isDamaged()) {
             notice(player,"service.1");
@@ -150,7 +185,7 @@ final class OrbitalStationState {
             if (slot==36) { notice(player,"need_iron"); return; }
             inventory.getStack(slot).decrement(1);
         }
-        int restored=Math.min(tool.getDamage(),Math.clamp(tool.getMaxDamage()/4,1,128));
+        int restored=Math.min(tool.getDamage(),Math.clamp(tool.getMaxDamage()/(lines==2?4:8),1,64*lines));
         tool.setDamage(tool.getDamage()-restored);
         inventory.markDirty();
         player.currentScreenHandler.sendContentUpdates();
@@ -177,7 +212,10 @@ final class OrbitalStationState {
         if(!started||pages.size()<FIRST_WING+4)return false;
         int previous=offline,previousGuards=deployed,previousBreaks=broken,previousLost=this.destroyed;
         boolean changed=false;
-        if(destroyed.test(pages.get(CitadelMount.PAGE)))broken|=1<<(CitadelMount.PAGE-1);
+        // A destroyed segment below the hub cannot carry the bus even if it was never
+        // welded while the player was nearby. No chunk loads to inspect absent parts.
+        for (int page=1;page<=CitadelMount.PAGE;page++)
+            if(destroyed.test(pages.get(page))) broken|=1<<(page-1);
         for(int i=0;i<4;i++){
             int bit=1<<i;
             var id=pages.get(FIRST_WING+i);
@@ -194,18 +232,19 @@ final class OrbitalStationState {
             var gravity=active&&!gravityBypass?DECK_GRAVITY:ZERO;
             if(!gravity.equals(body.passengerGravity()))body.setPassengerGravity(gravity);
             if(indicatorDirty[i] || (previousIndicator&(1<<i))!=(lost&(1<<i))) {
-                CitadelWing.indicate(body,active);
+                CitadelWing.indicate(body,active,circuits(i));
                 indicatorDirty[i]=false;
             }
-            if(!active || owners[i]!=null || owners[1]!=null || owners[3]!=null
+            if(!active || owners[i]!=null || owners[1]!=null || circuits(1)==0
                     ||!online(1)||!gridOnline()||(deployed&(1<<i))!=0
-                    ||world.getDifficulty()==Difficulty.PEACEFUL||world.getTime()%40!=0||body.boardingMotionPaused())continue;
+                    ||world.getDifficulty()==Difficulty.PEACEFUL||world.getTime()%(circuits(1)==3?40:80)!=0||body.boardingMotionPaused())continue;
             var bay=CitadelWing.guardPos(i);
             if(body.getLocalBlock(bay.down()).isAir())continue;
             var pos=body.localToWorld(Vec3d.ofCenter(bay).add(0,1.5,0));
+            int range=24*Integer.bitCount(circuits(3));
             boolean approached=world.getPlayers().stream().anyMatch(player->{
                 var mode=player.interactionManager.getGameMode();
-                return (mode==GameMode.SURVIVAL||mode==GameMode.ADVENTURE)&&player.isAlive()&&player.squaredDistanceTo(pos)<48*48;
+                return (mode==GameMode.SURVIVAL||mode==GameMode.ADVENTURE)&&player.isAlive()&&player.squaredDistanceTo(pos)<range*range;
             });
             if(!approached||!world.shouldTickEntity(BlockPos.ofFloored(pos)))continue;
             var guard=i==2?ModEntities.SCANNER.create(world):ModEntities.ORB.create(world);
@@ -316,6 +355,7 @@ final class OrbitalStationState {
         station.putInt("welded", welded);
         station.putInt("broken", broken);
         station.putInt("destroyed",destroyed);
+        station.putInt("failedCircuits",failedCircuits);
         for (int i=0;i<4;i++) if (owners[i]!=null) station.putUuid("districtOwner"+i,owners[i]);
         if (gravityBypass) station.putBoolean("gravityBypass",true);
         station.putInt("offline",offline);station.putInt("deployed",deployed);
@@ -334,6 +374,7 @@ final class OrbitalStationState {
         if (tag.getInt("layout") != 1) return;
         started = true;
         destroyed=tag.getInt("destroyed")&15;
+        failedCircuits=tag.getInt("failedCircuits")&255;
         Arrays.fill(entities,-1);
         for (int i=0;i<4;i++) owners[i]=tag.containsUuid("districtOwner"+i) && (destroyed&(1<<i))==0
                 ? tag.getUuid("districtOwner"+i) : null;

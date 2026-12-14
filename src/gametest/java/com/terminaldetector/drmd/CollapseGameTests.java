@@ -60,6 +60,13 @@ public final class CollapseGameTests {
         for(int y=0;y<5;y++)world.setBlockState(root.up(y),Blocks.BRICKS.getDefaultState());
         world.setBlockState(root.up(2).west(),Blocks.CHEST.getDefaultState());
         ctx.assertTrue(StructureCollapse.rocketCut(world,root,Vec3d.ofCenter(root),new Vec3d(1,0,0),80)==null,"attached structure rejected");
-        ctx.assertTrue(world.getBlockState(root.up()).isOf(Blocks.BRICKS) && world.getBlockState(root.up(2).west()).isOf(Blocks.CHEST),"reject before mutation");ctx.complete();
+        ctx.assertTrue(world.getBlockState(root.up()).isOf(Blocks.BRICKS) && world.getBlockState(root.up(2).west()).isOf(Blocks.CHEST),"reject before mutation");
+        world.setBlockState(root.up(2).west(),Blocks.AIR.getDefaultState());
+        world.setBlockState(root.up(5),Blocks.OAK_PLANKS.getDefaultState());
+        ctx.assertTrue(StructureCollapse.rocketCut(world,root,Vec3d.ofCenter(root),new Vec3d(1,0,0),80)==null,"a different roof palette still bears on the column");
+        for(int y=0;y<5;y++)world.setBlockState(root.up(y),Blocks.OAK_LOG.getDefaultState());
+        ctx.assertTrue(StructureCollapse.rocketCut(world,root,Vec3d.ofCenter(root),new Vec3d(1,0,0),80)==null,"village post is not an isolated tree");
+        ctx.assertTrue(world.getBlockState(root.up(4)).isOf(Blocks.OAK_LOG) && world.getBlockState(root.up(5)).isOf(Blocks.OAK_PLANKS),"beam and roof remain in the same ownership");
+        ctx.complete();
     }
 }

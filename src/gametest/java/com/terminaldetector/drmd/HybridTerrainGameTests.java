@@ -23,6 +23,42 @@ import net.minecraft.world.GameMode;
 @GameTestPrefix("drmd.hybridterraingametests")
 public class HybridTerrainGameTests {
     @GameTest(templateName = EMPTY_STRUCTURE)
+    public void flightWindowReusesOnlyOneCaptureAndPreservesOccupiedVolume(TestContext ctx) {
+        var world = ctx.getWorld();
+        var origin = ctx.getAbsolutePos(new BlockPos(4, 4, 4));
+        var stone = Blocks.STONE.getDefaultState();
+        for (var p : BlockPos.iterate(origin.add(-3, -1, -2), origin.add(3, 2, 2)))
+            world.setBlockState(p, stone, 2);
+        var edge = origin.add(-3, 1, 1);
+        world.setBlockState(edge, Blocks.AIR.getDefaultState(), 2);
+        world.setBlockState(origin.add(-3, 0, -1), Blocks.OAK_LOG.getDefaultState(), 2);
+        world.setBlockState(origin.add(3, 0, 0), Blocks.STONE_STAIRS.getDefaultState(), 2);
+        var cut = origin.add(3, 1, 1);
+        ctx.assertTrue(CarvedBlock.replace(world, cut, stone, MicroGrid.clear(MicroGrid.FULL, 0, 2, 1)) != null,
+                "damaged stone adjacent to route");
+        int[] reads = {0};
+        var window = new HybridTerrain.CollisionWindow(world, p -> {
+            reads[0]++;
+            return world.getBlockState(p);
+        }, origin.getY(), origin.getY()+1, origin.getZ()-1, origin.getZ()+1);
+        for (int x=-2; x<=2; x++) for (int y=0; y<=1; y++) for (int z=-1; z<=1; z++) {
+            var p = origin.add(x, y, z);
+            var a = window.shape(stone, p);
+            var b = NaturalGeometry.shape(stone, world, p);
+            ctx.assertTrue(!net.minecraft.util.shape.VoxelShapes.matchesAnywhere(a, b,
+                    net.minecraft.util.function.BooleanBiFunction.NOT_SAME), "surface volume differs at " + p);
+        }
+        ctx.assertTrue(reads[0] <= 7*4*5, "each halo position sampled at most once during the sweep");
+        world.setBlockState(origin.up(), Blocks.AIR.getDefaultState(), 2);
+        var next = new HybridTerrain.CollisionWindow(world, world::getBlockState,
+                origin.getY(), origin.getY(), origin.getZ(), origin.getZ());
+        ctx.assertTrue(next.shape(stone, origin) == NaturalGeometry.shape(stone, world, origin),
+                "next capture reads an opening immediately");
+        DescentMod.LOGGER.info("HYRENDER_WINDOW_PASS blocks=30 reads={} separateReads=780", reads[0]);
+        ctx.complete();
+    }
+
+    @GameTest(templateName = EMPTY_STRUCTURE)
     public void foliageDecayStatesHideOnlyMaterialThatStillTouches(TestContext ctx) {
         var world = ctx.getWorld();
         var origin = ctx.getAbsolutePos(new BlockPos(4, 5, 4));

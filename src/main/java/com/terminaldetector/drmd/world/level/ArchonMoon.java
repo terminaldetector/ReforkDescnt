@@ -68,6 +68,22 @@ public final class ArchonMoon {
         return routeWall(x,y,z,CENTER_Y);
     }
 
+    static int junctionCount() { return JUNCTIONS.length; }
+
+    static int junctionY(int centerY, int index) {
+        int height = JUNCTIONS[index].height;
+        int base = ContinuumAltitudeProfile.MOON_BASE_Y;
+        return base + (height == 96 ? 96 : (int)((long)height * (centerY-base) / RADIUS));
+    }
+
+    /** Only scaled profiles have a far-side entrance. Keep the original core
+     * hatch and the reactor gallery on the positive side of the midplane. */
+    static double polarWall(int x, int y, int z, int centerY) {
+        if (y<=centerY) return routeWall(x,y,z,centerY);
+        double upper = routeWall(x,2*centerY-y,z,centerY);
+        return y>centerY+48 ? upper : Math.min(upper,routeWall(x,y,z,centerY));
+    }
+
     static double routeWall(int x, int y, int z, int centerY) {
         int dx = x - CENTER_X, dz = z - CENTER_Z, h = y - ContinuumAltitudeProfile.MOON_BASE_Y;
         if (Math.abs(dx) > 112 || Math.abs(dz) > 112 || y > centerY + 48) return 128;
@@ -76,10 +92,9 @@ public final class ArchonMoon {
         int station = Math.floorMod(h, 128);
         double boreRadius = h < 32 ? 16 : 16 + Math.min(4, Math.min(station, 128 - station) * .25);
         double wall = Math.max(radius - boreRadius, y - centerY - 20);
-        for (var bay : JUNCTIONS) {
-            int lunarRadius = centerY - ContinuumAltitudeProfile.MOON_BASE_Y;
-            int level = bay.height == 96 ? 96 : (int)((long)bay.height * lunarRadius / RADIUS);
-            int vertical = Math.abs(h - level);
+        for (int i=0; i<JUNCTIONS.length; i++) {
+            var bay = JUNCTIONS[i];
+            int vertical = Math.abs(y - junctionY(centerY,i));
             if (vertical > bay.halfHeight + 20) continue;
             int along = bay.east ? dx : dz;
             int across = bay.east ? dz : dx;

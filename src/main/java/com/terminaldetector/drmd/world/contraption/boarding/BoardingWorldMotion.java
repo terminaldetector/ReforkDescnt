@@ -6,6 +6,7 @@ import com.terminaldetector.drmd.physics.collision.*;
 import com.terminaldetector.drmd.world.access.*;
 import com.terminaldetector.drmd.world.geometry.BoundedHybridShape;
 import com.terminaldetector.drmd.world.geometry.NaturalGeometry;
+import com.terminaldetector.drmd.world.geometry.HybridTerrain;
 import com.terminaldetector.drmd.world.geometry.OrganicBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import net.minecraft.block.ShapeContext;
@@ -136,6 +137,7 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
             // loading fence, not terrain: it must not consume the suit integrator momentum.
             if(nativeFlight&&!full)unknown.add(new BodyBounds(new Vec3(x*16.0-1,y*16.0-1,z*16.0-1),new Vec3(x*16.0+17,y*16.0+17,z*16.0+17)));
         }
+        HybridTerrain.CollisionWindow terrain=null;
         boolean overflow=false;
         var pos=new BlockPos.Mutable();
         var context=ShapeContext.of(player);
@@ -157,7 +159,15 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
             if (sweep != null && !sweep.intersects(x-.5,y-.5,z-.5,x+1.5,y+1.5,z+1.5)
                     && (stateAt.getBlock() instanceof OrganicBlock || stateAt.getBlock() instanceof CarvedBlock
                     || NaturalGeometry.usesLiveShape(stateAt,world))) continue;
-            var shape=stateAt.getCollisionShape(world,pos,context);
+            VoxelShape shape;
+            if (NaturalGeometry.usesLiveShape(stateAt,world)) {
+                if(terrain==null) terrain=new HybridTerrain.CollisionWindow(world, q -> {
+                    if(world.isOutOfHeightLimit(q))return net.minecraft.block.Blocks.AIR.getDefaultState();
+                    var owner=available.columns()[available.index(q.getX()>>4,q.getY()>>4,q.getZ()>>4)];
+                    return owner.getBlockState(q);
+                },y0,y1,z0,z1);
+                shape=terrain.shape(stateAt,pos);
+            } else shape=stateAt.getCollisionShape(world,pos,context);
             appendBlockCollision(shapes,shape,x,y,z,sweep);
             if(shapes.size()>16000){overflow=true;break outer;}
         }

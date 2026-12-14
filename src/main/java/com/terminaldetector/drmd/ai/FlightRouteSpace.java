@@ -17,9 +17,10 @@ public final class FlightRouteSpace implements BoundedFlightPath.Space {
     private final World world;
     private final Vec3d origin;
     private final Box initial;
-    FlightRouteSpace(Entity actor){
+    FlightRouteSpace(Entity actor){this(actor,null);}
+    FlightRouteSpace(Entity actor,Vec3d sharedAnchor){
         this.actor=actor;world=actor.getWorld();var actual=actor.getBoundingBox();var centre=actual.getCenter();
-        origin=anchor(centre,delta->clear(actual,delta));
+        origin=sharedAnchor!=null ? sharedAnchor : anchor(centre,delta->clear(actual,delta));
         initial=actual.offset(origin.subtract(centre));
     }
     /**
@@ -88,6 +89,11 @@ public final class FlightRouteSpace implements BoundedFlightPath.Space {
     }
     boolean clearActual(Vec3d displacement){return clear(actor.getBoundingBox(),displacement);}
     public static boolean clearMovement(Entity actor,Vec3d delta){return clear(actor,actor.getWorld(),actor.getBoundingBox(),delta);}
+    /** Probe a later segment of a committed move using the same hull and loaded-only checks. */
+    public static boolean clearMovementFrom(Entity actor,Vec3d centre,Vec3d delta){
+        var box=actor.getBoundingBox();
+        return clear(actor,actor.getWorld(),box.offset(centre.subtract(box.getCenter())),delta);
+    }
     private boolean clear(Box from,Vec3d delta){return clear(actor,world,from,delta);}
     private static boolean clear(Entity actor,World world,Box from,Vec3d delta) {
         if(!CubicAvailability.onWorldThread(world)||!Double.isFinite(delta.lengthSquared())||delta.lengthSquared()>16)return false;

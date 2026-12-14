@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.client.planet;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientLifecycleEvents;
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayConnectionEvents;
+import com.terminaldetector.drmd.world.store.EarthSurfaceWindow;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.ShaderProgram;
 import net.minecraft.client.gl.VertexBuffer;
@@ -198,7 +199,17 @@ public final class HorizonVertexBuffer {
     }
 
     static boolean hasSurface() {
-        return visible != null && visible.terrainEnd > 0;
+        if (visible == null) return false;
+        // A remote terrain page or orbital catalogue cannot replace the ingress survey.
+        int r = EarthSurfaceWindow.RADIUS;
+        double x = visible.source.originX, z = visible.source.originZ;
+        for (int i = 0; i < visible.terrainEnd; i++) {
+            var page = visible.pages.get(i);
+            var b = page.bounds;
+            if (page.visibleInView && x + b.minX() < r && x + b.maxX() > -r
+                    && z + b.minZ() < r && z + b.maxZ() > -r) return true;
+        }
+        return false;
     }
 
     public static void draw(Matrix4f view) {

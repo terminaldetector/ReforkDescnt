@@ -20,6 +20,9 @@ import static com.terminaldetector.drmd.world.contraption.BlastStructuralCollaps
 /** Server-thread support graph for committed edits. A pending frontier never holds a world or chunk ticket. */
 public final class SupportLossQueue extends PersistentState {
     private static final int MAX_SEEDS = 16384, MAX_GEOLOGY = 2 * BlockBodyEntity.MAX_BLOCKS, VISITS = 384, TRANSFERS = 2;
+    // Keep medium buildings coherent. Split larger free components into
+    // connected loads instead of clearing 32768 live blocks in one tick.
+    static final int SECTION_CELLS = 1024, INTACT_CELLS = 6 * SECTION_CELLS;
     private static final Direction[] FACES = {Direction.UP, Direction.NORTH, Direction.SOUTH,
             Direction.EAST, Direction.WEST, Direction.DOWN};
     private static final Map<ServerWorld,SupportLossQueue> STATES = new WeakHashMap<>();
@@ -27,6 +30,38 @@ public final class SupportLossQueue extends PersistentState {
     private final LinkedHashMap<BlockPos,Long> later = new LinkedHashMap<>();
     private final SupportOverflow overflow = new SupportOverflow();
     private Search active;
+    private Detached detached;
+    private long retryDetachedAt;
+
+    /**
+     * Removing a piece of a proven free component cannot give the remainder
+     * new support. Reuse that proof only for whole cells and while neither a
+     * remaining block nor any adjoining face has changed. A new brace,
+     * a replacement cube or a reload sends all remaining branches back
+     * through the ordinary support search, including disconnected islands.
+     */
+    private record Detached(SupportOverflow remaining, SupportCubes cubes, BlockPos spawn, int protection) {
+        boolean touches(BlockPos pos) {
+            if (remaining.contains(pos)) return true;
+            for (var face : FACES) if (remaining.contains(pos.offset(face))) return true;
+            return false;
+        }
+        boolean current(ServerWorld world) {
+            return protection == world.getServer().getSpawnProtectionRadius()
+                && (protection <= 0 || spawn.equals(world.getSpawnPos()))
+                && cubes.current(world);
+        }
+    }
+
+    private void invalidateDetached() {
+        if (detached == null) return;
+        if (active != null && active.parent == detached) active = null;
+        detached.remaining.drainInto(overflow);
+        detached = null;
+        retryDetachedAt = 0;
+        markDirty();
+    }
+
     private Set<BlockPos> transferring = Set.of();
 
     private static final Type<SupportLossQueue> TYPE = new Type<>(SupportLossQueue::new, SupportLossQueue::read, null);
@@ -52,12 +87,14 @@ public final class SupportLossQueue extends PersistentState {
         later.keySet().forEach(ready::add);
         var pending = ready.snapshot();
         pending.addAll(overflow.snapshot());
+        if (detached != null) pending.addAll(detached.remaining.snapshot());
         tag.put("pending", pending);
         return tag;
     }
 
     public static void changed(ServerWorld world, BlockPos pos) {
         var queue = STATES.get(world);
+        if (queue != null && queue.detached != null && queue.detached.touches(pos)) queue.invalidateDetached();
         if (queue != null && queue.active != null
                 && (queue.active.seed.equals(pos) || queue.active.observed.containsKey(pos) || queue.active.watched.contains(pos))) {
             queue.enqueue(queue.active.seed);
@@ -129,9 +166,11 @@ public final class SupportLossQueue extends PersistentState {
 
     public static void tick(ServerWorld world) {
         var queue = get(world);
-        if (queue.active == null && queue.seeds.isEmpty() && queue.overflow.isEmpty()
+        if (queue.active == null && (queue.detached == null || world.getTime() < queue.retryDetachedAt)
+                && queue.seeds.isEmpty() && queue.overflow.isEmpty()
                 && (queue.later.isEmpty() || queue.later.firstEntry().getValue() > world.getTime())) return;
         if (!PhysicsProfileState.expanded(world)) {
+            queue.invalidateDetached();
             // A profile switch pauses the work, but subsequent edits can invalidate
             // even the already explored part of an incomplete component.
             if (queue.active != null) {
@@ -155,9 +194,19 @@ public final class SupportLossQueue extends PersistentState {
         final Map<BlockPos,Long> selected = new HashMap<>();
         final long skipSeed;
         final Map<BlockPos,BlockState> observed = new HashMap<>();
-        final LinkedHashMap<BlockPos,BlockState> material = new LinkedHashMap<>();
+        LinkedHashMap<BlockPos,BlockState> material = new LinkedHashMap<>();
         final Contacts contacts = new Contacts();
-        final SupportSection extent = new SupportSection();
+        final Detached parent;
+        final SupportCubes cubes;
+        final SupportSection extent = new SupportSection(SECTION_CELLS);
+        // Retain a bounded extension only while the entire body may still
+        // fit. The smaller prefix preserves the original traversal order
+        // including paired doors and the cut masks at the exact seam.
+        final SupportSection intact;
+        LinkedHashMap<BlockPos,BlockState> extension;
+        // Seeing an unknown neighbour forbids detachment, but cannot hide an
+        // actual anchor a few cells away at the edge of a loaded chunk.
+        int unknownBudget = -1;
         // Once the first encodable section closes, do not retain another map of
         // BlockPos -> BlockState for the entire building. Keep two bits per ordinary
         // cell in 16³ pages: surface changes to watch and reached load-bearing cells.
@@ -171,11 +220,25 @@ public final class SupportLossQueue extends PersistentState {
         final Set<BlockPos> seam = new LinkedHashSet<>();
         int y0;
         boolean timberOnly = true;
-        Search(BlockPos seed, long skipSeed) {
+        Search(BlockPos seed, long skipSeed) { this(seed,skipSeed,null); }
+
+        Search(BlockPos seed, long skipSeed, Detached parent) {
+            this.parent = parent;
+            this.cubes = parent == null ? new SupportCubes() : parent.cubes;
+            this.intact = parent == null ? new SupportSection(INTACT_CELLS) : null;
             this.seed = seed;
             this.skipSeed = skipSeed;
             y0 = seed.getY();
             frontier.add(new Node(seed, null));
+        }
+
+        void preserveBuilding() {
+            if (extension == null) return;
+            material = extension;
+            extension = null;
+            suffix.clear();
+            prefixCuts = null;
+            seam.clear();
         }
 
         Map<BlockPos,Long> sectionCuts() { return prefixCuts == null ? selected : prefixCuts; }
@@ -185,42 +248,46 @@ public final class SupportLossQueue extends PersistentState {
                     : (prefixCuts.getOrDefault(pos, 0L) & part.mask()) != 0);
         }
 
+        boolean completed(BlockPos pos) {
+            return material.containsKey(pos) && (pos.equals(seed) || contacts.parts(pos).length == 1);
+        }
+
         boolean reached(BlockPos pos) {
             return material.containsKey(pos) || suffix.contains(pos);
         }
 
-        boolean add(BlockPos pos, BlockState state, CellSnapshot part) {
+        void add(BlockPos pos, BlockState state, CellSnapshot part) {
             if (!reached(pos)) {
-                // The cap bounds exploration of continuous planetary rock, not
-                // engineered buildings. Never treat exhaustion as a free face.
-                if (naturalFoundation(state) && ++geologicalCells > MAX_GEOLOGY) return false;
                 BlockPos mate = null;
                 if (BodyLocalDoors.supports(state)) {
                     mate = state.get(net.minecraft.state.property.Properties.DOUBLE_BLOCK_HALF)
                             == net.minecraft.block.enums.DoubleBlockHalf.LOWER ? pos.up() : pos.down();
                 }
+                boolean fits = intact != null && intact.admit(pos, mate);
                 if (!extent.admit(pos, mate)) {
                     if (prefixCuts == null) {
                         prefixCuts = new HashMap<>(selected);
+                        if (fits) extension = new LinkedHashMap<>(material);
                     }
                     suffix.add(pos);
                 } else {
-                    // The other half of an already reserved door.
+                    // Includes the other half of an already reserved door.
                     material.put(pos, state);
                 }
+                if (!fits) extension = null;
+                if (extension != null) extension.put(pos,state);
                 y0 = Math.min(y0,pos.getY());
                 timberOnly &= state.isIn(BlockTags.LOGS);
             }
             if (part != null) selected.merge(pos, part.mask(), (a,b) -> a | b);
-            return true;
         }
 
-        BlockState sample(ServerWorld world, WorldAccess access, BlockPos pos) {
+        BlockState sample(ServerWorld world, SupportCubes.Slice slice, BlockPos pos) {
             var known = observed.get(pos);
             if (known != null) return known;
             // Outside the dimension there can never be a neighbour to retry.
             if (world.isOutOfHeightLimit(pos)) return net.minecraft.block.Blocks.AIR.getDefaultState();
-            var state = access.readIfLoaded(pos).orElse(null);
+            var state = cubes.sample(world, slice, pos);
             if (state != null) {
                 if (!contacts.observe(world, pos, state)) return null;
                 // Keep the identity of cut owners and their exact initial masks.
@@ -231,10 +298,12 @@ public final class SupportLossQueue extends PersistentState {
             return state;
         }
 
-        Result step(ServerWorld world, WorldAccess access, Set<BlockPos> supported) {
+        Result step(ServerWorld world, SupportCubes.Slice slice, Set<BlockPos> supported) {
+            if (unknownBudget == 0) return Result.UNKNOWN;
+            if (unknownBudget > 0) unknownBudget--;
             var node = frontier.removeFirst();
             var from = node.pos;
-            var state = sample(world, access, from);
+            var state = sample(world, slice, from);
             if (state == null) return Result.UNKNOWN;
             var part = node.part;
             if (material.isEmpty()) {
@@ -246,14 +315,27 @@ public final class SupportLossQueue extends PersistentState {
                     }
                 }
                 if (part == null && contacts.occupied(from) != -1L) return Result.ATTACHED;
-                if (!add(from, state, part)) return Result.LIMIT;
+                add(from, state, part);
             }
             var source = contacts.material(from, state);
+            // A vast stone roof or a two-layer ledge is not a geological
+            // volume. Only charge the exploration cap for buried rock.
+            if (parent == null && part == null && naturalFoundation(state)) {
+                var below = sample(world,slice,from.down());
+                if (below != null && naturalFoundation(below)) {
+                    var above = sample(world,slice,from.up());
+                    if (above != null && naturalFoundation(above) && ++geologicalCells > MAX_GEOLOGY)
+                        return Result.LIMIT;
+                }
+            }
             for (var dir : FACES) {
                 var to = from.offset(dir);
                 if (reached(to) && !selected.containsKey(to)) continue;
-                var other = sample(world, access, to);
-                if (other == null) return Result.UNKNOWN;
+                var other = sample(world, slice, to);
+                if (other == null) {
+                    if (unknownBudget < 0) unknownBudget = 48;
+                    continue;
+                }
                 if (empty(other)) continue;
                 var neighbour = contacts.material(to, other);
                 for (var island : contacts.parts(to)) {
@@ -262,15 +344,21 @@ public final class SupportLossQueue extends PersistentState {
                             dir.getOffsetX(), dir.getOffsetY(), dir.getOffsetZ())) continue;
                     if (supported.contains(to) || !contacts.movable(to, other)
                             || !WorldEditSafety.permitsNaturalDebris(world, to)) return Result.ATTACHED;
-                    if (!add(to, other, island)) return Result.LIMIT;
+                    if (parent != null && (!parent.remaining.contains(to) || island != null))
+                        return Result.UNKNOWN;
+                    add(to, other, island);
+                    // The initial traversal already checked every face beyond
+                    // this section. Do not expand those same branches again.
+                    if (parent != null && !inPrefix(to, island)) continue;
                     if (prefixCuts != null && inPrefix(from, part) && !inPrefix(to, island)) seam.add(to);
                     var next = new Node(to, island);
-                    if ((dir == Direction.DOWN || dir == Direction.WEST) && naturalFoundation(other))
+                    if (dir == Direction.DOWN && naturalFoundation(other))
                         frontier.addFirst(next);
                     else frontier.addLast(next);
                 }
             }
-            return frontier.isEmpty() ? Result.FREE : Result.PENDING;
+            if (!frontier.isEmpty()) return Result.PENDING;
+            return unknownBudget < 0 ? Result.FREE : Result.UNKNOWN;
         }
 
     }
@@ -288,24 +376,43 @@ public final class SupportLossQueue extends PersistentState {
             seeds.add(overflow.removeFirst());
         var access = WorldAccess.of(world);
         var supported = new HashSet<BlockPos>();
+        var slice = new SupportCubes.Slice();
         int bodies = 0;
         for (int i = 0; i < VISITS && bodies < TRANSFERS; i++) {
             if (active == null) {
-                if (seeds.isEmpty()) break;
-                active = new Search(seeds.removeFirst(), 0);
+                if (detached != null && now >= retryDetachedAt) active = new Search(detached.remaining.first(), 0, detached);
+                else {
+                    if (seeds.isEmpty()) break;
+                    var seed = seeds.removeFirst();
+                    if (detached != null && detached.remaining.contains(seed)) continue;
+                    active = new Search(seed, 0);
+                }
             }
             var job = active;
-            var result = job.step(world, access, supported);
+            var result = job.step(world, slice, supported);
             if (result == Result.PENDING) continue;
             active = null;
-            for (var p : job.material.keySet()) {
-                // A queued neighbour may still own a second, unvisited island.
-                if (job.contacts.parts(p).length > 1 && !p.equals(job.seed)) continue;
-                seeds.remove(p);
-                later.remove(p);
-                overflow.remove(p);
+            if (job.parent != null && result != Result.FREE) {
+                invalidateDetached();
+                break;
             }
-            if (!job.suffix.isEmpty()) {
+            if (result == Result.FREE) job.preserveBuilding();
+            // A single cut under a tower usually leaves just five other
+            // candidates. Avoid probing three queues thousands of times on
+            // the same tick that must also take ownership of the building.
+            if (overflow.isEmpty() && seeds.size() + later.size() < job.material.size()) {
+                seeds.removeIf(job::completed);
+                later.keySet().removeIf(job::completed);
+            } else {
+                for (var p : job.material.keySet()) {
+                    // A queued neighbour may still own a second, unvisited island.
+                    if (job.contacts.parts(p).length > 1 && !p.equals(job.seed)) continue;
+                    seeds.remove(p);
+                    later.remove(p);
+                    overflow.remove(p);
+                }
+            }
+            if (job.parent == null && !job.suffix.isEmpty()) {
                 // A different island in a visited suffix cell might require a separate traversal.
                 for (var pos : job.selected.keySet())
                     if (job.contacts.parts(pos).length > 1) job.suffix.remove(pos);
@@ -315,7 +422,8 @@ public final class SupportLossQueue extends PersistentState {
             }
             // A multi-tick search may span a cube unload/reload with a new owner at the same XYZ.
             if (result == Result.UNKNOWN || result == Result.FREE && (!job.contacts.current(world)
-                    || !job.watched.allLoaded(access::isVolumeAvailable))) {
+                    || !(job.parent == null ? job.cubes.current(world) : job.parent.current(world)))) {
+                if (job.parent != null) invalidateDetached();
                 defer(job.seed, now);
                 continue;
             }
@@ -330,27 +438,53 @@ public final class SupportLossQueue extends PersistentState {
                     active = new Search(job.seed, checked);
                 continue;
             }
+            var owner = job.parent;
+            if (detached == null && !job.suffix.isEmpty() && job.selected.isEmpty()) {
+                // One compact bit per occupied cell survives the proof. Store
+                // no cached permission, profile or shape in persistent data.
+                job.material.keySet().forEach(job.suffix::add);
+                detached = new Detached(job.suffix,job.cubes,world.getSpawnPos(),
+                        world.getServer().getSpawnProtectionRadius());
+                retryDetachedAt = 0;
+                // This traversal already collected the first connected
+                // section. Reuse it rather than visiting its 1024 cells twice.
+                owner = detached;
+            }
             var first = job.material.firstEntry().getKey();
             if (BodySpatialIndex.query(world,new Box(first).expand(32)).stream()
                     .filter(BlockBodyEntity::physicsGravity).limit(MAX_NEARBY).count() >= MAX_NEARBY) {
-                defer(first, now);
+                // Backpressure is temporary. Do not re-scan the entire
+                // building or displace unrelated edits while bodies settle.
+                if (owner != null) retryDetachedAt = now + 40;
+                else defer(first, now);
                 continue;
             }
-            if (job.prefixCuts == null && job.timberOnly && job.material.size() <= 384)
+            if (owner == null && job.prefixCuts == null && job.timberOnly && job.material.size() <= 384)
                 StructureCollapse.addCanopy(world, new BlockPos(first.getX(), job.y0 - 1, first.getZ()), job.material);
             var section = job.material;
-            if (section.keySet().stream().anyMatch(p -> !WorldEditSafety.permitsNaturalDebris(world,p))) continue;
-            if (section.keySet().stream().anyMatch(p -> !WorldEditSafety.mayChange(world,p,null))) {
-                defer(first, now);
+            if (section.keySet().stream().anyMatch(p -> !WorldEditSafety.permitsNaturalDebris(world,p))) {
+                if (owner != null) invalidateDetached();
+                continue;
+            }
+            if (section.keySet().stream().anyMatch(p -> !slice.mayTransfer(world,p))) {
+                if (owner != null) retryDetachedAt = now + 40;
+                else defer(first, now);
                 continue;
             }
             transferring = section.keySet();
             try {
                 var body = BlockBodyEntity.assembleIslands(world, section, job.sectionCuts());
                 body.setPhysicsGravity(true);
-                // A prior proof does not survive a transfer: neighbouring machines
-                // may have placed a prop. Recheck each independent branch at the seam.
-                for (var p : job.seam) enqueue(p);
+                if (owner != null) {
+                    if (detached == owner) {
+                        section.keySet().forEach(detached.remaining::remove);
+                        if (detached.remaining.isEmpty()) detached = null;
+                    }
+                } else {
+                    // Split islands can change the geometry of a retained
+                    // owner, so each such seam needs an independent proof.
+                    for (var p : job.seam) enqueue(p);
+                }
                 for (var e : job.sectionCuts().entrySet()) {
                     if (job.contacts.occupied(e.getKey()) != e.getValue()) enqueue(e.getKey());
                 }
@@ -360,8 +494,14 @@ public final class SupportLossQueue extends PersistentState {
             } catch (IllegalArgumentException | IllegalStateException failure) {
                 if (failure.getSuppressed().length > 0 || !section.entrySet().stream().allMatch(e ->
                         access.readIfLoaded(e.getKey()).filter(e.getValue()::equals).isPresent())) throw failure;
+                // A socket, Create glue or a cancelled spawn can veto this
+                // piece. Keep the remainder, but don't turn every cell into
+                // a new full-building search while the veto is in force.
+                if (owner != null && detached == owner) retryDetachedAt = now + 200;
             } finally {
                 transferring = Set.of();
+                slice.reset();
+                supported.clear();
             }
         }
     }

@@ -21,6 +21,8 @@ class HorizonPatchTest {
             tile.set(31, 0, 91, 0x778855);
             state.acceptSection(key, tile.toBytes());
             var a = PlanetSurfaceMesh.build(42,-.25,1400,3,0,550,Set.of(),List.of(),true);
+            assertTrue(state.touchesMesh(a, key));
+            assertFalse(state.touchesMesh(a, SectionKey.of(0, 200, -200)));
             tile.set(31, 0, 83, 0x556644, 2, 0x0200_0100_0200_0000L);
             state.acceptSection(key, tile.toBytes());
             var b = PlanetSurfaceMesh.build(42,-.25,1400,3,0,550,Set.of(),List.of(),true,a,new long[]{key});

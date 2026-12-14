@@ -9,6 +9,7 @@ in vec3 Normal;
 
 uniform mat4 ModelViewMat;
 uniform mat4 ProjMat;
+uniform vec3 CellEye;
 uniform sampler2D Sampler2;
 
 flat out vec3 localEye;
@@ -20,15 +21,15 @@ out vec3 ray;
 out vec4 clipExit;
 
 void main() {
-    // Position is camera relative. Include view bob's residual translation.
-    vec3 eye = -transpose(mat3(ModelViewMat)) * ModelViewMat[3].xyz;
+    // The CPU solves for clip X=Y=W=0 once per view, including projection bob.
+    mat4 clip = ProjMat * ModelViewMat;
     // Normal transports a block-local corner in signed normalized bytes.
     // Recover exact quarter coordinates before reconstructing the block origin.
     vec3 corner = round(Normal * 4.0) * 0.25;
-    localEye = eye - (Position - corner);
+    localEye = CellEye - (Position - corner);
     ray = corner - localEye;
-    clipEye = ProjMat[3];
-    clipExit = ProjMat * ModelViewMat * vec4(Position, 1.0);
+    clipEye = clip * vec4(CellEye, 1.0);
+    clipExit = clip * vec4(Position, 1.0);
     gl_Position = clipExit;
 
     page = ivec2(round(Color.rg * 255.0)) * ivec2(3, 1);

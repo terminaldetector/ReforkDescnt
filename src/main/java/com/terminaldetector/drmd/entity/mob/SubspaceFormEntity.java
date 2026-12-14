@@ -5,6 +5,7 @@ import com.terminaldetector.drmd.ai.FlightRouteSpace;
 import com.terminaldetector.drmd.flight.ShipAttitude;
 import com.terminaldetector.drmd.physics.GravyPhysics;
 import com.terminaldetector.drmd.world.subspace.SubspaceSystem;
+import com.terminaldetector.drmd.world.subspace.SubspacePass;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.MovementType;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
@@ -36,12 +37,12 @@ public final class SubspaceFormEntity extends HostileEntity {
             DataTracker.registerData(SubspaceFormEntity.class,TrackedDataHandlerRegistry.BOOLEAN);
     private static final TrackedData<Float> BANK =
             DataTracker.registerData(SubspaceFormEntity.class,TrackedDataHandlerRegistry.FLOAT);
-    private static final int WARNING = 20;
-    private static final double LIMIT = 9.5;
+    private static final int WARNING = SubspacePass.WINDUP;
 
     private BlockPos home;
     private Vec3d course = Vec3d.ZERO;
     private int rest = 30, remaining, evade, orbit;
+    private int passPhase = 1, announced;
     private boolean returnPass;
     private int side = 1;
     private float oldBank, visualBank;
@@ -141,11 +142,15 @@ public final class SubspaceFormEntity extends HostileEntity {
         if (chargeTicks()>0) {
             face(course,Vec3d.ZERO);
             setVelocity(Vec3d.ZERO);
-            if (chargeTicks()<WARNING && chargeTicks()%4==0) warning(world,origin,anchor);
+            if (chargeTicks()<WARNING && chargeTicks()%4==0) {
+                announced=forecast(origin,anchor,course,announced);
+                if (announced==0) {resetPass(8);return;}
+                warning(world,origin);
+            }
             dataTracker.set(WINDUP,chargeTicks()-1);
             if (chargeTicks()==0) {
                 dataTracker.set(DASH,true);
-                remaining=12;
+                remaining=announced;
                 playSound(SoundEvents.BLOCK_AMETHYST_BLOCK_BREAK,.85f,.7f);
             }
             return;
@@ -159,16 +164,24 @@ public final class SubspaceFormEntity extends HostileEntity {
         double range=delta.length();
         var forward=range>.001 ? delta.normalize() : new Vec3d(0,0,1);
         if (rest>0) rest--;
-        if (rest==0 && range>.5 && range<=12*speed()+.6
-                && FlightRouteSpace.clearSight(this,origin,centre,16)
-                && clear(origin,anchor,forward.multiply(.7))) {
-            course=forward;
-            dataTracker.set(WINDUP,WARNING);
-            setVelocity(Vec3d.ZERO);
-            face(course,Vec3d.ZERO);
-            warning(world,origin,anchor);
-            playSound(SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME,1f,.75f+.16f*phase());
-            return;
+        if (rest==0 && range>.5 && range<=SubspacePass.MAX_STEPS*SubspacePass.speed(boss(),phase())+.6
+                && FlightRouteSpace.clearSight(this,origin,centre,16)) {
+            passPhase=phase();
+            int reachable=forecast(origin,anchor,forward,SubspacePass.MAX_STEPS);
+            if (range<=reachable*speed()+.6 && reachable>0) {
+                course=forward;
+                announced=reachable;
+                dataTracker.set(WINDUP,WARNING);
+                setVelocity(Vec3d.ZERO);
+                face(course,Vec3d.ZERO);
+                warning(world,origin);
+                playSound(SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME,1f,.75f+.16f*passPhase);
+                return;
+            }
+            // Visible through a slit or beyond the arena edge. Seek another angle
+            // instead of repeatedly charging a passage too small for the hull.
+            rest=8;
+            evade=8;
         }
 
         // A rotating transverse basis keeps the orbit valid even for a vertical target.
@@ -193,9 +206,7 @@ public final class SubspaceFormEntity extends HostileEntity {
     }
 
     private boolean clear(Vec3d pos, Vec3d home, Vec3d motion) {
-        double next=pos.add(motion).squaredDistanceTo(home);
-        return (next<=LIMIT*LIMIT || next<pos.squaredDistanceTo(home))
-                && FlightRouteSpace.clearMovement(this,motion);
+        return SubspacePass.inBounds(pos,home,motion) && FlightRouteSpace.clearMovement(this,motion);
     }
 
     private void steer(Vec3d heading, Vec3d desired, Vec3d origin, Vec3d anchor) {
@@ -211,14 +222,23 @@ public final class SubspaceFormEntity extends HostileEntity {
         move(MovementType.SELF,velocity);
     }
 
-    private double speed() { return boss() ? .81+.13*(phase()-1) : .69; }
+    private double speed() { return SubspacePass.speed(boss(),passPhase); }
 
-    private void warning(ServerWorld world, Vec3d origin, Vec3d anchor) {
-        for (int i=1;i<=12;i++) {
-            var p=origin.add(course.multiply(i*speed()));
-            if (p.squaredDistanceTo(anchor)>LIMIT*LIMIT || !FlightRouteSpace.clearSight(this,origin,p,14)) break;
+    private int forecast(Vec3d origin,Vec3d anchor,Vec3d direction,int limit) {
+        return SubspacePass.preview(origin,anchor,direction.multiply(speed()),limit,
+                (from,delta)->FlightRouteSpace.clearMovementFrom(this,from,delta));
+    }
+
+    private void warning(ServerWorld world, Vec3d origin) {
+        var step=course.multiply(speed());
+        // Mark the last reachable centre distinctly. A removed wall cannot suddenly
+        // extend the dash past what was advertised to a pilot behind it.
+        for (int i=1;i<announced;i+=2) {
+            var p=origin.add(step.multiply(i));
             world.spawnParticles(ParticleTypes.END_ROD,p.x,p.y,p.z,1,0,0,0,0);
         }
+        var end=origin.add(step.multiply(announced));
+        world.spawnParticles(ParticleTypes.ELECTRIC_SPARK,end.x,end.y,end.z,3,.08,.08,.08,0);
     }
 
     private void dash(ServerWorld world, Vec3d origin, Vec3d anchor) {
@@ -245,7 +265,7 @@ public final class SubspaceFormEntity extends HostileEntity {
         }
         if (blocked || hit || --remaining<=0) {
             side=-side;
-            returnPass=phase()==3 && !returnPass;
+            returnPass=passPhase==3 && !returnPass;
             if (blocked) world.spawnParticles(ParticleTypes.ELECTRIC_SPARK,getX(),getBodyY(.5),getZ(),6,.32,.32,.32,.04);
             resetPass(returnPass ? 8 : !boss() ? 63 : phase()==1 ? 52 : 38);
             setVelocity(Vec3d.ZERO);
@@ -255,6 +275,7 @@ public final class SubspaceFormEntity extends HostileEntity {
     private void resetPass(int ticks) {
         rest=ticks;
         remaining=0;
+        announced=0;
         course=Vec3d.ZERO;
         dataTracker.set(DASH,false);
         dataTracker.set(WINDUP,0);
@@ -274,6 +295,8 @@ public final class SubspaceFormEntity extends HostileEntity {
         tag.putInt("FormRest",rest);
         tag.putInt("FormWindup",chargeTicks());
         tag.putInt("FormPass",remaining);
+        tag.putInt("FormPassPhase",passPhase);
+        tag.putInt("FormAnnounced",announced);
         tag.putDouble("FormDX",course.x);
         tag.putDouble("FormDY",course.y);
         tag.putDouble("FormDZ",course.z);
@@ -301,7 +324,10 @@ public final class SubspaceFormEntity extends HostileEntity {
         var axis=new Vec3d(tag.getDouble("FormDX"),tag.getDouble("FormDY"),tag.getDouble("FormDZ"));
         if (!Double.isFinite(axis.lengthSquared()) || axis.lengthSquared()<1e-6) return;
         course=axis.normalize();
-        remaining=Math.clamp(tag.getInt("FormPass"),0,12);
+        passPhase=tag.contains("FormPassPhase") ? Math.clamp(tag.getInt("FormPassPhase"),1,3) : phase();
+        announced=tag.contains("FormAnnounced") ? Math.clamp(tag.getInt("FormAnnounced"),1,SubspacePass.MAX_STEPS)
+                : SubspacePass.MAX_STEPS;
+        remaining=Math.clamp(tag.getInt("FormPass"),0,announced);
         dataTracker.set(DASH,remaining>0);
         dataTracker.set(WINDUP,remaining>0 ? 0 : Math.clamp(tag.getInt("FormWindup"),0,WARNING));
     }

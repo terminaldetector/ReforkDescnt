@@ -13,8 +13,17 @@ import java.util.Set;
  */
 final class SupportSection {
     private int minX, minY, minZ, maxX, maxY, maxZ, count;
+    private final int maxCells;
     private boolean closed;
     private Set<BlockPos> pending;
+
+    SupportSection() { this(BlockBodyEntity.MAX_BLOCKS); }
+
+    SupportSection(int maxCells) {
+        if (maxCells < 2 || maxCells > BlockBodyEntity.MAX_BLOCKS)
+            throw new IllegalArgumentException("Invalid support section budget");
+        this.maxCells = maxCells;
+    }
 
     /** Each distinct position is offered once. Paired cells share X and Z. */
     boolean admit(BlockPos p, BlockPos mate) {
@@ -34,7 +43,7 @@ final class SupportSection {
         }
         count += mate == null ? 1 : 2;
         int edge = BlockBodyEntity.MAX_ASSEMBLY_EDGE;
-        closed = count > BlockBodyEntity.MAX_BLOCKS || maxX-minX >= edge || maxY-minY >= edge || maxZ-minZ >= edge;
+        closed = count > maxCells || maxX-minX >= edge || maxY-minY >= edge || maxZ-minZ >= edge;
         if (closed) return false;
         if (mate != null) {
             if (pending == null) pending = new HashSet<>();

@@ -97,6 +97,11 @@ public record WorldGenerationProfile(Preset preset, long seed, CubicAvailability
                 nbt.putInt("EarthDiameter", scale.earthDiameter());
                 nbt.putInt("EarthCenterY", scale.earthCenterY());
                 nbt.putInt("MoonEdge", scale.moonEdge());
+                var transfer=LunarTransferRoute.of(scale);
+                int[] decks=new int[LunarTransferRoute.STATIONS];
+                for (int i=0; i<decks.length; i++) decks[i]=transfer.deck(i);
+                nbt.putIntArray("OrbitalDeckY",decks);
+                nbt.putInt("LunarCargoX",LunarTransferRoute.CARGO_X);
             }
             nbt.putInt("EarthReferenceY", ContinuumAltitudeProfile.EARTH_REFERENCE_Y);
             nbt.putInt("MoonAnchorX", ContinuumAltitudeProfile.MOON_LANDING_X);

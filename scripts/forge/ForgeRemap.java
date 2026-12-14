@@ -47,8 +47,11 @@ public final class ForgeRemap {
         var tr = builder.build();
         try (var sink = new OutputConsumerPath.Builder(Path.of(args[3])).build()) {
             if (!dev) {
+                // A classpath entry may be a symlink to the extracted Create API.
+                // TinyRemapper walks directory roots without following symlinks. A
+                // missing KineticBlock parent leaves inherited methods in Yarn.
                 for (String root : args[2].split(java.util.regex.Pattern.quote(java.io.File.pathSeparator)))
-                    tr.readClassPath(Path.of(root));
+                    tr.readClassPath(Path.of(root).toRealPath());
             }
             for(int i=4;i<args.length;i++) tr.readInputs(Path.of(args[i]));
             tr.apply(sink);

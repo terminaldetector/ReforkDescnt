@@ -4,6 +4,7 @@ import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.level.ContinuumTerrain;
 import com.terminaldetector.drmd.world.level.PlanetGeology;
+import com.terminaldetector.drmd.world.level.LunarTransferRoute;
 import com.terminaldetector.drmd.world.level.PlanetScale;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.math.BlockPos;
@@ -29,22 +30,41 @@ public final class ShaftTransit {
     }
 
     public static Vec3d apply(PlayerEntity pilot, Vec3d previous, Vec3d ordinary, double normalCap, int direction) {
-        if (Math.abs(direction) != 1 || Math.abs(pilot.getX() - ContinuumTerrain.SHAFT_X) > 8
-                || pilot.getY() > 64 || pilot.hasVehicle() || previous.horizontalLengthSquared() > 16) return ordinary;
-        double cruise = lane(pilot.getX(), pilot.getZ());
-        if (cruise == 0 || !(normalCap > 0) || previous.y * direction < -1) return ordinary;
+        if (Math.abs(direction) != 1 || pilot.hasVehicle() || previous.horizontalLengthSquared() > 16
+                || !(normalCap > 0) || previous.y * direction < -1) return ordinary;
+        double y = pilot.getY();
+        boolean transfer = y >= LunarTransferRoute.LAUNCH_Y;
+        if (!transfer && y > 64) return ordinary;
+        double cruise = transfer ? lunarLane(pilot.getX(),pilot.getZ()) : lane(pilot.getX(),pilot.getZ());
+        if (cruise == 0) return ordinary;
         World world = pilot.getWorld();
         var scale = PlanetScale.of(world);
-        if (scale == null || pilot.getY() < PlanetGeology.hubY(scale, 5) - 20
-                || CubicAvailability.backend(world) != CubicAvailability.Backend.NATIVE_CUBIC) return ordinary;
-
+        if (scale == null || CubicAvailability.backend(world) != CubicAvailability.Backend.NATIVE_CUBIC)
+            return ordinary;
         var hull = pilot.getBoundingBox();
         if (hull.getLengthX() > 2 || hull.getLengthZ() > 2 || hull.getLengthY() > 3) return ordinary;
-        double speed = approach(scale, pilot.getY(), direction, previous.y, Math.min(cruise, normalCap * 3));
+        double cap = Math.min(cruise, normalCap * 3);
+        double speed;
+        if (transfer) {
+            boolean cargo = cruise == SERVICE;
+            var route = LunarTransferRoute.of(scale);
+            if (!route.inRange(y,cargo)) return ordinary;
+            speed = arrivalSpeed(route.nextStop(y,direction,cargo,12),direction,previous.y,cap);
+        } else {
+            if (y < PlanetGeology.hubY(scale, 5) - 20) return ordinary;
+            speed = approach(scale, y, direction, previous.y, cap);
+        }
         speed = clearedSpeed(hull, direction, speed, new LoadedAir(world));
         // Arrest lateral drift instead of snapping to the centre. At entry the total remaining
         // lateral travel is <= 4 * DT * .6 / (1 - .6) = .3 blocks, inside the probed margin.
         return new Vec3d(previous.x * .6, direction * speed, previous.z * .6);
+    }
+
+    static double lunarLane(double x, double z) {
+        double dx = x - LunarTransferRoute.PILOT_X, dz = z - LunarTransferRoute.Z;
+        if (dx*dx + dz*dz <= 64) return MAIN;
+        dx = x - LunarTransferRoute.CARGO_X;
+        return dx*dx + dz*dz <= 64 ? SERVICE : 0;
     }
 
     static double lane(double x, double z) {
@@ -59,6 +79,10 @@ public final class ShaftTransit {
             double ahead = (PlanetGeology.hubY(scale, i) - y) * direction;
             if (ahead >= -12) distance = Math.min(distance, ahead);
         }
+        return arrivalSpeed(distance,direction,previousY,cap);
+    }
+
+    static double arrivalSpeed(double distance, int direction, double previousY, double cap) {
         return Math.min(Math.max(0, direction * previousY) + ACCEL * DT,
                 Math.min(cap, safeSpeed(distance - 12, JUNCTION)));
     }

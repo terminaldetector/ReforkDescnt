@@ -98,6 +98,11 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 						return 0;
 					}
 					var plan=LunarDistricts.of(scale);
+					var route=LunarTransferRoute.of(scale);
+					String stations=java.util.stream.IntStream.range(0,LunarTransferRoute.STATIONS)
+							.mapToObj(i->Integer.toString(route.deck(i))).collect(java.util.stream.Collectors.joining(" / "));
+					source.sendFeedback(()->Text.translatable("message.drmd.lunar.transfer",stations,
+							ArchonMoon.CENTER_X,ArchonMoon.CENTER_Z,scale.moonTopY()),false);
 					source.sendFeedback(()->Text.literal("Вход с нижнего полюса XYZ "+ArchonMoon.CENTER_X
 							+" "+ContinuumAltitudeProfile.MOON_BASE_Y+" "+ArchonMoon.CENTER_Z
 							+" · западные ангары X "+LunarDistricts.bayX()+" Z "+LunarDistricts.bayZ()
@@ -116,6 +121,8 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 		int y = pos.blockY();
 		if (scale.isPresent()) {
 			var profile = scale.get();
+			if (LunarTransferRoute.transferSpace(profile,y))
+				return LunarTransferRoute.of(profile).reserve(pos.blockX(), y, pos.blockZ()) ? 1.0 : -1.0;
 			if (y >= ContinuumAltitudeProfile.MOON_BASE_Y)
 				return archonDensity(pos, profile);
 			if (BabelComplex.candidate(pos.blockX(), y, pos.blockZ())
@@ -207,6 +214,10 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 		double depth = profile == null ? ArchonMoon.surfaceDepth(x, y, z) : profile.moonDepth(x+.5,y+.5,z+.5);
 		if (depth <= 0) return -1.0;
 		if (profile!=null && LunarDistricts.nearby(x,y,z,center)) {
+			// West-side gallery ends reserve their caps in NOISE. Where a cap
+			// meets the pilot bore its centre must already be air at this stage.
+			int u=x-ArchonMoon.CENTER_X, v=z-ArchonMoon.CENTER_Z;
+			if (u*u+v*v<=64) return -1.0;
 			double district=LunarDistricts.of(profile).density(x,y,z);
 			if (!Double.isNaN(district)) return district;
 		}
@@ -219,7 +230,8 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 			surface = (depth - cut) / 8;
 		}
 
-		double wall = ArchonMoon.routeWall(x, y, z, center);
+		double wall = profile==null ? ArchonMoon.routeWall(x,y,z,center)
+				: ArchonMoon.polarWall(x,y,z,center);
 		if (wall <= -8) return -1.0;
 		double interior = 1.0;
 		boolean hatch = ArchonMoon.opensIntoCoreGallery(x, localY, z);

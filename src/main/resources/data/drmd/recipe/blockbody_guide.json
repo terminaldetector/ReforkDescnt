@@ -35,7 +35,11 @@
           "{\"translate\":\"book.drmd.blockbody.create_base\"}",
           "{\"translate\":\"book.drmd.blockbody.create_mount\"}",
           "{\"translate\":\"book.drmd.blockbody.create_release\"}",
-          "{\"translate\":\"book.drmd.blockbody.create_load\"}"
+          "{\"translate\":\"book.drmd.blockbody.create_load\"}",
+          "{\"translate\":\"book.drmd.blockbody.walk\"}",
+          "{\"translate\":\"book.drmd.blockbody.hatch\"}",
+          "{\"translate\":\"book.drmd.blockbody.gantry\"}",
+          "{\"translate\":\"book.drmd.blockbody.lane\"}"
         ]
       }
     }

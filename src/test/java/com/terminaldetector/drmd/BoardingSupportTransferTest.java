@@ -36,6 +36,49 @@ class BoardingSupportTransferTest {
             assertEquals(10,next.gravityOwner(),"unowned overlap has deterministic selection");assertFalse(next.grounded());
         }
     }
+    @Test void crossingBetweenFieldsWithoutFloorContactNeverHandsOneTickToVanilla(){
+        for(boolean reverse:new boolean[]{false,true}){
+            var a=deck(10,-12,Quat.IDENTITY,v(0,0,0),true);
+            var b=deck(20,12,Quat.IDENTITY,v(0,0,0),true);
+            var state=new DynamicBodyAttachment.State(v(-.1,3,0),v(10,0,0),false,-1,Quat.IDENTITY,10);
+            var next=DynamicBodyAttachment.step(state,DynamicBodyAttachment.Input.idle(),reverse?List.of(b,a):List.of(a,b),.6,1.8,.05,FREE);
+            assertFalse(next.grounded());assertEquals(-1,next.support());
+            assertEquals(.4,next.feet().x(),1e-8);
+            assertEquals(20,next.gravityOwner());
+            assertEquals(-9.81*.05,next.velocity().y(),1e-8);
+        }
+    }
+    @Test void independentTurntableCarriesHeadingWhileTouchingButReleasesItOnJump(){
+        var stationaryField=deck(10,-8,Quat.IDENTITY,v(0,0,0),true);
+        var rotor=new D6PhysicsBody().withMass(0).withInertia(D6Mat3.diagonal(20,30,20)).withAngularVelocity(v(0,.8,0));
+        var floor=new CompoundCollider(List.of(new BodyBounds(v(-3,-.5,-3),v(3,.5,3))));
+        var turn=new Quat(0,Math.sin(.02),0,Math.cos(.02));
+        var platform=new BodyMotion(20,floor,v(0,0,0),v(0,0,0),Quat.IDENTITY,v(0,0,0),turn,rotor);
+        var state=new DynamicBodyAttachment.State(v(0,.5,0),v(0,0,0),true,20,Quat.IDENTITY,10);
+        var bodies=List.of(stationaryField,platform);var forward=v(0,0,1);
+        var stand=DynamicBodyAttachment.step(state,DynamicBodyAttachment.Input.idle(),bodies,.6,1.8,.05,FREE);
+        assertEquals(10,stand.gravityOwner());assertEquals(20,stand.support());
+        assertTrue(stand.frame().rotate(forward).minus(turn.rotate(forward)).length()<1e-7);
+        var jump=DynamicBodyAttachment.step(state,new DynamicBodyAttachment.Input(0,0,true,forward),bodies,.6,1.8,.05,FREE);
+        assertFalse(jump.grounded());assertTrue(jump.frame().rotate(forward).minus(forward).length()<1e-7);
+    }
+    @Test void aJumpKeepsBothTheLinearAndTangentialSpeedOfTheRotatingBearing(){
+        var translation=v(2,0,3);var omega=v(0,.8,0);var feet=v(2,.5,0);
+        var worldSpeed=translation.plus(omega.cross(feet));
+        var body=new D6PhysicsBody().withMass(0).withInertia(D6Mat3.diagonal(20,30,20))
+            .withPosition(v(0,0,0)).withLinearVelocity(translation).withAngularVelocity(omega);
+        var shape=new CompoundCollider(List.of(new BodyBounds(v(-4,-.5,-4),v(4,.5,4))));
+        var field=new BodyGravityField(v(0,-9.81,0),new BodyBounds(v(-12,-2,-12),v(12,10,12)));
+        var turn=new Quat(0,Math.sin(.02),0,Math.cos(.02));
+        var deck=new BodyMotion(10,shape,v(0,0,0),v(0,0,0),Quat.IDENTITY,translation.scaled(.05),turn,body,field);
+        var state=new DynamicBodyAttachment.State(feet,worldSpeed,true,10,Quat.IDENTITY,10);
+        var jump=new DynamicBodyAttachment.Input(0,0,true,v(0,0,1));
+        var next=DynamicBodyAttachment.step(state,jump,List.of(deck),.6,1.8,.05,FREE);
+        assertFalse(next.grounded());assertEquals(-1,next.support());
+        assertEquals(worldSpeed.x(),next.velocity().x(),1e-7);
+        assertEquals(worldSpeed.z(),next.velocity().z(),1e-7);
+        assertEquals(8.4-9.81*.05,next.velocity().y(),1e-7);
+    }
     @Test void leavingOneDeckTransfersSupportAndJumpKeepsWorldSpeedOnABankedAssembly(){
         Quat q=new Quat(0,0,Math.sin(.3),Math.cos(.3));var carrier=v(1,2,3);var up=q.rotate(v(0,1,0));
         var a=deck(10,-4,q,carrier,true);var b=deck(20,4,q,carrier,true);

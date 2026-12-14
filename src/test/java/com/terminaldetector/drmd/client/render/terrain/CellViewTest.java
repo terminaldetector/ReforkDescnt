@@ -11,6 +11,21 @@ import static org.junit.jupiter.api.Assertions.*;
 class CellViewTest {
     private static final int FULL = 0x404040;
 
+    @Test void rayOriginMatchesProjectionWithBobAndSixAxisMotion() {
+        var c = new CellView();
+        var v = new Matrix4f().rotationZ(1.6f).rotateX(-.9f).translate(.15f, -.2f, .01f);
+        var p = new Matrix4f().perspective(1.3f, 1.6f, .05f, 1024).translate(-.11f, .2f, .14f);
+        var eye = c.perspectiveEye(p, v);
+        assertNotNull(eye);
+        var start = new Vector4f(eye, 1f).mul(v).mul(p);
+        assertEquals(0, start.x, 1e-6);
+        assertEquals(0, start.y, 1e-6);
+        assertEquals(0, start.w, 1e-6);
+        assertTrue(start.z < 0);
+        assertNull(c.perspectiveEye(p.identity(), v));
+        assertNull(c.perspectiveEye(p.perspective(1, 1, .1f, 128), v.scale(-1, 1, 1)));
+    }
+
     @Test void insideGrazingAndUnusualViewsKeepBothSides() {
         var c = new CellView();
         var p = new Matrix4f().perspective(1, 1, .05f, 1024);

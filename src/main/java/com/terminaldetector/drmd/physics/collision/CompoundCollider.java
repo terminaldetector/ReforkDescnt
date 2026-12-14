@@ -135,6 +135,27 @@ public final class CompoundCollider {
             return new Node(bounds,split(start,mid),split(mid,end),-1);
         }
     }
+    boolean intersectsTerrainBounds(TerrainOverlapProbe probe) {
+        return root != null && probe.intersects(root.bounds);
+    }
+
+    BodyBounds firstTerrainHit(TerrainOverlapProbe probe) {
+        return terrainHit(root,probe);
+    }
+
+    // Preserve the leaf order of query() for attribution of the first impact.
+    private BodyBounds terrainHit(Node node,TerrainOverlapProbe probe) {
+        if (node.box>=0) {
+            if (parts!=null) return parts.get(node.box).firstTerrainHit(probe);
+            return probe.penetrates(node.bounds) ? node.bounds : null;
+        }
+        if (probe.intersects(node.left.bounds)) {
+            var hit=terrainHit(node.left,probe);
+            if (hit!=null) return hit;
+        }
+        return probe.intersects(node.right.bounds) ? terrainHit(node.right,probe) : null;
+    }
+
     public List<BodyBounds> query(BodyBounds area) {
         var hits=new ArrayList<BodyBounds>();query(root,area,hits);return List.copyOf(hits);
     }

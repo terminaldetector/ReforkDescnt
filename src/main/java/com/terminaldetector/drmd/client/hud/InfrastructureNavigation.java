@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.client.hud;
 
 import com.terminaldetector.drmd.client.DescentClientState;
+import com.terminaldetector.drmd.client.hud.InfrastructureRoute.Transfer;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.flight.ShipAttitudeClient;
 import com.terminaldetector.drmd.client.input.DescentKeybinds;
@@ -84,7 +85,19 @@ final class InfrastructureNavigation {
     private static Text nodeName(Node value) { return Text.translatable(KEY+"node."+id(value)); }
     private static Text zoneName(Zone value) { return Text.translatable(KEY+"zone."+id(value)); }
 
+    private static Text transferName(Transfer target) {
+        return switch (target) {
+            case LAUNCH -> Text.translatable(KEY+"launch");
+            case SHAFT -> Text.translatable(KEY+"shaft");
+            case FREIGHT -> Text.translatable(KEY+"logistics");
+            case FAR, APPROACH, LOWER, UPPER ->
+                Text.translatable("screen.drmd.survey.transfer",target.ordinal()-Transfer.FAR.ordinal()+1);
+            default -> Text.translatable("screen.drmd.survey.moon."+id(target));
+        };
+    }
+
     private static Text stopName(InfrastructureRoute.Stop stop) {
+        if (stop.transfer()!=null) return transferName(stop.transfer());
         if (stop.zone()==null) return Text.translatable(KEY+"entry."+id(stop.node()));
         return Text.literal("L"+(stop.zone().ordinal()+1)+" ").append(nodeName(stop.node()));
     }
@@ -152,8 +165,9 @@ final class InfrastructureNavigation {
     private static final class Picker extends Screen {
         private final PlanetScale menuScale = scale;
         private final InfrastructureRoute previous = route;
-        private Zone zone = previous.destination().zone();
-        private Node entry = previous.entrance();
+        private Zone zone = previous.destination().zone()==null ? Zone.SURFACE : previous.destination().zone();
+        private Node entry = previous.entrance()==null ? Node.MAIN : previous.entrance();
+        private boolean orbital = previous.destination().transfer()!=null;
         private int top;
         private Text active;
         private final ButtonWidget[] buttons = new ButtonWidget[Node.values().length];
@@ -163,24 +177,50 @@ final class InfrastructureNavigation {
         @Override protected void init() {
             int w=Math.min(width-24,286), left=(width-w)/2, col=(w-6)/2;
             top=(height-220)/2;
-            addDrawableChild(CyclingButtonWidget.builder((Zone value) -> Text.literal("L"+(value.ordinal()+1)+" ")
-                    .append(zoneName(value)).append(" · Y "+PlanetInfrastructure.position(menuScale,value,Node.MAIN).getY()))
-                    .values(Zone.values()).initially(zone).build(left,top+32,w,20,Text.translatable(KEY+"zone"),
-                            (b,v)->{zone=v; refresh();}));
-            addDrawableChild(CyclingButtonWidget.builder(InfrastructureNavigation::nodeName)
-                    .values(Node.MAIN,Node.SERVICE).initially(entry)
-                    .tooltip(n->Tooltip.of(Text.translatable(KEY+"entrance_hint")))
-                    .build(left,top+56,w,20,Text.translatable(KEY+"entrance"),(b,v)->entry=v));
-            for (Node node:Node.values()) {
-                int i=node.ordinal();
-                buttons[i]=addDrawableChild(ButtonWidget.builder(nodeName(node),button->{
-                    if (scale != menuScale) { close(); return; }
-                    route=new InfrastructureRoute(menuScale,zone,node,entry);
-                    manual=true;
-                    disabled=false;
-                    leg=null;
-                    close();
-                }).dimensions(left+(i%2)*(col+6),top+91+(i/2)*18,col,17).build());
+            addDrawableChild(ButtonWidget.builder(Text.translatable(KEY+(orbital?"title":"orbit")),button->{
+                orbital=!orbital;
+                clearChildren();
+                init();
+            }).dimensions(left,top+166,w,18).build());
+            if (orbital) {
+                for (var target:Transfer.values()) {
+                    if (target.ordinal()>=Transfer.SHAFT.ordinal()) break;
+                    int i=target.ordinal();
+                    var trip=new InfrastructureRoute(menuScale,target);
+                    var pos=trip.destination().point();
+                    var button=ButtonWidget.builder(transferName(target),b->{
+                        if (scale==menuScale) {
+                            route=trip;
+                            manual=true;
+                            disabled=false;
+                            leg=null;
+                        }
+                        close();
+                    }).dimensions(left+(i%2)*(col+6),top+31+(i/2)*22,col,20).build();
+                    button.setTooltip(Tooltip.of(Text.translatable(KEY+"coordinates",
+                            (int)Math.floor(pos.x),(int)Math.floor(pos.y),(int)Math.floor(pos.z))));
+                    addDrawableChild(button);
+                }
+            } else {
+                addDrawableChild(CyclingButtonWidget.builder((Zone value) -> Text.literal("L"+(value.ordinal()+1)+" ")
+                        .append(zoneName(value)).append(" · Y "+PlanetInfrastructure.position(menuScale,value,Node.MAIN).getY()))
+                        .values(Zone.values()).initially(zone).build(left,top+32,w,20,Text.translatable(KEY+"zone"),
+                                (b,v)->{zone=v; refresh();}));
+                addDrawableChild(CyclingButtonWidget.builder(InfrastructureNavigation::nodeName)
+                        .values(Node.MAIN,Node.SERVICE).initially(entry)
+                        .tooltip(n->Tooltip.of(Text.translatable(KEY+"entrance_hint")))
+                        .build(left,top+56,w,20,Text.translatable(KEY+"entrance"),(b,v)->entry=v));
+                for (Node node:Node.values()) {
+                    int i=node.ordinal();
+                    buttons[i]=addDrawableChild(ButtonWidget.builder(nodeName(node),button->{
+                        if (scale != menuScale) { close(); return; }
+                        route=new InfrastructureRoute(menuScale,zone,node,entry);
+                        manual=true;
+                        disabled=false;
+                        leg=null;
+                        close();
+                    }).dimensions(left+(i%2)*(col+6),top+91+(i/2)*18,col,17).build());
+                }
             }
             addDrawableChild(ButtonWidget.builder(Text.translatable(KEY+"off"),b->{
                 disabled=true;
@@ -195,7 +235,9 @@ final class InfrastructureNavigation {
         private void refresh() {
             var dest=previous.destination();
             active=disabled ? Text.translatable(KEY+"disabled") :
-                    Text.translatable(KEY+"active",zoneName(dest.zone()),nodeName(dest.node()));
+                    dest.transfer()==null ? Text.translatable(KEY+"active",zoneName(dest.zone()),nodeName(dest.node()))
+                            : stopName(dest);
+            if (orbital) return;
             for (var node:Node.values()) {
                 var pos=PlanetInfrastructure.position(menuScale,zone,node);
                 buttons[node.ordinal()].setTooltip(Tooltip.of(Text.translatable(KEY+"coordinates",pos.getX(),pos.getY(),pos.getZ())));
@@ -204,11 +246,10 @@ final class InfrastructureNavigation {
 
         @Override public void render(DrawContext ctx,int x,int y,float delta) {
             super.render(ctx,x,y,delta);
-            ctx.drawCenteredTextWithShadow(textRenderer,title,width/2,top+2,0xffffffff);
+            ctx.drawCenteredTextWithShadow(textRenderer,orbital ? Text.translatable(KEY+"orbit") : title,width/2,top+2,0xffffffff);
             ctx.drawCenteredTextWithShadow(textRenderer,active,width/2,top+16,0xff74e3ff);
-            ctx.drawCenteredTextWithShadow(textRenderer,Text.translatable(KEY+"target"),width/2,top+80,0xffffffff);
-            ctx.drawCenteredTextWithShadow(textRenderer,Text.translatable(KEY+"legend"),width/2,top+166,0xffffc265);
-            ctx.drawCenteredTextWithShadow(textRenderer,Text.translatable(KEY+"planned"),width/2,top+179,0xffb0c2ce);
+            if (!orbital) ctx.drawCenteredTextWithShadow(textRenderer,Text.translatable(KEY+"target"),width/2,top+80,0xffffffff);
+            ctx.drawCenteredTextWithShadow(textRenderer,Text.translatable(KEY+"planned"),width/2,top+185,0xffb0c2ce);
         }
     }
 }

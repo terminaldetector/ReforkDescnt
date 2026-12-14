@@ -4,10 +4,9 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.planet.PlanetClientState;
 import com.terminaldetector.drmd.client.planet.DhTerrainCoverage;
-import com.terminaldetector.drmd.client.planet.HorizonProjection;
+import com.terminaldetector.drmd.client.planet.HorizonExtent;
 import com.terminaldetector.drmd.world.store.EarthSurfaceWindow;
 import com.terminaldetector.drmd.diag.DiagProblems;
-import com.terminaldetector.drmd.world.compat.DistantHorizonsCompat;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.level.ContinuumTerrain;
 import com.terminaldetector.drmd.world.level.LunarTerrain;
@@ -71,14 +70,12 @@ final class EarthSurfaceProxy {
         if (!Float.isFinite(alpha) || alpha < 1 / 255f || eye.y < ContinuumAltitudeProfile.EARTH_REFERENCE_Y) return;
         if (Math.abs(eye.x) > 65_536 || Math.abs(eye.z) > 65_536) return;
 
-        // The measured horizon can also fill the unrendered part of a cubic DH frame.
-        // Beyond its horizontal limit a lunar observer still needs the surveyed patch.
-        if (DistantHorizonsCompat.coverage(world) == DistantHorizonsCompat.Coverage.NONE
-                || DhTerrainCoverage.replacesSkySurvey(world)) {
-            double distance = Math.hypot(Math.max(0, Math.abs(eye.x) - RADIUS),
-                    Math.max(0, Math.abs(eye.z) - RADIUS));
-            double limit = HorizonProjection.MAX_TRUE_RADIUS;
-            alpha *= (float) LunarCelestialRenderer.smoothstep(limit, limit + 256, distance);
+        // The detailed field fades from 55% to 100% of its true radius. Expose
+        // the survey behind its far edge throughout that same interval, including
+        // during VBO warm-up or a cancelled DH frame.
+        if (DhTerrainCoverage.replacesSkySurvey(world)) {
+            double farEdge = Math.hypot(eye.x, eye.z) + RADIUS;
+            alpha *= (float) (1 - HorizonExtent.opacity(farEdge, HorizonExtent.outerRadius()));
             if (alpha < 1 / 255f) return;
         }
 

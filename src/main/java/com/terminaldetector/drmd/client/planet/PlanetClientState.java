@@ -50,17 +50,15 @@ public final class PlanetClientState {
 	private volatile PlanetSurfaceMesh mesh;
 	/** The data under the field changed, so rebuild even if the geometry still fits the eye. */
 	private volatile boolean dirty;
-    // Guarded by this. Empty generations never retain a reference to previous meshes.
+    // Guarded by this. A draft may contain changes sampled during a build.
+    // Never publish it to a GPU reader until the affected rings are repaired.
+    private PlanetSurfaceMesh draft;
     private final it.unimi.dsi.fastutil.longs.LongOpenHashSet changedTiles =
             new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
     private boolean fullRefresh = true;
 
     int session() { return worldEpoch.get(); }
-	/**
-	 * Bumped whenever the data changes. A build carries the value it started with and publishes only
-	 * if it still matches — otherwise it finished describing a world that has moved on, and
-	 * {@link #dirty} is still set, so the next frame asks again.
-	 */
+    /** Global revision for external readers. Mesh builds track their own footprint. */
 	private final AtomicInteger generation = new AtomicInteger();
 	private long earthRevision;
     private final AtomicInteger worldEpoch = new AtomicInteger();
@@ -81,7 +79,9 @@ public final class PlanetClientState {
 		return thread;
 	});
 	/** Sections the server has sent — the world as actually seen, where it has been seen. */
-	private final RecentSurfaceTiles recent = new RecentSurfaceTiles();
+	private final PlanetSurveyTiles survey = new PlanetSurveyTiles();
+    public PlanetSurveyTiles survey() { return survey; }
+    private final RecentSurfaceTiles recent = new RecentSurfaceTiles();
 	private volatile SurfaceStore observed = new SurfaceStore(MemorySectionStorage.streamed());
 
 	private PlanetClientState() {}
@@ -113,6 +113,7 @@ public final class PlanetClientState {
 			// invalidates observations that have already been accepted here.
 			if (hasSeed) {
 				relief = null;
+				survey.clear();
 				recent.clear();
 				observed = new SurfaceStore(MemorySectionStorage.streamed());
 				earthRevision++;
@@ -145,6 +146,7 @@ public final class PlanetClientState {
 	 */
 	private void invalidate() {
         fullRefresh = true;
+        draft = null;
         changedTiles.clear();
 		dirty = true;
 		generation.incrementAndGet();
@@ -160,13 +162,15 @@ public final class PlanetClientState {
 		// copy survived eviction. Keep packet order aligned without a redundant build.
 		observed.put(key, section);
 		if (unchanged) return;
+		survey.receive(key, section);
 		long evicted = recent.received(key, section);
         if (EarthSurfaceWindow.contains(key)) earthRevision++;
         if (!fullRefresh) {
             // External consumers (maps, Earth) still see this revision. If no build
             // is in flight the current mesh tells us exactly which pitches matter.
-            if (!building.get() && mesh != null && !touchesMesh(key)
-                    && (evicted == Long.MIN_VALUE || !touchesMesh(evicted))) {
+            var basis = draft != null ? draft : mesh;
+            if (!building.get() && basis != null && !touchesMesh(basis, key)
+                    && (evicted == Long.MIN_VALUE || !touchesMesh(basis, evicted))) {
                 generation.incrementAndGet();
                 return;
             }
@@ -182,8 +186,8 @@ public final class PlanetClientState {
         generation.incrementAndGet();
 	}
 
-    private boolean touchesMesh(long key) {
-        for (var patch : mesh.patches) if (patch.affected(key)) return true;
+    boolean touchesMesh(PlanetSurfaceMesh candidate, long key) {
+        for (var patch : candidate.patches) if (patch.affected(key)) return true;
         // Landmark bases also consult L0, even if their enclosing ring is coarse.
         if (SectionKey.level(key) == 0 && !landmarks.isEmpty()) {
             int sx = SectionKey.sectionX(key), sz = SectionKey.sectionZ(key);
@@ -253,6 +257,7 @@ public final class PlanetClientState {
 		scars.clear();
 		landmarks = List.of();
         landmarkMembership=Set.of();
+		survey.clear();
 		recent.clear();
 		observed = new SurfaceStore(MemorySectionStorage.streamed());
 		// The one case where the field really does go: the world it described is gone.
@@ -313,13 +318,17 @@ public final class PlanetClientState {
 		if (!hasSeed) return;
 		if (!building.compareAndSet(false, true)) return;
 
-		int startedGeneration = generation.get();
         int startedWorld = worldEpoch.get();
 		long seedNow = seed;
-        var last = mesh;
+        var last = draft != null ? draft : mesh;
         var base = !fullRefresh && last != null && last.observedOnly == observedOnly &&
                 !last.stale(camX, eyeY, camZ, inner, reach) ? last : null;
         long[] edits = base == null ? null : changedTiles.toLongArray();
+        // Rotate the journal under the packet lock. Even a second edit to
+        // the same key during this build must be recorded for the next pass.
+        draft = null;
+        changedTiles.clear();
+        fullRefresh = false;
         double bx = base == null ? camX : base.originX;
         double by = base == null ? eyeY : base.originY;
         double bz = base == null ? camZ : base.originZ;
@@ -337,16 +346,27 @@ public final class PlanetClientState {
 				recordBuild(built, (System.nanoTime() - startedNanos) / 1_000_000L, camX, eyeY, camZ);
 
 				synchronized(PlanetClientState.this) {
-                    if(worldEpoch.get()==startedWorld && hasSeed) {
-                        if (generation.get() == startedGeneration) {
-                            mesh = built;
-                            changedTiles.clear();
-                            fullRefresh = false;
-                            dirty = false;
+                    if (worldEpoch.get() != startedWorld || !hasSeed || fullRefresh) return;
+                    // Traffic outside this field can advance the map/Earth revision
+                    // continually, including before the first field is ever ready.
+                    // A conflicting edit needs only the affected rings rebuilt.
+                    var editsDuringBuild = changedTiles.iterator();
+                    while (editsDuringBuild.hasNext()) {
+                        if (touchesMesh(built, editsDuringBuild.nextLong())) {
+                            draft = built;
+                            dirty = true;
+                            return;
                         }
                     }
+                    changedTiles.clear();
+                    mesh = built;
+                    dirty = false;
                 }
 			} catch (Throwable failure) {
+                synchronized (PlanetClientState.this) {
+                    // The old journal was consumed by the failed build.
+                    if (worldEpoch.get() == startedWorld) invalidate();
+                }
 				// Throwable rather than Exception, and recorded rather than logged: a build that dies
 				// silently on a worker thread reads in-game as "the horizon just stopped updating",
 				// which is the hardest kind of failure to attribute.

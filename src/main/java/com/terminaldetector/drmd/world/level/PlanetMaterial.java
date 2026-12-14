@@ -39,6 +39,10 @@ final class PlanetMaterial extends MaterialRules implements MaterialRules.Materi
     }
 
     private BlockState material(int x,int y,int z,long coastSeed,BabelComplex.Site babel) {
+        if (LunarTransferRoute.transferSpace(scale,y)) {
+            var route = LunarTransferRoute.of(scale);
+            return route.inFootprint(x,y,z) ? babelBlock(route.cell(x,y,z)) : null;
+        }
         if (y >= ContinuumAltitudeProfile.MOON_BASE_Y) return lunar(x,y,z);
         var settlement=DistrictSettlement.near(scale,x,y,z);
         if(settlement!=null) return babelBlock(settlement.cell(x,y,z));
@@ -141,7 +145,7 @@ final class PlanetMaterial extends MaterialRules implements MaterialRules.Materi
             if (district!=null) return district;
         }
         if (Math.abs(dx)<=112 && Math.abs(dz)<=112) {
-            double wall = ArchonMoon.routeWall(x,y,z,scale.moonCenterY());
+            double wall = ArchonMoon.polarWall(x,y,z,scale.moonCenterY());
             if (wall>=-4 && wall<=5) {
                 int tier = Math.floorMod(y-ContinuumAltitudeProfile.MOON_BASE_Y,128);
                 if (tier>=14 && tier<=17 && (Math.abs(dx)<=1 || Math.abs(dz)<=1))

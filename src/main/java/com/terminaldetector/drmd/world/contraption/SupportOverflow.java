@@ -23,6 +23,8 @@ final class SupportOverflow {
 
     boolean isEmpty() { return sections.isEmpty(); }
 
+    void clear() { sections.clear(); }
+
     boolean contains(BlockPos p) {
         if (sections.isEmpty()) return false;
         var bits = sections.get(cube(p));
@@ -90,6 +92,25 @@ final class SupportOverflow {
             bits.clear(index(p));
             if (bits.isEmpty()) sections.remove(key);
         }
+    }
+
+    /** Move pending work back to the ordinary queue if a cached proof expires.
+     * Do not materialize the coordinates of a whole building to do that. */
+    void drainInto(SupportOverflow target) {
+        if (this == target) return;
+        sections.forEach((key,bits) -> {
+            var prior = target.sections.putIfAbsent(key,bits);
+            if (prior != null) prior.or(bits);
+        });
+        sections.clear();
+    }
+
+    BlockPos first() {
+        var entry = sections.firstEntry();
+        var key = entry.getKey();
+        int i = entry.getValue().nextSetBit(0);
+        return new BlockPos(key.minBlockX() + (i & 15), key.minBlockY() + (i >> 8),
+                key.minBlockZ() + ((i >> 4) & 15));
     }
 
     BlockPos removeFirst() {

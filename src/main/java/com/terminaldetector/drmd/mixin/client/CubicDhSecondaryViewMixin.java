@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.mixin.client;
 
+import com.terminaldetector.drmd.client.planet.DhTerrainCoverage;
 import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -15,5 +16,10 @@ public class CubicDhSecondaryViewMixin {
             at = @At("HEAD"), cancellable = true, require = 0, remap = false)
     private void drmd$skipSharedLodTargets(CallbackInfo ci) {
         if (OffscreenWorldView.busy()) ci.cancel();
+    }
+
+    @Inject(method = "renderLods()V", at = @At("RETURN"), require = 0, remap = false)
+    private void drmd$finishedPrimaryLods(CallbackInfo ci) {
+        DhTerrainCoverage.finishedLods();
     }
 }

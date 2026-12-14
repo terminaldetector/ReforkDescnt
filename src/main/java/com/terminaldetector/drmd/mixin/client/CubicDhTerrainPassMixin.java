@@ -17,6 +17,11 @@ public abstract class CubicDhTerrainPassMixin {
     private static final String drmd$meta = "Lcom/seibel/distanthorizons/core/wrapperInterfaces/render/renderPass/IDhMetaRenderer;";
     private static final String drmd$arg = "(Lcom/seibel/distanthorizons/core/render/RenderParams;)V";
 
+    @Inject(method = drmd$pass, at = @At("HEAD"), require = 0, remap = false)
+    private void drmd$startingTerrain(CallbackInfo ci) {
+        DhTerrainCoverage.enteredTerrain();
+    }
+
     @Inject(method = drmd$pass, at = @At(value = "INVOKE", shift = At.Shift.AFTER,
             target = drmd$meta + "clearDhDepthAndColorTextures" + drmd$arg), require = 0, remap = false)
     private void drmd$clearedTerrain(CallbackInfo ci) {

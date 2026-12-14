@@ -17,6 +17,7 @@ public final class DroneSquadCoordinator {
     public static final int MAX_ALLIES=32,MAX_CANDIDATES=96;
     private static final Map<ServerWorld,Frame> FRAMES=Collections.synchronizedMap(new WeakHashMap<>());
     private static final class Frame {
+        final SquadFlightRoutes routes=new SquadFlightRoutes();
         final DroneSquadMailbox mailbox=new DroneSquadMailbox();
         final HeavyAttackCadence heavyAttacks = new HeavyAttackCadence();
         int maxAllies,maxCandidates;
@@ -25,6 +26,11 @@ public final class DroneSquadCoordinator {
     public record Stats(int mailboxes,int maxAllies,int maxCandidates,int cleanupExamined,long cleanupTick,long publications,long deliveries,long evictions){}
     private DroneSquadCoordinator(){}
     public static void clear(){FRAMES.clear();}
+    static SquadFlightRoutes routes(ServerWorld world){return FRAMES.computeIfAbsent(world,w->new Frame()).routes;}
+    static boolean validLeader(ServerWorld world,DroneEntity follower,SquadFlightRoutes.Request request) {
+        return world.getEntity(request.pilot()) instanceof DroneEntity lead && lead.portalFrameRevision()==request.frame()
+                && !lead.isAiDisabled() && lead.canOperate() && allies(follower,lead) && follower.squaredDistanceTo(lead)<=32*32;
+    }
     /** Reuse current game allegiance rules; class membership alone is not an alliance declaration. */
     static boolean allies(DroneEntity first,DroneEntity second){return allies((LivingEntity)first,second);}
     private static boolean allies(LivingEntity first,LivingEntity second){

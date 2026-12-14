@@ -92,40 +92,40 @@ public final class DynamicBodyAttachment {
         BodyBounds.finite(state.feet);BodyBounds.finite(state.velocity);
         Quat frame=state.frame;
         new OrientedBox(state.feet,new Vec3(1,1,1),frame); // validate physical orientation
-        BodyMotion owner=null;
         Vec3 centre=state.feet.plus(PassengerFrame.up(frame).scaled(height/2));
-        for(var b:bodies)if(!flight&&b.gravity(centre,0).isPresent()) {
-            // Keep an existing local frame while inside its field. A fresh overlap must
-            // resolve identically on server and client even if their spatial index order differs.
-            if(owner==null||gravityPriority(b.id,state)<gravityPriority(owner.id,state)
-                ||gravityPriority(b.id,state)==gravityPriority(owner.id,state)&&b.id<owner.id)owner=b;
-        }
+        BodyMotion owner=flight?null:gravityAt(bodies,centre,0,state.gravityOwner,state.support);
         Vec3 targetUp=flight?PassengerFrame.up(frame):owner==null?UP:owner.gravityUp(1);
         double turn=Math.acos(Math.max(-1,Math.min(1,PassengerFrame.up(frame).dot(targetUp))));
         int steps=Math.max(1,Math.min(32,(int)Math.ceil((state.velocity.length()*seconds+
             bodies.stream().mapToDouble(BodyMotion::travelBound).max().orElse(0)+Math.min(turn,6*seconds)*height)/.08)));
         double dt=seconds/steps;Vec3 feet=state.feet,velocity=state.velocity;
         boolean grounded=state.grounded;
-        if (!flight && input.jump && grounded) {
-            var bearing = bearing(bodies, 0, feet, frame, velocity, ZERO, width, height, state.support);
-            if (bearing != null) {
+        BodyMotion platform=null;
+        if (!flight && grounded && (input.jump||owner==null||owner.id!=state.support)) {
+            // Compare both velocities at the same material point. With a rolling
+            // deck the toe has a normal velocity even if the feet centre does not.
+            Vec3 spin=owner==null?ZERO:PassengerFrame.angularVelocity(owner.rotation(0),owner.rotation(1),seconds);
+            var bearing = bearing(bodies, 0, feet, frame, velocity, spin, width, height, state.support);
+            if (!input.jump) {
+                if(bearing!=null)platform=bearing.body;
+            } else if (bearing != null) {
                 // World velocity already contains the carrier point speed. The foot supplies only
                 // the jump impulse, with its opposite acting at that same point on the live deck.
                 Vec3 impulse = PassengerFrame.up(frame).scaled(JUMP_SPEED);
                 bearing.body.react(impulse.scaled(-1), bearing.point.minus(bearing.body.position(0)));
                 velocity = velocity.plus(impulse);
             }
-            grounded = false;
+            if(input.jump)grounded=false;
         }
         Vec3 lastSpin=ZERO;
         for(int s=0;s<steps;s++) {
             Quat frameBefore=frame;
             double t=(double)s/steps,end=(double)(s+1)/steps;
-            Quat carried=frame;
-            if(owner!=null) {
-                var delta=com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions.hamiltonProduct(owner.rotation(end),owner.rotation(t).inverse());
-                carried=com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions.hamiltonProduct(delta,frame).normalized();
+            if(!flight&&s>0) {
+                centre=feet.plus(PassengerFrame.up(frame).scaled(height/2));
+                owner=continueGravity(bodies,centre,t,owner,state.support);
             }
+            Quat carried=flight?frame:PassengerFrame.carry(frame,owner,grounded?platform:null,t,end);
             Quat candidate=flight?frame:PassengerFrame.turn(carried,owner==null?UP:owner.gravityUp(end),6*dt);
             if(!candidate.equals(frame)) {
                 if(canOrient(feet,candidate,bodies,t,width,height,world))frame=candidate;
@@ -148,6 +148,7 @@ public final class DynamicBodyAttachment {
                 velocity=velocity.plus((owner==null?new Vec3(0,-32,0):owner.acceleration((t+end)/2)).scaled(dt));
             }
             grounded=false;
+            platform=null;
             var actor=new D6PhysicsBody().withMass(mass).withInertia(D6Mat3.diagonal(1e12,1e12,1e12))
                 .withPosition(feet.plus(centreOffset)).withRotation(frame).withAngularVelocity(spin)
                 .withLinearVelocity(velocity.plus(spin.cross(centreOffset)));
@@ -158,6 +159,7 @@ public final class DynamicBodyAttachment {
                 actor.withPosition(feet.plus(up.scaled(height/2)));
                 contact(actor,b,t,c.point(),c.normal(),wish,up,flight&&!passive);
                 if(c.normal().dot(up)>.6 && actor.velocityAtPoint(c.point().minus(actor.position())).minus(b.surfaceVelocity(c.point(),t)).dot(c.normal())<.05) {
+                    if(platform==null||preferSupport(b.id,platform.id,state.support))platform=b;
                     grounded=true;
                 }
             }
@@ -202,7 +204,10 @@ public final class DynamicBodyAttachment {
                 // The solved moving plane owns this normal for the rest of the substep. Recasting
                 // its frozen old orientation would stop valid rotational surface movement.
                 planes.add(new Plane(normal,hitBody.localOffset(point,impact),point.minus(feet),hit.localShape(),hitBody));
-                if(normal.dot(up)>.6 && before<=.05) {grounded=true;}
+                if(normal.dot(up)>.6 && before<=.05) {
+                    if(platform==null||preferSupport(hitBody.id,platform.id,state.support))platform=hitBody;
+                    grounded=true;
+                }
                 // A solved touching contact should slide on the next sweep. Bound a degenerate
                 // zero-progress corner instead of advancing through it or burning an unbounded loop.
                 if(fraction<1e-10 && actor.velocityAtPoint(point.minus(actor.position())).minus(hitBody.surfaceVelocity(point,impact)).dot(normal)< -1e-6)break;
@@ -215,7 +220,10 @@ public final class DynamicBodyAttachment {
         if(flight&&!passive)return new State(feet,velocity,false,-1,frame,-1);
         var support = bearing(bodies, 1, feet, frame, velocity, lastSpin, width, height, state.support);
         Vec3 up=PassengerFrame.up(frame);
-        int gravityOwner=owner!=null&&owner.gravity(feet.plus(up.scaled(height/2)),1).isPresent()?owner.id:-1;
+        // Do not release the lease to vanilla for a tick when crossing directly
+        // into another field. Free flight and passive actors own their own forces.
+        if(!flight)owner=continueGravity(bodies,feet.plus(up.scaled(height/2)),1,owner,support==null?-1:support.body.id);
+        int gravityOwner=owner==null?-1:owner.id;
         if(!flight&&gravityOwner<0&&support==null&&up.dot(UP)>.99999&&world.canOrient(feet,Quat.IDENTITY))frame=Quat.IDENTITY;
         return new State(feet,velocity,support!=null,support==null?-1:support.body.id,frame,gravityOwner);
     }
@@ -250,8 +258,18 @@ public final class DynamicBodyAttachment {
         if(selected==previous)return false;
         return candidate<selected;
     }
-    private static int gravityPriority(int id,State state) {
-        return id==state.gravityOwner?0:id==state.support?1:2;
+    private static BodyMotion continueGravity(List<BodyMotion> bodies,Vec3 centre,double time,BodyMotion owner,int support){
+        if(owner!=null&&owner.gravity(centre,time).isPresent())return owner;
+        return gravityAt(bodies,centre,time,-1,support);
+    }
+    private static BodyMotion gravityAt(List<BodyMotion> bodies,Vec3 centre,double time,int retained,int support){
+        BodyMotion best=null;
+        for(var body:bodies) {
+            if(!body.hasGravity()||body.gravity(centre,time).isEmpty())continue;
+            if(body.id==retained)return body;
+            if(best==null||preferSupport(body.id,best.id,support))best=body;
+        }
+        return best;
     }
     private static void contact(D6PhysicsBody actor,BodyMotion body,double t,Vec3 point,Vec3 normal,Vec3 wish,Vec3 up,boolean flight) {
         var proxy=body.proxy(t);Vec3 beforeV=proxy.linearVelocity();

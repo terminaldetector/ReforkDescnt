@@ -10,6 +10,21 @@ public final class PassengerFrame {
     public static final Vec3 WORLD_UP=new Vec3(0,1,0);
     private PassengerFrame() {}
     public static Vec3 up(Quat frame){return frame.rotate(WORLD_UP);}
+    /** The field sets up. Friction on an independent platform carries heading
+     * around that axis. Use its twist relative to the field, never both yaws. */
+    static Quat carry(Quat frame,BodyMotion field,BodyMotion platform,double t,double end) {
+        if(field==null&&platform==null)return frame;
+        Quat base=field==null?Quat.IDENTITY:ImmPtlQuaternions.hamiltonProduct(field.rotation(end),field.rotation(t).inverse());
+        Quat carried=field==null?frame:ImmPtlQuaternions.hamiltonProduct(base,frame).normalized();
+        if(platform==null||platform==field)return carried;
+        var deck=ImmPtlQuaternions.hamiltonProduct(platform.rotation(end),platform.rotation(t).inverse());
+        var relative=ImmPtlQuaternions.hamiltonProduct(deck,base.inverse());
+        var up=up(carried);
+        double twist=relative.x()*up.x()+relative.y()*up.y()+relative.z()*up.z();
+        if(Math.abs(twist)<1e-12)return carried;
+        var correction=new Quat(twist*up.x(),twist*up.y(),twist*up.z(),relative.w()).normalized();
+        return ImmPtlQuaternions.hamiltonProduct(correction,carried).normalized();
+    }
     public static Quat turn(Quat before,Vec3 targetUp,double maxAngle) {
         BodyBounds.finite(targetUp);
         if(targetUp.lengthSquared()<1e-12||!Double.isFinite(maxAngle)||maxAngle<0)throw new IllegalArgumentException("invalid frame turn");

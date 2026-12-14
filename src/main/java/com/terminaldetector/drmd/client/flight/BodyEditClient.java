@@ -176,6 +176,16 @@ public final class BodyEditClient {
    }
    return true;
   }
+  // In flight the empty hand belongs to the drone. Only the wrench can operate
+  // a nearby moving door, hatch or lever. Never enter the placement/carry path.
+  if(DescentClientState.enabled){
+   if(!freeHandInput(c) || !c.player.getMainHandStack().isOf(ModWorldBlocks.MECHANISM_WRENCH)
+       || c.player.hasVehicle() || c.player.isUsingItem() || !ShipAttitudeClient.isPrimed())return false;
+   var target=BodyBlockInteraction.target(c.player,c.player.getEyePos(),ShipAttitudeClient.get().forward(),
+       Math.min(16,c.player.getBlockInteractionRange()),BodyEditClient::pose).orElse(null);
+   if(target==null || !BodyBlockInteraction.flightControl(target.body().getLocalBlock(target.hit().localBlock())))return false;
+   return sendEdit(c,target,BodyBlockInteraction.USE);
+  }
   if(carrying!=null&&owner==c.player&&eligible(c)&&emptyHand(c))return true;
   var target=target(c);if(target==null)return false;
   if(emptyHand(c)&&!c.options.attackKey.isPressed()&&FragmentCarry.candidate(target.body())){
@@ -188,8 +198,15 @@ public final class BodyEditClient {
   }
   var hit=target.hit();boolean use=target.body().canUseLocalBlock(hit.localBlock(),c.player.getMainHandStack())&&!(c.player.isSneaking()&&c.player.getMainHandStack().getItem() instanceof net.minecraft.item.BlockItem);
   if(!use&&!(c.player.getMainHandStack().getItem() instanceof net.minecraft.item.BlockItem))return false;
-  if(c.player.age-lastPlace<4)return true;lastPlace=c.player.age;
-  ClientPlayNetworking.send(new BodyBlockInteraction.Edit(target.body().getUuid(),hit.revision(),hit.localBlock(),use?BodyBlockInteraction.USE:BodyBlockInteraction.PLACE));c.player.swingHand(Hand.MAIN_HAND);return true;
+  return sendEdit(c,target,use?BodyBlockInteraction.USE:BodyBlockInteraction.PLACE);
+ }
+ private static boolean sendEdit(MinecraftClient c,BodyBlockInteraction.Target target,int action){
+  if(c.player.age-lastPlace<4)return true;
+  lastPlace=c.player.age;
+  var hit=target.hit();
+  ClientPlayNetworking.send(new BodyBlockInteraction.Edit(target.body().getUuid(),hit.revision(),hit.localBlock(),action));
+  c.player.swingHand(Hand.MAIN_HAND);
+  return true;
  }
  private static void stop(){if(mining!=null){var c=MinecraftClient.getInstance();if(c.player!=null&&ClientPlayNetworking.canSend(BodyBlockInteraction.Edit.ID))ClientPlayNetworking.send(new BodyBlockInteraction.Edit(mining.body(),mining.revision(),mining.local(),BodyBlockInteraction.STOP));mining=null;}}
 }

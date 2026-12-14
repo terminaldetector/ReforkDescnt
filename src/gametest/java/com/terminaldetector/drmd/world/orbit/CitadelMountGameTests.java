@@ -1,6 +1,10 @@
 package com.terminaldetector.drmd.world.orbit;
 
 import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
+import com.terminaldetector.drmd.DescentPlayerData;
+import com.terminaldetector.drmd.entity.ModWorldBlocks;
+import com.terminaldetector.drmd.world.contraption.BodyBlockInteraction;
+import net.minecraft.util.Hand;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.state.property.Properties;
@@ -58,8 +62,65 @@ public final class CitadelMountGameTests {
             restored.updateDistricts(world,ids,id->false);
             c.assertTrue(restored.gridOnline() && power.getLocalBlock(lamp).get(Properties.LIT),
                     "the power indicator follows a material repair");
+            var first=new BlockPos(57,22,-10);
+            var second=new BlockPos(70,22,10);
+            var cap=power.getLocalBlock(first);
+            c.assertTrue(restored.circuits(0)==3 && power.setLocalBlock(first,air),"remove cooling head");
+            restored.updateDistricts(world,ids,id->false);
+            c.assertTrue(restored.circuits(0)==2 && restored.gridOnline()
+                            && !power.getLocalBlock(new BlockPos(75,2,-2)).get(Properties.LIT)
+                            && power.getLocalBlock(new BlockPos(75,2,2)).get(Properties.LIT),
+                    "individual console lamps follow their own cooling circuit");
+            c.assertTrue(power.setLocalBlock(second,air),"remove redundant bank");
+            restored.updateDistricts(world,ids,id->false);
+            var saved=new NbtCompound();restored.write(saved);
+            var cold=new OrbitalStationState();cold.read(saved);
+            c.assertTrue(!cold.gridOnline() && cold.powerLoss()==0 && power.passengerGravity().y()<0,
+                    "automation remains down while unloaded; the deck keeps its house power");
+            c.assertTrue(power.setLocalBlock(first,cap),"replace a cooling head in flight");
+            cold.updateDistricts(world,ids,id->false);
+            c.assertTrue(cold.gridOnline() && cold.circuits(0)==1,"repair recovers one circuit");
+            cold.updateDistricts(world,ids,id->id.equals(ids.get(3)));
+            c.assertTrue(!cold.gridOnline() && cold.powerLoss()==15,"destroyed middle spine cuts the downstream bus");
             System.out.println("CITADEL_BUS_PASS cells="+power.cells().size());
         } finally {power.discard();hub.discard();}
+        c.complete();
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="citadel-passage",tickLimit=180)
+    public void archiveBypassAndWallSwitchFollowPhysicalHatches(TestContext c) {
+        var world=c.getWorld();
+        var origin=Vec3d.of(c.getAbsolutePos(new BlockPos(0,60,0))).subtract(73,-7,-7);
+        var player=c.createMockCreativeServerPlayerInWorld();
+        var archive=BlockBodyEntity.createLocal(world,CitadelWing.cells(2),origin);
+        try {
+            player.setPosition(origin.add(67,-7,-7));
+            var door=new BlockPos(70,-7,-7);
+            var control=new BlockPos(69,-6,-6);
+            var hatch=new BlockPos(77,0,-7);
+            c.assertTrue(CitadelWing.openBypass(player,archive,1),"one live reader bank opens its own lane");
+            c.assertTrue(archive.getLocalBlock(door).get(Properties.OPEN)
+                    && archive.getLocalBlock(door.up()).get(Properties.OPEN)
+                    && archive.getLocalBlock(control).get(Properties.POWERED)
+                    && archive.getLocalBlock(hatch).get(Properties.OPEN)
+                    && !archive.getLocalBlock(hatch.add(0,0,14)).get(Properties.OPEN),"working side only");
+            c.assertTrue(CitadelWing.togglePassage(player,archive,2,control),"bulkhead lever closes the route");
+            c.assertTrue(!archive.getLocalBlock(door).get(Properties.OPEN)
+                    && !archive.getLocalBlock(control.east(2)).get(Properties.POWERED)
+                    && !archive.getLocalBlock(hatch).get(Properties.OPEN),"both wall switches follow closure");
+            player.changeGameMode(net.minecraft.world.GameMode.SURVIVAL);
+            var data=DescentPlayerData.get(player);
+            data.setEnabled(true);
+            data.setShipAttitude(1,0,0,0,0,1);
+            player.setYaw(90);
+            player.setPitch(0);
+            player.setStackInHand(Hand.MAIN_HAND,ModWorldBlocks.MECHANISM_WRENCH.getDefaultStack());
+            var eye=archive.localToWorld(Vec3d.ofCenter(door.up())).add(-3,0,0);
+            player.setPosition(eye.add(0,player.getY()-player.getEyeY(),0));
+            var use=new BodyBlockInteraction.Edit(archive.getUuid(),archive.shapeRevision(),door.up(),BodyBlockInteraction.USE);
+            c.assertTrue(BodyBlockInteraction.receive(player,use) && archive.getLocalBlock(door).get(Properties.OPEN),
+                    "rolled pilot opens the moving door while vanilla aim points away");
+        } finally {archive.discard();player.discard();}
         c.complete();
     }
 }

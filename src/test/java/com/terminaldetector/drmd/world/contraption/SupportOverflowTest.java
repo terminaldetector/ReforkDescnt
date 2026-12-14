@@ -29,6 +29,27 @@ class SupportOverflowTest {
         assertTrue(reloaded.isEmpty());
     }
 
+    @Test void aNewBraceRequeuesAllUnmovedBranchesWithoutDuplicateSeeds() {
+        var remaining = new SupportOverflow();
+        var queued = new SupportOverflow();
+        var first = new BlockPos(-31, 500002, -15);
+        var other = new BlockPos(-31,-500002,-15);
+        queued.add(first.east());
+        queued.add(first);
+        remaining.add(first);
+        remaining.add(other);
+        assertEquals(first, remaining.first());
+        assertTrue(remaining.contains(first));
+        remaining.drainInto(queued);
+        assertTrue(remaining.isEmpty());
+        remaining.add(other);
+        remaining.remove(other);
+        assertEquals(first, queued.removeFirst());
+        assertEquals(first.east(), queued.removeFirst());
+        assertEquals(other, queued.removeFirst());
+        assertTrue(queued.isEmpty());
+    }
+
     @Test void denseExcavationSurvivesDrainDeduplicationAndHighNegativeCoordinates() {
         var overflow = new SupportOverflow();
         var pending = new HashSet<BlockPos>();

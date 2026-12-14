@@ -170,6 +170,44 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     private OrbitalHull orbitalHull;
     private UUID orbitalImpactActor;
     private boolean naturalOrbitalDebris;
+    private ShellRelease release;
+
+    /** A freshly cut spall is still keyed into its donor. Its sliding contact
+     * follows the original voxel faces until the trailing edge is clear. The
+     * two independent smoothed meshes can otherwise overlap before tick one. */
+    private static final class ShellRelease {
+        static final int MAX_TICKS=64;
+        final Vec3 normal;
+        final List<CompoundCollider> socket;
+        double remaining;
+        int ticks;
+
+        ShellRelease(List<Cell> cells, Vec3 normal, double remaining, int ticks) {
+            this.normal=normal;
+            this.remaining=remaining;
+            this.ticks=ticks;
+            var blocks=new ArrayList<CompoundCollider.Cell>(cells.size());
+            for (var cell:cells) {
+                var p=cell.pos();
+                blocks.add(new CompoundCollider.Cell(p.getX(),p.getY(),p.getZ()));
+            }
+            socket=List.of(CompoundCollider.cells(blocks));
+        }
+
+        static ShellRelease start(List<Cell> cells, Vec3 velocity) {
+            if (cells.isEmpty() || cells.size()>160 || velocity.lengthSquared()<1e-9) return null;
+            var normal=velocity.normalized();
+            if (Math.max(Math.abs(normal.x()),Math.max(Math.abs(normal.y()),Math.abs(normal.z())))<.999999)
+                return null;
+            double lo=Double.POSITIVE_INFINITY,hi=Double.NEGATIVE_INFINITY;
+            for (var cell:cells) {
+                var p=cell.pos();
+                double along=p.getX()*normal.x()+p.getY()*normal.y()+p.getZ()*normal.z();
+                lo=Math.min(lo,along);hi=Math.max(hi,along);
+            }
+            return new ShellRelease(cells,normal,hi-lo+1,MAX_TICKS);
+        }
+    }
     public record OrbitalParent(UUID construction, UUID parent, long parentRevision) {}
     private OrbitalParent orbitalParent;
     public OrbitalParent orbitalParent() { return orbitalParent; }
@@ -858,7 +896,10 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         Vec3 origin=massPosition(),spin=body.angularVelocity(),velocity=body.linearVelocity(),oldCentre=centre;
         var dirty=new HashSet<BlockPos>();
         for(var edit:changes) {
-            var pos=edit.pos();var before=getLocalBlock(pos);var point=new Vec3(pos.getX()+.5,pos.getY()+.5,pos.getZ()+.5);
+            var pos=edit.pos();var before=getLocalBlock(pos);
+            if (release!=null && (before.isAir() || edit.state().isAir() || edit.cut()!=null
+                    || !NaturalGeometry.applies(edit.state()))) release=null;
+            var point=new Vec3(pos.getX()+.5,pos.getY()+.5,pos.getZ()+.5);
             // Operating a hinge or changing the orientation does not repair the material.
             double damage = edit.cut()!=null ? retainedDamage(pos,edit.cut())
                     : before.isOf(edit.state().getBlock()) ? materialDamage(pos) : 0;
@@ -991,6 +1032,16 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                 : OrbitalReentryThermal.COLD;
         thermalSurfaceCursor = orbitalConstruction ? MathHelper.clamp(thermal.getInt("sample"), 0, MAX_BLOCKS) : 0;
         naturalOrbitalDebris = orbitalConstruction && orbitalParent != null && n.getBoolean("naturalOrbitalDebris");
+        release=null;
+        if (naturalOrbitalDebris && n.contains("shellRelease")) {
+            var saved=n.getCompound("shellRelease");
+            var slide=ShellRelease.start(cells,vector(saved,"normal"));
+            double left=saved.getDouble("remaining");
+            int ticks=saved.getInt("ticks");
+            if (slide!=null && left>0 && left<=slide.remaining && ticks>0 && ticks<=ShellRelease.MAX_TICKS) {
+                slide.remaining=left;slide.ticks=ticks;release=slide;
+            }
+        }
         orbitalImpactActor = orbitalConstruction && n.containsUuid("orbitalImpactActor") ? n.getUuid("orbitalImpactActor") : null;
         mountedWeapons.read(this,n.getCompound("mountedWeapons"));
         materialDamage.clear();var damage=n.getList("materialDamage",net.minecraft.nbt.NbtElement.COMPOUND_TYPE);
@@ -1013,6 +1064,13 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             n.put("orbitalThermal", thermal);
         }
         if (naturalOrbitalDebris) n.putBoolean("naturalOrbitalDebris", true);
+        if (release!=null) {
+            var saved=new NbtCompound();
+            vector(saved,"normal",release.normal);
+            saved.putDouble("remaining",release.remaining);
+            saved.putInt("ticks",release.ticks);
+            n.put("shellRelease",saved);
+        }
         if (orbitalImpactActor != null) n.putUuid("orbitalImpactActor", orbitalImpactActor);
         var damage=new NbtList();
         materialDamage.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry->{var cell=new NbtCompound();cell.putInt("pos",BodyShapeCodec.pack(entry.getKey()));cell.putDouble("damage",entry.getValue());damage.add(cell);});
@@ -1171,6 +1229,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             entity.orbitalParent = new OrbitalParent(source, source, 1);
             entity.orbitalConstruction = true;
             entity.naturalOrbitalDebris = true;
+            entity.release=ShellRelease.start(entity.cells,pure(linearVelocity));
             entity.body.withLinearVelocity(pure(linearVelocity)).withAngularVelocity(pure(angularVelocity));
         }
         entity.setPosition(min.getX()+entity.centre.x(), min.getY()+entity.centre.y(), min.getZ()+entity.centre.z());
@@ -1312,6 +1371,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         boolean rubbleContact = false;
         int steps=BodyStepBudget.steps(body,pendingTorque,radius,gravity || continuumOrbitalBody());
         double seconds = .05 / steps;
+        if (release!=null && (release.ticks--<=0 || body.linearVelocity().dot(release.normal)<=0)) release=null;
         Vec3 externalTorque=pendingTorque;pendingTorque=new Vec3(0,0,0);
         for (int step = 0; step < steps; step++) {
             Vec3 before = body.position(); Quat rotation = body.rotation();
@@ -1345,8 +1405,11 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             }
             gravitySupport=null;
             body.step(seconds);
+            // Constrain only the orientation. Integrated angular momentum is
+            // retained, and every translation still checks loaded live terrain.
+            if (release!=null) body.withRotation(rotation);
             boolean collision=blocked(terrainImpact);
-            if (collision && !collisionUnavailable && naturalOrbitalDebris && body.angularVelocity().lengthSquared() > 1e-10) {
+            if (collision && release==null && !collisionUnavailable && naturalOrbitalDebris && body.angularVelocity().lengthSquared() > 1e-10) {
                 // A spall can slide axially out of its socket before there is room for it to turn.
                 // Keep the accepted centre only if the entire translated, unturned collider clears real terrain.
                 var attemptedTurn = body.rotation();
@@ -1366,6 +1429,10 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                 body.withPosition(before).withRotation(rotation)
                     .withLinearVelocity(new Vec3(0,0,0)).withAngularMomentum(new Vec3(0,0,0));
                 break;
+            }
+            if (release!=null) {
+                release.remaining-=body.position().minus(before).dot(release.normal);
+                if (release.remaining<=0) release=null;
             }
             if (!collisionUnavailable) recordReentryStep(seconds);
         }
@@ -1856,34 +1923,51 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         collisionUnavailable=false;
         Quat inverse=body.rotation().inverse();
         boolean capture = impact != null && !impact.pending();
+        TerrainOverlapProbe probe = null;
+        net.minecraft.util.shape.VoxelShapes.BoxConsumer visitor = null;
         // Visit occupied section envelopes rather than the entire (possibly mostly empty)
         // ship AABB. A long sparse hull must not scan millions of intervening world blocks.
-        for(var section:colliderSections.values()) {
+        for(var section:release==null ? colliderSections.values() : release.socket) {
             var localBounds=section.bounds().orElseThrow();
             Box broad=minecraft(OrientedBox.local(localBounds,body.position(),centre,body.rotation()).bounds());
             if(!collisionRegionAvailable(broad)){collisionUnavailable=true;return true;}
             Box check = broad.contract(1e-6);
-            Iterable<VoxelShape> shapes = capture
+            Iterable<VoxelShape> shapes = capture || release!=null
                     ? () -> new BlockCollisionSpliterator<>(getWorld(), this, check, false, (pos, shape) -> {
-                        impact.candidate.set(pos);
+                        if (capture) impact.candidate.set(pos);
+                        // The socket and the sliding slab must share the same cut.
+                        // Hybrid smoothing of a concave rim can protrude into an
+                        // already transferred voxel. Keep every occupied rock cell
+                        // solid, including any freshly placed obstacle. Carved
+                        // cells and machinery retain their actual collision shapes.
+                        if (release!=null) {
+                            var state=getWorld().getBlockState(pos);
+                            if (state.isOf(Blocks.STONE) || state.isOf(Blocks.TUFF) || state.isOf(Blocks.BASALT))
+                                return net.minecraft.util.shape.VoxelShapes.fullCube().offset(pos.getX(),pos.getY(),pos.getZ());
+                        }
                         return shape;
                     })
                     : getWorld().getBlockCollisions(this, check);
-            for (var shape : shapes) for (Box obstacle : shape.getBoundingBoxes()) {
-                BodyBounds worldBox=bounds(obstacle);
-                var localObstacle=new OrientedBox(inverse.rotate(worldBox.centre().minus(body.position())).plus(centre),worldBox.half(),inverse);
-                for (BodyBounds solid : section.query(localObstacle.bounds())) {
-                    var contact = OrientedBox.axisAligned(solid).contact(localObstacle, 0).orElse(null);
-                    if (contact == null || contact.penetration() <= 1e-6) continue;
-                    if (capture) {
-                        var normal = body.rotation().rotate(contact.normal());
-                        var occupied = OrientedBox.local(solid, body.position(), centre, body.rotation());
-                        var point = OrientedBox.axisAligned(worldBox).closestPoint(occupied.supportCentre(normal.scaled(-1)));
-                        var velocity = body.linearVelocity().plus(body.angularVelocity().cross(point.minus(body.position())));
-                        impact.capture(point, normal, velocity);
+            boolean bound = false;
+            for (var shape : shapes) {
+                if (!bound) {
+                    if (probe==null) {
+                        probe=new TerrainOverlapProbe(inverse,body.position(),centre);
+                        visitor=probe::visit;
                     }
-                    return true;
+                    probe.section(section);
+                    bound=true;
                 }
+                shape.forEachBox(visitor);
+                if (!probe.hit()) continue;
+                if (capture) {
+                    var normal = body.rotation().rotate(probe.normal());
+                    var occupied = OrientedBox.local(probe.solid(),body.position(),centre,body.rotation());
+                    var point = OrientedBox.axisAligned(probe.world()).closestPoint(occupied.supportCentre(normal.scaled(-1)));
+                    var velocity = body.linearVelocity().plus(body.angularVelocity().cross(point.minus(body.position())));
+                    impact.capture(point, normal, velocity);
+                }
+                return true;
             }
         }
         return false;

@@ -4,6 +4,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.level.ContinuumTerrain;
+import com.terminaldetector.drmd.world.level.LunarTransferRoute;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import org.junit.jupiter.api.Test;
 
 import java.io.InputStreamReader;
@@ -38,12 +40,32 @@ class CubicDhGenerationBandsTest {
         assertTrue(moon.minY() >= orbitalMin && moon.surfaceY() < orbitalMax);
     }
 
+    @Test void farPoleGantryIsInsideGeneratedCubesAndSkyLods() throws Exception {
+        String base = "/resourcepacks/engineered_huge/data/drmd/";
+        var bands = readJson(base+"bettercubicchunks/bands.json");
+        for (var scale : PlanetScale.values()) {
+            var name = "continuum_"+scale.id();
+            var band = bands.getAsJsonObject("drmd:"+name);
+            var noise = readJson(base+"worldgen/noise_settings/"+name+".json").getAsJsonObject("noise");
+            int end = noise.get("min_y").getAsInt()+noise.get("height").getAsInt();
+            int deck = LunarTransferRoute.of(scale).deck(LunarTransferRoute.STATIONS-1);
+            assertTrue(end > deck + 48, name);
+            assertEquals(0, end % 16);
+            assertEquals(end, band.get("air_above_y").getAsInt());
+            assertEquals(end, band.get("lod_sky_max_y").getAsInt());
+        }
+    }
+
     private static JsonObject readBand(String preset) throws Exception {
         String path = "/resourcepacks/" + preset + "/data/drmd/bettercubicchunks/bands.json";
+        return readJson(path).getAsJsonObject("drmd:" + preset);
+    }
+
+    private static JsonObject readJson(String path) throws Exception {
         var source = CubicDhGenerationBandsTest.class.getResourceAsStream(path);
         assertNotNull(source, path);
         try (var reader = new InputStreamReader(source, StandardCharsets.UTF_8)) {
-            return JsonParser.parseReader(reader).getAsJsonObject().getAsJsonObject("drmd:" + preset);
+            return JsonParser.parseReader(reader).getAsJsonObject();
         }
     }
 }

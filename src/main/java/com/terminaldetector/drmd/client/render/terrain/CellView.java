@@ -35,6 +35,13 @@ final class CellView {
         }
     }
 
+    // Use one perspective centre for CPU winding and GPU ray origins. Bob and
+    // roll may be split between the two matrices. The returned vector is borrowed.
+    org.joml.Vector3fc perspectiveEye(Matrix4fc projection, Matrix4fc view) {
+        update(projection, view);
+        return ready ? eye : null;
+    }
+
     int faces(Matrix4fc projection, Matrix4fc view, Matrix4fc pose, int bounds, boolean proxy) {
         if ((pose.properties() & Matrix4fc.PROPERTY_TRANSLATION) == 0) return ALL;
         update(projection, view);

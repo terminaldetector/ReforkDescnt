@@ -53,7 +53,7 @@ public final class StructureCollapse {
             selected.put(p,state);top=p.getY();
         }
         var above=access.readIfLoaded(new BlockPos(root.getX(),top+1,root.getZ()));
-        if(selected.isEmpty() || above.isEmpty() || (tree?above.orElseThrow().isIn(BlockTags.LOGS):above.orElseThrow().isOf(base.getBlock())))return null;
+        if(selected.isEmpty() || above.isEmpty() || (tree?above.orElseThrow().isIn(BlockTags.LOGS):!BlastStructuralCollapse.empty(above.orElseThrow())))return null;
         // Only real wood carries the trunk. Interlocking crowns must not join the
         // trunks of different generated trees into one immovable structure.
         if(tree) {
@@ -66,7 +66,12 @@ public final class StructureCollapse {
                     if(!visited.add(q))continue;
                     var loaded=access.readIfLoaded(q);if(loaded.isEmpty())return null;
                     var state=loaded.orElseThrow();
-                    if(!state.isIn(BlockTags.LOGS))continue;
+                    if(!state.isIn(BlockTags.LOGS)) {
+                        // A village beam can share the exact log palette of a
+                        // tree. Leave attached loads to the support graph.
+                        if(!BlastStructuralCollapse.empty(state))return null;
+                        continue;
+                    }
                     if(q.getY()<=root.getY())return null;
                     if(Math.abs(q.getX()-root.getX())>7 || Math.abs(q.getZ()-root.getZ())>7
                         || q.getY()>root.getY()+24 || selected.size()>=TREE_LIMIT)return null;

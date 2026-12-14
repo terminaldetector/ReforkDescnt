@@ -1,6 +1,8 @@
 package com.terminaldetector.drmd.client.sky;
 
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.terminaldetector.drmd.client.render.OffscreenGlState;
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.planet.PlanetClientState;
@@ -17,6 +19,7 @@ import net.minecraft.util.Identifier;
 import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL13;
 
 import java.util.concurrent.FutureTask;
 
@@ -26,6 +29,7 @@ import java.util.concurrent.FutureTask;
  * Native blocks, DH, and observed edits therefore always win over the overview.
  */
 final class CubismPlanetView {
+    private static final CubismSurveyTexture SURVEY = new CubismSurveyTexture();
     private static ShaderProgram program;
     private static PlanetScale scale;
     private static long salt;
@@ -43,6 +47,7 @@ final class CubismPlanetView {
     }
 
     static void release() {
+        SURVEY.release();
         if (pending != null) pending.cancel(true);
         pending = null;
         uploading = null;
@@ -73,7 +78,7 @@ final class CubismPlanetView {
             Thread.ofPlatform().name("drmd-cubism-earth").priority(Thread.MIN_PRIORITY).daemon().start(pending);
         }
         if (pending != null && !pending.isDone()) return;
-        try (var state = new LunarCelestialRenderer.DrawState()) {
+        try (var state = new OffscreenGlState()) {
             if (pending != null) {
                 if (pending.state() == java.util.concurrent.Future.State.FAILED)
                     throw new IllegalStateException("Planet map failed", pending.exceptionNow());
@@ -99,9 +104,20 @@ final class CubismPlanetView {
             double angle = world.getSkyAngle(delta) * 2 * Math.PI;
             program.getUniform("EarthSun").set((float)-Math.sin(angle), (float)Math.cos(angle), 0f);
             program.getUniform("EarthEye").set((float)eye.x, (float)(eye.y - scale.earthCenterY()), (float)eye.z);
-            for (var face : faces) {
-                face.bind();
-                face.draw(view, projection, program);
+            GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+            state.plainSampler(0);
+            program.addSampler("EarthSurvey", SURVEY.update(PlanetClientState.INSTANCE.survey()));
+            program.initializeUniforms(VertexFormat.DrawMode.QUADS, view, projection,
+                    net.minecraft.client.MinecraftClient.getInstance().getWindow());
+            program.bind();
+            try {
+                for (var face : faces) {
+                    face.bind();
+                    face.draw();
+                }
+            } finally {
+                program.unbind();
+                program.addSampler("EarthSurvey", -1);
             }
         } catch (RuntimeException | LinkageError ex) {
             release();

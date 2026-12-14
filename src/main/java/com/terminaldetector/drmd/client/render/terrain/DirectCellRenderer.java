@@ -121,7 +121,8 @@ final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity>
         var sprite = MinecraftClient.getInstance().getBlockRenderManager().getModel(data.source()).getParticleSprite();
         var pose = matrices.peek().getPositionMatrix();
         boolean ordinary = ordinaryView(pose);
-        int slot = ordinary ? page(data.mask(), pose) : -1;
+        int slot = ordinary && view.perspectiveEye(RenderSystem.getProjectionMatrix(),
+                RenderSystem.getModelViewMatrix()) != null ? page(data.mask(), pose) : -1;
         int bounds = slot < 0 ? 0x404040 : CellLayer.ATLAS.bounds(slot);
         int faces = ordinary ? view.faces(RenderSystem.getProjectionMatrix(), RenderSystem.getModelViewMatrix(),
                 pose, bounds, slot >= 0) : CellView.ALL;

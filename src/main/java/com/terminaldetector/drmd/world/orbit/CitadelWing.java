@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.world.orbit;
 
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodyLocalDoors;
+import com.terminaldetector.drmd.world.contraption.BodyLocalHatches;
 import com.terminaldetector.drmd.world.contraption.BlockBodyWorldAccess;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
@@ -75,33 +76,79 @@ public final class CitadelWing {
         return true;
     }
 
-    /** Change only intact navigation lamps. Never regenerate missing or carved hull cells. */
-    static void indicate(BlockBodyEntity body,boolean powered) {
-        var next = Blocks.REDSTONE_LAMP.getDefaultState().with(Properties.LIT,powered);
+    /** The two panel lamps show the individual circuits. The external pair shows house power.
+     * Never regenerate missing or carved hull cells. */
+    static void indicate(BlockBodyEntity body,boolean powered,int circuits) {
         Map<BlockPos,BlockState> positions = null;
-        for (var marker : MARKERS) if (body.getLocalBlock(marker).isOf(Blocks.REDSTONE_LAMP)
-                && !body.getLocalBlock(marker).equals(next) && body.localCut(marker)==null) {
+        for (int i=0;i<MARKERS.length;i++) {
+            var marker=MARKERS[i];
+            var current=body.getLocalBlock(marker);
+            boolean lit=powered && (i>=2 || (circuits & (1<<i))!=0);
+            if (!current.isOf(Blocks.REDSTONE_LAMP) || current.get(Properties.LIT)==lit || body.localCut(marker)!=null) continue;
             if (positions==null) positions=new HashMap<>();
-            positions.put(marker,next);
+            positions.put(marker,current.with(Properties.LIT,lit));
         }
         if (positions!=null) body.setLocalBlocks(positions);
     }
 
-    /** The archive operator can remotely release both service lanes on this very body.
-     * Ordinary door interaction is independent and also works without power. */
-    static boolean openBypass(ServerPlayerEntity player,BlockBodyEntity body) {
+    static boolean passageSwitch(BlockBodyEntity body,BlockPos pos) {
+        if (pos.getY()!=-6 || Math.abs(pos.getZ())!=6 || Math.abs(pos.getX()-70)!=1) return false;
+        var state=body.getLocalBlock(pos);
+        return state.isOf(Blocks.LEVER) && state.get(Properties.BLOCK_FACE)==BlockFace.WALL
+                && state.get(Properties.HORIZONTAL_FACING)==(pos.getX()<70?Direction.WEST:Direction.EAST);
+    }
+
+    /** Both wall controls actuate the same moving bulkhead and hatch. Use the leaf's
+     * actual position, since the manual emergency release also works during a blackout. */
+    static boolean togglePassage(ServerPlayerEntity player,BlockBodyEntity body,int wing,BlockPos control) {
+        var support=new BlockPos(70,-6,control.getZ());
+        if (!passageSwitch(body,control) || !body.getLocalBlock(support).isOf(accent(wing))
+                || body.localCut(support)!=null) return false;
+        int side=Integer.signum(control.getZ());
+        var pair=BodyLocalDoors.pair(body,new BlockPos(70,-7,side*7)).orElse(null);
+        if (pair==null || pair.lower().getY()!=-7 || !pair.lowerState().isOf(Blocks.WARPED_DOOR)) return false;
+        var edits=new HashMap<BlockPos,BlockState>();
+        boolean open=!pair.lowerState().get(Properties.OPEN);
+        if (!preparePassage(body,pair,open,edits)) return false;
+        return BodyLocalDoors.canModify(player,body,edits.keySet()) && body.setLocalBlocks(edits);
+    }
+
+    private static boolean preparePassage(BlockBodyEntity body,BodyLocalDoors.Pair pair,boolean open,
+                                          Map<BlockPos,BlockState> edits) {
+        var access=new BlockBodyWorldAccess(body);
+        int z=pair.lower().getZ();
+        for (var cell : List.of(pair.lower(),pair.upper())) {
+            var state=body.getLocalBlock(cell);
+            if (state.get(Properties.OPEN)==open) continue;
+            var next=state.with(Properties.OPEN,open);
+            if (!access.canOccupyLocalBounds(BodyLocalDoors.collisionBounds(cell,next))) return false;
+            edits.put(cell,next);
+        }
+        var hatch=new BlockPos(77,0,z);
+        var state=body.getLocalBlock(hatch);
+        if (state.isOf(Blocks.WARPED_TRAPDOOR) && BodyLocalHatches.supports(state) && state.get(Properties.OPEN)!=open) {
+            var next=state.with(Properties.OPEN,open);
+            if (!access.canOccupyLocalBounds(BodyLocalHatches.collisionBounds(hatch,next))) return false;
+            edits.put(hatch,next);
+        }
+        for (int x : new int[]{69,71}) {
+            var control=new BlockPos(x,-6,Integer.signum(z)*6);
+            if (!passageSwitch(body,control)) continue;
+            var lever=body.getLocalBlock(control);
+            if (lever.get(Properties.POWERED)!=open) edits.put(control,lever.with(Properties.POWERED,open));
+        }
+        return true;
+    }
+
+    /** Only surviving reader banks can release their corresponding maintenance lanes. */
+    static boolean openBypass(ServerPlayerEntity player,BlockBodyEntity body,int circuits) {
         var edits = new HashMap<BlockPos,BlockState>();
-        var access = new BlockBodyWorldAccess(body);
-        for(int z : new int[]{-7,7}) {
-            var lower = new BlockPos(70,-7,z);
+        for (int lane=0;lane<2;lane++) {
+            if ((circuits & (1<<lane))==0) continue;
+            var lower = new BlockPos(70,-7,lane==0?-7:7);
             var pair = BodyLocalDoors.pair(body,lower).orElse(null);
-            if (pair==null || !pair.lower().equals(lower) || !pair.lowerState().isOf(Blocks.WARPED_DOOR)
-                    || pair.lowerState().get(Properties.OPEN)) continue;
-            for (var cell : List.of(lower,lower.up())) {
-                var open = body.getLocalBlock(cell).with(Properties.OPEN,true);
-                if (!access.canOccupyLocalBounds(BodyLocalDoors.collisionBounds(cell,open))) return false;
-                edits.put(cell,open);
-            }
+            if (pair==null || !pair.lower().equals(lower) || !pair.lowerState().isOf(Blocks.WARPED_DOOR)) continue;
+            if (!preparePassage(body,pair,true,edits)) return false;
         }
         return edits.isEmpty() || BodyLocalDoors.canModify(player,body,edits.keySet()) && body.setLocalBlocks(edits);
     }
@@ -252,6 +299,11 @@ public final class CitadelWing {
                     put(70,y,z,n==7 && y==-5 ? Blocks.SEA_LANTERN : y==-2 ? Blocks.CYAN_STAINED_GLASS
                             : n==6 || n==8 ? accent : Blocks.IRON_BLOCK);
                 }
+            }
+            for (int x : new int[]{69,71}) {
+                grid.put(new BlockPos(x,-6,s*6),Blocks.LEVER.getDefaultState()
+                        .with(Properties.BLOCK_FACE,BlockFace.WALL)
+                        .with(Properties.HORIZONTAL_FACING,x<70?Direction.WEST:Direction.EAST));
             }
             for (int x=67;x<=79;x+=3) put(x,-8,s*7,Blocks.SEA_LANTERN);
             // Cargo rails are outside the six-block-wide path between the hall and apron.

@@ -32,7 +32,8 @@ final class PlanetSurveyScreen extends Screen {
     private static final PlanetInfrastructure.Node[] NODES=PlanetInfrastructure.Node.values();
     private static final ArchonMoon.Layer[] LUNAR=ArchonMoon.Layer.values();
     private static final int GLOBAL=0, PORT=1, SUMMER=2, WINTER=3, EARTH=4, MOON=EARTH+ZONES.length;
-    private static final int LAYERS=MOON+LUNAR.length-1;
+    private static final int TRANSFER=MOON+LUNAR.length-1;
+    private static final int LAYERS=TRANSFER+LunarTransferRoute.STATIONS;
     private int layer;
     private int originX, originZ, sectionY;
     private static final int SPAN=384;
@@ -97,6 +98,7 @@ final class PlanetSurveyScreen extends Screen {
         if (layer==GLOBAL) return label("global");
         if (layer==PORT) return label("port");
         if (layer<EARTH) return label(layer==SUMMER?"summer":"winter");
+        if (layer>=TRANSFER) return label("section",label("transfer",layer-TRANSFER+1),sectionY);
         var district=layer<MOON ? Text.translatable("hud.drmd.route.zone."+id(ZONES[layer-EARTH]))
                 : label("moon."+id(LUNAR[layer-MOON+1]));
         return label("section",district,sectionY);
@@ -132,6 +134,7 @@ final class PlanetSurveyScreen extends Screen {
     private int colour(int i,int j) {
         if (layer>=EARTH) {
             int x=pixelX(i), z=pixelZ(j);
+            if (layer>=TRANSFER) return PlanetSurvey.transferColour(scale,x,sectionY,z);
             double wall=layer<MOON ? PlanetGeology.passage(scale,x,sectionY,z)
                     : PlanetSurvey.lunarSection(scale,x,sectionY,z);
             if (wall>4) return 0x101b2b;
@@ -157,6 +160,8 @@ final class PlanetSurveyScreen extends Screen {
     private void refreshMap() {
         if (layer>=EARTH) {
             var center=layer<MOON ? PlanetInfrastructure.position(scale,ZONES[layer-EARTH],PlanetInfrastructure.Node.HUB)
+                    : layer>=TRANSFER ? new BlockPos(ArchonMoon.CENTER_X-128,
+                            LunarTransferRoute.of(scale).deck(layer-TRANSFER),ArchonMoon.CENTER_Z)
                     : PlanetSurvey.lunarBay(scale,layer-MOON).add(128,0,-40);
             originX=center.getX()-SPAN;
             originZ=center.getZ()-SPAN/2;
@@ -220,6 +225,15 @@ final class PlanetSurveyScreen extends Screen {
             lunar.add(id(LUNAR[i]),point(bay.getX(),bay.getY(),bay.getZ()));
         }
         profile.add("lunarBays",lunar);
+        var stations=new JsonArray();
+        var route=LunarTransferRoute.of(scale);
+        for (int i=0;i<LunarTransferRoute.STATIONS;i++) {
+            var deck=route.repairDeck(i);
+            stations.add(point(deck.getX(),deck.getY(),deck.getZ()));
+        }
+        profile.add("transferRepairDecks",stations);
+        profile.add("pilotShaft",point(LunarTransferRoute.PILOT_X,ContinuumAltitudeProfile.MOON_BASE_Y,LunarTransferRoute.Z));
+        profile.add("cargoShaft",point(LunarTransferRoute.CARGO_X,ContinuumAltitudeProfile.MOON_BASE_Y,LunarTransferRoute.Z));
         try {
             var directory=Files.createDirectories(client.runDirectory.toPath().resolve("ungravity/profiles"));
             var path=Files.createTempFile(directory,scale.id()+"-", ".json");
@@ -254,6 +268,9 @@ final class PlanetSurveyScreen extends Screen {
                     var p=PlanetInfrastructure.position(scale,ZONES[layer-EARTH],node);
                     if (marker(ctx,p,mx,my)) focus=Text.translatable("hud.drmd.route.node."+id(node));
                 }
+            } else if (layer>=TRANSFER) {
+                var p=LunarTransferRoute.of(scale).repairDeck(layer-TRANSFER);
+                focus=marker(ctx,p,mx,my) ? label("xyz",p.getX(),p.getY(),p.getZ()) : label("service");
             } else {
                 marker(ctx,PlanetSurvey.lunarBay(scale,layer-MOON),mx,my);
                 marker(ctx,new BlockPos(ArchonMoon.CENTER_X,sectionY,ArchonMoon.CENTER_Z),mx,my);

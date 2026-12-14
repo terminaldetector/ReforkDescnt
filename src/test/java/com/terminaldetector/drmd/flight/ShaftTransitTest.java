@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.flight;
 
 import com.terminaldetector.drmd.world.level.PlanetGeology;
 import com.terminaldetector.drmd.world.level.PlanetScale;
+import com.terminaldetector.drmd.world.level.LunarTransferRoute;
 import net.minecraft.util.math.Box;
 import org.junit.jupiter.api.Test;
 
@@ -69,5 +70,33 @@ class ShaftTransitTest {
         assertTrue(samples[0] <= 4*54);
         assertEquals(0,ShaftTransit.clearedSpeed(hull,1,120,(x,y,z)->false));
         assertEquals(0,ShaftTransit.clearedSpeed(hull,-1,120,(x,y,z)->false));
+    }
+
+    @Test void orbitalAssistBrakesForBothPolesAndAllSevenDistricts() {
+        assertEquals(120,ShaftTransit.lunarLane(2048,0));
+        assertEquals(48,ShaftTransit.lunarLane(1792,0));
+        assertEquals(0,ShaftTransit.lunarLane(2048,9));
+        for (var scale : PlanetScale.values()) {
+            var route=LunarTransferRoute.of(scale);
+            for (int direction:new int[]{-1,1}) {
+                double y=direction>0 ? LunarTransferRoute.LAUNCH_Y : route.deck(3);
+                double speed=0;
+                int stops=0;
+                boolean cruising=false;
+                for (int tick=0; tick<50000 && route.inRange(y,false); tick++) {
+                    double distance=route.nextStop(y,direction,false,12);
+                    speed=ShaftTransit.arrivalSpeed(distance,direction,direction*speed,120);
+                    assertTrue(speed>0 && speed<=120);
+                    if (speed>60) cruising=true;
+                    if (distance>=0 && distance<speed/20) {
+                        assertTrue(speed<=12.00001);
+                        stops++;
+                    }
+                    y+=direction*speed/20;
+                }
+                assertTrue(cruising && stops>=14);
+                assertFalse(route.inRange(y,false));
+            }
+        }
     }
 }

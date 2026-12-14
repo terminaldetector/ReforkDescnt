@@ -102,36 +102,104 @@ public final class HybridTerrain {
             }
             p.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z);
             BlockState state = world.getBlockState(p);
-            Data local = world instanceof LocalCuts body ? body.cutAt(p) : null;
-            if (local != null) {
-                blocks[index++] = local.meshBlock(occludes(local.source, self.source), false);
-            } else if (state.getBlock() instanceof OrganicBlock organic) {
-                blocks[index++] = naturalBlock(organic.source(), collision || occludes(organic.source(), self.source));
-            } else if (state.getBlock() instanceof CarvedBlock) {
-                Object attachment=ForgeTerrainData.at(world, p);
-                if (attachment instanceof Data data) {
-                    blocks[index++] = data.meshBlock(occludes(data.source,self.source),false);
-                } else blocks[index++] = SOLID_ANCHOR;
-            } else if (NaturalGeometry.applies(state)) {
-                blocks[index++] = naturalBlock(state, collision || occludes(state, self.source));
-            } else if (state.isAir() || state.getBlock() instanceof net.minecraft.block.FluidBlock
-                    || (state.getBlock() instanceof net.minecraft.block.PlantBlock
-                        && state.getCollisionShape(world, p).isEmpty())) {
-                // Grass and flowers do not support a load. Treating them as structural
-                // anchors pinned all four corners of naturally vegetated slopes.
-                blocks[index++] = HybridMesh.Block.AIR;
-            }
-            else if (HybridOwnership.dynamic(state)) {
-                // Pin the interface but never hide it behind a moving or partial machine.
-                // Its own block retains both the collider and its render data.
-                blocks[index++] = DYNAMIC_ANCHOR;
-            } else {
-                boolean full=state.isFullCube(world,p);
-                boolean hides=state.isOpaqueFullCube(world,p) || (full && state.equals(self.source));
-                if (full) blocks[index++] = hides ? SOLID_ANCHOR : TRANSPARENT_ANCHOR;
-                else blocks[index++] = hides ? new HybridMesh.Block(0,false,true,true) : DYNAMIC_ANCHOR;
-            }
+            blocks[index++] = neighbour(world, p, state, self.source, collision);
         }
         return new HybridMesh.Neighbourhood(List.of(blocks));
+    }
+
+    private static HybridMesh.Block neighbour(BlockView world, BlockPos p, BlockState state,
+                                                 BlockState source, boolean collision) {
+        Data local = world instanceof LocalCuts body ? body.cutAt(p) : null;
+        if (local != null) return local.meshBlock(collision || occludes(local.source,source), false);
+        if (state.getBlock() instanceof OrganicBlock organic)
+            return naturalBlock(organic.source(), collision || occludes(organic.source(),source));
+        if (state.getBlock() instanceof CarvedBlock) {
+            var data = ForgeTerrainData.at(world,p);
+            return data == null ? SOLID_ANCHOR : data.meshBlock(collision || occludes(data.source,source),false);
+        }
+        if (NaturalGeometry.applies(state)) return naturalBlock(state, collision || occludes(state,source));
+        if (state.isAir() || state.getBlock() instanceof net.minecraft.block.FluidBlock
+                || (state.getBlock() instanceof net.minecraft.block.PlantBlock
+                    && state.getCollisionShape(world,p).isEmpty())) {
+            // Grass and flowers do not pin the corners of a slope.
+            return HybridMesh.Block.AIR;
+        }
+        // A moving machine supplies its own shape. Only pin the neighbouring interface.
+        if (HybridOwnership.dynamic(state)) return DYNAMIC_ANCHOR;
+        boolean full=state.isFullCube(world,p);
+        if (collision) return full ? SOLID_ANCHOR : DYNAMIC_ANCHOR;
+        boolean hides=state.isOpaqueFullCube(world,p) || (full && state==source);
+        if (full) return hides ? SOLID_ANCHOR : TRANSPARENT_ANCHOR;
+        return hides ? new HybridMesh.Block(0,false,true,true) : DYNAMIC_ANCHOR;
+    }
+
+    /** One synchronous capture of a moving character. Adjacent samples overlap
+     * in 18 of 27 positions. The caller has established residency for every
+     * requested halo, including its vertical neighbours. No world references
+     * or palette data are kept between motor ticks or across portal transfers. */
+    public static final class CollisionWindow {
+        @FunctionalInterface public interface Reader { BlockState at(BlockPos pos); }
+        private final BlockView view;
+        private final Reader reader;
+        private final int minY,minZ,rows,columns;
+        private final HybridMesh.Block[] samples;
+        private final int[] planes=new int[3];
+        private final HybridMesh.Block[] patch=new HybridMesh.Block[27];
+        private final BlockPos.Mutable cursor=new BlockPos.Mutable();
+
+        public CollisionWindow(BlockView view, Reader reader, int y0, int y1, int z0, int z1) {
+            this.view=view;
+            this.reader=reader;
+            minY=y0-1;
+            minZ=z0-1;
+            rows=y1-y0+3;
+            columns=z1-z0+3;
+            if (rows<3 || rows>64 || columns<3 || columns>64)
+                throw new IllegalArgumentException("Invalid collision window");
+            samples=new HybridMesh.Block[3*rows*columns];
+        }
+
+        // The motor traverses X, Y, Z. Three consecutive YZ planes cover its
+        // entire stencil. A direction change replaces just the evicted plane.
+        private int plane(int x) {
+            int slot=Math.floorMod(x,3);
+            int begin=slot*rows*columns;
+            if(planes[slot]!=x) {
+                java.util.Arrays.fill(samples,begin,begin+rows*columns,null);
+                planes[slot]=x;
+            }
+            return begin;
+        }
+
+        public net.minecraft.util.shape.VoxelShape shape(BlockState source, BlockPos origin) {
+            int ox=origin.getX(), oy=origin.getY(), oz=origin.getZ();
+            boolean interior=true;
+            for(int dx=-1; dx<=1; dx++) {
+                int x=ox+dx;
+                int offset=plane(x)+(oy-1-minY)*columns+(oz-1-minZ);
+                for(int dy=-1; dy<=1; dy++,offset+=columns) for(int dz=-1; dz<=1; dz++) {
+                    int slot=offset+dz+1;
+                    var sample=samples[slot];
+                    int index=13+dy*9+dz*3+dx;
+                    if(sample==null) {
+                        if(index==13) sample=naturalBlock(source,true);
+                        else {
+                            cursor.set(x,oy+dy,oz+dz);
+                            sample=neighbour(view,cursor,reader.at(cursor),source,true);
+                        }
+                        samples[slot]=sample;
+                    }
+                    patch[index]=sample;
+                    interior &= sample.mask()==MicroGrid.FULL && sample.bores().isEmpty()
+                            && sample.logAxis()==HybridMesh.LogAxis.NONE;
+                }
+            }
+            // Every incident vertex is surrounded by material. No bend, bore,
+            // log radius or cold fracture can move an interior corner.
+            if(interior) return net.minecraft.util.shape.VoxelShapes.fullCube();
+            // List.of copies the 27 descriptors. The shape cache must never
+            // retain the scratch array that the next query will overwrite.
+            return NaturalGeometry.shape(new HybridMesh.Neighbourhood(List.of(patch)));
+        }
     }
 }
