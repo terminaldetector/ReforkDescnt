@@ -26,7 +26,7 @@ final class GroundHorizonCoverage {
     private double observedCoverage;
 
     float opacity(MinecraftClient client, Vec3d eye, long seed, float altitudeOpacity, double clip,
-                  boolean observedOnly) {
+                  boolean observedOnly, double ground) {
         var world = client.world;
         if (observedWorld.get() != world) {
             observedWorld = new WeakReference<>(world);
@@ -34,7 +34,6 @@ final class GroundHorizonCoverage {
             lastFrame = 0;
         }
         if (altitudeOpacity >= 1) return 1;
-        double ground = groundHeight(seed, eye.x, eye.z, observedOnly);
         if (!Double.isFinite(ground)) return altitudeOpacity;
         double drop = Math.max(0, eye.y - ground);
         if (drop <= BRIDGE_START) return altitudeOpacity;

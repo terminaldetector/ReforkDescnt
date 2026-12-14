@@ -88,7 +88,8 @@ public final class HybridMesh {
     private Point[] vertices;
     private Point[] cornerOffsets;
     private Point[] cornerNormals;
-    private int ridgeCorners, canopyTips;
+    private int ridgeCorners, tunnelCorners, canopyTips;
+    private boolean roundCrossSection;
     private record Bend(int start, int axis, Point from, Point to) {}
     private Bend[] bends;
     private int bendCount;
@@ -138,10 +139,13 @@ public final class HybridMesh {
         Point n = cornerNormals[start], m = cornerNormals[end];
         double nn = squared(n,ZERO), mm = squared(m,ZERO);
         double dot = n.x*m.x+n.y*m.y+n.z*m.z;
-        // A one-block rock rib has no flat endpoint. Its opposite corners
-        // have orthogonal gradients and would otherwise stay a square tube.
-        if (dot == 0 && (ridgeCorners & (1 << start)) != 0 && (ridgeCorners & (1 << end)) != 0) {
-            roundRidge(start, axis, n, m);
+        // A one-block rock rib and its dual, a narrow cave or shaft,
+        // have no flat endpoints. Keep convex and concave pairs separate
+        // so a tunnel opening cannot accidentally join a detached rib.
+        if (dot == 0) {
+            int ends = (1 << start) | (1 << end);
+            if ((ridgeCorners & ends) == ends) roundSection(start, axis, n, m, 1);
+            else if ((tunnelCorners & ends) == ends) roundSection(start, axis, n, m, -1);
             return;
         }
         // Exactly four occupied neighbours on one side form a level endpoint.
@@ -155,24 +159,27 @@ public final class HybridMesh {
     }
 
     /**
-     * A convex pair at each end must refer to the same two incident solids.
-     * Their unit edge is shared by both blocks, including at a section seam.
+     * The two incident samples must refer to the same pair of blocks at
+     * both endpoints. Cavity normals point into air, so invert the radial
+     * displacement for their profile while preserving their shading normals.
      * Match a quarter-circle cubic in its cross-section, retaining the original
      * material-dependent endpoints and all positions along the longitudinal axis.
      */
-    private void roundRidge(int start, int axis, Point n, Point m) {
+    private void roundSection(int start, int axis, Point n, Point m, int polarity) {
         double from = axis == 1 ? n.x : axis == 4 ? n.y : n.z;
         double to = axis == 1 ? m.x : axis == 4 ? m.y : m.z;
-        if (from != -2 || to != 2) return;
+        if (from != -2*polarity || to != 2*polarity) return;
+        roundCrossSection=true;
         Point a = cornerOffsets[start], b = cornerOffsets[start | axis];
         double span = 1 + (axis == 1 ? b.x-a.x : axis == 4 ? b.y-a.y : b.z-a.z);
         // The cubic's endpoint derivative is three times its control offset.
         // In these axes each tangent component is 2*tan(pi/8) times the chord.
         double tangent = 2 * (Math.sqrt(2) - 1) * span;
         double turn = tangent - span;
-        double x = (n.x + m.x) * .25 * tangent;
-        double y = (n.y + m.y) * .25 * tangent;
-        double z = (n.z + m.z) * .25 * tangent;
+        double radial = polarity * .25 * tangent;
+        double x = (n.x + m.x) * radial;
+        double y = (n.y + m.y) * radial;
+        double z = (n.z + m.z) * radial;
         Point first = new Point(axis == 1 ? turn : x, axis == 4 ? turn : y, axis == 2 ? turn : z);
         Point last = new Point(axis == 1 ? -turn : x, axis == 4 ? -turn : y, axis == 2 ? -turn : z);
         if (bends == null) bends = new Bend[12];
@@ -368,9 +375,11 @@ public final class HybridMesh {
     /** Nonlinear cross-sections need their shared cell bounds, rather than one corner-only box. */
     public boolean axisAware(){
         if (axisAware) return true;
-        if (!self.organic || self.relief!=HybridMaterialPolicy.Relief.CANOPY) return false;
+        if (!self.organic || self.mask!=MicroGrid.FULL) return false;
         prepareCorners();
-        return canopyTips!=0 || bendCount!=0;
+        // A corner-only box would close part of a curved passage on a moving body.
+        return roundCrossSection || canopyTips!=0
+                || self.relief==HybridMaterialPolicy.Relief.CANOPY && bendCount!=0;
     }
     long occupancy() { return self.mask; }
 
@@ -463,9 +472,12 @@ public final class HybridMesh {
         Corner corner = CORNERS[solid];
         int site = (y*2+z)*2+x;
         if (smoothLighting) cornerNormals[site] = corner.normal;
-        // Two occupied cells sharing a face, never a concavity or diagonal contact.
-        if (natural && Integer.bitCount(solid)==2 && squared(corner.normal, ZERO)==8)
-            ridgeCorners |= 1 << site;
+        // Only a face-adjacent pair has squared gradient eight among
+        // two occupied samples (rib) or two empty samples (tunnel).
+        if (natural && squared(corner.normal, ZERO)==8) {
+            if (Integer.bitCount(solid)==2) ridgeCorners |= 1 << site;
+            else if (Integer.bitCount(solid)==6) tunnelCorners |= 1 << site;
+        }
         if (self.relief==HybridMaterialPolicy.Relief.CANOPY && self.mask==MicroGrid.FULL && natural && Integer.bitCount(solid)==1)
             canopyTips |= 1 << site;
         if (corner.divisor == 0) return ZERO;

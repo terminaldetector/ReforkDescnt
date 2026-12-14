@@ -5,7 +5,6 @@ import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.compat.DistantHorizonsCompat;
 import com.terminaldetector.drmd.world.planet.PlanetMap;
-import com.terminaldetector.drmd.world.store.SurfaceSection;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderContext;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
@@ -61,12 +60,11 @@ public final class PlanetFloorRenderer {
                 || DistantHorizonsCompat.coverage(mc.world) != DistantHorizonsCompat.Coverage.NONE);
         if (dh && !observedOnly && !DescentConfig.planetFloorWithDistantHorizons) return;
 		Vec3d cam = ctx.camera().getPos();
-		float observedGround = PlanetClientState.INSTANCE.reliefY((int)Math.floor(cam.x), (int)Math.floor(cam.z));
-		double altitude = observedGround != SurfaceSection.NO_HEIGHT
-				? cam.y - observedGround + PlanetMap.SEA_LEVEL : cam.y;
-		float alpha = overworld ? HorizonProjection.groundOpacity(altitude) : 1f;
-
 		long seed = PlanetClientState.INSTANCE.seed();
+        double ground = overworld ? PlanetClientState.INSTANCE.eyeGround(cam.x,cam.z,seed,observedOnly) : PlanetMap.SEA_LEVEL;
+        double drop = cam.y - ground;
+        float alpha = overworld ? HorizonProjection.groundOpacity(drop + PlanetMap.SEA_LEVEL) : 1f;
+
 		// In the column the eye is where it is and the map keeps the world's own heights. In the
 		// End nothing ties the two verticals together, so the field is built for an eye hanging a
 		// fixed distance above sea level and then hung under the camera wherever it is.
@@ -74,10 +72,8 @@ public final class PlanetFloorRenderer {
 
 		double viewBlocks = mc.options.getClampedViewDistance() * 16.0;
 		double clip = viewBlocks * 4.0;
-        float opacity = overworld ? GROUND_COVERAGE.opacity(mc, cam, seed, alpha, clip, observedOnly) : alpha;
+        float opacity = overworld ? GROUND_COVERAGE.opacity(mc, cam, seed, alpha, clip, observedOnly, ground) : alpha;
         if (dh && observedOnly) {
-            double drop = observedGround != SurfaceSection.NO_HEIGHT ? cam.y - observedGround
-                    : cam.y - PlanetMap.SEA_LEVEL;
             opacity *= DhTerrainCoverage.altitudeWeight(drop, DistantHorizonsCompat.cubicVerticalViewDistance(mc.world));
         }
         if (opacity <= 0) return;
@@ -91,7 +87,7 @@ public final class PlanetFloorRenderer {
 		double clipUse = HorizonProjection.CLIP_USE
 				+ (HorizonProjection.CLIP_USE_ORBIT - HorizonProjection.CLIP_USE) * alpha;
 		double reach = clip * clipUse;
-		double inner = innerRadius(endDim, viewBlocks, clip, eyeY, seed, cam, observedOnly, observedGround);
+		double inner = endDim ? 0.0 : HorizonProjection.innerRadius(viewBlocks, clip, drop);
 
 		PlanetSurfaceMesh mesh = PlanetClientState.INSTANCE.mesh(cam.x, eyeY, cam.z, inner, reach, observedOnly);
 		// Null for the first frames of a world: the field is built on drmd-horizon now, and this asks
@@ -147,28 +143,5 @@ public final class PlanetFloorRenderer {
 			RenderSystem.depthMask(write);
 			RenderSystem.setShader(() -> previous);
 		}
-	}
-
-	/**
-	 * Horizontal radius out to which the game is still drawing the real ground.
-	 *
-	 * <p>Two limits, whichever bites first: chunks are only sent within the view distance, and
-	 * nothing is drawn past the far plane at all. From the band the ground is usually past the far
-	 * plane already, which gives zero — the map owns the whole view down. From lower, or with a very
-	 * long view distance, real terrain reaches further and the map starts outside it.
-	 *
-	 * <p>Whatever it comes to, the compression is the identity inside it, so the map's first cells
-	 * are drawn at their true distance and continue the real ground rather than stepping off it.
-	 */
-	private static double innerRadius(boolean endDim, double viewBlocks, double clip,
-									  double eyeY, long seed, Vec3d cam, boolean observedOnly, float observedGround) {
-		if (endDim) return 0.0; // no Overworld ground below the End to collide with
-		if (observedOnly && observedGround == SurfaceSection.NO_HEIGHT) return viewBlocks;
-		double ground = observedGround != SurfaceSection.NO_HEIGHT ? observedGround
-				: Math.max(PlanetMap.SEA_LEVEL, PlanetMap.height(seed, cam.x, cam.z));
-		double drop = eyeY - ground;
-		double byClip = clip * clip - drop * drop;
-		if (byClip <= 0) return 0.0;
-		return Math.min(viewBlocks, Math.sqrt(byClip));
 	}
 }

@@ -58,6 +58,13 @@ public final class HorizonProjection {
         return (float) (t * t * (3 - 2 * t));
     }
 
+    /** Horizontal footprint of the real terrain within the view sphere. Once the eye
+     * is beyond the clip plane even an unsurveyed column must not punch a central hole. */
+    static double innerRadius(double viewBlocks, double clip, double drop) {
+        double square = clip * clip - drop * drop;
+        return square <= 0 ? 0 : Math.min(viewBlocks, Math.sqrt(square));
+    }
+
 	/** Drawn distance for a true distance. */
 	public static double compress(double distance, double inner, double reach) {
 		if (distance <= inner) return distance;

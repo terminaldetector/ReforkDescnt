@@ -127,9 +127,7 @@ public final class PlanetSurfaceMesh {
 		// The sizing rule itself lives in HorizonGrid, where it is directly testable — see that class
 		// for why altitude now refines the grid instead of coarsening it.
 		var observations = PlanetClientState.INSTANCE.readForMesh(observedOnly);
-		float observed = observations.height(camX, camZ, 0);
-		double ground = observed != SurfaceSection.NO_HEIGHT ? observed
-				: observedOnly ? PlanetMap.SEA_LEVEL : Math.max(PlanetMap.SEA_LEVEL, PlanetMap.height(seed, camX, camZ));
+        double ground = PlanetClientState.INSTANCE.eyeGround(camX,camZ,seed,observedOnly);
 		double drop = camY - ground;
 		HorizonGrid.Plan plan = HorizonGrid.plan(0, HorizonProjection.MAX_TRUE_RADIUS, drop);
 		var rings = new HorizonGrid.Bounds[plan.rings()];

@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.client.planet;
 import com.terminaldetector.drmd.diag.DiagProblems;
 import com.terminaldetector.drmd.diag.DiagTrace;
 import com.terminaldetector.drmd.world.level.PlanetScale;
+import com.terminaldetector.drmd.world.planet.PlanetMap;
 import com.terminaldetector.drmd.world.store.EarthSurfaceWindow;
 import com.terminaldetector.drmd.world.store.MemorySectionStorage;
 import com.terminaldetector.drmd.world.store.SectionKey;
@@ -213,6 +214,23 @@ public final class PlanetClientState {
 	}
 
 	public float reliefY(int x, int z) { return observed.reliefY(x, z, 0); }
+    /** A continuous altitude reference for the ground fade, clip radius, DH and ring plan.
+     * This never fills missing geometry. A coarse maximum is not the height under the eye. */
+    double eyeGround(double x, double z, long seed, boolean nativeWorld) {
+        var store = observed;
+        var landscape = relief;
+        return SurfaceInterpolation.groundHeight(x,z,SectionKey.BASE_CELL,
+                (sx,sz,level) -> store.reliefY((int)sx,(int)sz,level),
+                (sx,sz) -> {
+                    if (landscape != null && (nativeWorld || landscape.flat())) {
+                        short h = landscape.height((int)sx,(int)sz);
+                        if (h != SurfaceSection.NO_HEIGHT)
+                            return landscape.flat() || landscape.spherical() ? h : Math.max(PlanetMap.SEA_LEVEL,h);
+                    }
+                    return nativeWorld ? PlanetMap.SEA_LEVEL : Math.max(PlanetMap.SEA_LEVEL,PlanetMap.height(seed,sx,sz));
+                });
+    }
+
 	public long observedRelief(int x, int z) { return observed.relief(x, z, 0); }
 
 	public PendingImpactMap pendingImpacts() { return pending; }
