@@ -98,6 +98,54 @@ class CarvedHorizonTest {
         assertEquals(1,mesh(true).quads,"a repaired flat patch no longer needs extra geometry");
     }
 
+    @Test void signedRingSeamApproachesTheAreaColourAndCoarserSlopeGradually() {
+        var transition = mesh(true).patches.stream()
+                .filter(p -> p.pitch()==16 && p.nextPitch()==32).findFirst().orElseThrow();
+        int seam = transition.outer().minX();
+        int sx = SectionKey.sectionOf(seam,0);
+        var tile = new SurfaceSection();
+        for (int z=0;z<32;z++) for (int x=0;x<32;x++)
+            tile.set(x,z,80,(x&1)==0?0xff0000:0x0000ff);
+        state.acceptSection(SectionKey.of(0,sx,0),tile.toBytes());
+        var flat = mesh(true);
+        assertEquals(0x7f007f,colourAt(flat,seam-32,32),"all four equal-height materials contribute");
+        assertEquals(0xff0000,colourAt(flat,seam+64,32),"the interior keeps its actual material");
+        int edge = colourAt(flat,seam,32), halfway = colourAt(flat,seam+32,32);
+        assertTrue((edge&255) > (halfway&255) && (halfway&255)>0 && (edge&255)<127);
+
+        for (int z=0;z<32;z++) for (int x=0;x<32;x++) tile.set(x,z,(x&1)==0?80:82,MATERIAL);
+        state.acceptSection(SectionKey.of(0,sx,0),tile.toBytes());
+        var uneven = mesh(true);
+        assertEquals(82,vertex(uneven,seam,32));
+        assertEquals(81.84375,vertex(uneven,seam+16,32));
+        assertEquals(81.5,vertex(uneven,seam+32,32));
+        assertEquals(81,vertex(uneven,seam+64,32));
+    }
+
+    @Test void theTransitionRejectsIncompleteOrReplacedFootprints() {
+        var fine = new SurfaceSection();
+        fine.set(30,0,80,0xffffff);
+        fine.set(31,0,80,0x000000);
+        fine.set(30,1,80,0xffffff);
+        long key = SectionKey.of(0,-1,0);
+        state.acceptSection(key,fine.toBytes());
+        assertEquals(-1,state.readForMesh().areaColour(-1,0,1));
+        fine.set(31,1,80,0x000000);
+        state.acceptSection(key,fine.toBytes());
+        assertEquals(0x7f7f7f,state.readForMesh().areaColour(-1,0,1));
+        var replacement = new SurfaceSection();
+        replacement.set(31,0,80,0x226633);
+        state.acceptSection(SectionKey.of(1,-1,0),replacement.toBytes());
+        assertEquals(-1,state.readForMesh().areaColour(-1,0,1));
+    }
+
+    private static int colourAt(PlanetSurfaceMesh mesh,int x,int z) {
+        for (int i=0;i<mesh.quads;i++) {
+            if (mesh.positions[12*i]==x && mesh.positions[12*i+2]==z) return mesh.colours[i]&0xffffff;
+        }
+        throw new AssertionError("missing face "+x+","+z);
+    }
+
     @Test void flatWorldUsesTheConfiguredLayerAcrossTheSurveyBoundary() {
         var flat = com.terminaldetector.drmd.world.store.EarthRelief.flat(-60, MATERIAL);
         byte[] data = flat.encode();

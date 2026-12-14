@@ -121,11 +121,11 @@ public final class HybridTerrain {
             return data == null ? SOLID_ANCHOR : data.meshBlock(collision || occludes(data.source,source),false);
         }
         if (NaturalGeometry.applies(state)) return naturalBlock(state, collision || occludes(state,source));
-        if (state.isAir() || state.getBlock() instanceof net.minecraft.block.FluidBlock
-                || (state.getBlock() instanceof net.minecraft.block.PlantBlock
-                    && state.getCollisionShape(world,p).isEmpty())) {
-            // Grass and flowers do not pin the corners of a slope.
-            return HybridMesh.Block.AIR;
+        if (state.isAir()) return HybridMesh.Block.AIR;
+        if (state.getBlock() instanceof net.minecraft.block.FluidBlock
+                || state.getBlock() instanceof net.minecraft.block.PlantBlock && state.getCollisionShape(world,p).isEmpty()) {
+            // Submerged plants keep the same boundary as the surrounding water.
+            return state.getFluidState().isEmpty() ? HybridMesh.Block.AIR : HybridMesh.Block.FLUID;
         }
         // A moving machine supplies its own shape. Only pin the neighbouring interface.
         if (HybridOwnership.dynamic(state)) return DYNAMIC_ANCHOR;

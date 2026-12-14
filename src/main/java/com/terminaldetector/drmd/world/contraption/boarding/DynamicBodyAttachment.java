@@ -195,6 +195,12 @@ public final class DynamicBodyAttachment {
                 var contacts=hitBody.query(impact).contacts(PassengerFrame.box(feet,width,height,frame),.02);
                 final Vec3 sweptNormal=hit.normal();
                 var actual=contacts.stream().max(Comparator.comparingDouble(c->c.normal().dot(sweptNormal))).orElse(null);
+                // A static wall may have clipped the sweep before the actor reached
+                // the predicted hull. Recast the remaining time from the real pose.
+                if (actual==null && allowed.displacement().minus(partial).lengthSquared()>1e-10) {
+                    current=impact;
+                    continue;
+                }
                 Vec3 normal=actual==null?sweptNormal:actual.normal();
                 if(actual!=null&&actual.penetration()>1e-7&&actual.penetration()<=.2) {
                     feet=feet.plus(world.move(feet,frame,normal.scaled(actual.penetration()+SEPARATION)).displacement());
@@ -226,8 +232,13 @@ public final class DynamicBodyAttachment {
         // two real floors and gravity can arrest separation within one tick.
         // Do not move the actor or change the velocity to force a contact.
         if (support == null && !flight && !input.jump && state.grounded && bodies.size() > 1
-                && owner == null && (input.forward != 0 || input.strafe != 0))
-            support = seam(bodies, feet, frame, velocity, lastSpin, width, height, state.support, seconds);
+                && (input.forward != 0 || input.strafe != 0)) {
+            // The last substep can cross a field boundary. Probe along the actual
+            // local down at the final pose, including inverted and banked decks.
+            var field = continueGravity(bodies,feet.plus(PassengerFrame.up(frame).scaled(height/2)),1,owner,state.support);
+            Vec3 gravity = field == null ? UP.scaled(-32) : field.acceleration(1);
+            support = seam(bodies, feet, frame, velocity, lastSpin, width, height, state.support, seconds, gravity);
+        }
         Vec3 up=PassengerFrame.up(frame);
         // Do not release the lease to vanilla for a tick when crossing directly
         // into another field. Free flight and passive actors own their own forces.
@@ -240,9 +251,9 @@ public final class DynamicBodyAttachment {
     private record Bearing(BodyMotion body, Vec3 point, double distance, double alignment) {}
 
     private static Bearing seam(List<BodyMotion> bodies, Vec3 feet, Quat frame, Vec3 velocity,
-                                Vec3 spin, double width, double height, int previous, double seconds) {
+                                Vec3 spin, double width, double height, int previous, double seconds, Vec3 gravity) {
         var up = PassengerFrame.up(frame);
-        if (up.dot(UP) < .99) return null;
+        if (up.dot(gravity.normalized()) > -.99) return null;
         var box = PassengerFrame.box(feet, width, height, frame);
         var down = up.scaled(-.06);
         Bearing primary = null, adjacent = null;
@@ -252,10 +263,12 @@ public final class DynamicBodyAttachment {
             if (hit == null || hit.normal().dot(up) < .98) continue;
             var point = query.closestPoint(hit.localShape(), feet);
             var relative = velocity.plus(spin.cross(point.minus(feet))).minus(body.surfaceVelocity(point, 1));
-            if (Math.abs(relative.dot(hit.normal())) > 32 * seconds) continue;
+            double restoringSpeed = -gravity.dot(hit.normal()) * seconds;
+            if (Math.abs(relative.dot(hit.normal())) > restoringSpeed + 1e-8) continue;
             var next = new Bearing(body, point, point.minus(feet).lengthSquared(), hit.normal().dot(up));
             if (body.id == previous) primary = next;
-            else if (adjacent == null || next.distance < adjacent.distance) adjacent = next;
+            else if (adjacent == null || next.distance < adjacent.distance - 1e-8
+                    || Math.abs(next.distance-adjacent.distance)<=1e-8 && body.id<adjacent.body.id) adjacent = next;
         }
         if (primary == null || adjacent == null || Math.abs(primary.point.minus(adjacent.point).dot(up)) > .01)
             return null;

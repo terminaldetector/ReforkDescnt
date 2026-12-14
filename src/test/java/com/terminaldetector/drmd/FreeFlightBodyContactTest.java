@@ -67,6 +67,20 @@ class FreeFlightBodyContactTest {
         assertEquals(40,result.velocity().z()+20*b.linearVelocity().z(),1e-8);
         assertEquals(0,result.velocity().x()+20*b.linearVelocity().x(),1e-8);
     }
+    @Test void staticWallClipsThePredictedHullHitBeforeItCanApplyAnImpulse(){
+        var hull=body(20,ZERO,ZERO);
+        var shape=new CompoundCollider(List.of(new BodyBounds(v(.325,-2,.332),v(2,3,1))));
+        var obstacle=motion(shape,hull,ZERO,Quat.IDENTITY);
+        DynamicBodyAttachment.Motion wall=(p,q,d)->new DynamicBodyAttachment.Move(
+                v(0,d.y(),d.z()),List.of(v(-1,0,0)));
+        var result=DynamicBodyAttachment.freeFlight(state(ZERO,v(1.4,0,1.4)),List.of(obstacle),.6,1.8,.05,wall);
+        assertEquals(0,result.feet().x(),1e-9);
+        assertEquals(.07,result.feet().z(),1e-8);
+        assertEquals(1.4,result.velocity().z(),1e-8);
+        assertEquals(0,hull.linearVelocity().lengthSquared(),1e-12);
+        assertEquals(0,hull.angularVelocity().lengthSquared(),1e-12);
+    }
+
     @Test void ordinaryWorldCollisionRemovesOnlyItsClosingObliqueVelocity() {
         var n=v(-1,0,-1).normalized();
         DynamicBodyAttachment.Motion world=(p,q,d)->new DynamicBodyAttachment.Move(ZERO,List.of(n));

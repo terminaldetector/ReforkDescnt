@@ -42,6 +42,32 @@ class BoardingSupportTransferTest {
         assertFalse(DynamicBodyAttachment.step(player,jump,List.of(a,b),.6,1.8,.05,FREE).grounded());
     }
 
+    @Test void fieldGravityCarriesWalkingAcrossWallAndCeilingSeamsWithoutSnapping(){
+        for(double angle:new double[]{Math.PI/2,Math.PI,-.68}){
+            var q=new Quat(0,0,Math.sin(angle/2),Math.cos(angle/2));
+            var drift=v(0,0,3);
+            var a=deck(10,-4,q,drift,true);
+            var b=deck(20,4,q,drift,true);
+            var walk=new DynamicBodyAttachment.Input(1,0,false,v(0,0,1));
+            var state=new DynamicBodyAttachment.State(q.rotate(v(-.04,.535,0)),
+                    drift.plus(q.rotate(v(2,.25,0))),true,10,q,10);
+            var alone=DynamicBodyAttachment.step(state,walk,List.of(a),.6,1.8,.05,FREE);
+            assertFalse(alone.grounded());
+            for(var bodies:List.of(List.of(a,b),List.of(b,a))){
+                var next=DynamicBodyAttachment.step(state,walk,bodies,.6,1.8,.05,FREE);
+                assertTrue(next.grounded());
+                assertEquals(20,next.support());
+                assertEquals(10,next.gravityOwner());
+                assertTrue(next.velocity().minus(alone.velocity()).length()<1e-8);
+                assertTrue(next.feet().minus(alone.feet()).length()<1e-8);
+                var fast=new DynamicBodyAttachment.State(q.rotate(v(-.04,.553,0)),
+                        drift.plus(q.rotate(v(2,-.39,0))),true,10,q,10);
+                assertFalse(DynamicBodyAttachment.step(fast,walk,bodies,.6,1.8,.05,FREE).grounded(),
+                        "a weak local field cannot borrow the world gravity threshold");
+            }
+        }
+    }
+
     @Test void touchingDecksRetainTheExistingSupportRegardlessOfCandidateOrder(){
         for(boolean reverse:new boolean[]{false,true}){
             var a=deck(10,-4,Quat.IDENTITY,v(0,0,3),false);var b=deck(20,4,Quat.IDENTITY,v(0,0,3),false);

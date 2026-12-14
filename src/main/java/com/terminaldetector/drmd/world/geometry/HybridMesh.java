@@ -10,7 +10,12 @@ public final class HybridMesh {
     public enum LogAxis {NONE, X, Y, Z}
     public record Block(long mask, boolean organic, boolean anchor, boolean occludes,
                         List<com.terminaldetector.drmd.world.micro.ThermalBore> bores, LogAxis logAxis,
-                        HybridMaterialPolicy.Relief relief, boolean rigid) {
+                        HybridMaterialPolicy.Relief relief, boolean rigid, boolean fluid) {
+        public Block(long mask, boolean organic, boolean anchor, boolean occludes,
+                     List<com.terminaldetector.drmd.world.micro.ThermalBore> bores, LogAxis logAxis,
+                     HybridMaterialPolicy.Relief relief, boolean rigid) {
+            this(mask, organic, anchor, occludes, bores, logAxis, relief, rigid, false);
+        }
         public Block(long mask, boolean organic, boolean anchor, boolean occludes,
                      List<com.terminaldetector.drmd.world.micro.ThermalBore> bores, LogAxis logAxis,
                      HybridMaterialPolicy.Relief relief) {
@@ -24,6 +29,8 @@ public final class HybridMesh {
         }
         public Block {
             bores = List.copyOf(bores);
+            if (fluid && (mask!=0 || organic || anchor || occludes || rigid || !bores.isEmpty() || logAxis!=LogAxis.NONE))
+                throw new IllegalArgumentException("fluid descriptor cannot own solid cells");
             if (rigid) {
                 if (organic || !bores.isEmpty()) throw new IllegalArgumentException("projected rigid cell");
                 anchor = true;
@@ -36,11 +43,13 @@ public final class HybridMesh {
         // same Long.hashCode (0), so combine the two halves without a material branch.
         @Override public int hashCode() {
             int flags = (organic ? 1 : 0) | (anchor ? 2 : 0) | (occludes ? 4 : 0)
-                    | (rigid ? 8 : 0) | (logAxis.ordinal() << 4) | (relief.ordinal() << 6);
+                    | (rigid ? 8 : 0) | (logAxis.ordinal() << 4) | (relief.ordinal() << 6) | (fluid ? 256 : 0);
             int h = ((int)mask * 31 + (int)(mask >>> 32)) * 31 + flags;
             return bores.isEmpty() ? h : h * 31 + bores.hashCode();
         }
         public static final Block AIR = new Block(0, false, false, false);
+        public static final Block FLUID = new Block(0,false,false,false,List.of(),LogAxis.NONE,
+                HybridMaterialPolicy.Relief.DENSE,false,true);
     }
     public record Neighbourhood(List<Block> blocks) {
         public Neighbourhood {
@@ -83,7 +92,7 @@ public final class HybridMesh {
     }
     private final Neighbourhood neighbours;
     private final Block self;
-    private final boolean thermal, axisAware, fracture;
+    private final boolean thermal, axisAware, fracture, shoreline;
     private final boolean smoothLighting;
     private Point[] vertices;
     private Point[] cornerOffsets;
@@ -97,15 +106,17 @@ public final class HybridMesh {
         this.neighbours = neighbours;
         self = neighbours.at(0,0,0);
         if (self.rigid) {
-            thermal = axisAware = fracture = smoothLighting = false;
+            thermal = axisAware = fracture = shoreline = smoothLighting = false;
             return;
         }
-        boolean hasBore = false, hasLog = false, hasCut = false;
+        boolean hasBore = false, hasLog = false, hasCut = false, hasFluid = false;
         for (Block block : neighbours.blocks) {
+            hasFluid |= block.fluid;
             hasBore |= !block.bores.isEmpty();
             hasLog |= block.logAxis != LogAxis.NONE;
             hasCut |= block.mask != 0 && block.mask != MicroGrid.FULL && block.bores.isEmpty();
         }
+        shoreline = self.organic && hasFluid;
         thermal = hasBore;
         axisAware = self.organic && hasLog;
         fracture = (self.organic || self.mask != MicroGrid.FULL) && hasCut;
@@ -398,6 +409,7 @@ public final class HybridMesh {
         if (axisAware) return true;
         if (!self.organic || self.mask!=MicroGrid.FULL) return false;
         if (thermal || fracture) return true;
+        if (shoreline) return !unwarpedFullCube();
         prepareCorners();
         if (bendCount!=0 || canopyTips!=0) return true;
         // BlockBody would enclose a plain trilinear slope in one box too.
@@ -515,6 +527,30 @@ public final class HybridMesh {
     }
     private static int index(int x,int y,int z) { return (y*5+z)*5+x; }
 
+    private static boolean bank(Block b) {
+        return b.organic && b.mask==MicroGrid.FULL && b.bores.isEmpty()
+                && b.logAxis==LogAxis.NONE && b.relief!=HybridMaterialPolicy.Relief.CANOPY;
+    }
+
+    /** Native water ends at the block plane. A curved bank can retreat from
+     * that plane and open an air slit. Correct only the retreating component,
+     * leaving both tangent coordinates free. All owners of a seam inspect
+     * the same incident fluid/terrain face pairs, including at section edges. */
+    private Point shore(Point p, Point grid, int x,int y,int z) {
+        int sx=x==0?-1:x==4?1:0, sy=y==0?-1:y==4?1:0, sz=z==0?-1:z==4?1:0;
+        if ((sx|sy|sz)==0) return p;
+        double a=p.x,b=p.y,c=p.z;
+        for (int dy=Math.min(0,sy);dy<=Math.max(0,sy);dy++)
+            for (int dz=Math.min(0,sz);dz<=Math.max(0,sz);dz++)
+                for (int dx=Math.min(0,sx);dx<=Math.max(0,sx);dx++) {
+                    if (!neighbours.at(dx,dy,dz).fluid) continue;
+                    if ((a-grid.x)*(2*dx-sx)<0 && bank(neighbours.at(sx-dx,dy,dz))) a=grid.x;
+                    if ((b-grid.y)*(2*dy-sy)<0 && bank(neighbours.at(dx,sy-dy,dz))) b=grid.y;
+                    if ((c-grid.z)*(2*dz-sz)<0 && bank(neighbours.at(dx,dy,sz-dz))) c=grid.z;
+                }
+        return a==p.x && b==p.y && c==p.z ? p : new Point(a,b,c);
+    }
+
     public Point vertex(int x,int y,int z) {
         if (self.rigid) return LATTICE[index(x,y,z)];
         if (vertices == null) vertices = new Point[125];
@@ -530,6 +566,7 @@ public final class HybridMesh {
         var rounded = axisAware ? logVertex(grid,x,y,z) : null;
         if (rounded != null) point = rounded;
         else if (fracture) point = point.plus(cavityOffset(x,y,z));
+        if (shoreline && rounded==null && !point.equals(grid)) point=shore(point,grid,x,y,z);
         if (thermal) point = thermalVertex(point,x,y,z);
         return vertices[index] = point;
     }
@@ -545,7 +582,10 @@ public final class HybridMesh {
             if (buried) return List.of();
         }
         if (!self.rigid) prepareCorners();
-        boolean featureAware=axisAware||thermal||fracture||bendCount!=0||canopyTips!=0;
+        // A flat seabed still has one surface quad. Only a displaced bank
+        // needs the nonlinear merge test for its intermediate water contacts.
+        boolean featureAware=axisAware||thermal||fracture||bendCount!=0||canopyTips!=0
+                || shoreline && !unwarpedFullCube();
         List<Face> out=new ArrayList<>();
         Vertex[] shared=null;
         for (int d=0;d<6;d++) {

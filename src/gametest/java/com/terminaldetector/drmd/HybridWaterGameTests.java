@@ -14,6 +14,29 @@ import net.minecraft.util.math.Vec3d;
 import java.util.List;
 @GameTestPrefix("drmd.hybridwatergametests")
 public class HybridWaterGameTests {
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="hybrid-shoreline")
+    public void fillingAndDrainingTheBankUpdatesBothShapeAndSurface(TestContext ctx) {
+        var world=ctx.getWorld();
+        var at=ctx.getAbsolutePos(new BlockPos(3,4,3));
+        for (var p:BlockPos.iterate(at.add(-1,-1,-1),at.add(1,1,1)))
+            world.setBlockState(p,Blocks.AIR.getDefaultState(),2);
+        var rock=Blocks.STONE.getDefaultState();
+        world.setBlockState(at,rock,2);
+        var data=new HybridTerrain.Data(rock,MicroGrid.FULL,true);
+        var dry=NaturalGeometry.shape(rock,world,at).getBoundingBox();
+        ctx.assertTrue(dry.maxX<1,"dry rock has a curved edge");
+        world.setBlockState(at.east(),Blocks.WATER.getDefaultState(),2);
+        var wet=NaturalGeometry.shape(rock,world,at).getBoundingBox();
+        var mesh=new HybridMesh(HybridTerrain.snapshot(world,at,data));
+        ctx.assertTrue(wet.maxX==1 && mesh.vertex(4,2,2).x()==1 && wet.minX==dry.minX,
+                "only the wet side reaches the liquid plane");
+        world.setBlockState(at.east(),Blocks.AIR.getDefaultState(),2);
+        var drained=NaturalGeometry.shape(rock,world,at).getBoundingBox();
+        ctx.assertTrue(drained.equals(dry) && new HybridMesh(HybridTerrain.snapshot(world,at,data))
+                .vertex(4,2,2).x()<1,"draining restores the original bank");
+        ctx.complete();
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="lava-heat-contact")
     public void lavaQuenchesNormallyAndOnlyVaporizesItsContactStreamInUngravity(TestContext ctx) {
         var world = ctx.getWorld();
@@ -85,7 +108,8 @@ public class HybridWaterGameTests {
         var be=CarvedBlock.replace(w,p,Blocks.IRON_BLOCK.getDefaultState(),bore.mask());ctx.assertTrue(be!=null,"nonempty actual cut");be.setThermal(new ThermalDrillCell(0,0,0,0,List.of(bore)));
         var a=HybridTerrain.snapshot(w,p,be.getRenderData());var meshA=new HybridMesh(a);var collision=w.getBlockState(p).getCollisionShape(w,p);
         w.setBlockState(p.east(),Blocks.WATER.getDefaultState());var b=HybridTerrain.snapshot(w,p,be.getRenderData());var meshB=new HybridMesh(b);
-        ctx.assertTrue(a.equals(b),"ordinary water is empty physical space, not an engineered smoothing anchor");
+        ctx.assertTrue(a.at(1,0,0).equals(HybridMesh.Block.AIR) && b.at(1,0,0).equals(HybridMesh.Block.FLUID),
+                "fluid is distinct from air but has neither solid volume nor a smoothing anchor");
         for(int y=0;y<=4;y++)for(int z=0;z<=4;z++)for(int x=0;x<=4;x++)ctx.assertTrue(meshA.vertex(x,y,z).equals(meshB.vertex(x,y,z)),"water preserves exact rendered bore at every shared vertex");
         ctx.assertTrue(collision.getBoundingBoxes().equals(w.getBlockState(p).getCollisionShape(w,p).getBoundingBoxes()),"normal collision and visible bore stay coherent");
         ctx.complete();

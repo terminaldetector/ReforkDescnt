@@ -268,10 +268,19 @@ public final class PlanetSurfaceMesh {
 					float measured = observations.height(centreX, centreZ, level);
 					if (observedOnly && measured == SurfaceSection.NO_HEIGHT) continue;
 					int rgb;
+                    int filtered = -1;
 					// Actual observations, including repairs, supersede the historical
 					// scar tint. A deferred target merely annotates the current patch.
 					if (measured != SurfaceSection.NO_HEIGHT) {
-						rgb = observations.colour(centreX, centreZ, level);
+                        filtered = observations.areaColour(x0,z0,level);
+                        rgb = filtered >= 0 ? filtered : observations.colour(centreX, centreZ, level);
+                        if (cell < outsidePitch) {
+                            double blend = transition(bounds,centreX,centreZ,outsidePitch);
+                            if (blend > 0) {
+                                int target = observations.areaColour(x0,z0,level+1);
+                                if (target >= 0) rgb = blendColour(rgb,target,blend);
+                            }
+                        }
 					} else if (scarred(centreX, centreZ)) {
 						rgb = PlanetMap.scarTint();
 					} else {
@@ -292,8 +301,16 @@ public final class PlanetSurfaceMesh {
                             - (measured + SurfaceRelief.mean(relief));
                     var surveyed = measured != SurfaceSection.NO_HEIGHT && (level > 0 && detailBudget > 0 || depth >= .25)
                             ? observations.surveyed(x0,z0,level) : null;
-                    boolean children = detailBudget > 0 && surveyed != null && level > 0
+                    boolean children = detailBudget > 0 && surveyed != null && level > 0 && filtered < 0
                             && readChildren(x0,z0,cell,level,surveyed);
+                    // A raised transition surface must not manufacture a crater in an
+                    // otherwise flat cell. Only the unblended rim can establish a pit.
+                    if (surveyed != null && depth >= .25 && cell < outsidePitch
+                            && transition(bounds,centreX,centreZ,outsidePitch)>0) {
+                        double rim = Math.min(Math.min(cornerHeight(x0,z0,cell),cornerHeight(x1,z0,cell)),
+                                Math.min(cornerHeight(x0,z1,cell),cornerHeight(x1,z1,cell)));
+                        depth = rim - (measured + SurfaceRelief.mean(relief));
+                    }
                     boolean pit = surveyed != null && depth >= .25;
                     if (pit && !children) rgb = SurfaceRelief.shade(rgb, (float)Math.min(16,depth)*16);
                     if (detailBudget > 0 && (children || pit || relief != 0 && level <= 1)) {
@@ -399,22 +416,38 @@ public final class PlanetSurfaceMesh {
 			return dx * dx + dz * dz > coverage * coverage;
 		}
 
-		/** Fine boundary points sit on the exact edge of the coarse face behind them. */
-		private double terrainHeight(int x, int z, HorizonGrid.Bounds bounds, int cell, int outsidePitch) {
-			if (cell < outsidePitch) {
-				if (x == bounds.minX() || x == bounds.maxX()) {
-					int dz = Math.floorMod(z, outsidePitch);
-					double joined = joinAt(x, z - dz, 0, outsidePitch, dz, outsidePitch);
-					if (Double.isFinite(joined)) return joined;
-				}
-				if (z == bounds.minZ() || z == bounds.maxZ()) {
-					int dx = Math.floorMod(x, outsidePitch);
-					double joined = joinAt(x - dx, z, outsidePitch, 0, dx, outsidePitch);
-					if (Double.isFinite(joined)) return joined;
-				}
-			}
-			return cornerHeight(x, z, cell);
-		}
+        /** Ramp from full detail to the next lattice over two coarse cells.
+         * The minimum distance handles corners once instead of blending each axis twice. */
+        private static double transition(HorizonGrid.Bounds bounds,double x,double z,int pitch) {
+            double distance = Math.min(Math.min(x-bounds.minX(),bounds.maxX()-x),
+                    Math.min(z-bounds.minZ(),bounds.maxZ()-z));
+            double t = Math.clamp(1-distance/(2*pitch),0.0,1.0);
+            return t*t*(3-2*t);
+        }
+
+        private static int blendColour(int from,int to,double t) {
+            int r = (int)Math.round(interpolate(from>>16,to>>16,t));
+            int g = (int)Math.round(interpolate(from>>8&255,to>>8&255,t));
+            int b = (int)Math.round(interpolate(from&255,to&255,t));
+            return r<<16 | g<<8 | b;
+        }
+
+        /** Fine boundary points sit on the exact coarse edge. Interior points
+         * approach its slope gradually, without inventing missing survey cells. */
+        private double terrainHeight(int x, int z, HorizonGrid.Bounds bounds, int cell, int outsidePitch) {
+            if (cell >= outsidePitch) return cornerHeight(x,z,cell);
+            double blend = transition(bounds,x,z,outsidePitch);
+            if (blend == 0) return cornerHeight(x,z,cell);
+            int dx = Math.floorMod(x,outsidePitch), dz = Math.floorMod(z,outsidePitch);
+            double coarse = joinAt(x-dx,z-dz,outsidePitch,0,dx,outsidePitch);
+            if (dz != 0) {
+                double south = joinAt(x-dx,z-dz+outsidePitch,outsidePitch,0,dx,outsidePitch);
+                coarse = interpolate(coarse,south,dz/(double)outsidePitch);
+            }
+            if (!Double.isFinite(coarse)) return cornerHeight(x,z,cell);
+            if (blend == 1) return coarse;
+            return interpolate(cornerHeight(x,z,cell),coarse,blend);
+        }
 
 		private double joinAt(int x, int z, int dx, int dz, int offset, int pitch) {
 			double start = cornerHeight(x, z, pitch);

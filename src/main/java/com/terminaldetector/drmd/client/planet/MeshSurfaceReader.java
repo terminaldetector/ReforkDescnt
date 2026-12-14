@@ -94,6 +94,40 @@ final class MeshSurfaceReader {
         return section == null ? 0L : section.relief(SectionKey.cellInSection(x, level), SectionKey.cellInSection(z, level));
     }
 
+    /** Max-height mips retain a silhouette, but selecting the single winning
+     * material aliases flat checkerboards and turns changes of pitch into bands.
+     * Use the area colour only for a complete, matching, low-relief footprint. */
+    int areaColour(int x,int z,int level) {
+        if (level <= 0 || level > SectionKey.MAX_LEVEL) return -1;
+        int pitch = SectionKey.cellSize(level);
+        x -= Math.floorMod(x,pitch);
+        z -= Math.floorMod(z,pitch);
+        var parent = surveyed(x,z,level);
+        if (parent == null) return -1;
+        var children = surveyed(x,z,level-1);
+        if (children == null) return -1;
+        int u = SectionKey.cellInSection(x,level-1), v = SectionKey.cellInSection(z,level-1);
+        int rb = 0, green = 0, peakColour = 0;
+        float peak = Float.NEGATIVE_INFINITY, floor = Float.POSITIVE_INFINITY;
+        for (int i=0;i<4;i++) {
+            int a = u+(i>>1), b = v+(i&1);
+            if (!children.known(a,b)) return -1;
+            int colour = children.colour(a,b);
+            float height = children.surfaceY(a,b);
+            if (height > peak) {
+                peak = height;
+                peakColour = colour;
+            }
+            floor = Math.min(floor,height);
+            rb += colour & 0xff00ff;
+            green += colour & 0xff00;
+        }
+        int px = SectionKey.cellInSection(x,level), pz = SectionKey.cellInSection(z,level);
+        if (peak-floor >= pitch/8f || peak != parent.surfaceY(px,pz) || peakColour != parent.colour(px,pz))
+            return -1;
+        return ((rb>>2)&0xff00ff) | ((green>>2)&0xff00);
+    }
+
     int colour(double worldX, double worldZ, int level) {
         int x = (int) Math.floor(worldX), z = (int) Math.floor(worldZ);
         SurfaceSection section = section(x, z, level);
