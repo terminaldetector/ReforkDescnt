@@ -1,6 +1,8 @@
 package com.terminaldetector.drmd.world.engineer;
 
 import com.terminaldetector.drmd.world.contraption.boarding.LooseItemBodyAccess;
+import com.terminaldetector.drmd.DescentPlayerData;
+import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.block.Block;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.ItemEntity;
@@ -139,6 +141,15 @@ public final class HeavyDrillDrops implements AutoCloseable {
 
     private void publish(Slot slot) {
         var stack = slot.template.copyWithCount(slot.committed);
+        // The cut is committed. Offer only new material to the pilot, never
+        // transfer any pre-existing drops from a reserved merge destination.
+        boolean cargo = breaker instanceof ServerPlayerEntity pilot && pilot.isAlive()
+                && pilot.getServerWorld()==world && !pilot.isSpectator() && !pilot.isCreative()
+                && DescentPlayerData.get(pilot).isEnabled();
+        if (cargo) {
+            ((ServerPlayerEntity)breaker).getInventory().insertStack(stack);
+            if (stack.isEmpty()) return;
+        }
         if (slot.target instanceof LooseItemBodyAccess access && slot.target.squaredDistanceTo(output) <= .25)
             access.drmd$mergeFreshUnownedDrop(stack);
         if (stack.isEmpty()) return;
@@ -149,7 +160,8 @@ public final class HeavyDrillDrops implements AutoCloseable {
             entity.setToDefaultPickupDelay();
             if (world.spawnEntity(entity)) return;
         }
-        if (breaker instanceof PlayerEntity player) player.getInventory().insertStack(stack);
+        if (!cargo && breaker instanceof PlayerEntity player && player.isAlive() && player.getWorld()==world
+                && !player.isSpectator() && !player.isCreative()) player.getInventory().insertStack(stack);
         if (!stack.isEmpty()) recovery.defer(output, stack);
     }
 }

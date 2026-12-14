@@ -95,6 +95,7 @@ public final class ForgeGameTests {
         event.register(CubeLifecycleGameTests.class);
         event.register(CubicSnapshotRetirementGameTests.class);
         event.register(DrillSafetyGameTests.class);
+        event.register(com.terminaldetector.drmd.world.engineer.DrillRecoveryGameTests.class);
         event.register(DroneCoverProbeGameTests.class);
         event.register(DroneFireAdmissionGameTests.class);
         event.register(DroneInventoryGameTests.class);

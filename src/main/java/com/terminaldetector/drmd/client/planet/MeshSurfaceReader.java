@@ -11,6 +11,22 @@ import java.util.Arrays;
 /** Keeps neighbouring footprints at each detail level while a worker traverses the horizon rings. */
 final class MeshSurfaceReader {
     private final SurfaceStore source;
+    // Client sections are replaced, never mutated. Pin only keys overwritten during
+    // this build, including the absence of a section that arrives for the first time.
+    private final java.util.concurrent.ConcurrentHashMap<Long,java.util.Optional<SurfaceSection>> before =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    void preserve(long key, SurfaceSection previous) {
+        before.putIfAbsent(key, java.util.Optional.ofNullable(previous));
+    }
+
+    private SurfaceSection read(long key) {
+        // Writer records "before" prior to publishing the replacement. Reading the
+        // live value first prevents a racing packet from slipping between lookups.
+        var current = source.peek(key);
+        var pinned = before.get(key);
+        return pinned == null ? current : pinned.orElse(null);
+    }
     // Each corner consults four cells. At the coarsest pitches a footprint is only one
     // cell, so remembering a single entry would repeat all lookups for every corner.
     private final long[] keys = new long[(SectionKey.MAX_LEVEL + 1) * 16];
@@ -45,7 +61,7 @@ final class MeshSurfaceReader {
             if (local == null) {
                 long parent = footprint == level ? key : SectionKey.of(level, sx >> (level - footprint), sz >> (level - footprint));
                 if (parentKeys[level] != parent) {
-                    parents[level] = source.peek(parent);
+                    parents[level] = read(parent);
                     parentKeys[level] = parent;
                 }
                 local = parents[level];

@@ -278,6 +278,47 @@ public final class DrillSafetyGameTests {
         world.getEntitiesByClass(net.minecraft.entity.ItemEntity.class,area,e->true).forEach(net.minecraft.entity.Entity::discard);
         context.complete();
     }
+    @GameTest(templateName="drmd:collapse_lab",batchId="drill-cargo")
+    public void flightDrillRoutesOnlyFreshLootToCargo(TestContext c) {
+        var world=c.getWorld();
+        var at=c.getAbsolutePos(new BlockPos(12,8,12));
+        var output=Vec3d.ofCenter(at);
+        var profile=new GameProfile(UUID.randomUUID(),"drill-cargo");
+        var pilot=new ServerPlayerEntity(world.getServer(),world,profile,
+                ConnectedClientData.createDefault(profile,false).syncedOptions());
+        pilot.setPosition(output.add(0,0,2));
+        var inventory=pilot.getInventory();
+        var nearby=new Box(at).expand(1);
+        try {
+            DescentPlayerData.get(pilot).setEnabled(true);
+            for(int i=0;i<4;i++)world.setBlockState(at.up(i),Blocks.STONE.getDefaultState(),2);
+            var first=new HeavyDrillDrops(world,pilot,output);
+            try(first) {
+                c.assertTrue(first.breakBlock(at) && first.breakBlock(at.up()),"two successful cuts");
+            }
+            first.close();
+            c.assertTrue(inventory.count(Items.COBBLESTONE)==2
+                    && world.getEntitiesByClass(ItemEntity.class,nearby,ItemEntity::isAlive).isEmpty(),
+                    "direct delivery once, no loose item");
+            for(int i=1;i<36;i++)inventory.setStack(i,new ItemStack(Items.DIRT,64));
+            inventory.setStack(0,new ItemStack(Items.COBBLESTONE,63));
+            var prior=new ItemEntity(world,output.x,output.y,output.z,new ItemStack(Items.COBBLESTONE,5));
+            c.assertTrue(world.spawnEntity(prior),"existing public drop");
+            try(var second=new HeavyDrillDrops(world,pilot,output)) {
+                c.assertTrue(second.breakBlock(at.up(2)) && second.breakBlock(at.up(3)),"partial cargo");
+            }
+            c.assertTrue(inventory.count(Items.COBBLESTONE)==64 && prior.getStack().getCount()==6
+                    && world.getEntitiesByClass(ItemEntity.class,nearby,ItemEntity::isAlive).size()==1,
+                    "only the remaining item merges with the public drop");
+            System.out.println("DRILL_CARGO_PASS direct=2 overflow=1 newEntities=0");
+        } finally {
+            world.getEntitiesByClass(ItemEntity.class,nearby,ItemEntity::isAlive).forEach(ItemEntity::discard);
+            DescentPlayerData.remove(pilot.getUuid());
+            pilot.discard();
+        }
+        c.complete();
+    }
+
     @GameTest(templateName="drmd:collapse_lab",batchId="drill-backpressure")
     public void heavyDrillReservesLootBeforeRemovingMaterial(TestContext c) {
         var world = c.getWorld();

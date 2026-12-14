@@ -115,6 +115,14 @@ public final class PlanetSurfaceMesh {
                                    double innerRadius, double reach, Set<Long> scarCells,
                                    List<HorizonLandmark> landmarks, boolean observedOnly,
                                    PlanetSurfaceMesh previous, long[] changed) {
+        return build(seed, camX, camY, camZ, innerRadius, reach, scarCells, landmarks, observedOnly,
+                previous, changed, PlanetClientState.INSTANCE.readForMesh(observedOnly));
+    }
+
+    static PlanetSurfaceMesh build(long seed, double camX, double camY, double camZ,
+                                   double innerRadius, double reach, Set<Long> scarCells,
+                                   List<HorizonLandmark> landmarks, boolean observedOnly,
+                                   PlanetSurfaceMesh previous, long[] changed, MeshSurfaceReader observations) {
         // Reuse only in the original local coordinate system. The viewing transform
         // remains camera-current on every frame, including frames during upload.
         if (previous != null && (changed == null || previous.observedOnly != observedOnly
@@ -126,8 +134,9 @@ public final class PlanetSurfaceMesh {
         // eye, so cached vertices never retain an old camera-centred opacity circle.
 		// The sizing rule itself lives in HorizonGrid, where it is directly testable — see that class
 		// for why altitude now refines the grid instead of coarsening it.
-		var observations = PlanetClientState.INSTANCE.readForMesh(observedOnly);
-        double ground = PlanetClientState.INSTANCE.eyeGround(camX,camZ,seed,observedOnly);
+        // Use the same revision for ring spacing as for the emitted terrain.
+        double ground = SurfaceInterpolation.groundHeight(camX,camZ,SectionKey.BASE_CELL,observations::height,
+                (x,z) -> observedOnly ? PlanetMap.SEA_LEVEL : Math.max(PlanetMap.SEA_LEVEL, PlanetMap.height(seed,x,z)));
 		double drop = camY - ground;
 		HorizonGrid.Plan plan = HorizonGrid.plan(0, HorizonProjection.MAX_TRUE_RADIUS, drop);
 		var rings = new HorizonGrid.Bounds[plan.rings()];

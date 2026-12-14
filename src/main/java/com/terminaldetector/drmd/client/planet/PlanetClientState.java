@@ -51,9 +51,8 @@ public final class PlanetClientState {
 	private volatile PlanetSurfaceMesh mesh;
 	/** The data under the field changed, so rebuild even if the geometry still fits the eye. */
 	private volatile boolean dirty;
-    // Guarded by this. A draft may contain changes sampled during a build.
-    // Never publish it to a GPU reader until the affected rings are repaired.
-    private PlanetSurfaceMesh draft;
+    // Guarded by this. Pin the pre-edit sections until a complete field is published.
+    private MeshSurfaceReader activeReader;
     private final it.unimi.dsi.fastutil.longs.LongOpenHashSet changedTiles =
             new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
     private boolean fullRefresh = true;
@@ -147,7 +146,7 @@ public final class PlanetClientState {
 	 */
 	private void invalidate() {
         fullRefresh = true;
-        draft = null;
+        activeReader = null;
         changedTiles.clear();
 		dirty = true;
 		generation.incrementAndGet();
@@ -158,7 +157,9 @@ public final class PlanetClientState {
 		if (!SectionKey.isColumn(key) || SectionKey.level(key) > SectionKey.MAX_LEVEL) return;
 		SurfaceSection section = SurfaceSection.fromBytes(data);
 		if (section == null) return;
-		boolean unchanged = section.sameData(observed.peek(key));
+		var previous = observed.peek(key);
+        boolean unchanged = section.sameData(previous);
+        if (!unchanged && activeReader != null) activeReader.preserve(key,previous);
 		// A retransmission renews the backing slot even when the decoded resident
 		// copy survived eviction. Keep packet order aligned without a redundant build.
 		observed.put(key, section);
@@ -170,7 +171,7 @@ public final class PlanetClientState {
         if (!fullRefresh) {
             // External consumers (maps, Earth) still see this revision. If no build
             // is in flight the current mesh tells us exactly which pitches matter.
-            var basis = draft != null ? draft : mesh;
+            var basis = mesh;
             if (!building.get() && basis != null && !touchesMesh(basis, key)
                     && (evicted == Long.MIN_VALUE || !touchesMesh(basis, evicted))) {
                 generation.incrementAndGet();
@@ -339,15 +340,16 @@ public final class PlanetClientState {
 
         int startedWorld = worldEpoch.get();
 		long seedNow = seed;
-        var last = draft != null ? draft : mesh;
+        var last = mesh;
         var base = !fullRefresh && last != null && last.observedOnly == observedOnly &&
                 !last.stale(camX, eyeY, camZ, inner, reach) ? last : null;
         long[] edits = base == null ? null : changedTiles.toLongArray();
         // Rotate the journal under the packet lock. Even a second edit to
         // the same key during this build must be recorded for the next pass.
-        draft = null;
         changedTiles.clear();
         fullRefresh = false;
+        var reader = readForMesh(observedOnly);
+        activeReader = reader;
         double bx = base == null ? camX : base.originX;
         double by = base == null ? eyeY : base.originY;
         double bz = base == null ? camZ : base.originZ;
@@ -361,24 +363,23 @@ public final class PlanetClientState {
 			try {
 				long startedNanos = System.nanoTime();
 				PlanetSurfaceMesh built = PlanetSurfaceMesh.build(
-						seedNow, bx, by, bz, inner, reach, scarsNow, marksNow, observedOnly, base, edits);
+						seedNow, bx, by, bz, inner, reach, scarsNow, marksNow, observedOnly, base, edits, reader);
 				recordBuild(built, (System.nanoTime() - startedNanos) / 1_000_000L, camX, eyeY, camZ);
 
 				synchronized(PlanetClientState.this) {
                     if (worldEpoch.get() != startedWorld || !hasSeed || fullRefresh) return;
-                    // Traffic outside this field can advance the map/Earth revision
-                    // continually, including before the first field is ever ready.
-                    // A conflicting edit needs only the affected rings rebuilt.
+                    // Publish a coherent field even under uninterrupted edits. Keep
+                    // the journal for the next pass rather than starving the first frame.
+                    mesh = built;
+                    activeReader = null;
                     var editsDuringBuild = changedTiles.iterator();
                     while (editsDuringBuild.hasNext()) {
                         if (touchesMesh(built, editsDuringBuild.nextLong())) {
-                            draft = built;
                             dirty = true;
                             return;
                         }
                     }
                     changedTiles.clear();
-                    mesh = built;
                     dirty = false;
                 }
 			} catch (Throwable failure) {
@@ -391,7 +392,10 @@ public final class PlanetClientState {
 				// which is the hardest kind of failure to attribute.
 				DiagProblems.record("horizon", "rebuild failed on the worker thread: " + failure);
 			} finally {
-				building.set(false);
+                synchronized (PlanetClientState.this) {
+                    activeReader = null;
+                    building.set(false);
+                }
 			}
 		});
 	}

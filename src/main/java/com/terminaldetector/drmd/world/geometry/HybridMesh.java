@@ -89,7 +89,6 @@ public final class HybridMesh {
     private Point[] cornerOffsets;
     private Point[] cornerNormals;
     private int ridgeCorners, tunnelCorners, canopyTips;
-    private boolean roundCrossSection;
     private record Bend(int start, int axis, Point from, Point to) {}
     private Bend[] bends;
     private int bendCount;
@@ -169,7 +168,6 @@ public final class HybridMesh {
         double from = axis == 1 ? n.x : axis == 4 ? n.y : n.z;
         double to = axis == 1 ? m.x : axis == 4 ? m.y : m.z;
         if (from != -2*polarity || to != 2*polarity) return;
-        roundCrossSection=true;
         Point a = cornerOffsets[start], b = cornerOffsets[start | axis];
         double span = 1 + (axis == 1 ? b.x-a.x : axis == 4 ? b.y-a.y : b.z-a.z);
         // The cubic's endpoint derivative is three times its control offset.
@@ -255,6 +253,7 @@ public final class HybridMesh {
     boolean unwarpedFullCube() {
         if (self.mask != MicroGrid.FULL || axisAware || thermal || fracture) return false;
         prepareCorners();
+        if (bendCount!=0 || canopyTips!=0) return false;
         for (Point offset : cornerOffsets) if (!offset.equals(ZERO)) return false;
         return true;
     }
@@ -376,10 +375,18 @@ public final class HybridMesh {
     public boolean axisAware(){
         if (axisAware) return true;
         if (!self.organic || self.mask!=MicroGrid.FULL) return false;
+        if (thermal || fracture) return true;
         prepareCorners();
-        // A corner-only box would close part of a curved passage on a moving body.
-        return roundCrossSection || canopyTips!=0
-                || self.relief==HybridMaterialPolicy.Relief.CANOPY && bendCount!=0;
+        if (bendCount!=0 || canopyTips!=0) return true;
+        // BlockBody would enclose a plain trilinear slope in one box too.
+        // The eight corners describe an axis-aligned box only if each
+        // coordinate is constant across both of its opposite face planes.
+        for (int i=0;i<8;i++) {
+            Point p=cornerOffsets[i];
+            if (p.x!=cornerOffsets[i&1].x || p.z!=cornerOffsets[i&2].z || p.y!=cornerOffsets[i&4].y)
+                return true;
+        }
+        return false;
     }
     long occupancy() { return self.mask; }
 
@@ -652,7 +659,7 @@ public final class HybridMesh {
 
     /** Conservative cell AABBs of the same warped volume; not exact triangle collision. */
     public List<Bounds> collisionBounds() {
-        List<Bounds> out=new ArrayList<>();
+        List<Bounds> out=new ArrayList<>(Long.bitCount(self.mask));
         for (int y=0;y<4;y++) for (int z=0;z<4;z++) for (int x=0;x<4;x++) if (MicroGrid.get(self.mask,x,y,z)) {
             double minX=2,minY=2,minZ=2,maxX=-1,maxY=-1,maxZ=-1;
             for (int dy=0;dy<2;dy++) for (int dz=0;dz<2;dz++) for (int dx=0;dx<2;dx++) {
@@ -662,6 +669,39 @@ public final class HybridMesh {
             }
             if (maxX>minX && maxY>minY && maxZ>minZ) out.add(new Bounds(minX,minY,minZ,maxX,maxY,maxZ));
         }
+        // Only an intact 4x4x4 lattice has this indexing. Keep every
+        // surviving cell of a cut individually addressable.
+        if (out.size()==64) {
+            mergeStrips(out,1);
+            mergeStrips(out,4);
+            mergeStrips(out,16);
+            out.removeIf(java.util.Objects::isNull);
+        }
         return List.copyOf(out);
+    }
+
+    /** Preserve the exact union of the conservative boxes. A slope extruded
+     * across one axis needs at most sixteen strips on the moving-body BVH. */
+    private static void mergeStrips(List<Bounds> boxes, int stride) {
+        for (int base=0;base<64;base++) {
+            if ((base & (3*stride))!=0) continue;
+            int head=base;
+            for (int i=base+stride;i<=base+3*stride;i+=stride) {
+                Bounds a=boxes.get(head), b=boxes.get(i);
+                if (a==null || b==null) {head=i; continue;}
+                boolean x=a.minX==b.minX && a.maxX==b.maxX;
+                boolean y=a.minY==b.minY && a.maxY==b.maxY;
+                boolean z=a.minZ==b.minZ && a.maxZ==b.maxZ;
+                boolean join=switch(stride) {
+                    case 1 -> y && z && b.minX<=a.maxX && a.minX<=b.maxX;
+                    case 4 -> y && x && b.minZ<=a.maxZ && a.minZ<=b.maxZ;
+                    default -> x && z && b.minY<=a.maxY && a.minY<=b.maxY;
+                };
+                if (!join) {head=i; continue;}
+                boxes.set(head,new Bounds(Math.min(a.minX,b.minX),Math.min(a.minY,b.minY),Math.min(a.minZ,b.minZ),
+                        Math.max(a.maxX,b.maxX),Math.max(a.maxY,b.maxY),Math.max(a.maxZ,b.maxZ)));
+                boxes.set(i,null);
+            }
+        }
     }
 }
