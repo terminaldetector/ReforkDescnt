@@ -117,6 +117,13 @@ public final class BlastStructuralCollapse {
                 if(probe.status()!=UnsupportedStructure.Status.DETACHED)continue;
                 var selected=new LinkedHashMap<BlockPos,BlockState>();
                 for(var c:probe.cells()){var p=pos(c);selected.put(p,read.state(p).orElseThrow());}
+                var fixtures=new HashSet<BlockPos>();
+                for(var p:selected.keySet())for(var face:Direction.values()){
+                    var at=p.offset(face);
+                    var known=read.cache.get(at);
+                    if(known!=null && known.filter(StructuralMaterials::fixture).isPresent())fixtures.add(at);
+                }
+                StructureCollapse.addCanopy(selected,read::state,mayDetach,fixtures);
                 BlockBodyEntity body;
                 try{body=BlockBodyEntity.assembleSelection(world,selected);}
                 catch(RuntimeException failure){
@@ -125,6 +132,7 @@ public final class BlastStructuralCollapse {
                     throw failure;
                 }
                 b.bodies++;created++;body.setPhysicsGravity(true);
+                StructureCollapse.releaseFixtures(world,fixtures,mayDetach);
                 var direction=body.getBoundingBox().getCenter().subtract(centre);
                 if(direction.lengthSquared()<1e-8)direction=new Vec3d(1,0,0);
                 var point=selected.keySet().stream().min(Comparator.comparingDouble(p->p.toCenterPos().squaredDistanceTo(centre))).orElseThrow().toCenterPos();
@@ -143,7 +151,7 @@ public final class BlastStructuralCollapse {
         if(StructuralMaterials.wet(state)||StructuralMaterials.stemFamily(state)!=null)return false;
         // Replaceable technical cells are not air. Leave foliage to the tree adapter.
         return state.getBlock() instanceof LeavesBlock || state.getBlock() instanceof AbstractFireBlock
-            ||state.isReplaceable()&&(state.getBlock() instanceof PlantBlock || state.isOf(Blocks.SNOW));
+            ||StructuralMaterials.fixture(state) || state.isReplaceable() && state.getBlock() instanceof PlantBlock;
     }
     private static final class Reader {
 

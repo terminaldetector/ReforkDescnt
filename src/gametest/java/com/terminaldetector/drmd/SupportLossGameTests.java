@@ -95,6 +95,55 @@ public final class SupportLossGameTests {
         });
     }
 
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="support-crown",tickLimit=240)
+    public void decoratedTowersAndLargeCrownsFallAfterTheirLastRootIsCut(TestContext c) {
+        var world=c.getWorld();
+        var tree=c.getAbsolutePos(new BlockPos(610000,130,65000));
+        var tower=tree.east(12);
+        var chunks=new AiFixtureChunks(world,tree,1);
+        long[] start={-1};
+        c.runAtEveryTick(()->{
+            world.resetIdleTimeout();
+            if(start[0]<0){
+                if(!chunks.entityTicking(tree.west(5),tree.south(5),tree.north(5),tower))return;
+                start[0]=world.getTime();
+                for(var p:java.util.List.of(tree,tower)) {
+                    world.setBlockState(p.down(2),Blocks.BEDROCK.getDefaultState(),2);
+                    world.setBlockState(p.down(),(p.equals(tree)?Blocks.OAK_LOG:Blocks.BRICKS).getDefaultState(),2);
+                }
+                for(int y=0;y<28;y++)world.setBlockState(tree.up(y),Blocks.OAK_LOG.getDefaultState(),2);
+                // Eight diamond layers, each with 60 natural leaves. No random-tick decay required.
+                for(int y=20;y<28;y++)for(int x=-5;x<=5;x++)for(int z=-5;z<=5;z++) {
+                    int distance=Math.abs(x)+Math.abs(z);
+                    if(distance==0||distance>5)continue;
+                    world.setBlockState(tree.add(x,y,z),Blocks.OAK_LEAVES.getDefaultState()
+                            .with(LeavesBlock.DISTANCE,distance),2);
+                }
+                for(int y=0;y<8;y++)world.setBlockState(tower.up(y),Blocks.BRICKS.getDefaultState(),2);
+                world.setBlockState(tower.up(8),Blocks.TORCH.getDefaultState(),2);
+                world.breakBlock(tree.down(),false);
+                world.breakBlock(tower.down(),false);
+                return;
+            }
+            if(world.getTime()-start[0]<24)return;
+            var bodies=BodySpatialIndex.query(world,new Box(tree).expand(36)).stream()
+                    .filter(BlockBodyEntity::physicsGravity).toList();
+            var detail=" sizes="+bodies.stream().map(b->b.cells().size()).toList();
+            c.assertTrue(bodies.size()==2 && bodies.stream().anyMatch(b->b.cells().size()==508
+                    && b.cells().stream().filter(cell->cell.state().isOf(Blocks.OAK_LEAVES)).count()==480
+                    && b.physicsAngularVelocity().lengthSquared()>1e-8),
+                    "all 28 logs and 480 natural leaves transfer together"+detail);
+            c.assertTrue(bodies.stream().anyMatch(b->b.cells().size()==8)
+                    && world.getBlockState(tower.up(8)).isAir(),"a torch cannot suspend a wall"+detail);
+            c.assertTrue(world.getBlockState(tree).isAir() && world.getBlockState(tree.up(27).west(5)).isAir()
+                    && world.getBlockState(tower.up(7)).isAir(),"no static copies"+detail);
+            System.out.println("SUPPORT_CROWN_PASS"+detail);
+            bodies.forEach(BlockBodyEntity::discard);
+            chunks.close();
+            c.complete();
+        });
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="enclave-orbit",tickLimit=300)
     public void anImpactCanBeReportedAndInspectedOnlyOnce(TestContext c) {
         var herald = new BlockPos(1536072, 124, 1536072);

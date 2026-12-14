@@ -3,6 +3,8 @@ package com.terminaldetector.drmd.weapon.items;
 import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
 
 import com.terminaldetector.drmd.DescentMod;
+import com.terminaldetector.drmd.entity.TripodSpawnEggItem;
+import com.terminaldetector.drmd.entity.mob.TripodClass;
 import com.terminaldetector.drmd.world.mega.SkyUfoBeaconItem;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
 import com.terminaldetector.drmd.weapon.registry.ArsenalCatalog;
@@ -133,6 +135,10 @@ public final class ModItems {
     public static Item SECOND_ARTIFACT;
 	public static Item TACTICAL_MAP_MODULE;
 	public static Item EGG_TRIPOD;
+	public static Item EGG_TRIPOD_MEDIUM;
+	public static Item EGG_TRIPOD_HEAVY;
+	public static Item EGG_TRIPOD_COLOSSUS;
+	public static Item EGG_TRIPOD_FLYING;
 	public static Item EGG_SCANNER;
 	public static Item EGG_SPIDER_TURRET;
 	public static Item EGG_OBLIVION_SEEKER;
@@ -300,6 +306,10 @@ public final class ModItems {
         SKY_UFO_BEACON = register("sky_ufo_beacon", new SkyUfoBeaconItem(new Item.Settings().maxCount(1)));
 		EGG_TRIPOD = register("spawn_egg_tripod", new net.minecraft.item.SpawnEggItem(
 				com.terminaldetector.drmd.entity.ModEntities.TRIPOD, 0x3A4450, 0xFF3366, new Item.Settings()));
+		EGG_TRIPOD_MEDIUM = register("spawn_egg_tripod_medium", new TripodSpawnEggItem(TripodClass.MEDIUM));
+		EGG_TRIPOD_HEAVY = register("spawn_egg_tripod_heavy", new TripodSpawnEggItem(TripodClass.HEAVY));
+		EGG_TRIPOD_COLOSSUS = register("spawn_egg_tripod_colossus", new TripodSpawnEggItem(TripodClass.COLOSSUS));
+		EGG_TRIPOD_FLYING = register("spawn_egg_tripod_flying", new TripodSpawnEggItem(TripodClass.FLYING));
 		EGG_SCANNER = register("spawn_egg_scanner", new net.minecraft.item.SpawnEggItem(
 				com.terminaldetector.drmd.entity.ModEntities.SCANNER, 0x1E2A38, 0x35E0FF, new Item.Settings()));
 		EGG_SPIDER_TURRET = register("spawn_egg_spider_turret", new net.minecraft.item.SpawnEggItem(
@@ -362,7 +372,8 @@ public final class ModItems {
                 EGG_ORB,EGG_ROCKET,EGG_JET,
 				EGG_ASSAULT, EGG_INTERCEPTOR, EGG_ARTILLERY, EGG_SUPPORT, EGG_HEAVY_ELITE,
 				EGG_MG, EGG_LASER, EGG_RPG, EGG_HEAVY, EGG_SEEKER,
-				EGG_TRIPOD, EGG_SCANNER, EGG_SPIDER_TURRET, EGG_OBLIVION_SEEKER, EGG_TELEPORT_FLYER, EGG_SHAPES_INFANTRY
+				EGG_TRIPOD, EGG_TRIPOD_MEDIUM, EGG_TRIPOD_HEAVY, EGG_TRIPOD_COLOSSUS, EGG_TRIPOD_FLYING,
+				EGG_SCANNER, EGG_SPIDER_TURRET, EGG_OBLIVION_SEEKER, EGG_TELEPORT_FLYER, EGG_SHAPES_INFANTRY
 		};
 	}
 

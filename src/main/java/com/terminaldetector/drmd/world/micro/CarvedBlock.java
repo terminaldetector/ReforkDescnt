@@ -242,8 +242,16 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
                                        net.minecraft.fluid.FluidState fluid) {
         var claim = world instanceof ServerWorld server && player instanceof net.minecraft.server.network.ServerPlayerEntity actor
                 ? RubbleRecovery.capture(server,pos,actor) : null;
+        // Partial authored blocks have no vanilla drop. Only their unspent mask can become rubble.
+        var piece = world instanceof ServerWorld && player instanceof net.minecraft.server.network.ServerPlayerEntity actor
+                && actor.interactionManager.getGameMode() == net.minecraft.world.GameMode.SURVIVAL
+                && world.getBlockEntity(pos) instanceof CarvedBlockEntity cell
+                && MasonryRubble.eligible(state,cell) ? cell : null;
+        long remaining = piece == null ? 0 : piece.mask();
         boolean removed = super.onDestroyedByPlayer(state,world,pos,player,willHarvest,fluid);
         if (removed && claim != null) claim.commit((ServerWorld)world,pos);
+        else if (removed && piece != null && piece.isRemoved())
+            MasonryRubble.release((ServerWorld)world,pos,piece.source(),remaining,player.getEyePos());
         return removed;
     }
 

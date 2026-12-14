@@ -3,10 +3,12 @@ from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 import json
 import sys
+import cubic
 
 
-def package(prod, extras, resources, target, version):
-    manifest = ('Manifest-Version: 1.0\r\nImplementation-Version: ' + version +
+def package(prod, extras, resources, target, version, offline=False):
+    components = cubic.embedded(prod.parent, offline)
+    manifest = ('Manifest-Version: 1.0\r\nMain-Class: ' + cubic.ENTRY + '\r\nImplementation-Version: ' + version +
                 '\r\nMixinConfigs: drmd.mixins.json\r\n\r\n')
     jarjar = {'jars': [{'identifier': {'group': 'io.github.llamalad7', 'artifact': 'mixinextras-forge'},
                         'version': {'range': '[0.4.1,)', 'artifactVersion': '0.4.1'},
@@ -17,6 +19,8 @@ def package(prod, extras, resources, target, version):
     mixins['client'].append('forge.ForgeQuickPlayMixin')
     with ZipFile(prod) as src, ZipFile(target, 'w', compression=ZIP_DEFLATED) as jar:
         jar.writestr('META-INF/MANIFEST.MF', manifest)
+        for name, data in components.items():
+            jar.writestr(name, data)
         jar.writestr('META-INF/jarjar/metadata.json', json.dumps(jarjar))
         jar.write(extras, jarjar['jars'][0]['path'])
         jar.writestr('drmd.mixins.json', json.dumps(mixins, indent=2))

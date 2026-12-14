@@ -101,7 +101,7 @@ def prepare_forge(work, home, offline):
         (work/f'{name}.cp').write_text('\n'.join(map(str, dict.fromkeys(paths))))
 
 
-def release(work, resources, output, classes, edition, core):
+def release(work, resources, output, classes, edition, core, offline=False):
     output.parent.mkdir(exist_ok=True, parents=True)
     tiny, game = work/'dev.tiny', work/'game.jar'
     extras = work/'mixinextras.jar'
@@ -111,7 +111,7 @@ def release(work, resources, output, classes, edition, core):
     prod.unlink(missing_ok=True)
     subprocess.run([*remap, 'prod', tiny, game, prod, classes, core], check=True)
     draft = work/'forge-package.jar'
-    package(prod, extras, resources, draft, edition)
+    package(prod, extras, resources, draft, edition, offline)
     shutil.copyfile(draft, output)
     print(output, hashlib.sha256(output.read_bytes()).hexdigest())
 
@@ -120,6 +120,6 @@ if __name__ == '__main__':
     if sys.argv[1] == 'prepare':
         prepare_forge(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4].lower() == 'true')
     elif sys.argv[1] == 'package':
-        release(*map(Path, sys.argv[2:6]), sys.argv[6], Path(sys.argv[7]))
+        release(*map(Path, sys.argv[2:6]), sys.argv[6], Path(sys.argv[7]), len(sys.argv) > 8 and sys.argv[8].lower() == 'true')
     else:
         sys.exit('Expected prepare or package')

@@ -9,7 +9,6 @@ import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.world.PersistentState;
-import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
@@ -248,8 +247,17 @@ public final class SupportLossQueue extends PersistentState {
         // the same position can still join the suffix through a distant bridge.
         Map<BlockPos,Long> prefixCuts;
         final Set<BlockPos> seam = new LinkedHashSet<>();
-        int y0;
-        boolean timberOnly = true;
+        final Set<BlockPos> fixtures = new HashSet<>();
+        // These classifications only depend on an immutable palette entry. Never
+        // memoize live cut geometry, permissions or chunk availability.
+        final Map<BlockState,Boolean> passable = new IdentityHashMap<>();
+        final Map<BlockState,Boolean> movable = new IdentityHashMap<>();
+        boolean movable(BlockPos at, BlockState state) {
+            if (state.getBlock() instanceof com.terminaldetector.drmd.world.micro.CarvedBlock)
+                return contacts.movable(at,state);
+            return movable.computeIfAbsent(state,BlastStructuralCollapse::inert);
+        }
+
         Search(BlockPos seed, long skipSeed) { this(seed,skipSeed,null); }
 
         Search(BlockPos seed, long skipSeed, Detached parent) {
@@ -258,7 +266,6 @@ public final class SupportLossQueue extends PersistentState {
             this.intact = parent == null ? new SupportSection(INTACT_CELLS) : null;
             this.seed = seed;
             this.skipSeed = skipSeed;
-            y0 = seed.getY();
             frontier.add(new Node(seed, null));
         }
 
@@ -306,8 +313,6 @@ public final class SupportLossQueue extends PersistentState {
                 }
                 if (!fits) extension = null;
                 if (extension != null) extension.put(pos,state);
-                y0 = Math.min(y0,pos.getY());
-                timberOnly &= state.isIn(BlockTags.LOGS);
             }
             if (part != null) selected.merge(pos, part.mask(), (a,b) -> a | b);
         }
@@ -337,7 +342,7 @@ public final class SupportLossQueue extends PersistentState {
             if (state == null) return Result.UNKNOWN;
             var part = node.part;
             if (material.isEmpty()) {
-                if (!contacts.movable(from, state)) return Result.ATTACHED;
+                if (!movable(from, state)) return Result.ATTACHED;
                 for (var first : contacts.parts(from)) {
                     if (first == null || (first.mask() & skipSeed) == 0) {
                         part = first;
@@ -366,13 +371,17 @@ public final class SupportLossQueue extends PersistentState {
                     if (unknownBudget < 0) unknownBudget = 48;
                     continue;
                 }
-                if (empty(other)) continue;
+                if (other.isAir()) continue;
+                if (passable.computeIfAbsent(other,BlastStructuralCollapse::empty)) {
+                    if ((extension != null || inPrefix(from, part)) && StructuralMaterials.fixture(other)) fixtures.add(to);
+                    continue;
+                }
                 var neighbour = contacts.material(to, other);
                 for (var island : contacts.parts(to)) {
                     if (island != null && (selected.getOrDefault(to, 0L) & island.mask()) != 0) continue;
                     if (!contacts.touching(source, part, neighbour, island,
                             dir.getOffsetX(), dir.getOffsetY(), dir.getOffsetZ())) continue;
-                    if (supported.contains(to) || !contacts.movable(to, other)
+                    if (supported.contains(to) || !movable(to, other)
                             || !WorldEditSafety.permitsNaturalDebris(world, to)) return Result.ATTACHED;
                     if (parent != null && (!parent.remaining.contains(to) || island != null))
                         return Result.UNKNOWN;
@@ -518,9 +527,10 @@ public final class SupportLossQueue extends PersistentState {
                 else defer(first, now);
                 continue;
             }
-            if (owner == null && job.prefixCuts == null && job.timberOnly && job.material.size() <= 384)
-                StructureCollapse.addCanopy(world, new BlockPos(first.getX(), job.y0 - 1, first.getZ()), job.material);
             var section = job.material;
+            int beforeCrown = section.size();
+            StructureCollapse.addCanopy(section, access::readIfLoaded,
+                    p -> WorldEditSafety.permitsNaturalDebris(world,p), job.fixtures);
             if (section.keySet().stream().anyMatch(p -> !WorldEditSafety.permitsNaturalDebris(world,p))) {
                 if (owner != null) invalidateDetached();
                 continue;
@@ -540,6 +550,9 @@ public final class SupportLossQueue extends PersistentState {
             try {
                 var body = BlockBodyEntity.assembleIslands(world, section, job.sectionCuts());
                 body.setPhysicsGravity(true);
+                if (section.size() > beforeCrown)
+                    StructureCollapse.tipFelledTree(body, section);
+                StructureCollapse.releaseFixtures(world,job.fixtures,p -> WorldEditSafety.permitsNaturalDebris(world,p));
                 if (owner != null) {
                     if (detached == owner) {
                         section.keySet().forEach(detached.remaining::remove);

@@ -74,17 +74,19 @@ public final class BlockDamage {
 					strokeEnd.x, strokeEnd.y, strokeEnd.z) <= radius);
 		}
 		if (after == before) return HitResult.UNCHANGED;
+		boolean loose = MasonryRubble.eligible(state,carved);
 
 		if (MicroGrid.isEmpty(after)) {
             if (!world.breakBlock(pos, false)) return HitResult.UNCHANGED;
             world.setBlockBreakingInfo(breakerId(pos), pos, -1);
             FractureEffects.destroyed(world,pos,material);
+            if (loose) MasonryRubble.release(world,pos,material,before,impact);
             com.terminaldetector.drmd.world.store.SurfaceIngest.onGroundChanged(world, pos);
             return HitResult.DESTROYED;
 		}
 
 		if (!applyShape(world, pos, state, after)) return HitResult.UNCHANGED;
-        // CarvedDebris emits bounded client particles from the actual removed bits.
+		if (loose) MasonryRubble.release(world,pos,material,before & ~after,impact);
 		return HitResult.CARVED;
 	}
 
@@ -132,12 +134,15 @@ public final class BlockDamage {
 		float damage = (float)(power * 12 * Math.max(0, 1-distance/(power*2)));
 		if (damage <= 0) return false;
 		Vec3d toward = centre.subtract(Vec3d.ofCenter(pos)).normalize().multiply(.45);
-		long before = world.getBlockEntity(pos) instanceof CarvedBlockEntity c ? c.mask() : MicroGrid.FULL;
+		var carved = world.getBlockEntity(pos) instanceof CarvedBlockEntity c ? c : null;
+		long before = carved == null ? MicroGrid.FULL : carved.mask();
 		var material = sourceOf(world,pos,state);
 		double radius = radiusFor(material,world,pos,damage);
 		long after = chip(before,material,.5+toward.x,.5+toward.y,.5+toward.z,radius,false);
 		if (after == before || MicroGrid.isEmpty(after)) return false;
+		boolean loose = MasonryRubble.eligible(state,carved);
 		if (!applyShape(world,pos,state,after)) return false;
+		if (loose) MasonryRubble.release(world,pos,material,before & ~after,centre);
 		return true;
 	}
 

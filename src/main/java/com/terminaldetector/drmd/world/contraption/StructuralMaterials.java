@@ -56,6 +56,23 @@ final class StructuralMaterials {
         return !state.getFluidState().isEmpty() || state.contains(Properties.WATERLOGGED) && state.get(Properties.WATERLOGGED);
     }
 
+    /** These vanilla attachments depend on a wall, ceiling or floor. None can
+     * carry it. Never infer this from a modded block's shape or replaceability. */
+    static boolean fixture(BlockState state) {
+        var block = state.getBlock();
+        if (state.isAir() || state.hasBlockEntity() || block instanceof BlockEntityProvider
+                || wet(state) || stemFamily(state) != null
+                || !"minecraft".equals(Registries.BLOCK.getId(block).getNamespace())) return false;
+        return block instanceof PlantBlock || block instanceof CarpetBlock
+                || block instanceof ButtonBlock || block instanceof LadderBlock
+                || block instanceof LanternBlock || block instanceof TorchBlock
+                || block instanceof AbstractPressurePlateBlock
+                || block == Blocks.WALL_TORCH || block == Blocks.SOUL_WALL_TORCH
+                || block == Blocks.REDSTONE_WALL_TORCH || block == Blocks.REDSTONE_WIRE
+                || block == Blocks.VINE || block == Blocks.COCOA || block == Blocks.SNOW
+                || block == Blocks.HANGING_ROOTS || block == Blocks.GLOW_LICHEN;
+    }
+
     static boolean eligible(BlockState state) {
         if (state.isAir() || state.hasBlockEntity() || state.getBlock() instanceof BlockEntityProvider
                 || wet(state) || (state.isReplaceable() && stemFamily(state) == null) || state.isOf(Blocks.BEDROCK)) return false;

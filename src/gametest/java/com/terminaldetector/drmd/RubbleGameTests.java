@@ -5,6 +5,7 @@ import com.terminaldetector.drmd.hyrender.core.RubblePile;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodyBlockInteraction;
 import com.terminaldetector.drmd.world.contraption.FragmentCarry;
+import com.terminaldetector.drmd.world.micro.BlockDamage;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import net.minecraft.nbt.NbtCompound;
@@ -36,6 +37,64 @@ public final class RubbleGameTests {
         var body = BlockBodyEntity.createLocal(world, List.of(cell), Vec3d.of(at).add(0, height, 0));
         body.setPhysicsGravity(true);
         return body;
+    }
+
+    @GameTest(templateName=ForgeGameTests.EMPTY_STRUCTURE,batchId="hyrender-rubble-physical",tickLimit=300)
+    public void masonryChipsBecomeRecoverablePhysicalRubble(TestContext c) {
+        var world = c.getWorld();
+        var at = c.getAbsolutePos(new BlockPos(608128,141,65000));
+        var chunks = new AiFixtureChunks(world,at,1);
+        c.runAtEveryTick(() -> {
+            if (!chunks.entityTicking(at)) return;
+            var player = c.createMockCreativeServerPlayerInWorld();
+            var area = new Box(at).expand(3);
+            var drops = world.getGameRules().get(net.minecraft.world.GameRules.DO_TILE_DROPS);
+            var grief = world.getGameRules().get(net.minecraft.world.GameRules.DO_MOB_GRIEFING);
+            boolean oldDrops = drops.get(), oldGrief = grief.get();
+            try {
+                drops.set(true,world.getServer());
+                grief.set(true,world.getServer());
+                player.changeGameMode(GameMode.SURVIVAL);
+                player.setPosition(Vec3d.ofCenter(at).add(0,0,-2.5));
+                player.setStackInHand(Hand.MAIN_HAND,new ItemStack(Items.IRON_PICKAXE));
+                world.setBlockState(at.down(),Blocks.BEDROCK.getDefaultState(),2);
+                world.setBlockState(at,Blocks.BRICKS.getDefaultState(),2);
+                BlockDamage.hit(world,at,Vec3d.ofCenter(at).add(.5,0,0),12);
+                c.assertTrue(world.getBlockEntity(at) instanceof CarvedBlockEntity,"real hit carves the wall");
+                var wall = (CarvedBlockEntity)world.getBlockEntity(at);
+                int lost = 64 - Long.bitCount(wall.mask());
+                var chips = world.getEntitiesByClass(BlockBodyEntity.class,area,Entity::isAlive);
+                c.assertTrue(lost > 0 && chips.size()==1
+                        && Long.bitCount(chips.getFirst().localCut(BlockPos.ORIGIN).mask())==lost,
+                        "only the removed quarters leave the wall");
+                c.assertTrue(player.interactionManager.tryBreakBlock(at) && world.getBlockState(at).isAir(),
+                        "ordinary survival mining removes the remnant");
+                var bodies = world.getEntitiesByClass(BlockBodyEntity.class,area,Entity::isAlive);
+                int volume = 0;
+                for (var body : bodies) {
+                    var cut = body.localCut(BlockPos.ORIGIN);
+                    c.assertTrue(body.physicsGravity() && body.getLocalBlock(BlockPos.ORIGIN).isOf(Blocks.BRICKS)
+                            && cut != null && RubblePile.canRelocate(cut.mask(),body.shapeRevision(),
+                            body.getCommandTags().contains(RubbleRecovery.MOVING_TAG)),
+                            "a real recoverable loose brick fragment");
+                    volume += Long.bitCount(cut.mask());
+                }
+                c.assertTrue(volume==64 && bodies.size()<=3
+                        && world.getEntitiesByClass(ItemEntity.class,area,Entity::isAlive).isEmpty(),
+                        "the chip and the remaining wall own exactly one brick without duplicated loot");
+                System.out.println("HYRENDER_PHYSICAL_RUBBLE_PASS chipped="+lost+" recovered="+volume);
+            } finally {
+                drops.set(oldDrops,world.getServer());
+                grief.set(oldGrief,world.getServer());
+                for (var body : world.getEntitiesByClass(BlockBodyEntity.class,area,Entity::isAlive)) body.discard();
+                for (var item : world.getEntitiesByClass(ItemEntity.class,area,Entity::isAlive)) item.discard();
+                world.setBlockState(at,Blocks.AIR.getDefaultState(),2);
+                world.setBlockState(at.down(),Blocks.AIR.getDefaultState(),2);
+                player.discard();
+                chunks.close();
+            }
+            c.complete();
+        });
     }
 
     @GameTest(templateName=ForgeGameTests.EMPTY_STRUCTURE, batchId="hyrender-rubble-carry", tickLimit=300)

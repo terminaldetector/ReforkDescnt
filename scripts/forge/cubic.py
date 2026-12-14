@@ -21,24 +21,47 @@ MODULES = {
 }
 
 
-def build(work, artifact, target, offline):
+def adapters(work, root, offline):
     library = work / 'bcc.jar'
     fetch(library, URL, SHA, offline)
     cp = os.pathsep.join([str(library), *(work/'moj.cp').read_text().splitlines()])
-    with TemporaryDirectory(dir=work) as temp:
+    entries = {}
+    for module, (path, manifest) in MODULES.items():
+        folder = Path('src') / module
+        classes = root / module
+        subprocess.run(['javac', '-proc:none', '-encoding', 'UTF-8', '--release', '21', '-cp', cp,
+                        '-d', classes, *sorted((folder/'java').rglob('*.java'))], check=True)
+        mf = root / (module + '.mf')
+        mf.write_text(manifest + '\n')
+        output = root / Path(path).name
+        subprocess.run(['jar', '--create', '--file', output, '--date=2026-01-01T00:00:00Z',
+                        '--manifest', mf, '-C', classes, '.', '-C', folder/'resources', '.'], check=True)
+        entries['mods/' + path] = output
+    return entries
+
+
+ENTRY = 'com.terminaldetector.ungravity.setup.ForgeInstall'
+
+
+def embedded(work, offline):
+    """Only our two adapters, configuration and plain Java entry point ship in the mod."""
+    with TemporaryDirectory() as temp:
         root = Path(temp)
-        entries = {'mods/' + artifact.name: artifact}
-        for module, (path, manifest) in MODULES.items():
-            folder = Path('src') / module
-            classes = root / module
-            subprocess.run(['javac', '-proc:none', '-encoding', 'UTF-8', '--release', '21', '-cp', cp,
-                            '-d', classes, *sorted((folder/'java').rglob('*.java'))], check=True)
-            mf = root / (module + '.mf')
-            mf.write_text(manifest + '\n')
-            output = root / Path(path).name
-            subprocess.run(['jar', '--create', '--file', output, '--date=2026-01-01T00:00:00Z',
-                            '--manifest', mf, '-C', classes, '.', '-C', folder/'resources', '.'], check=True)
-            entries['mods/' + path] = output
+        modules = adapters(work, root, offline)
+        files = {'META-INF/ungravity/' + name: file.read_bytes() for name, file in modules.items()}
+        files['META-INF/ungravity/config/bettercubicchunks.json'] = (json.dumps(CONFIG, indent=2) + '\n').encode()
+        files['META-INF/ungravity/provider.properties'] = f'name={LIBRARY}\nurl={URL}\nsha={SHA}\n'.encode()
+        classes = root/'install'
+        subprocess.run(['javac', '-proc:none', '-encoding', 'UTF-8', '--release', '21', '-d', classes,
+                        Path(__file__).with_name('ForgeInstall.java')], check=True)
+        for path in classes.rglob('*.class'):
+            files[path.relative_to(classes).as_posix()] = path.read_bytes()
+        return files
+
+
+def build(work, artifact, target, offline):
+    with TemporaryDirectory(dir=work) as temp:
+        entries = {'mods/' + artifact.name: artifact, **adapters(work, Path(temp), offline)}
         checksums = {path: hashlib.sha256(file.read_bytes()).hexdigest() for path, file in entries.items()}
         with ZipFile(target, 'w', compression=ZIP_DEFLATED) as archive:
             for path, file in entries.items():

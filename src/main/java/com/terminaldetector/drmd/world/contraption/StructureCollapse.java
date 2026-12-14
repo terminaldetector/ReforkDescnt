@@ -7,6 +7,8 @@ import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.*;
 import java.util.*;
 import java.util.function.Predicate;
+import java.util.function.Function;
+import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 
 /** Bounded support-cut adapter for a single trunk or freestanding one-block-wide column. */
 public final class StructureCollapse {
@@ -43,6 +45,7 @@ public final class StructureCollapse {
         if(!BlastStructuralCollapse.canBreak(world,root,base,damage)
             || !BlockBodyEntity.supports(base) || base.isIn(BlockTags.LEAVES) || world.getBlockEntity(root)!=null)return null;
         Map<BlockPos,BlockState> selected=new LinkedHashMap<>();
+        var fixtures=new HashSet<BlockPos>();
         int top=root.getY();
         for(int y=1;y<=(tree?24:12);y++) {
             BlockPos p=root.up(y);var loaded=access.readIfLoaded(p);if(loaded.isEmpty())return null;
@@ -54,6 +57,7 @@ public final class StructureCollapse {
         }
         var above=access.readIfLoaded(new BlockPos(root.getX(),top+1,root.getZ()));
         if(selected.isEmpty() || above.isEmpty() || (tree?above.orElseThrow().isIn(BlockTags.LOGS):!BlastStructuralCollapse.empty(above.orElseThrow())))return null;
+        if(!tree && StructuralMaterials.fixture(above.orElseThrow()))fixtures.add(root.up(top-root.getY()+1));
         // Only real wood carries the trunk. Interlocking crowns must not join the
         // trunks of different generated trees into one immovable structure.
         if(tree) {
@@ -70,6 +74,7 @@ public final class StructureCollapse {
                         // A village beam can share the exact log palette of a
                         // tree. Leave attached loads to the support graph.
                         if(!BlastStructuralCollapse.empty(state))return null;
+                        if(StructuralMaterials.fixture(state))fixtures.add(q);
                         continue;
                     }
                     if(q.getY()<=root.getY())return null;
@@ -78,13 +83,14 @@ public final class StructureCollapse {
                     selected.put(q,state);queue.addLast(q);
                 }
             }
-            addCanopy(world,root,selected);
+            addCanopy(selected,access::readIfLoaded,allowed,fixtures);
         }
         if(selected.keySet().stream().anyMatch(p->!allowed.test(p)))return null;
         try {
             var body=BlockBodyEntity.assembleSelection(world,selected);
             if(!world.breakBlock(root,true)){body.disassemble();return null;}
             body.setPhysicsGravity(true);
+            releaseFixtures(world,fixtures,allowed);
             // Blast loads the lowest surviving section; offset force creates the tipping torque.
             Vec3d forcePoint=Vec3d.ofCenter(root.up());
             body.weaponImpulse(forcePoint,direction,damage);
@@ -92,29 +98,81 @@ public final class StructureCollapse {
         } catch(IllegalArgumentException|IllegalStateException rejected) {return null;}
     }
 
+    /** A perfectly centred cut used to let the whole tree land upright on its
+     * stump. Bias the fall towards the overhang, with a stable direction for a
+     * symmetric crown. Mixed timber buildings follow their normal load path. */
+    static void tipFelledTree(BlockBodyEntity body, Map<BlockPos,BlockState> section) {
+        BlockPos foot = null;
+        int top = Integer.MIN_VALUE;
+        for (var e : section.entrySet()) {
+            if (e.getValue().isIn(BlockTags.LEAVES)) continue;
+            if (!e.getValue().isIn(BlockTags.LOGS)) return;
+            if (foot == null || e.getKey().getY() < foot.getY()) foot = e.getKey();
+            top = Math.max(top, e.getKey().getY());
+        }
+        if (foot == null || top - foot.getY() < 2) return;
+        var base = Vec3d.ofBottomCenter(foot);
+        var offset = body.physicsCentre().subtract(base);
+        var lean = new Vec3d(offset.x, 0, offset.z);
+        if (lean.lengthSquared() < .01) {
+            double angle = (Integer.rotateLeft(foot.hashCode() * 0x9e3779b9, 12) & 1023) * (Math.PI / 512);
+            lean = new Vec3d(Math.cos(angle), 0, Math.sin(angle));
+        }
+        // Equal and opposite reactions: no free horizontal velocity on release.
+        var impulse = lean.normalize().multiply(body.physicsMass() * .32);
+        body.applyPhysicsImpulse(base, impulse.negate());
+        body.applyPhysicsImpulse(body.physicsCentre(), impulse);
+    }
+
     private record CanopyStep(BlockPos pos,int distance) {}
 
-    static void addCanopy(ServerWorld world,BlockPos root,Map<BlockPos,BlockState> selected) {
-        var access=WorldAccess.of(world);
+    /** Only logs seed the foliage flood, even in a mixed building. The small
+     * trunk fast-path budget must not truncate an otherwise encodable crown. */
+    static void addCanopy(Map<BlockPos,BlockState> selected,
+                          Function<BlockPos,Optional<BlockState>> read, Predicate<BlockPos> allowed,
+                          Set<BlockPos> fixtures) {
+        if(selected.size()>=SupportLossQueue.INTACT_CELLS)return;
         var pending=new ArrayDeque<CanopyStep>();
+        selected.forEach((pos,state)->{
+            if(state.isIn(BlockTags.LOGS))pending.addLast(new CanopyStep(pos,0));
+        });
+        if(pending.isEmpty())return;
+        var extent=new SupportSection(SupportLossQueue.INTACT_CELLS);
+        for(var pos:selected.keySet())if(!extent.admit(pos,null))return;
         var seen=new HashSet<BlockPos>(selected.keySet());
-        for(var log:selected.keySet())pending.addLast(new CanopyStep(log,0));
-        while(!pending.isEmpty()&&selected.size()<TREE_LIMIT) {
+        while(!pending.isEmpty()) {
             var source=pending.removeFirst();
             int distance=source.distance()+1;
-            if(distance>CANOPY_DISTANCE)continue;
             for(var direction:Direction.values()) {
                 var leaf=source.pos().offset(direction);
-                if(leaf.getY()<=root.getY()||!seen.add(leaf)||selected.size()>=TREE_LIMIT)continue;
-                var state=access.readIfLoaded(leaf).orElse(null);
-                if(state==null||!state.isIn(BlockTags.LEAVES)||!state.getFluidState().isEmpty())continue;
+                if(!seen.add(leaf))continue;
+                var state=read.apply(leaf).orElse(null);
+                if(state==null||state.isAir())continue;
+                if(StructuralMaterials.fixture(state)){fixtures.add(leaf);continue;}
+                if(distance>CANOPY_DISTANCE||!state.isIn(BlockTags.LEAVES)
+                        ||state.hasBlockEntity()||StructuralMaterials.wet(state))continue;
                 // A lower vanilla distance means that a different, standing log
                 // supports this leaf more closely than the trunk being cut.
                 if(state.contains(LeavesBlock.PERSISTENT)&&state.get(LeavesBlock.PERSISTENT)
                   ||state.contains(LeavesBlock.DISTANCE)&&state.get(LeavesBlock.DISTANCE)<distance)continue;
+                if(!allowed.test(leaf))continue;
+                if(!extent.admit(leaf,null))return;
                 selected.put(leaf,state);
                 pending.addLast(new CanopyStep(leaf,distance));
             }
+        }
+    }
+
+    /** Assembly removes with FORCE_STATE to keep a rollback possible. Only
+     * after it commits may unsupported vanilla attachments drop normally. */
+    static void releaseFixtures(ServerWorld world,Set<BlockPos> fixtures,Predicate<BlockPos> allowed) {
+        if(fixtures.isEmpty())return;
+        var access=WorldAccess.of(world);
+        for(var at:fixtures) {
+            var state=access.readIfLoaded(at).orElse(null);
+            if(state!=null && StructuralMaterials.fixture(state) && allowed.test(at)
+                    && WorldEditSafety.mayChange(world,at,null) && !state.canPlaceAt(world,at))
+                world.breakBlock(at,true);
         }
     }
 }

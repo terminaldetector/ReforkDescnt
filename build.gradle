@@ -141,10 +141,10 @@ def releaseName = "${project.archives_base_name}-${project.version}"
 def artifact = layout.buildDirectory.file("libs/${releaseName}.jar").get().asFile
 def packageForge = tasks.register('packageForge', Exec) {
     dependsOn classes, prepareForge
-    inputs.files(core.output, sourceSets.main.output, fileTree('scripts/forge') { include '*.py', '*.java' }, file('LICENSE'))
+    inputs.files(core.output, sourceSets.main.output, fileTree('src/cubicForge'), fileTree('src/cubicLocator'), fileTree('scripts/forge') { include '*.py', '*.java' }, file('LICENSE'))
     outputs.file(artifact)
     commandLine python, 'scripts/forge/build.py', 'package', work, sourceSets.main.output.resourcesDir,
-            artifact, compileJava.destinationDirectory.get().asFile, project.version, core.output.classesDirs.singleFile
+            artifact, compileJava.destinationDirectory.get().asFile, project.version, core.output.classesDirs.singleFile, gradle.startParameter.offline
 }
 assemble.dependsOn(packageForge)
 
