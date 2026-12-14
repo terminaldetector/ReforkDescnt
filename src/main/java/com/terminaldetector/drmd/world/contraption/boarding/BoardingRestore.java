@@ -38,11 +38,12 @@ public final class BoardingRestore {
     }
     public static boolean waiting(BlockBodyEntity body) {
         if(body.getWorld().isClient||body.hasSimulatedPhysics())return false;
-        for(var p:BoardingSystem.players((ServerWorld)body.getWorld())) {
+        var players=BoardingSystem.players((ServerWorld)body.getWorld());
+        for(var p:players) {
             var active=BoardingSystem.state(p);
             if(BoardingSystem.drives(p)&&active!=null&&(active.support()==body.getId()||active.gravityOwner()==body.getId()))return false;
         }
-        for(var p:BoardingSystem.players((ServerWorld)body.getWorld()))if(holds(p)) {
+        for(var p:players)if(holds(p)) {
             var hint=DescentPlayerData.get(p).pendingBoardingResume();
             if((hint.body().equals(body.getUuid())||hint.anchor()!=null&&hint.anchor().support().equals(body.getUuid()))
                 &&body.getBoundingBox().expand(4).contains(p.getPos()))return true;

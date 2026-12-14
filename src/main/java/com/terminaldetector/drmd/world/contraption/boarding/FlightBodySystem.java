@@ -66,10 +66,20 @@ public final class FlightBodySystem {
     /** Conservative full-radius hull index plus the maximum one-tick translation of a hull.
      * Rotation is already enclosed by the physical radius; no entity/chunk scanning. */
     public static List<BlockBodyEntity> nearby(net.minecraft.entity.player.PlayerEntity p,Vec3d velocity) {
-        var swept=p.getBoundingBox().stretch(velocity.multiply(.05)).expand(4+512*.05);
-        return BodySpatialIndex.query(p.getWorld(),swept).stream().filter(b->!b.cells().isEmpty()
-            &&new Box(b.massPosition().x()-b.radius(),b.massPosition().y()-b.radius(),b.massPosition().z()-b.radius(),
-                b.massPosition().x()+b.radius(),b.massPosition().y()+b.radius(),b.massPosition().z()+b.radius()).intersects(swept)).toList();
+        var step = velocity.multiply(.05);
+        double margin = 4 + 512 * .05;
+        var candidates = BodySpatialIndex.querySwept(p.getWorld(), p.getBoundingBox(), step, margin);
+        if (candidates.isEmpty()) return List.of();
+        var swept = p.getBoundingBox().stretch(step).expand(margin);
+        var nearby = new ArrayList<BlockBodyEntity>(candidates.size());
+        for (var body : candidates) {
+            if (body.cells().isEmpty()) continue;
+            var centre = body.massPosition();
+            double r = body.radius();
+            if (swept.intersects(centre.x()-r, centre.y()-r, centre.z()-r,
+                    centre.x()+r, centre.y()+r, centre.z()+r)) nearby.add(body);
+        }
+        return List.copyOf(nearby);
     }
     public static boolean owns(ServerPlayerEntity p) {
         if(!pilot(p))return false;
@@ -106,6 +116,7 @@ public final class FlightBodySystem {
         // contains no pose/velocity; refresh that enrollment for the CURRENT world phase.
         for(var player:players)if(owns(player))PENDING.put(player.getUuid(),
             new Deferred(new WeakReference<>(player),world.getTime(),world));
+        if (PENDING.isEmpty() && LEASES.isEmpty()) return;
         var touched=new HashSet<BlockBodyEntity>();var motions=new HashMap<Integer,BodyMotion>();
         for(var d:PENDING.values().stream().filter(d->d.world==world).sorted(Comparator.comparing(d->{var p=d.player.get();return p==null?"":p.getUuid().toString();})).toList()) {
             var p=d.player.get();if(p==null||p.getWorld()!=world||!eligible(p)||d.tick!=world.getTime())continue;

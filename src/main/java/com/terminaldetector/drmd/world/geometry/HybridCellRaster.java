@@ -17,13 +17,14 @@ public final class HybridCellRaster {
         var result=new BitSet(SIZE*SIZE*SIZE);
         Tetra scratch = null;
         for(var cell:cells) {
-            var points=cell.vertices();double x0=MAX,y0=MAX,z0=MAX,x1=MIN,y1=MIN,z1=MIN;Point centre=new Point(0,0,0);
-            for(var p:points){check(p);x0=Math.min(x0,p.x());x1=Math.max(x1,p.x());y0=Math.min(y0,p.y());y1=Math.max(y1,p.y());z0=Math.min(z0,p.z());z1=Math.max(z1,p.z());centre=plus(centre,p);}
-            centre=times(centre,.125);int ax=lower(x0),ay=lower(y0),az=lower(z0),bx=upper(x1),by=upper(y1),bz=upper(z1);
+            var points=cell.vertices();double x0=MAX,y0=MAX,z0=MAX,x1=MIN,y1=MIN,z1=MIN;double sx=0,sy=0,sz=0;
+            for(var p:points){check(p);x0=Math.min(x0,p.x());x1=Math.max(x1,p.x());y0=Math.min(y0,p.y());y1=Math.max(y1,p.y());z0=Math.min(z0,p.z());z1=Math.max(z1,p.z());sx+=p.x();sy+=p.y();sz+=p.z();}
+            int ax=lower(x0),ay=lower(y0),az=lower(z0),bx=upper(x1),by=upper(y1),bz=upper(z1);
             if (axisAligned(points,x0,y0,z0,x1,y1,z1)) {
                 for(int y=ay;y<by;y++)for(int z=az;z<bz;z++)result.set(index(ax,y,z),index(bx,y,z));
                 continue;
             }
+            var centre = new Point(sx*.125,sy*.125,sz*.125);
             if (scratch == null) scratch = new Tetra();
             for(var q:QUADS){
                 scratch.fill(result,centre,points.get(q[0]),points.get(q[1]),points.get(q[2]));
@@ -93,84 +94,100 @@ public final class HybridCellRaster {
      */
     private static final class Tetra {
         private static final int STRIDE=6;
-        private final double[] axes=new double[25*STRIDE];
+        private final double[] axes=new double[22*STRIDE];
         private final Point[] p=new Point[4];
         private int used, rowEnd;
 
+        // The first three SAT axes are the box axes. Clip them directly,
+        // before building the edge and face projections. Adjacent tetrahedra
+        // often find every voxel in their bounds occupied already.
+        private static double min(double a,double b,double c,double d) {
+            double ab=a<b?a:b, cd=c<d?c:d;
+            return ab<cd?ab:cd;
+        }
+        private static double max(double a,double b,double c,double d) {
+            double ab=a>b?a:b, cd=c>d?c:d;
+            return ab>cd?ab:cd;
+        }
+
         boolean prepare(Point a,Point b,Point c,Point d){
-            double volume=dot(minus(b,a),cross(minus(c,a),minus(d,a)));
-            if(Math.abs(volume)<=1e-15)return false;
+            var ab=minus(b,a);var ac=minus(c,a);var ad=minus(d,a);
+            var acd=cross(ac,ad);
+            if(Math.abs(dot(ab,acd))<=1e-15)return false;
             p[0]=a;p[1]=b;p[2]=c;p[3]=d;
             used=0;
-            axis(1,0,0);axis(0,1,0);axis(0,0,1);
-            // The six projections parallel to X are constant for the whole
-            // scanline. Reject them once, before testing the remaining axes.
-            for(int i=0;i<4;i++)for(int j=i+1;j<4;j++){
-                var edge=minus(p[j],p[i]);
-                axis(0,edge.z(),-edge.y());
-            }
+            var bc=minus(c,b);var bd=minus(d,b);var cd=minus(d,c);
+            rowAxis(ab);rowAxis(ac);rowAxis(ad);rowAxis(bc);rowAxis(bd);rowAxis(cd);
             rowEnd=used;
-            for(int i=0;i<4;i++)for(int j=i+1;j<4;j++)for(int k=j+1;k<4;k++){
-                var face=cross(minus(p[j],p[i]),minus(p[k],p[i]));
-                axis(face.x(),face.y(),face.z());
-            }
-            for(int i=0;i<4;i++)for(int j=i+1;j<4;j++){
-                var edge=minus(p[j],p[i]);
-                axis(-edge.z(),0,edge.x());
-                axis(edge.y(),-edge.x(),0);
-            }
+            face(cross(ab,ac));face(cross(ab,ad));face(acd);face(cross(bc,bd));
+            edgeAxes(ab);edgeAxes(ac);edgeAxes(ad);edgeAxes(bc);edgeAxes(bd);edgeAxes(cd);
             return true;
         }
+        private void rowAxis(Point e) { axis(0,e.z(),-e.y()); }
+        private void edgeAxes(Point e) { axis(-e.z(),0,e.x());axis(e.y(),-e.x(),0); }
+        private void face(Point n) { axis(n.x(),n.y(),n.z()); }
+
+        private static boolean inside(int i,double a,double b,double c,double d) {
+            double mid=centre(i);
+            return mid+PITCH*.5>min(a,b,c,d)+1e-12 && mid-PITCH*.5<max(a,b,c,d)-1e-12;
+        }
         boolean covers(int x,int y,int z,Point a,Point b,Point c,Point d) {
-            return prepare(a,b,c,d) && intersects(MIN+(x+.5)*PITCH,MIN+(y+.5)*PITCH,MIN+(z+.5)*PITCH);
+            return inside(x,a.x(),b.x(),c.x(),d.x()) && inside(y,a.y(),b.y(),c.y(),d.y())
+                    && inside(z,a.z(),b.z(),c.z(),d.z()) && prepare(a,b,c,d)
+                    && intersects(centre(x),centre(y),centre(z),0,used);
         }
         void fill(BitSet result,Point a,Point b,Point c,Point d){
-            if (!prepare(a,b,c,d)) return;
-            // Clip box axes once with the same tangent tolerance as covers().
-            int ax=first(0),bx=limit(0);
-            int ay=first(STRIDE),by=limit(STRIDE);
-            int az=first(2*STRIDE),bz=limit(2*STRIDE);
+            int ax=first(min(a.x(),b.x(),c.x(),d.x())),bx=limit(max(a.x(),b.x(),c.x(),d.x()));
+            int ay=first(min(a.y(),b.y(),c.y(),d.y())),by=limit(max(a.y(),b.y(),c.y(),d.y()));
+            int az=first(min(a.z(),b.z(),c.z(),d.z())),bz=limit(max(a.z(),b.z(),c.z(),d.z()));
+            if (ax>=bx || ay>=by || az>=bz) return;
+            boolean ready=false;
             for(int y=ay;y<by;y++)for(int z=az;z<bz;z++){
                 int end=index(bx,y,z),bit=result.nextClearBit(index(ax,y,z));
                 if(bit>=end)continue;
+                if(!ready) {
+                    if(!prepare(a,b,c,d)) return;
+                    ready=true;
+                }
                 double cy=centre(y),cz=centre(z);
-                if(!intersects(0,cy,cz,3*STRIDE,rowEnd))continue;
+                if(!intersects(0,cy,cz,0,rowEnd))continue;
                 for(;bit<end;bit=result.nextClearBit(bit+1)){
                     if(intersects(centre(bit & (SIZE-1)),cy,cz,rowEnd,used))result.set(bit);
                 }
             }
         }
         private static double centre(int i){return MIN+(i+.5)*PITCH;}
-        private int first(int k){
-            int i=lower(axes[k+3]);
-            return centre(i)+PITCH*.5<=axes[k+3]+1e-12 ? i+1 : i;
+        private int first(double lo){
+            int i=lower(lo);
+            return centre(i)+PITCH*.5<=lo+1e-12 ? i+1 : i;
         }
-        private int limit(int k){
-            int i=upper(axes[k+4]);
-            return centre(i-1)-PITCH*.5>=axes[k+4]-1e-12 ? i-1 : i;
+        private int limit(double hi){
+            int i=upper(hi);
+            return centre(i-1)-PITCH*.5>=hi-1e-12 ? i-1 : i;
         }
         private void axis(double x,double y,double z){
             double scale=Math.max(Math.abs(x),Math.max(Math.abs(y),Math.abs(z)));
             if(scale<1e-15)return;
             double inverse=1/scale;
             x*=inverse;y*=inverse;z*=inverse;
-            double low=Double.POSITIVE_INFINITY,high=Double.NEGATIVE_INFINITY;
-            for(var v:p){
-                double value=x*v.x()+y*v.y()+z*v.z();
-                low=Math.min(low,value);high=Math.max(high,value);
-            }
+            // Only remove exact duplicates of a box axis. An almost
+            // axis-aligned normal can still exclude a thin diagonal sliver.
+            double extent=Math.abs(x)+Math.abs(y)+Math.abs(z);
+            if (extent==1 && (x==0 && y==0 || x==0 && z==0 || y==0 && z==0)) return;
+            double a=x*p[0].x()+y*p[0].y()+z*p[0].z();
+            double b=x*p[1].x()+y*p[1].y()+z*p[1].z();
+            double c=x*p[2].x()+y*p[2].y()+z*p[2].z();
+            double d=x*p[3].x()+y*p[3].y()+z*p[3].z();
+            double low=min(a,b,c,d), high=max(a,b,c,d);
             axes[used++]=x;axes[used++]=y;axes[used++]=z;
-            axes[used++]=low;axes[used++]=high;
-            axes[used++]=PITCH*.5*(Math.abs(x)+Math.abs(y)+Math.abs(z));
-        }
-        boolean intersects(double x,double y,double z){
-            return intersects(x,y,z,0,used);
+            axes[used++]=low+1e-12;axes[used++]=high-1e-12;
+            axes[used++]=PITCH*.5*extent;
         }
         boolean intersects(double x,double y,double z,int start,int end){
             for(int i=start;i<end;i+=STRIDE){
                 double centre=axes[i]*x+axes[i+1]*y+axes[i+2]*z;
                 double radius=axes[i+5];
-                if(centre+radius<=axes[i+3]+1e-12||centre-radius>=axes[i+4]-1e-12)return false;
+                if(centre+radius<=axes[i+3]||centre-radius>=axes[i+4])return false;
             }
             return true;
         }
@@ -178,9 +195,7 @@ public final class HybridCellRaster {
     private static int lower(double v){return (int)Math.floor((v-MIN)/PITCH);}
     private static int upper(double v){return (int)Math.ceil((v-MIN)/PITCH);}
     private static void check(Point p){if(!Double.isFinite(p.x())||!Double.isFinite(p.y())||!Double.isFinite(p.z())||p.x()<MIN||p.y()<MIN||p.z()<MIN||p.x()>MAX||p.y()>MAX||p.z()>MAX)throw new IllegalArgumentException("hybrid vertex outside bounded collider");}
-    private static Point plus(Point a,Point b){return new Point(a.x()+b.x(),a.y()+b.y(),a.z()+b.z());}
     private static Point minus(Point a,Point b){return new Point(a.x()-b.x(),a.y()-b.y(),a.z()-b.z());}
-    private static Point times(Point a,double t){return new Point(a.x()*t,a.y()*t,a.z()*t);}
     private static Point cross(Point a,Point b){return new Point(a.y()*b.z()-a.z()*b.y(),a.z()*b.x()-a.x()*b.z(),a.x()*b.y()-a.y()*b.x());}
     private static double dot(Point a,Point b){return a.x()*b.x()+a.y()*b.y()+a.z()*b.z();}
 }

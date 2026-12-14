@@ -26,6 +26,36 @@ class HybridCellRasterTest {
         assertEquals(expected,bits.cardinality());assertTrue(bits.cardinality()<128,"old AABB filled128 voxels");
         assertFalse(bits.get(HybridCellRaster.index(15,8,8)),"visible outside corner stays traversable");
     }
+    @Test void dualShearMatchesTheAnalyticOpenVolumeOnAllThreeAxes() {
+        // Two independent gradients, including equal/tangent boundaries. The
+        // overlap of each column with the solid is obtained from its two
+        // extreme corners, without triangulation or separating axes.
+        for(int axis=0;axis<3;axis++) for(int i=-2;i<=2;i++) for(int j=-2;j<=2;j++) {
+            double a=i*.5, b=j*.5;
+            var points=new ArrayList<HybridMesh.Point>();
+            for(int y=0;y<2;y++) for(int z=0;z<2;z++) for(int x=0;x<2;x++) {
+                double[] p={x*.25,y*.25,z*.25};
+                p[axis]+=.5+a*p[(axis+1)%3]+b*p[(axis+2)%3];
+                points.add(new HybridMesh.Point(p[0],p[1],p[2]));
+            }
+            var expected=new BitSet();
+            for(int u=0;u<4;u++) for(int v=0;v<4;v++) {
+                double base=16+a*u+b*v;
+                double lo=base+Math.min(0,a)+Math.min(0,b);
+                double hi=base+Math.max(0,a)+Math.max(0,b)+4;
+                int[] pos=new int[3];
+                pos[(axis+1)%3]=u+8;
+                pos[(axis+2)%3]=v+8;
+                for(int w=0;w<32;w++) if(w+1>lo && w<hi) {
+                    pos[axis]=w;
+                    expected.set(HybridCellRaster.index(pos[0],pos[1],pos[2]));
+                }
+            }
+            assertEquals(expected, HybridCellRaster.raster(List.of(new HybridMesh.Cell(points))),
+                    "axis="+axis+" a="+a+" b="+b);
+        }
+    }
+
     @Test void identicalCellGeometryTranslatedOneBlockRetainsTheSameRaster(){
         var left=HybridCellRaster.raster(List.of(shear(0)));var right=HybridCellRaster.raster(List.of(shear(1)));
         assertEquals(left.cardinality(),right.cardinality());

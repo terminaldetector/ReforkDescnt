@@ -155,15 +155,28 @@ public final class BodyWorldAccessGameTests {
  public void bodyIndexFollowsMovementUntrackingAndReloadWithoutLoadingChunks(TestContext c) {
   var body=fixture(c,iron());try {
    var old=body.getBoundingBox();c.assertTrue(BodySpatialIndex.query(c.getWorld(),old).contains(body),"actual entity-load enrolled the hull");
+   var snapshot=BodySpatialIndex.loaded(c.getWorld());
+   c.assertTrue(snapshot.contains(body),"load must populate the ordered hull roster");
    int loaded=c.getWorld().getChunkManager().getLoadedChunkCount();
    body.setPosition(body.getPos().add(16,0,16));body.tick();
    c.assertTrue(!BodySpatialIndex.query(c.getWorld(),old).contains(body),"old spatial extent expires after the next physical tick");
    var at=body.getBoundingBox();c.assertTrue(BodySpatialIndex.query(c.getWorld(),at).contains(body),"new position is searchable in all axes");
    BodySpatialIndex.query(c.getWorld(),at.offset(2048,0,2048));
+   c.assertTrue(snapshot==BodySpatialIndex.loaded(c.getWorld()),"pure motion must not rebuild the ordered roster");
    BodySpatialIndex.untrack(body);c.assertTrue(!BodySpatialIndex.query(c.getWorld(),at).contains(body),"entity unload removes the leaf");
+   c.assertTrue(snapshot.contains(body)&&!BodySpatialIndex.loaded(c.getWorld()).contains(body),
+       "untrack invalidates subsequent reads without mutating an active physics iteration");
+   c.assertTrue(BodySpatialIndex.find(c.getWorld(),body.getUuid()).isEmpty(),"untracked UUID is not live");
+   BodySpatialIndex.track(body);
    BodySpatialIndex.track(body);c.assertTrue(BodySpatialIndex.query(c.getWorld(),at).contains(body),"entity load restores exactly one leaf");
+   c.assertTrue(BodySpatialIndex.loaded(c.getWorld()).stream().filter(b->b==body).count()==1
+       && BodySpatialIndex.find(c.getWorld(),body.getUuid()).orElse(null)==body,
+       "repeated load restores exactly one live identity");
    c.assertTrue(c.getWorld().getChunkManager().getLoadedChunkCount()==loaded,"spatial queries/move into an unknown region cannot force chunk generation");
-  }finally{body.discard();}c.complete();
+  }finally{body.discard();}
+  c.assertTrue(!BodySpatialIndex.loaded(c.getWorld()).contains(body)&&BodySpatialIndex.find(c.getWorld(),body.getId()).isEmpty(),
+      "entity destruction removes the ordered roster entry and id");
+  c.complete();
  }
  @GameTest(templateName=EMPTY_STRUCTURE,batchId="body-edit-unloaded")
  public void interactionRayCannotGenerateUnknownGeometry(TestContext c) {

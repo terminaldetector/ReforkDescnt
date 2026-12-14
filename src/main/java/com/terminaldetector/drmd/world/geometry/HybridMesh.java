@@ -32,6 +32,14 @@ public final class HybridMesh {
             java.util.Objects.requireNonNull(relief);
             if (bores.size() > 2) throw new IllegalArgumentException("thermal shape budget");
         }
+        // Each cache lookup hashes 27 descriptors. Air and solid have the
+        // same Long.hashCode (0), so combine the two halves without a material branch.
+        @Override public int hashCode() {
+            int flags = (organic ? 1 : 0) | (anchor ? 2 : 0) | (occludes ? 4 : 0)
+                    | (rigid ? 8 : 0) | (logAxis.ordinal() << 4) | (relief.ordinal() << 6);
+            int h = ((int)mask * 31 + (int)(mask >>> 32)) * 31 + flags;
+            return bores.isEmpty() ? h : h * 31 + bores.hashCode();
+        }
         public static final Block AIR = new Block(0, false, false, false);
     }
     public record Neighbourhood(List<Block> blocks) {
@@ -281,32 +289,25 @@ public final class HybridMesh {
         return new Point(a*scale,b*scale,c*scale);
     }
 
-    /** Same eight world blocks choose the offset on either side of any section boundary. */
-    private Point cornerOffset(int x, int y, int z) {
-        int solid = 0;
-        int gx = 0, gy = 0, gz = 0;
-        boolean pinned = false;
-        int occupiedBlocks = 0;
-        double smoothing = 0;
-        for (int dy=0;dy<2;dy++) for (int dz=0;dz<2;dz++) for (int dx=0;dx<2;dx++) {
-            Block b = neighbours.at(x+dx-1,y+dy-1,z+dz-1);
-            // A partially excavated block is not a full coarse sample. At these
-            // vertices the eight actual quarter cells apply the only relaxation.
-            // Otherwise a surviving sliver can pull the rim by a whole cell twice.
-            pinned |= b.anchor || !b.bores.isEmpty() || (b.mask != 0 && b.mask != MicroGrid.FULL);
-            if (b.mask == 0) continue;
-            smoothing += b.relief.smoothing();
-            occupiedBlocks++;
-            solid |= 1 << ((dy*2+dz)*2+dx);
-            gx += 1 - 2*dx;
-            gy += 1 - 2*dy;
-            gz += 1 - 2*dz;
+    // Topology is independent of material. Compute the edge crossings and
+    // raw normal once per possible 2x2x2 occupancy. Keep the live sum of
+    // hardness weights in its original order so shared edges stay bit-exact.
+    private record Corner(Point normal, int x, int y, int z, int divisor, double scale) {}
+    private static final Corner[] CORNERS = cornerTable();
+    private static Corner[] cornerTable() {
+        var result = new Corner[256];
+        for (int i=0; i<256; i++) result[i] = topology(i);
+        return result;
+    }
+    private static Corner topology(int solid) {
+        int occupiedBlocks = Integer.bitCount(solid);
+        int gx=0, gy=0, gz=0;
+        for (int i=0; i<8; i++) {
+            if ((solid & (1 << i)) == 0) continue;
+            gx += (i & 1) == 0 ? 1 : -1;
+            gy += (i & 4) == 0 ? 1 : -1;
+            gz += (i & 2) == 0 ? 1 : -1;
         }
-        int corner = (y*2+z)*2+x;
-        // Both blocks across a seam sample the same incident occupancies (and anchor mask).
-        if (smoothLighting) cornerNormals[corner] = pinned ? ZERO : new Point(gx, gy, gz);
-        if (pinned || solid == 0xff || solid == 0) return ZERO;
-
         int a = 0, b = 0, c = 0, count = 0;
         for (int dy=0;dy<2;dy++) for (int dz=0;dz<2;dz++) for (int dx=0;dx<2;dx++) {
             int i = (dy*2+dz)*2+dx;
@@ -321,8 +322,27 @@ public final class HybridMesh {
         int first = Integer.numberOfTrailingZeros(pair);
         int last = 31 - Integer.numberOfLeadingZeros(pair);
         boolean ledge = pair != 0 && Integer.bitCount(first ^ last) == 1;
-        double weight = (ledge ? .5 : .375) * smoothing / (occupiedBlocks * count);
-        return new Point(a*weight, b*weight, c*weight);
+        return new Corner(new Point(gx,gy,gz), a, b, c, occupiedBlocks * count, ledge ? .5 : .375);
+    }
+
+    /** Same eight world blocks choose the offset on either side of any section boundary. */
+    private Point cornerOffset(int x, int y, int z) {
+        int solid = 0;
+        double smoothing = 0;
+        for (int dy=0;dy<2;dy++) for (int dz=0;dz<2;dz++) for (int dx=0;dx<2;dx++) {
+            Block block = neighbours.at(x+dx-1,y+dy-1,z+dz-1);
+            // prepareCorners initialises normals to ZERO before this call.
+            if (block.anchor || !block.bores.isEmpty()
+                    || (block.mask != 0 && block.mask != MicroGrid.FULL)) return ZERO;
+            if (block.mask == 0) continue;
+            smoothing += block.relief.smoothing();
+            solid |= 1 << ((dy*2+dz)*2+dx);
+        }
+        Corner corner = CORNERS[solid];
+        if (smoothLighting) cornerNormals[(y*2+z)*2+x] = corner.normal;
+        if (corner.divisor == 0) return ZERO;
+        double weight = corner.scale * smoothing / corner.divisor;
+        return new Point(corner.x*weight, corner.y*weight, corner.z*weight);
     }
     private static int index(int x,int y,int z) { return (y*5+z)*5+x; }
 

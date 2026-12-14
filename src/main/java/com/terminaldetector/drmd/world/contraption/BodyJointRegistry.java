@@ -40,6 +40,7 @@ public final class BodyJointRegistry extends PersistentState {
     /** Last real complete volume, retained when an endpoint unloads. Numeric data only;
      * it locates loading requests, never creates bodies or assigns a restored pose. */
     public Optional<BodyBounds> lastBounds(UUID body){return Optional.ofNullable(locations.get(body));}
+    boolean hasLocations() { return locationIndex.size() != 0; }
     public List<UUID> locationsNear(BodyBounds area){return locationIndex.query(area).values().stream().sorted(Comparator.comparing(UUID::toString)).toList();}
     void rememberLocation(BlockBodyEntity body) {
         if(!containsBody(body.getUuid())||body.isRemoved()||body.cells().isEmpty()||BodySpatialIndex.find(body.getWorld(),body.getId()).orElse(null)!=body)return;

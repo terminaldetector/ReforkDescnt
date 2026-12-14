@@ -77,11 +77,11 @@ public final class NaturalGeometry {
      * cuts, moving machinery and third-party occlusion rules keep their providers. */
     public static VoxelShape fluidBoundary(BlockState state, BlockView world, BlockPos pos) {
         if (!GROUND.contains(state.getBlock()) || !usesLiveShape(state,world)) return null;
-        return BoundedHybridShape.fluidBoundary(HybridTerrain.snapshot(world,pos,new HybridTerrain.Data(state,-1L,true)));
+        return BoundedHybridShape.fluidBoundary(HybridTerrain.collisionSnapshot(world,pos,state));
     }
 
     public static VoxelShape shape(BlockState state,BlockView world,BlockPos pos) {
-        var key=HybridTerrain.snapshot(world,pos,new HybridTerrain.Data(state,-1L,true));
+        var key=HybridTerrain.collisionSnapshot(world,pos,state);
         return shape(key);
     }
     public static VoxelShape shape(HybridMesh.Neighbourhood key) {

@@ -19,6 +19,9 @@ public final class BodySpatialIndex {
         final AabbTree<Integer> tree=new AabbTree<>();
         final Map<Integer,WeakReference<BlockBodyEntity>> bodies=new HashMap<>();
         final Map<java.util.UUID,WeakReference<BlockBodyEntity>> uuids=new HashMap<>();
+        // Many simulation phases need the same ordered identities. This must not
+        // be a strong reference: body -> world would keep a weak world key alive.
+        WeakReference<List<BlockBodyEntity>> ordered;
     }
     private static final Map<World,State> WORLDS=Collections.synchronizedMap(new WeakHashMap<>());
     private BodySpatialIndex(){}
@@ -28,13 +31,19 @@ public final class BodySpatialIndex {
     public static void track(BlockBodyEntity body) {
         if(body.isRemoved())return;
         State s=WORLDS.computeIfAbsent(body.getWorld(),w->new State());
-        s.bodies.put(body.getId(),new WeakReference<>(body));s.uuids.put(body.getUuid(),new WeakReference<>(body));update(body);
+        var ref = new WeakReference<>(body);
+        var old = s.bodies.put(body.getId(),ref);
+        var previous = old == null ? null : old.get();
+        if (previous != null && previous != body) s.uuids.remove(previous.getUuid(),old);
+        s.uuids.put(body.getUuid(),ref);
+        s.ordered = null;
+        update(body);
     }
     public static void untrack(BlockBodyEntity body) {
         State s=WORLDS.get(body.getWorld());if(s==null)return;
         var identity=s.uuids.get(body.getUuid());if(identity!=null&&identity.get()==body)s.uuids.remove(body.getUuid());
         var ref=s.bodies.get(body.getId());
-        if(ref!=null&&ref.get()==body){s.bodies.remove(body.getId());s.tree.remove(body.getId());
+        if(ref!=null&&ref.get()==body){s.ordered=null;s.bodies.remove(body.getId());s.tree.remove(body.getId());
             if(body.getWorld() instanceof net.minecraft.server.world.ServerWorld world) {
                 BodyVolumeLeases.release(world,body.getUuid());
                 var reason=body.getRemovalReason();if(reason!=null&&(reason.shouldDestroy()||reason==Entity.RemovalReason.CHANGED_DIMENSION))BodyJointRegistry.get(world).removeBody(body.getUuid());
@@ -52,9 +61,28 @@ public final class BodySpatialIndex {
             &&find(world,body.getId()).orElse(null)==body?Optional.of(body):Optional.empty();
     }
     public static List<BlockBodyEntity> loaded(World world) {
-        State state=WORLDS.get(world);if(state==null)return List.of();var result=new ArrayList<BlockBodyEntity>();
-        for(var ref:List.copyOf(state.bodies.values())) {var body=ref.get();if(body!=null&&!body.isRemoved()&&body.getWorld()==world)result.add(body);}
-        result.sort(Comparator.comparingInt(Entity::getId));return List.copyOf(result);
+        State state = WORLDS.get(world);
+        if (state == null || state.bodies.isEmpty()) return List.of();
+        var ordered = state.ordered == null ? null : state.ordered.get();
+        if (ordered != null) {
+            // Entity removal can call other handlers before the RETURN hook
+            // removes its leaf. Never expose a departed hull in that window.
+            boolean valid = true;
+            for (int i = 0; i < ordered.size(); i++) {
+                var body = ordered.get(i);
+                if (body.isRemoved() || body.getWorld() != world) { valid = false; break; }
+            }
+            if (valid) return ordered;
+        }
+        var result = new ArrayList<BlockBodyEntity>(state.bodies.size());
+        for (var ref : state.bodies.values()) {
+            var body = ref.get();
+            if (body != null && !body.isRemoved() && body.getWorld() == world) result.add(body);
+        }
+        result.sort(Comparator.comparingInt(Entity::getId));
+        var snapshot = List.copyOf(result);
+        state.ordered = result.size() == state.bodies.size() ? new WeakReference<>(snapshot) : null;
+        return snapshot;
     }
     /** Does not enroll unspawned NBT clones or partially constructed entities. */
     public static void update(BlockBodyEntity body) {
@@ -95,7 +123,7 @@ public final class BodySpatialIndex {
         var found=new ArrayList<BlockBodyEntity>(ids.size());
         for(int id:ids) {
             var ref=s.bodies.get(id);var body=ref==null?null:ref.get();
-            if(body==null||body.isRemoved()||body.getWorld()!=world){s.bodies.remove(id);s.tree.remove(id);
+            if(body==null||body.isRemoved()||body.getWorld()!=world){s.ordered=null;s.bodies.remove(id);s.tree.remove(id);
                 if(body!=null){var identity=s.uuids.get(body.getUuid());if(identity!=null&&identity.get()==body)s.uuids.remove(body.getUuid());}}
             else found.add(body);
         }

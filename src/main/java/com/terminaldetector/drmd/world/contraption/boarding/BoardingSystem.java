@@ -40,7 +40,13 @@ public final class BoardingSystem {
     /** Connected pilots remain authoritative even when a distant cubic pivot is absent from
      * vanilla world entity tracking. The player manager owns the connection's actual identity. */
     public static List<ServerPlayerEntity> players(ServerWorld world) {
-        return world.getServer().getPlayerManager().getPlayerList().stream().filter(p->!p.isRemoved()&&p.getWorld()==world).toList();
+        var connected = world.getServer().getPlayerManager().getPlayerList();
+        if (connected.isEmpty()) return List.of();
+        if (connected.size() == 1) {
+            var player = connected.getFirst();
+            return !player.isRemoved() && player.getWorld()==world ? List.of(player) : List.of();
+        }
+        return connected.stream().filter(p->!p.isRemoved()&&p.getWorld()==world).toList();
     }
     public static void register() {
         ServerTickEvents.END_WORLD_TICK.register(BoardingSystem::tick);
@@ -73,7 +79,11 @@ public final class BoardingSystem {
     public static void tick(ServerWorld world) {
         var motions=new HashMap<Integer,BodyMotion>();var touched=new HashSet<BlockBodyEntity>();
         var publish=new LinkedHashMap<ServerPlayerEntity,Lease>();
-        var players=new ArrayList<>(players(world));players.sort(Comparator.comparing(p->p.getUuid().toString()));
+        var players=players(world);
+        if (players.size()>1) {
+            players=new ArrayList<>(players);
+            players.sort(Comparator.comparing(p->p.getUuid().toString()));
+        }
         for(var p:players) {
             BoardingRestore.holds(p);
             Lease l=LEASES.get(p.getUuid());Vec3 feet=pure(p.getPos());
@@ -85,9 +95,15 @@ public final class BoardingSystem {
                 PREVIOUS.put(p.getUuid(),new Previous(new WeakReference<>(world),pure(p.getPos())));
                 continue;
             }
-            var candidates=new ArrayList<>(com.terminaldetector.drmd.world.contraption.BodySpatialIndex.query(world,p.getBoundingBox().expand(4+Math.min(8,p.getVelocity().length()))));
-            candidates.sort(Comparator.comparingInt(BlockBodyEntity::getId));
-            var near=new ArrayList<BodyMotion>();
+            // The index already returns candidates in entity-id order. Preserve the
+            // previous feet for a sweep next tick even when no hull is present.
+            var candidates=com.terminaldetector.drmd.world.contraption.BodySpatialIndex.querySwept(
+                    world,p.getBoundingBox(),Vec3d.ZERO,4+Math.min(8,p.getVelocity().length()));
+            if (l==null && candidates.isEmpty()) {
+                PREVIOUS.put(p.getUuid(),new Previous(new WeakReference<>(world),feet));
+                continue;
+            }
+            var near=new ArrayList<BodyMotion>(candidates.size());
             for(var b:candidates){near.add(motions.computeIfAbsent(b.getId(),id->b.boardingMotion()));touched.add(b);}
             if(l==null) {
                 l=acquire(p,near);if(l!=null){LEASES.put(p.getUuid(),l);BoardingRestore.remember(p,l.state);publish.put(p,l);}

@@ -41,7 +41,14 @@ public final class BodyVolumeLeases {
         var state=WORLDS.get(world);var lease=state==null?null:state.leases.get(body);return lease==null?List.of():List.copyOf(lease.columns.values());
     }
     private static void tick(ServerWorld world) {
-        var bodies=BodySpatialIndex.loaded(world);var loaded=new HashMap<UUID,BlockBodyEntity>();
+        var bodies=BodySpatialIndex.loaded(world);
+        var registry=BodyJointRegistry.get(world);
+        // A saved, unloaded endpoint can still bootstrap a whole joint island.
+        if (bodies.isEmpty() && !registry.hasLocations()) {
+            if (WORLDS.containsKey(world)) close(world);
+            return;
+        }
+        var loaded=new HashMap<UUID,BlockBodyEntity>();
         var activeIds=new LinkedHashSet<UUID>();var queue=new ArrayDeque<UUID>();
         for(var body:bodies)if(!body.cells().isEmpty()) {
             loaded.put(body.getUuid(),body);double reach=body.radius()+128;
@@ -50,10 +57,9 @@ public final class BodyVolumeLeases {
                 activeIds.add(body.getUuid());queue.addLast(body.getUuid());
             }
         }
-        var registry=BodyJointRegistry.get(world);
         // A fully unloaded island has no live body to seed the graph. Query numeric saved
         // bounds through the spatial index; never scan chunks or instantiate a substitute.
-        for(var p:world.getPlayers())if(p.isAlive()&&!p.isSpectator()) {
+        if (registry.hasLocations()) for(var p:world.getPlayers())if(p.isAlive()&&!p.isSpectator()) {
             var at=new Vec3(p.getX(),p.getY(),p.getZ());var reach=new Vec3(128,128,128);
             for(var id:registry.locationsNear(new BodyBounds(at.minus(reach),at.plus(reach))))if(!loaded.containsKey(id)) {
                 var bounds=registry.lastBounds(id).orElseThrow();
@@ -86,9 +92,15 @@ public final class BodyVolumeLeases {
             // avoids rebuilding hundreds of plans for sub-millimetre contact reactions.
             if(lease.planned==null||lease.revision!=body.revision()||!near(lease.planned,bounds)) {
                 lease.wanted=BodyVolumePlan.columns(bounds,world.getBottomY(),world.getTopY());lease.planned=bounds;lease.revision=body.revision();
+                // A held column can become obsolete only when this plan changes.
+                if (!lease.columns.isEmpty()) {
+                    var desired=new HashSet<Long>();
+                    for (var column:lease.wanted) desired.add(column.key());
+                    for (var key:List.copyOf(lease.columns.keySet()))
+                        if (!desired.contains(key)) drop(world,body.id(),lease,lease.columns.get(key));
+                }
             }
-            var desired=new HashMap<Long,BodyVolumePlan.Column>();for(var column:lease.wanted)desired.put(column.key(),column);
-            for(var key:List.copyOf(lease.columns.keySet()))if(!desired.containsKey(key))drop(world,body.id(),lease,lease.columns.get(key));
+            // Keep retrying partial plans and changes of height inside retained X/Z columns.
             for(var column:lease.wanted) {
                 if(column.equals(lease.columns.get(column.key())))continue;
                 if(budget==0)break;

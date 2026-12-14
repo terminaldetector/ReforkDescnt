@@ -16,12 +16,13 @@ import java.util.*;
  * the remaining trajectory; it never discards the rest of the tick or replays its forces. */
 public final class BodyContactSystem {
     public record Stats(int collisions,int testedPairs,boolean budgetPaused){}
+    private static final Stats IDLE = new Stats(0,0,false);
     private record Pair(int a,int b){}
     private record Candidate(Frame a,Frame b,BodyPairQuery.Impact impact){}
     private record Touch(Frame a,Frame b,List<BodyPairQuery.Contact> contacts){}
     private record Pose(Vec3 position,Quat rotation){}
     private static final class Frame {
-        final BlockBodyEntity body;BodyPairQuery.Motion motion;boolean dynamic;
+        final BlockBodyEntity body;BodyPairQuery.Motion motion;BodyBounds swept;boolean dynamic;
         Frame(BlockBodyEntity b) {
             body=b;var m=b.boardingMotion();dynamic=!b.boardingMotionPaused();
             motion=new BodyPairQuery.Motion(b.collider(),b.localCentre(),m.position(0),m.rotation(0),m.position(1),m.rotation(1));
@@ -38,11 +39,17 @@ public final class BodyContactSystem {
         ServerWorldEvents.UNLOAD.register((server,world)->LAST.remove(world));
         ServerLifecycleEvents.SERVER_STOPPED.register(server->BearingContactGeometry.clear());
     }
-    public static Stats stats(ServerWorld world){return LAST.getOrDefault(world,new Stats(0,0,false));}
+    public static Stats stats(ServerWorld world){return LAST.getOrDefault(world,IDLE);}
     public static int solve(ServerWorld world) {
         if(!world.getServer().isOnThread())throw new IllegalStateException("Hull contacts belong to the server world thread");
-        BodyJointSystem.solve(world);var joints=BodyJointRegistry.get(world);
-        var frames=new ArrayList<Frame>();for(var body:BodySpatialIndex.loaded(world))if(!body.cells().isEmpty())frames.add(new Frame(body));
+        // A singleton can still own deferred forces or wait for an unloaded endpoint.
+        BodyJointSystem.solve(world);
+        var loaded = BodySpatialIndex.loaded(world);
+        if (loaded.size() < 2) { LAST.remove(world); return 0; }
+        var frames = new ArrayList<Frame>(loaded.size());
+        for (var body : loaded) if (!body.cells().isEmpty()) frames.add(new Frame(body));
+        if (frames.size() < 2) { LAST.remove(world); return 0; }
+        var joints=BodyJointRegistry.get(world);
         var byBody=new HashMap<UUID,Frame>();for(var frame:frames)byBody.put(frame.body.getUuid(),frame);
         var index=new AabbTree<Frame>();for(var frame:frames)update(index,frame);
         var pairGeometry=new HashMap<Pair,BearingContactGeometry>();
@@ -159,9 +166,23 @@ public final class BodyContactSystem {
     }
 
     private static List<Frame> near(AabbTree<Frame> index,Frame a) {
-        return a.motion.sweptBounds().map(bounds->{var result=new ArrayList<>(index.query(bounds).values());result.sort(Comparator.comparingInt(Frame::id));return (List<Frame>)result;}).orElse(List.of());
+        if (a.swept == null) return List.of();
+        var hits = index.query(a.swept).values();
+        // The current frame is always in its own query. The only possible
+        // partner in a two-leaf result is already deterministic.
+        if (hits.size() < 2) return List.of();
+        if (hits.size() == 2) return hits;
+        var result = new ArrayList<>(hits);
+        result.sort(Comparator.comparingInt(Frame::id));
+        return result;
     }
-    private static void update(AabbTree<Frame> index,Frame frame){frame.motion.sweptBounds().ifPresentOrElse(b->index.update(frame,b),()->index.remove(frame));}
+    private static void update(AabbTree<Frame> index,Frame frame) {
+        // Always refresh after slicing or integrating a new remainder. Reuse the
+        // exact same conservative rotational envelope for insertion and lookup.
+        frame.swept = frame.motion.sweptBounds().orElse(null);
+        if (frame.swept == null) index.remove(frame);
+        else index.update(frame,frame.swept);
+    }
     private static void separate(Touch touch,D6PhysicsBody a,D6PhysicsBody b,double gap) {
         var contact=touch.contacts.stream().max(Comparator.comparingDouble(BodyPairQuery.Contact::penetration)).orElseThrow();
         if(contact.penetration()<=1e-7&&gap==0)return;
