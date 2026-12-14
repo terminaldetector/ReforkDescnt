@@ -134,6 +134,12 @@ public class DescentClient {
 		registerRenderLayers();
 		ClientPlayNetworking.registerGlobalReceiver(ModNetworking.WeaponLoadPayload.ID, (payload, context) ->
                 context.client().execute(() -> com.terminaldetector.drmd.client.render.WeaponLoadState.accept(payload.ownerId(),payload.load())));
+        ClientPlayNetworking.registerGlobalReceiver(ModNetworking.DragonBeamPayload.ID, (payload, context) ->
+                context.client().execute(() -> {
+                    var world = context.client().world;
+                    if (world != null && world.getEntityById(payload.dragon()) instanceof net.minecraft.entity.boss.dragon.EnderDragonEntity dragon)
+                        com.terminaldetector.drmd.client.render.DragonBeamRenderer.accept(dragon, payload);
+                }));
         ClientPlayNetworking.registerGlobalReceiver(ModNetworking.ShotFxPayload.ID, (payload, context) ->
 				context.client().execute(() -> com.terminaldetector.drmd.client.render.ShotFxRenderer.add(payload)));
 

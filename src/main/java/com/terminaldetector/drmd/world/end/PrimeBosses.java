@@ -57,10 +57,12 @@ public final class PrimeBosses {
 
     private static final class Caster {
         long salvo, spell, huntUntil, nextHunt, lastSeen;
+        final DragonVisor visor;
         UUID quarry;
         boolean charged;
         int wave, variant;
         Caster(long now, int seed, boolean dragon) {
+            visor = dragon ? new DragonVisor() : null;
             wave = dragon ? 0 : 1;
             salvo = now + 50;
             spell = now + 100;
@@ -146,7 +148,10 @@ public final class PrimeBosses {
             if (boss instanceof EnderDragonEntity d && d.getPhaseManager().getCurrent().getType() == PhaseType.DYING)
                 continue;
             var target = hunt(world, boss, cycle, now);
-            if (boss instanceof EnderDragonEntity d && d.getCommandTags().contains(PRIME)) steer(d, target);
+            if (boss instanceof EnderDragonEntity d) {
+                if (d.getCommandTags().contains(PRIME)) steer(d, target);
+                if (cycle.visor.tick(world, d, target, cycle.lastSeen == now, now)) continue;
+            }
             if (target == null) continue;
             if (boss instanceof WitherEntity w && w.getTarget() != target) w.setTarget(target);
             if (boss instanceof EnderDragonEntity d && !cycle.charged && !d.getCommandTags().contains(PRIME)

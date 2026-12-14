@@ -311,7 +311,7 @@ public final class WeaponCore {
 		}
 	}
 
-	private static EntityHitResult raycastEntities(LivingEntity owner, Vec3d start, Vec3d end) {
+	public static EntityHitResult raycastEntities(LivingEntity owner, Vec3d start, Vec3d end) {
 		Box box = new Box(start, end).expand(1.0);
 		EntityHitResult best = null;
 		double bestDist = Double.MAX_VALUE;

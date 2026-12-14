@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.mixin.client;
 
 import com.terminaldetector.drmd.client.render.PrimeArmour;
+import com.terminaldetector.drmd.client.render.DragonBeamRenderer;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.render.entity.EnderDragonEntityRenderer;
 import net.minecraft.client.util.math.MatrixStack;
@@ -18,7 +19,9 @@ public abstract class DragonArmourMixin {
             at=@At("TAIL"))
     private void drmd$armour(EnderDragonEntity dragon, float yaw, float delta, MatrixStack stack,
                               VertexConsumerProvider buffers, int light, CallbackInfo ci) {
-        if (!dragon.isInvisible() && dragon.ticksSinceDeath == 0 && (Object)model instanceof PrimeArmour.DragonPose pose)
+        if (!dragon.isInvisible() && dragon.ticksSinceDeath == 0 && (Object)model instanceof PrimeArmour.DragonPose pose) {
             PrimeArmour.dragon(pose, buffers, light);
+            DragonBeamRenderer.draw(dragon, delta, pose.drmd$visor(), stack.peek(), buffers);
+        }
     }
 }

@@ -531,6 +531,28 @@ public final class ModNetworking {
             ServerPlayNetworking.send(watcher,event);
     }
 
+    public record DragonBeamPayload(int dragon, double x, double y, double z, int elapsed) implements CustomPayload {
+        public static final int LOCK = 20, FIRE = 30, END = 45;
+        public static final Id<DragonBeamPayload> ID = new Id<>(Identifier.of(DescentMod.MOD_ID, "dragon_beam"));
+        public static final PacketCodec<RegistryByteBuf, DragonBeamPayload> CODEC = PacketCodec.of(
+                (p, buf) -> {
+                    buf.writeVarInt(p.dragon);
+                    buf.writeDouble(p.x);
+                    buf.writeDouble(p.y);
+                    buf.writeDouble(p.z);
+                    buf.writeByte(p.elapsed);
+                }, buf -> new DragonBeamPayload(buf.readVarInt(), buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readByte()));
+        @Override public Id<? extends CustomPayload> getId() { return ID; }
+    }
+
+    public static void dragonBeam(net.minecraft.entity.boss.dragon.EnderDragonEntity dragon,
+                                  net.minecraft.util.math.Vec3d end, int elapsed) {
+        var event = new DragonBeamPayload(dragon.getId(), end.x, end.y, end.z, elapsed);
+        for (var watcher : com.terminaldetector.drmd.forge.networking.v1.PlayerLookup.around(
+                (net.minecraft.server.world.ServerWorld)dragon.getWorld(), dragon.getPos(), 128))
+            ServerPlayNetworking.send(watcher, event);
+    }
+
 	public record ShotFxPayload(double x, double y, double z, int rgb, float scale, boolean impact) implements CustomPayload {
 		public static final Id<ShotFxPayload> ID = new Id<>(Identifier.of(DescentMod.MOD_ID, "shot_fx"));
 		public static final PacketCodec<RegistryByteBuf, ShotFxPayload> CODEC = PacketCodec.of(
@@ -567,6 +589,7 @@ public final class ModNetworking {
         PayloadTypeRegistry.playS2C().register(PhysicsProfilePayload.ID,PhysicsProfilePayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(DroneLoadoutPayload.ID,DroneLoadoutPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(WeaponLoadPayload.ID,WeaponLoadPayload.CODEC);
+        PayloadTypeRegistry.playS2C().register(DragonBeamPayload.ID, DragonBeamPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(ShotFxPayload.ID, ShotFxPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(PortalFramePayload.ID, PortalFramePayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(DroneTriggerPayload.ID,DroneTriggerPayload.CODEC);
