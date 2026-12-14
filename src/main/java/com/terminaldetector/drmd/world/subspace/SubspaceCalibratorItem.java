@@ -58,6 +58,7 @@ public final class SubspaceCalibratorItem extends Item {
         final Profile profile;
         final BlockPos entry, exit, preview;
         final SubspaceGate.Repair repair;
+        final boolean returning;
         int checked;
         Survey(ServerPlayerEntity p, Hand hand, Profile profile) {
             this.hand = hand;
@@ -67,12 +68,25 @@ public final class SubspaceCalibratorItem extends Item {
             exit = entry.add(profile.dx, 0, profile.dz);
             preview=entry;
             repair=null;
+            returning=false;
         }
+
+        Survey(ServerPlayerEntity p, Hand hand, BlockPos inside) {
+            this.hand=hand;
+            profile=null;
+            origin=p.getPos();
+            entry=exit=preview=inside;
+            repair=null;
+            returning=p.isSneaking();
+        }
+
+        boolean navigating() { return repair==null && profile==null; }
 
         Survey(ServerPlayerEntity p,Hand hand,SubspaceGate.Repair repair) {
             this.hand=hand;
             this.repair=repair;
             this.profile=null;
+            returning=false;
             origin=p.getPos();
             entry=repair.entry();
             exit=repair.exit();
@@ -121,6 +135,7 @@ public final class SubspaceCalibratorItem extends Item {
         tooltip.add(label("use"));
         tooltip.add(label("limits"));
         tooltip.add(label("repair_hint"));
+        tooltip.add(label("navigation"));
     }
 
     @Override public int getMaxUseTime(ItemStack stack, LivingEntity owner) { return HOLD; }
@@ -143,6 +158,12 @@ public final class SubspaceCalibratorItem extends Item {
             pending.put(p,survey);
             p.sendMessage(label("repair_preview",repair.missing().toShortString()),false);
             survey.preview(p);
+            p.setCurrentHand(hand);
+            return TypedActionResult.consume(stack);
+        }
+        var inside = SubspaceSystem.insideOrigin(p);
+        if (inside!=null && SubspaceSystem.sparse(w)) {
+            pending.put(p,new Survey(p,hand,inside));
             p.setCurrentHand(hand);
             return TypedActionResult.consume(stack);
         }
@@ -174,6 +195,13 @@ public final class SubspaceCalibratorItem extends Item {
         if (!(user instanceof ServerPlayerEntity p)) return;
         var s = pending.get(p);
         if (s == null) return;
+        if (s.navigating()) {
+            if (!allowed(p) || p.getActiveHand()!=s.hand || !s.entry.equals(SubspaceSystem.insideOrigin(p))) {
+                pending.remove(p);
+                p.clearActiveItem();
+            } else if (left%10==0) SubspaceNavigation.pulse(p,s.entry,s.returning);
+            return;
+        }
         if (!s.active(p)) {
             reject(p,stack,label("cancel"));
             p.clearActiveItem();
@@ -202,16 +230,18 @@ public final class SubspaceCalibratorItem extends Item {
     }
 
     @Override public void onStoppedUsing(ItemStack stack, World world, LivingEntity user, int left) {
-        if (user instanceof ServerPlayerEntity p && pending.remove(p) != null) {
+        if (user instanceof ServerPlayerEntity p) {
+            var survey=pending.remove(p);
+            if (survey==null)return;
             p.getItemCooldownManager().set(this,5);
-            p.sendMessage(label("cancel"),true);
+            if (!survey.navigating()) p.sendMessage(label("cancel"),true);
         }
     }
 
     @Override public ItemStack finishUsing(ItemStack stack, World world, LivingEntity user) {
         if (!(user instanceof ServerPlayerEntity p)) return stack;
         var s = pending.remove(p);
-        if (s == null) return stack;
+        if (s == null || s.navigating()) return stack;
         var w = p.getServerWorld();
         if(s.repair!=null){
             // The single-use survey has already been removed. Recheck both permissions and, on

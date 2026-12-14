@@ -1,4 +1,7 @@
 {
+  "message.drmd.calibrator.navigation": "In subspace, hold Use for a path to the objective. Sneak first for a return path.",
+  "drmd.expedition.ahead": "Ahead",
+  "drmd.expedition.behind": "Behind",
   "message.drmd.calibrator.repair_denied": "Load and clear both openings. The calibrator needs one original expedition panel and permission at both ends.",
   "message.drmd.calibrator.repair_done": "Gate restored. Expedition progress and supplies are unchanged.",
   "message.drmd.calibrator.repair_preview": "Restore the missing panel at %s. Hold Use for 3 seconds or release to cancel.",

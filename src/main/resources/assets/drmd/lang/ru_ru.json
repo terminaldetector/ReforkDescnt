@@ -1,4 +1,7 @@
 {
+  "message.drmd.calibrator.navigation": "В подпространстве удерживайте ПКМ для маршрута к цели. Чтобы вернуться, присядьте перед нажатием.",
+  "drmd.expedition.ahead": "Впереди",
+  "drmd.expedition.behind": "Сзади",
   "message.drmd.calibrator.repair_denied": "Загрузите и освободите оба проёма. Нужны одна исходная панель с меткой экспедиции и права на изменение обоих проёмов.",
   "message.drmd.calibrator.repair_done": "Портал восстановлен. Прогресс экспедиции и припасы сохранены.",
   "message.drmd.calibrator.repair_preview": "Восстановить панель в точке %s. Удерживайте ПКМ 3 с или отпустите для отмены.",

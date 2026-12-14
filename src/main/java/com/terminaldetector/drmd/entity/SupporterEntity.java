@@ -184,8 +184,17 @@ public final class SupporterEntity extends PathAwareEntity {
             stopRoute();
             return null;
         }
-        if(squaredDistanceTo(owner)>100){
-            if(!waiting)SupporterService.report(owner,"wait");
+        double separation=squaredDistanceTo(owner);
+        if(!route.expedition() && separation>25 && age%10==0){
+            var marker=route.marker();
+            if(marker!=null)owner.getServerWorld().spawnParticles(owner,ParticleTypes.SOUL_FIRE_FLAME,false,
+                    marker.x,marker.y,marker.z,1,0,0,0,0);
+        }
+        if(separation>100){
+            if(!waiting){
+                route.pause();
+                SupporterService.report(owner,"wait");
+            }
             waiting=true;
             return null;
         }

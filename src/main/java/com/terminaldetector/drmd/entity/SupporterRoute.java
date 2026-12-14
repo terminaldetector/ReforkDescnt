@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.entity;
 
 import com.terminaldetector.drmd.ai.RouteWorkBudget;
+import com.terminaldetector.drmd.ai.FlightRouteSpace;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.physics.collision.BodyBounds;
@@ -86,10 +87,13 @@ public final class SupporterRoute {
     private final HashSet<BlockPos> visited=new HashSet<>();
     private final HashMap<BlockPos,Integer> trail=new HashMap<>();
     private final ArrayDeque<Hop> path=new ArrayDeque<>();
+    private final ArrayDeque<Vec3d> passed=new ArrayDeque<>();
+    private BlockPos skyExit;
+    private long checkSkyAt;
     private final HashSet<BlockPos> denied=new HashSet<>();
     private Door waiting;
     private int waitingTicks;
-    private final long deadline;
+    private long deadline,pausedAt=Long.MIN_VALUE;
     private BlockPos origin;
     private FacilityReactorFight.Facility mission;
     private final BlockPos gate;
@@ -159,6 +163,38 @@ public final class SupporterRoute {
     boolean inside(){return gate!=null && gate.equals(inbound?SubspaceSystem.guidedGate(owner,true):SubspaceSystem.insideOrigin(owner));}
     void cancel(){budget.release(request);}
 
+    /** While waiting for the pilot, yield the queue head to other guides. Search
+     * resumes with its existing frontier on the next call to search(). */
+    void pause(){
+        if(pausedAt==Long.MIN_VALUE)pausedAt=world.getTime();
+        budget.release(request);
+    }
+
+    /** The pilot may lose sight of the guide around a bend. Show the furthest
+     * visible point of the next three passed steps, never a shortcut through a wall. */
+    Vec3d marker() {
+        if (passed.size()<2 || failed || done) return null;
+        var eye=owner.getEyePos();
+        Vec3d nearest=null;
+        double bestDistance=12*12;
+        for(var point:passed){
+            double distance=eye.squaredDistanceTo(point);
+            if(distance<=bestDistance){bestDistance=distance;nearest=point;}
+        }
+        if(nearest==null)return null;
+        Vec3d visible=null, previous=null;
+        int work=3;
+        for(var point:passed){
+            if(previous==null && point!=nearest)continue;
+            if(work--==0 || !clear(previous==null?point:previous,point,true))break;
+            var mark=point.add(0,.45,0);
+            if(!FlightRouteSpace.clearSight(owner,eye,mark,12))break;
+            previous=point;
+            visible=mark;
+        }
+        return visible;
+    }
+
     // Approach from the room side. The pilot, not the guide, must cross the return plane.
     private BlockPos target(){
         if(cache()){
@@ -189,7 +225,8 @@ public final class SupporterRoute {
     private static Vec3d waypoint(BlockPos feet) { return Vec3d.ofCenter(feet); }
 
     private void begin(Vec3d start) {
-        path.clear(); visited.clear(); open.clear();
+        path.clear(); visited.clear(); open.clear(); passed.clear();
+        skyExit=null;
         sky=back=null;
         backIndex=Integer.MAX_VALUE;
         pops=order=0;
@@ -253,14 +290,22 @@ public final class SupporterRoute {
     private boolean outside(BlockPos p) {
         if (!world.getDimension().hasSkyLight() || world.getDimension().hasCeiling()) return false;
         var column=CubicAvailability.fullColumnAt(world,new D6ChunkPos(p.getX()>>4,p.getY()>>4,p.getZ()>>4));
-        return column!=null && column.sampleHeightmap(Heightmap.Type.WORLD_SURFACE,p.getX(),p.getZ()) < p.getY()
-                && world.isSkyVisible(p);
+        if(column==null || column.sampleHeightmap(Heightmap.Type.WORLD_SURFACE,p.getX(),p.getZ())>=p.getY()
+                || !world.isSkyVisible(p))return false;
+        // A moving deck over an otherwise open shaft is absent from the terrain
+        // heightmap. Check the pilot's immediate ascent against loaded hulls only.
+        double width=Math.max(.75,owner.getWidth());
+        return freeOfHulls(Box.of(Vec3d.ofBottomCenter(p).add(0,4,0),width,8,width).contract(1e-6));
     }
 
     private void finish(Node node,boolean retracing) {
         budget.release(request);
         open.clear(); visited.clear();
         trailOnly=retracing;
+        if(!retracing && destination==null && (mission==null || node.pos().getSquaredDistance(mission.exit)>4)){
+            skyExit=node.pos();
+            checkSkyAt=world.getTime()+10;
+        }
         for (var n=node;n!=null;n=n.parent()) {
             path.addFirst(new Hop(waypoint(n.pos()),null));
             if (n.door()!=null) {
@@ -389,6 +434,10 @@ public final class SupporterRoute {
     public Vec3d next(Vec3d current) {
         if (done || failed) return null;
         if (!valid(current)) { fail(); return null; }
+        if(pausedAt!=Long.MIN_VALUE){
+            deadline+=Math.max(0L,world.getTime()-pausedAt);
+            pausedAt=Long.MIN_VALUE;
+        }
         if(gate!=null && world.getTime()>=refresh){
             refresh=world.getTime()+20;
             if(!inside()){ fail(); return null; }
@@ -410,6 +459,12 @@ public final class SupporterRoute {
         if (path.isEmpty()) {
             search();
             if (path.isEmpty()) return null;
+        }
+        // A roof can be rebuilt far above the traversed cells. Re-check the
+        // selected column while travelling, including a sky fallback during a breach.
+        if(skyExit!=null && world.getTime()>=checkSkyAt){
+            checkSkyAt=world.getTime()+10;
+            if(!outside(skyExit)){reroute(current);return null;}
         }
         // A 0.75-wide helper needs to round a one-cell turn with less than
         // 0.125 of cross-axis error. Otherwise it can cut into the inner wall.
@@ -436,8 +491,14 @@ public final class SupporterRoute {
                 waitingTicks=0;
             }
             path.removeFirst();
+            if(passed.size()==16)passed.removeFirst();
+            passed.addLast(hop.at());
         }
         if (path.isEmpty()) {
+            if(skyExit!=null && (!outside(skyExit) || !clear(waypoint(skyExit),waypoint(skyExit),true))){
+                reroute(current);
+                return null;
+            }
             // The objective may advance during the last hop. Never announce arrival
             // behind a new wall, across a moving deck or at a removed station.
             if(gate!=null){
@@ -462,7 +523,10 @@ public final class SupporterRoute {
             stalled=0;
         } else stalled++;
         // Recheck the next step against opened doors, moving hulls and unloaded cubes.
-        if (distance>6.25 || stalled>40 || !clear(current,target,false) || !clear(target,target,true)) {
+        // A closing panel or moving deck can intersect the pilot's headroom
+        // between two free endpoints even when the small guide itself still fits.
+        var from=passed.isEmpty()?target:passed.getLast();
+        if (distance>6.25 || stalled>40 || !clear(current,target,false) || !clear(from,target,true)) {
             reroute(current);
             return null;
         }
@@ -498,7 +562,10 @@ public final class SupporterRoute {
             Box bounds=hit.getBoundingBox();
             if (!bounds.equals(closedPanel) && !bounds.equals(closedPanel.offset(0,1,0))) return false;
         }
-        if (world.containsFluid(box)) return false;
+        return !world.containsFluid(box) && freeOfHulls(box);
+    }
+
+    private boolean freeOfHulls(Box box) {
         var bodies=BodySpatialIndex.query(world,box);
         if (bodies.size()>32) return false;
         if (!bodies.isEmpty()) {

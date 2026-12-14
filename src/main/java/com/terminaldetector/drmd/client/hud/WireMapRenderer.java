@@ -32,6 +32,11 @@ public final class WireMapRenderer {
     private static final int BLACK=0xff05121f, WHITE=0xffefffff;
     private static final int MAX_CONTACTS=96;
     private final List<LivingEntity> contacts=new ArrayList<>(MAX_CONTACTS);
+    // Reuse hit targets along with the bounded entity query. Sorting and
+    // drawing must agree about which contact is under a projected marker.
+    private final int[] hitIndices = new int[MAX_CONTACTS];
+    private final float[] hitX = new float[MAX_CONTACTS], hitY = new float[MAX_CONTACTS];
+    private int hits;
     private final int[] heads=new int[DEPTH_BINS];
     private int[] next=new int[2048];
     private long contactTick=Long.MIN_VALUE;
@@ -74,6 +79,20 @@ public final class WireMapRenderer {
         return null;
     }
 
+    public LivingEntity hoveredContact(int mx, int my) {
+        int nearest = -1;
+        float best = 36;
+        for (int i = 0; i < hits; i++) {
+            float dx = mx - hitX[i], dy = my - hitY[i];
+            float distance = dx*dx + dy*dy;
+            if (distance <= best) {
+                nearest = hitIndices[i];
+                best = distance;
+            }
+        }
+        return nearest < 0 ? null : contacts.get(nearest);
+    }
+
     public WireMapRenderer() {}
 
     public void draw(DrawContext ctx,MinecraftClient mc,WireMapSurvey survey,int left,int top,int width,int height,
@@ -94,30 +113,45 @@ public final class WireMapRenderer {
     public void draw(DrawContext ctx,MinecraftClient mc,WireMapSurvey survey,int left,int top,int width,int height,
                      float yaw,float pitch,float zoom,int slice,int mode,Waypoint waypoint,SubspaceSync.Chart chart,
                      BlockPos intel) {
+        draw(ctx,mc,survey,left,top,width,height,yaw,pitch,zoom,slice,mode,waypoint,chart,intel,1f);
+    }
+
+    public void draw(DrawContext ctx,MinecraftClient mc,WireMapSurvey survey,int left,int top,int width,int height,
+                     float yaw,float pitch,float zoom,int slice,int mode,Waypoint waypoint,SubspaceSync.Chart chart,
+                     BlockPos intel,float delta) {
         pins.clear();
+        hits=0;
         if(width<8 || height<8 || mc.player==null || mc.world==null || survey.origin()==null
                 || !Float.isFinite(yaw) || !Float.isFinite(pitch) || !(zoom>0) || !Float.isFinite(zoom))return;
-        Vec3d origin=survey.progress()==0 ? mc.player.getPos() : survey.origin();
+        Vec3d eye=mc.player.getLerpedPos(delta);
+        Vec3d origin=survey.progress()==0 ? eye : survey.origin();
+        Vec3d pilot=eye.subtract(origin);
         if(mode==2)collect(mc,origin);
         ctx.draw();
         ctx.enableScissor(left,top,left+width,top+height);
         try {
-            var view=new View(ctx,left,top,width,height,yaw,pitch,zoom,slice,mode);
-            view.grid();
+            var view=new View(ctx,left,top,width,height,yaw,pitch,zoom,slice,mode,pilot);
+            view.grid(origin);
             drawEdges(view,survey.edges());
             if(mode==2) {
-                for(var actor:contacts) {
+                for(int index=0;index<contacts.size() && hits<MAX_CONTACTS;index++) {
+                    var actor=contacts.get(index);
                     if(actor.isRemoved() || actor.getWorld()!=mc.world || !actor.isAlive()
                             || actor.isSpectator() || actor.isInvisibleTo(mc.player))continue;
-                    float x=(float)(actor.getX()-origin.x);
-                    float y=(float)(actor.getY()-origin.y);
-                    float z=(float)(actor.getZ()-origin.z);
+                    var point=actor.getLerpedPos(delta);
+                    float x=(float)(point.x-origin.x);
+                    float y=(float)(point.y-origin.y);
+                    float z=(float)(point.z-origin.z);
                     if(Math.abs(x)>RANGE || Math.abs(z)>RANGE || Math.abs(y)>HALF_HEIGHT || y>slice)continue;
-                    view.contact(x,y,z,actor);
+                    float px=view.sx(x,z), py=view.sy(x,y,z);
+                    if(px<left || py<top || px>=left+width || py>=top+height)continue;
+                    hitIndices[hits]=index;
+                    hitX[hits]=px;
+                    hitY[hits++]=py;
+                    view.contact(px,py,x,y,z,actor);
                 }
             }
-            Vec3d aim=DescentClientState.attitudeValid ? ShipAttitudeClient.get().forward() : mc.player.getRotationVec(1);
-            Vec3d pilot=mc.player.getPos().subtract(origin);
+            Vec3d aim=DescentClientState.attitudeValid ? ShipAttitudeClient.get().forward() : mc.player.getRotationVec(delta);
             if(waypoint!=null)view.waypoint(pilot,waypoint.target().subtract(origin),waypoint);
             if(chart!=null && width>=64 && height>=48)for(var mark:MARKS) {
                 var pos=mark.at(chart);
@@ -162,7 +196,8 @@ public final class WireMapRenderer {
         for(int i=edges.size()-1;i>=0;i--){
             var s=edges.get(i);
             if(s.y1()>v.slice && s.y2()>v.slice)continue;
-            float depth=v.depth(s.x1()+s.x2(),s.y1()+s.y2(),s.z1()+s.z2())*.5f;
+            float depth=v.depth((s.x1()+s.x2())*.5f-v.focusX,(s.y1()+s.y2())*.5f-v.focusY,
+                    (s.z1()+s.z2())*.5f-v.focusZ);
             int bin=MathHelper.clamp((int)(DEPTH_BINS*.5f+depth*.45f),0,DEPTH_BINS-1);
             next[i]=heads[bin];heads[bin]=i;
         }
@@ -170,43 +205,57 @@ public final class WireMapRenderer {
             v.edge(edges.get(i),b/(float)(DEPTH_BINS-1));
     }
 
-    /** All strokes share one GUI buffer. Endpoints are projected before extrusion
-     * so zoom and short vertical edges never create camera-dependent line widths. */
-    private static final class View {
-        final VertexConsumer out;
-        final Matrix4f matrix;
-        final float left,top,right,bottom,cx,cy,scale,sinYaw,cosYaw,sinPitch,cosPitch,floor;
-        final int slice,mode;
-        float goalX=Float.NaN,goalY=Float.NaN;
+    /** Keep the pilot at a stable screen point even at maximum zoom. The
+     * survey origin still owns the grid and the absolute height of its cut. */
+    static class Projection {
+        final float left,top,right,bottom,cx,cy,scale,sinYaw,cosYaw,sinPitch,cosPitch;
+        final float focusX,focusY,focusZ;
 
-        View(DrawContext ctx,int left,int top,int width,int height,float yaw,float pitch,float zoom,int slice,int mode) {
-            out=ctx.getVertexConsumers().getBuffer(RenderLayer.getGui());
-            matrix=ctx.getMatrices().peek().getPositionMatrix();
+        Projection(int left,int top,int width,int height,float yaw,float pitch,float zoom,Vec3d pilot) {
             this.left=left;this.top=top;this.right=left+width;this.bottom=top+height;
             cx=left+width*.5f;cy=top+height*.5f;
-            this.slice=slice;this.mode=mode;
+            focusX=(float)pilot.x;focusY=(float)pilot.y;focusZ=(float)pilot.z;
             sinYaw=(float)Math.sin(Math.toRadians(yaw));cosYaw=(float)Math.cos(Math.toRadians(yaw));
             sinPitch=(float)Math.sin(Math.toRadians(pitch));cosPitch=(float)Math.cos(Math.toRadians(pitch));
-            // Fit the diagonal for any yaw so the map cannot pump while orbiting.
             float diameter=2*RANGE*1.414214f;
             float vertical=diameter*Math.abs(sinPitch)+2*HALF_HEIGHT*Math.abs(cosPitch);
             scale=.94f*zoom*Math.min(width/diameter,height/vertical);
-            floor=Math.min(-HALF_HEIGHT,slice);
         }
 
-        // At pitch 90 and yaw 0 north (-Z) is up. At pitch 0 positive Y is up.
+        // Match neighbouring surveys to the same four-block world grid.
+        static int firstGrid(int origin) { return -RANGE+Math.floorMod(RANGE-origin,4); }
+
+        // Transform points relative to the pilot, vectors such as flight aim only by rotation.
         float horizontal(float x,float z){return cosYaw*x-sinYaw*z;}
         float vertical(float x,float y,float z){return sinPitch*(sinYaw*x+cosYaw*z)-cosPitch*y;}
         float depth(float x,float y,float z){return cosPitch*(sinYaw*x+cosYaw*z)+sinPitch*y;}
-        float sx(float x,float z){return cx+scale*horizontal(x,z);}
-        float sy(float x,float y,float z){return cy+scale*vertical(x,y,z);}
+        float sx(float x,float z){return cx+scale*horizontal(x-focusX,z-focusZ);}
+        float sy(float x,float y,float z){return cy+scale*vertical(x-focusX,y-focusY,z-focusZ);}
+    }
 
-        void grid(){
-            for(int i=-RANGE;i<=RANGE;i+=4){
-                int col=i==0?0x85417e90:i%12==0?0x60366b82:0x442f5f76;
-                world(i,floor,-RANGE,i,floor,RANGE,.65f,col);
-                world(-RANGE,floor,i,RANGE,floor,i,.65f,col);
-            }
+    /** All strokes share one GUI buffer. Endpoints are projected before extrusion
+     * so zoom and short vertical edges never create camera-dependent line widths. */
+    private static final class View extends Projection {
+        final VertexConsumer out;
+        final Matrix4f matrix;
+        final float floor;
+        final int slice,mode;
+        float goalX=Float.NaN,goalY=Float.NaN;
+
+        View(DrawContext ctx,int left,int top,int width,int height,float yaw,float pitch,float zoom,int slice,int mode,Vec3d pilot) {
+            super(left,top,width,height,yaw,pitch,zoom,pilot);
+            out=ctx.getVertexConsumers().getBuffer(RenderLayer.getGui());
+            matrix=ctx.getMatrices().peek().getPositionMatrix();
+            this.slice=slice;this.mode=mode;
+            floor=Math.min(-HALF_HEIGHT,slice);
+        }
+
+        void grid(Vec3d origin){
+            int x0=MathHelper.floor(origin.x), z0=MathHelper.floor(origin.z);
+            for(int i=firstGrid(x0);i<=RANGE;i+=4)
+                world(i,floor,-RANGE,i,floor,RANGE,.65f,(x0+i)%12==0?0x85417e90:0x442f5f76);
+            for(int i=firstGrid(z0);i<=RANGE;i+=4)
+                world(-RANGE,floor,i,RANGE,floor,i,.65f,(z0+i)%12==0?0x85417e90:0x442f5f76);
             // Base-to-ceiling rulers at corners. No opaque faces hiding the cave interior.
             float roof=Math.min(HALF_HEIGHT,slice);
             if(Math.abs(cosPitch)>.1f)for(int x=-RANGE;x<=RANGE;x+=2*RANGE)for(int z=-RANGE;z<=RANGE;z+=2*RANGE){
@@ -278,13 +327,20 @@ public final class WireMapRenderer {
             line(x,y,u,v,3,BLACK);
             line(x,y,u,v,1.35f,color);
         }
-        void contact(float x,float y,float z,LivingEntity actor){
-            float px=sx(x,z),py=sy(x,y,z);
+        void contact(float px,float py,float x,float y,float z,LivingEntity actor){
             boolean helper=actor instanceof SupporterEntity,player=actor instanceof PlayerEntity;
             boolean hostile=actor instanceof HostileEntity;
             int color=helper?0xffffda4c:player?0xff64ffb7:hostile?0xffff665c:0xffa4bac8;
             float r=helper?3.7f:hostile||player?3:2;
-            if(Math.abs(cosPitch)>.2f)line(px,py,px,sy(x,floor,z),.75f,0x65000000|(color&0xffffff));
+            float dy=y-focusY;
+            if(Math.abs(cosPitch)>.2f)line(px,py,px,sy(x,focusY,z),.75f,0x85000000|(color&0xffffff));
+            // In plan view the height line collapses. Preserve signed altitude.
+            if(Math.abs(dy)>=1.5f) {
+                float sign=dy>0?-1:1;
+                float tip=py+sign*(r+4);
+                outline(px-2,tip-sign*2,px,tip,color);
+                outline(px+2,tip-sign*2,px,tip,color);
+            }
             if(hostile){
                 outline(px-r,py+r,px,py-r,color);
                 outline(px,py-r,px+r,py+r,color);
@@ -338,7 +394,7 @@ public final class WireMapRenderer {
             for(int i=0;i<(report?60:20);i++){
                 if(i==20 || i==40)bx=Math.round(MathHelper.clamp(tx+(i==20?22:-22),left+7,right-7));
                 int row=by+((i%20+1)/2)*(i%2==0?-14:14);
-                if(report && (row>bottom-25 || mode==1 && row<top+21 && bx>right-75))continue;
+                if(mode==1 && row<top+21 && bx>right-75)continue;
                 if(row<top+7 || row>bottom-7 || Math.abs(px-bx)<15 && Math.abs(py-row)<15)continue;
                 if(Math.abs(goalX-bx)<15 && Math.abs(goalY-row)<15)continue;
                 boolean blocked=false;

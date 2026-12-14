@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.client.screen;
 
+import com.terminaldetector.drmd.client.DescentClientState;
+import com.terminaldetector.drmd.client.flight.ShipAttitudeClient;
 import com.terminaldetector.drmd.client.input.DescentKeybinds;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import net.minecraft.client.gui.tooltip.Tooltip;
@@ -175,9 +177,29 @@ public final class SubspaceScreen extends Screen {
         line(ctx,course,x,top+55,w,PINK);
         line(ctx,nav("range",Math.round(delta.length()),dy>0?"+"+dy:dy),x,top+72,w,WHITE);
         ctx.fill(x,top+89,right-10,top+90,0xff285260);
-        line(ctx,Text.literal("X   "+target.getX()),x,top+99,w,WHITE);
-        line(ctx,Text.literal("Y   "+target.getY()),x,top+117,w,WHITE);
-        line(ctx,Text.literal("Z   "+target.getZ()),x,top+135,w,WHITE);
+        boolean plot=DescentClientState.enabled && w>=118;
+        int span=plot?w-53:w;
+        line(ctx,Text.literal("X   "+target.getX()),x,top+99,span,WHITE);
+        line(ctx,Text.literal("Y   "+target.getY()),x,top+117,span,WHITE);
+        line(ctx,Text.literal("Z   "+target.getZ()),x,top+135,span,WHITE);
+        if(plot) flightBearing(ctx,x+w-24,top+115,Vec3d.ofCenter(target).subtract(client.player.getEyePos()));
+    }
+
+    // Orthographic sight in the pilot's frame. A target exactly aft has
+    // the same projection as one dead ahead, so always show the hemisphere.
+    private void flightBearing(DrawContext ctx,int x,int y,Vec3d offset){
+        if(offset.lengthSquared()<1e-6)return;
+        var frame=ShipAttitudeClient.get();
+        Vec3d unit=offset.normalize();
+        boolean aft=unit.dotProduct(frame.forward())<0;
+        int color=aft?PINK:GREEN;
+        int u=x+(int)Math.round(15*unit.dotProduct(frame.right()));
+        int v=y-(int)Math.round(15*unit.dotProduct(frame.up()));
+        ctx.fill(x-18,y-18,x+19,y+19,0xff102c39);
+        ctx.fill(x-17,y,x+18,y+1,0xff407687);
+        ctx.fill(x,y-17,x+1,y+18,0xff407687);
+        ctx.fill(u-2,v-2,u+3,v+3,0xff000000|color);
+        line(ctx,label(aft?"behind":"ahead"),x-20,y+21,44,color);
     }
 
     private void line(DrawContext ctx,Text message,int x,int y,int span,int color){

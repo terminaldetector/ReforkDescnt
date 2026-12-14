@@ -150,15 +150,19 @@ public final class WireMapScreen extends Screen {
         if(chart!=null)mapTop+=chartLegend(ctx,chart,mapTop);
         var intel=IntelSync.pin(world);
         if(intel!=null)mapTop+=reportStrip(ctx,intel,mapTop);
-        int mapHeight=height-46-mapTop;
-        if(survey.origin()!=null)
-            renderer.draw(ctx,client,survey,9,mapTop,width-18,mapHeight,yaw,pitch,zoom,slice,mode,waypoint,chart,intel==null?null:intel.pos());
+        // Keep the legend outside the projection. A southbound destination
+        // or a low contact should never be hidden beneath the module labels.
+        int mapHeight=height-63-mapTop;
+        int mapBottom=mapTop+mapHeight;
+        ctx.fill(9,mapBottom,width-9,mapBottom+1,0xff264858);
+        renderer.draw(ctx,client,survey,9,mapTop,width-18,mapHeight,yaw,pitch,zoom,slice,mode,
+                waypoint,chart,intel==null?null:intel.pos(),delta);
         int progress=survey.progress();
         if(progress<100){
             ctx.fill(8,44,8+(width-16)*progress/100,46,0xff58e2ea);
             if(waypoint==null)ctx.drawTextWithShadow(textRenderer,label("scanning",progress),15,mapTop+7,0x8acee9);
         }
-        if(mode==1 && survey.origin()!=null){
+        if(mode==1 && survey.progress()>0){
             right(ctx,"Y "+(MathHelper.floor(survey.origin().y)+slice),width-15,mapTop+7,0xd4fbff);
         }
         String status=Math.round(zoom*100)+"%";
@@ -166,12 +170,23 @@ public final class WireMapScreen extends Screen {
         legend(ctx,height-59);
         ctx.drawText(textRenderer,label(mode==1?"cut":"controls"),9,height-40,0xa7c9d6,false);
         super.render(ctx,mx,my,delta);
+        if(mx<9 || mx>=width-9 || my<mapTop || my>=mapBottom)return;
         if(chart!=null || intel!=null){
             var mark=renderer.hovered(mx,my);
             if(mark!=null){
                 var pos=mark==Landmark.INTEL && intel!=null?intel.pos():chart==null?null:mark.at(chart);
                 if(pos!=null)ctx.drawTooltip(textRenderer,label("chart.position",mark.code,pos.getX(),pos.getY(),pos.getZ(),
                         Math.round(pilot.getPos().distanceTo(mark==Landmark.INTEL?WireMapRenderer.destination(pos):Vec3d.ofCenter(pos)))),mx,my);
+                return;
+            }
+        }
+        if(mode==2){
+            var actor=renderer.hoveredContact(mx,my);
+            if(actor!=null){
+                var offset=actor.getLerpedPos(delta).subtract(pilot.getLerpedPos(delta));
+                long dy=Math.round(offset.y);
+                var range=label("report.range",Math.round(offset.length()),dy>0?"+"+dy:Long.toString(dy));
+                ctx.drawTooltip(textRenderer,Text.empty().append(actor.getDisplayName()).append("  ").append(range),mx,my);
             }
         }
     }
