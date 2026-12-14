@@ -1,6 +1,6 @@
 
 > test
-> node tests/check.js && node tests/play.js && node tests/route.js
+> node tests/check.js && node tests/play.js && node tests/route.js && node tests/systems.js && node tests/depth.js
 
 PASS rotated DDA, empty gap, 8-chunk breach, collision, restore, undo, lab
 PASS boarding, walking, lunar slot clearance, AI OFF, god mode, walker damage
@@ -19,17 +19,43 @@ PASS detached beam and undo
 50.23 10   Возрождение • Кальдера [ 0.25, 82.1, 11 ] 100
 51.43 11   Возврат к астероиду [ 0.25, 81.97, 10.98 ] 100
 69.20 12   Пролом и перехватчик сохранились [ 190.18, 216.18, -259.79 ] 74
-PASS route and reload, save bytes 40313
+PASS route and reload, save bytes 40390
 PASS glider clearance across restored bore
-npm notice
-npm notice New major version of npm available! 11.19.1 -> 12.2.3
-npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
-npm notice To update run: npm install -g npm@12.2.3
-npm notice
+PASS portal roundtrip, roll, momentum, blocked exit, occlusion, grab in both directions
+PASS volume brush, material hardness, remote slice and undo, 500+ voxel fragment
+PASS extension state, oriented gravity, octree skips and 128-body BVH
+PASS JSON, compressed NBT, MicroGrid, VOX and invalid shape rejection
+0.00 01   Верфь • сквозной вид [ '0.0', '178.0', '-130.0' ]
+1.30 02   Нова • выстрел сквозь портал [ '0.0', '178.0', '-130.0' ]
+2.90 03   Контейнер • перенос импульса [ '0.0', '178.0', '-130.0' ]
+4.88 04   Переход • поворот на 90° [ '0.0', '178.0', '-130.0' ]
+8.32 05   Резак • точечный вырез [ '84.3', '178.0', '-149.0' ]
+8.92 06   Нова • разрушение переборки [ '84.4', '178.0', '-149.0' ]
+10.07 07   Выход из отсека [ '84.4', '178.0', '-149.0' ]
+12.57 08   Верфь • внешний корпус [ '106.9', '178.0', '-149.0' ]
+PASS procedural seed and trial, restored breach through two bulkheads
+PASS microscope replay, 14-leaf cut and undo to 12 leaves after reload
+PASS L1..12 sparse removal, exact volume, DDA, collision, restore and coalescence
+PASS L12 additive brush across chunk boundaries, undo, atomic rejection over 65000 nodes
+
+WebGL 2 / tests/gpu.html
 PASS nearest of rotated bodies
 PASS no voxel uploads on clean frame
 PASS one edit uploads only eight dirty chunks
 PASS CPU ray and collision agree
 PASS undo on GPU
 PASS breach after restore
-PASS single HTML startup, menu, lab edit, localStorage reload, spawn, undo, replay
+PASS 128-body BVH and view into rotated portal
+PASS remote edit updates four pages through portal
+PASS foreground occludes portal on GPU and CPU
+PASS one level-12 leaf on CPU and GPU
+PASS level-12 excavation, one dirty brick
+PASS skip empty octants to one solid leaf
+PASS detail pool reclamation
+
+Chromium / build/Vektor.html
+PASS packaged HTML and BodyShapeCodec file import, undo
+PASS export of vault through linked portal 922752
+PASS L12 via zoom button, cut through portal and browser reload
+PASS Nova through portal, trial isolation, restored breach 12
+PASS seed replacement, no browser errors

@@ -161,6 +161,29 @@
     [hidden] {
       display: none !important;
     }
+    #seed {
+      font: 600 14px monospace;
+      color: #86ffe6;
+      background: #101c2f;
+      border: 1px solid #33425a;
+      min-width: 118px;
+      padding: 10px 6px;
+    }
+    #openFile {
+      flex: 2;
+    }
+    .items button {
+      padding: 10px 8px;
+    }
+    #orb {
+      color: #ff93b9;
+    }
+    #arsenal {
+      color: #ffdc81;
+    }
+    #brush {
+      margin-top: 11px;
+    }
   </style>
   <canvas id="view"></canvas
   ><canvas id="hud"></canvas>
@@ -174,24 +197,74 @@
       ><button id="help">Управление</button>
     </section>
     <div id="createPane">
+      <div class="row"><button id="arsenal">5　Резак</button><button id="orb">6　Нова</button></div>
+      <h2>ГЛУБИНА ВОКСЕЛЕЙ</h2>
+      <div class="row">
+        <select id="depth" aria-label="Глубина вокселей">
+          <option value="0">0　Базовая　×1</option>
+          <option value="1">1　Детальная　×2</option>
+          <option value="2">2　Детальная　×4</option>
+          <option value="3">3　Детальная　×8</option>
+          <option value="4">4　Детальная　×16</option>
+          <option value="5">5　Точная　×32</option>
+          <option value="6">6　Точная　×64</option>
+          <option value="7">7　Точная　×128</option>
+          <option value="8">8　Точная　×256</option>
+          <option value="9">9　Микро　×512</option>
+          <option value="10">10　Микро　×1024</option>
+          <option value="11">11　Микро　×2048</option>
+          <option value="12">12　Экстрим　×4096</option></select
+        ><button id="magnify">Лупа · M</button>
+      </div>
+      <h2>КИСТЬ / <span id="diameter">1</span> ВОКС.</h2>
+      <div class="row">
+        <select id="form">
+          <option value="sphere">Сфера</option>
+          <option value="box">Куб</option></select
+        ><button id="paint">Постройка</button>
+      </div>
+      <input id="brush" type="range" min="0" max="8" value="0" aria-label="Радиус кисти" />
       <h2>МАТЕРИАЛЫ</h2>
       <div class="items" id="materials"></div>
       <h2>ОБЪЕКТЫ</h2>
       <div class="items" id="objects"></div>
-      <p>Объект появится у прицела. Для пары разместите два кольца в разных местах.</p>
+      <div class="row">
+        <button id="openFile">Импорт NBT / VOX / JSON</button>
+        <select id="scale" aria-label="Размер вокселя">
+          <option value=".1">10 см</option>
+          <option value=".2" selected>20 см</option>
+          <option value=".5">50 см</option>
+          <option value="1">1 м</option>
+        </select>
+      </div>
+      <div class="row"><button id="export">Экспорт цели в VOX · O</button></div>
+      <input hidden type="file" id="file" accept=".json,.nbt,.gz,.vox" />
       <div class="row"><button id="undo">↶ Отменить · Z</button><button id="save">Сохранить · K</button></div>
     </div>
     <div id="settingsPane" hidden>
       <h2>СЦЕНА</h2>
-      <div class="row"><button id="orbit">Орбита</button><button id="lab">Лаборатория</button></div>
+      <div class="row">
+        <button id="foundry">Верфь</button><button id="orbit">Орбита</button
+        ><button id="lab">Лаборатория</button>
+      </div>
+      <div id="seedRow">
+        <h2>ГЕНЕРАЦИЯ / SEED</h2>
+        <div class="row">
+          <input id="seed" type="number" min="0" max="4294967295" aria-label="Seed" /><button id="random">
+            Случайный</button
+          ><button id="generate">Создать</button>
+        </div>
+      </div>
       <div id="labTools" hidden>
         <div class="row">
           <button id="cam">Камера A/B</button><button id="before">До</button><button id="after">После</button>
         </div>
       </div>
+      <h2>ПОВТОРЫ И СБРОС</h2>
       <div class="row">
-        <button id="replay">▶ Повтор маршрута</button><button id="reset">Сбросить сцену</button>
+        <button id="replay">Полёт</button><button id="trial">Порталы</button><button id="micro">Микро</button>
       </div>
+      <div class="row"><button id="reset">Сбросить сцену</button></div>
       <h2>ИЗОБРАЖЕНИЕ</h2>
       <div class="row"><button id="profile">Профиль</button><button id="nav">Метки</button></div>
       <div class="row">
@@ -232,10 +305,22 @@
         <dd>ЛКМ снять, ПКМ поставить</dd>
         <dt>4</dt>
         <dd>ЛКМ взять или отпустить, ПКМ бросить</dd>
+        <dt>5 / 6</dt>
+        <dd>Лучевой резак / плазменная сфера</dd>
+        <dt>[ / ]</dt>
+        <dd>Глубина 0–12, также Shift + колесо</dd>
+        <dt>M</dt>
+        <dd>Лупа на поверхности под прицелом</dd>
+        <dt>B / T</dt>
+        <dd>Форма кисти / режим покраски</dd>
+        <dt>O</dt>
+        <dd>Экспорт цели в VOX</dd>
+        <dt>J</dt>
+        <dd>Скрыть интерфейс</dd>
         <dt>R + мышь</dt>
         <dd>Поворот в захвате</dd>
         <dt>Колесо</dt>
-        <dd>Дистанция захвата</dd>
+        <dd>Размер кисти или дистанция захвата</dd>
         <dt>G / Delete</dt>
         <dd>Заморозить / удалить</dd>
         <dt>Z / K</dt>
@@ -295,7 +380,141 @@ function noise(x, y, z, seed = 0) {
 }
 
 
+// world/detail.js
+
+const DETAIL_BITS = 12,
+  NODE_LIMIT = 65000
+// Persistent sparse octrees. A numeric leaf fills its entire volume.
+// An edit only clones the path to one leaf, and uniform siblings coalesce.
+const stats = new WeakMap()
+function summary(tree, palette) {
+  if (typeof tree === 'number') return { m: tree, n: 0, density: palette[tree][3] }
+  if (stats.has(tree)) return stats.get(tree)
+  const s = { m: 0, n: 1, density: 0 }
+  for (const child of tree) {
+    const v = summary(child, palette)
+    s.m ||= v.m
+    s.n += v.n
+    s.density += v.density / 8
+  }
+  stats.set(tree, s)
+  return s
+}
+function writeLeaf(tree, x, y, z, depth, material, paint = false) {
+  if (!depth) {
+    if (paint && Array.isArray(tree)) return merge(tree.map((t) => writeLeaf(t, x, y, z, 0, material, true)))
+    if (paint ? !tree : material && tree) return tree
+    return material
+  }
+  const half = 1 << (depth - 1),
+    index = +!!(x & half) + 2 * !!(y & half) + 4 * !!(z & half)
+  const list = Array.isArray(tree) ? tree.slice() : Array(8).fill(tree)
+  const old = list[index]
+  list[index] = writeLeaf(old, x, y, z, depth - 1, material, paint)
+  if (list[index] === old) return tree
+  return merge(list)
+}
+function merge(list) {
+  return typeof list[0] === 'number' && list.every((v) => v === list[0]) ? list[0] : list
+}
+function leafAt(tree, cell, p) {
+  let min = cell,
+    size = 1
+  while (Array.isArray(tree)) {
+    size *= 0.5
+    const x = +(p[0] >= min[0] + size),
+      y = +(p[1] >= min[1] + size),
+      z = +(p[2] >= min[2] + size)
+    tree = tree[x + 2 * y + 4 * z]
+    min = add(min, mul([x, y, z], size))
+  }
+  return { min, size, m: tree }
+}
+function walkLeaves(tree, min, edge, callback) {
+  if (!Array.isArray(tree)) {
+    if (tree) callback(min, edge, tree)
+    return
+  }
+  const r = edge * 0.5
+  for (let i = 0; i < 8; i++)
+    if (tree[i]) walkLeaves(tree[i], add(min, [(i & 1) * r, ((i >> 1) & 1) * r, (i >> 2) * r]), r, callback)
+}
+function contactTree(tree, min, edge, p, r) {
+  if (!tree) return
+  const d = sub(
+      p,
+      p.map((x, j) => clamp(x, min[j], min[j] + edge)),
+    ),
+    l = len(d)
+  if (l >= r) return
+  if (typeof tree === 'number') {
+    if (l > 0) return { n: mul(d, 1 / l), depth: r - l }
+    const gaps = p.map((v, i) => Math.min(v - min[i], min[i] + edge - v))
+    const j = gaps.indexOf(Math.min(...gaps)),
+      n = [0, 0, 0]
+    n[j] = p[j] < min[j] + edge * 0.5 ? -1 : 1
+    return { n, depth: r + gaps[j] }
+  }
+  let best
+  const s = edge * 0.5
+  for (let i = 0; i < 8; i++)
+    if (tree[i]) {
+      const h = contactTree(tree[i], add(min, [(i & 1) * s, ((i >> 1) & 1) * s, (i >> 2) * s]), s, p, r)
+      if (h && (!best || h.depth > best.depth)) best = h
+    }
+  return best
+}
+function brushCenter(hit, depth) {
+  const scale = 1 << depth
+  const local = hit.b.local(hit.point)
+  return local.map((x, i) => Math.floor((x - hit.n[i] * 1e-8) * scale))
+}
+function refineBrush(hit, depth, size, shape, material, paint) {
+  const b = hit.b,
+    scale = 1 << depth,
+    map = new Map()
+  const aim = brushCenter(hit, depth)
+  const center = material && !paint ? add(aim, mul(hit.n, size + 1)) : aim
+  for (let i = -size; i <= size; i++)
+    for (let j = -size; j <= size; j++)
+      for (let k = -size; k <= size; k++) {
+        if (shape === 'sphere' && i * i + j * j + k * k > (size + 0.25) ** 2) continue
+        const p = add(center, [i, j, k]),
+          cell = p.map((u) => u >> depth)
+        if (cell.some((v) => v < -128 || v > 127)) continue
+        const id = cell[0] + 256 * cell[1] + 65536 * cell[2]
+        const old = map.get(id)?.[3] ?? b.tree(...cell)
+        const next = writeLeaf(old, ...p, depth, material, paint)
+        if (next !== old) map.set(id, [...cell, next])
+      }
+  return [...map.values()]
+}
+
+
+// sim/extensions.js
+// Expose fixed-step hooks without a renderer or a DOM dependency. Persist
+// extension data as JSON on world.components or on individual instances.
+class Extensions {
+  constructor() {
+    this.definitions = new Map()
+    this.models = new Map()
+    this.tools = new Map()
+  }
+  register(id, definition) {
+    if (this.definitions.has(id)) throw Error('Повторная регистрация ' + id)
+    this.definitions.set(id, definition)
+    for (const [k, make] of Object.entries(definition.models || {})) this.models.set(k, make)
+    for (const [k, action] of Object.entries(definition.tools || {})) this.tools.set(k, action)
+    return this
+  }
+  emit(hook, game, payload) {
+    for (const handlers of this.definitions.values()) handlers[hook]?.(game, payload)
+  }
+}
+
+
 // world/grid.js
+
 
 // Albedo in sRGB, resistance, relative density, emission.
 const palette = [
@@ -338,6 +557,7 @@ class Body {
       dirty: new Set(),
       changed: new Set(),
       mass: 0,
+      nodes: 0,
       revision: 0,
       lo: [128, 128, 128],
       hi: [-128, -128, -128],
@@ -353,18 +573,35 @@ class Body {
   get(x, y, z) {
     return valid(x, y, z) ? this.chunks.get(key(x, y, z))?.data[index(x, y, z)] || 0 : 0
   }
+  tree(x, y, z) {
+    if (!valid(x, y, z)) return 0
+    const c = this.chunks.get(key(x, y, z)),
+      j = index(x, y, z)
+    return c?.trees?.get(j) ?? c?.data[j] ?? 0
+  }
   set(x, y, z, m, edit = false) {
     if (!valid(x, y, z)) return
     const k = key(x, y, z),
       i = index(x, y, z)
     let c = this.chunks.get(k)
     const old = c?.data[i] || 0
-    if (old === m) return
+    const previous = c?.trees?.get(i)
+    if ((previous ?? old) === m) return
     if (!c) {
       c = { data: new Uint8Array(4096), count: 0 }
       this.chunks.set(k, c)
     }
-    this.mass += (palette[m][3] - palette[old][3]) * this.s ** 3
+    if (previous || Array.isArray(m)) {
+      const before = summary(previous ?? old, palette),
+        after = summary(m, palette)
+      this.nodes += after.n - before.n
+      this.mass += (after.density - before.density) * this.s ** 3
+      if (Array.isArray(m)) {
+        c.trees ??= new Map()
+        c.trees.set(i, m)
+        m = after.m
+      } else c.trees.delete(i)
+    } else this.mass += (palette[m][3] - palette[old][3]) * this.s ** 3
     c.data[i] = m
     c.count += Number(!!m) - Number(!!old)
     if (!c.count) this.chunks.delete(k)
@@ -406,26 +643,33 @@ function cast(b, p, d, limit = 1e5) {
     end = Math.min(end, Math.max(x, y))
   }
   if (end <= t) return null
-  let cell = add(a, mul(v, t + 1e-6)).map(Math.floor)
+  let cell = add(a, mul(v, t + 1e-8)).map(Math.floor)
   while (t < end) {
     const c = b.chunks.get(key(...cell)),
-      m = c?.data[index(...cell)]
+      idx = index(...cell)
+    const tree = c?.trees?.get(idx)
+    const leaf = tree ? leafAt(tree, cell, add(a, mul(v, t + 1e-8))) : null
+    const m = leaf ? leaf.m : c?.data[idx]
     if (m) {
       const n = [0, 0, 0]
       n[side] = -Math.sign(v[side])
-      return { b, t, m, n, cell, point: add(p, mul(d, t)), normal: rot(b.q, n) }
+      return { b, t, m, n, cell, edge: leaf?.size || 1, point: add(p, mul(d, t)), normal: rot(b.q, n) }
     }
     let next = Infinity
     for (let j = 0; j < 3; j++) {
-      const h = c ? cell[j] + (v[j] > 0) : ((cell[j] >> 4) + (v[j] > 0)) * 16
+      const h = leaf
+        ? leaf.min[j] + (v[j] > 0 ? leaf.size : 0)
+        : c
+          ? cell[j] + (v[j] > 0)
+          : ((cell[j] >> 4) + (v[j] > 0)) * 16
       const u = (h - a[j]) / v[j]
       if (u < next) {
         next = u
         side = j
       }
     }
-    t = Math.max(next, t + 1e-7)
-    cell = add(a, mul(v, t + 1e-6)).map(Math.floor)
+    t = Math.max(next, t + 1e-10)
+    cell = add(a, mul(v, t + 1e-8)).map(Math.floor)
   }
   return null
 }
@@ -451,6 +695,15 @@ function contact(b, p, r) {
     for (let y = Math.floor(a[1] - s); y < a[1] + s; y++)
       for (let z = Math.floor(a[2] - s); z < a[2] + s; z++)
         if (b.get(x, y, z)) {
+          const tree = b.nodes ? b.tree(x, y, z) : null
+          if (Array.isArray(tree)) {
+            const hit = contactTree(tree, [x, y, z], 1, a, s)
+            if (hit && hit.depth > depth) {
+              depth = hit.depth
+              n = hit.n
+            }
+            continue
+          }
           let delta = sub(a, [clamp(a[0], x, x + 1), clamp(a[1], y, y + 1), clamp(a[2], z, z + 1)]),
             l = len(delta)
           if (s - l > depth) {
@@ -463,7 +716,7 @@ function contact(b, p, r) {
 function patch(b, edits) {
   const undo = []
   for (const [x, y, z, m] of edits) {
-    const old = b.get(x, y, z)
+    const old = b.tree(x, y, z)
     if (old !== m && valid(x, y, z)) {
       undo.push([x, y, z, old])
       b.set(x, y, z, m, true)
@@ -473,355 +726,116 @@ function patch(b, edits) {
 }
 
 
-// render/light.js
-const fragment = `#version 300 es
-precision highp float;
-precision highp int;
-precision highp usampler3D;
-precision highp usampler2D;
-out vec4 frag;
-uniform usampler3D pool;
-uniform usampler2D pages;
-uniform vec4 tint[24];
-uniform vec4 origin[40], low[40], high[40];
-uniform mat3 local[40], view;
-uniform int count;
-uniform vec3 sun, zenith, skyColor;
-uniform float air, time;
-uniform vec3 lens;
-
-float hash(vec3 p){
- p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);
-}
-int brick(int id,ivec3 cell){
- ivec3 a=(cell>>4)+8;
- if(any(lessThan(a,ivec3(0)))||any(greaterThan(a,ivec3(15))))return -1;
- return int(texelFetch(pages,ivec2(a.x+a.y*16,a.z+id*16),0).r)-1;
-}
-int sampleCell(int k,ivec3 c){
- ivec3 base=ivec3(k&15,(k>>4)&15,k>>8)*16;
- return int(texelFetch(pool,base+(c&15),0).r);
-}
-float occ(int i,ivec3 c){
- int k=brick(i,c);
- return k<0?0.:float(sampleCell(k,c)>0);
-}
-struct Hit{float t;int i;int m;vec3 n;ivec3 c;vec3 uv;};
-vec3 axisMin(vec3 d){
- return d.x<=min(d.y,d.z)?vec3(1,0,0):d.y<=d.z?vec3(0,1,0):vec3(0,0,1);
-}
-Hit trace(vec3 eye,vec3 rd,float limit,bool shadow){
- Hit best=Hit(limit,-1,0,vec3(0),ivec3(0),vec3(0));
- for(int i=0;i<40;i++){
-  if(i>=count)break;
-  vec3 o=local[i]*(eye-origin[i].xyz)*origin[i].w;
-  vec3 d=local[i]*rd;
-  d=mix(d,vec3(.0000001),lessThan(abs(d),vec3(.0000001)));
-  vec3 r=1./d;
-  vec3 a=(low[i].xyz-o)*r,b=(high[i].xyz-o)*r;
-  vec3 mn=min(a,b),mx=max(a,b);
-  float nearT=max(0.,max(max(mn.x,mn.y),mn.z));
-  float farT=min(best.t*origin[i].w,min(min(mx.x,mx.y),mx.z));
-  if(farT<=nearT)continue;
-  vec3 signD=sign(d),positive=max(signD,0.);
-  vec3 side=axisMin(-mn);
-  // Two-level DDA, t in local cells. Never march by a guessed distance.
-  for(int j=0;j<52;j++){
-   if(nearT>=farT)break;
-   ivec3 c=ivec3(floor(o+d*(nearT+.0006)));
-   ivec3 ch=c>>4;
-   vec3 exitT=(vec3(ch)*16.+positive*16.-o)*r;
-   float end=min(farT,min(exitT.x,min(exitT.y,exitT.z)));
-   int k=brick(i,c);
-   if(k>=0){
-    vec3 steps=(vec3(c)+positive-o)*r;
-    for(int h=0;h<49;h++){
-     if(nearT>=end||any(notEqual(c>>4,ch)))break;
-     int m=sampleCell(k,c);
-     if(m>0){
-      best=Hit(nearT/origin[i].w,i,m,-signD*side,c,clamp(o+nearT*d-vec3(c),0.,1.));
-      if(shadow)return best;
-      farT=-1.;break;
-     }
-     side=axisMin(steps);
-     nearT=dot(steps,side);
-     c+=ivec3(side*signD);
-     steps+=abs(r)*side;
-    }
-   }
-   side=axisMin(exitT);
-   nearT=end;
-  }
- }
- return best;
-}
-float stars(vec3 d,float k){
- vec3 p=d*k;
- float f=hash(floor(p));
- return smoothstep(.975,1.,f)*smoothstep(.3,0.,length(fract(p)-.5));
-}
-vec3 sky(vec3 d){
- float u=dot(d,zenith);
- vec3 space=mix(vec3(.019,.029,.081),vec3(.10,.165,.29),.5+.5*d.y);
- float band=dot(d,normalize(vec3(-.44,1.,.04)))+.045*sin(d.x*14.+d.z*3.);
- space+=vec3(.13,.09,.19)*exp(-9.*abs(band))*(.8+.2*sin(d.x*33.+d.z*8.));
- space+=vec3(.93,.94,1.)*(stars(d,94.)+stars(d,192.)*.7+stars(d,57.)*.8);
- float h=exp(-max(0.,u)*3.2);
- vec3 haze=mix(vec3(.04,.23,.44),skyColor,h);
- float g=max(dot(d,sun),0.);
- return mix(space,haze,air*(.34+.66*h))+vec3(1.,.7,.4)*(pow(g,18.)*.42+pow(g,240.)*.74+smoothstep(.99945,.99955,g)*2.);
-}
-void main(){
- vec2 uv=(gl_FragCoord.xy-.5*lens.xy)/lens.y;
- vec3 rd=view*normalize(vec3(uv*lens.z,-1));
- Hit hit=trace(vec3(0),rd,5000.,false);
- vec3 col;
- if(hit.i<0)col=sky(rd);
- else{
-  int i=hit.i;
-  vec3 n=transpose(local[i])*hit.n;
-  vec3 pt=rd*hit.t;
-  vec4 mat=tint[hit.m];
-  float l=max(dot(n,sun),0.);
-  if(l>0.&&mat.a==0.&&trace(pt+n*(.002/origin[i].w),sun,120.,true).i>=0)l=0.;
-  float ao=1.;
-  vec3 cell=vec3(hit.c);
-  if(hit.t*origin[i].w<100.){
-   ivec3 f=hit.c+ivec3(hit.n);
-   vec3 w=hit.uv-.5;
-   vec3 s=sign(w)*(1.-abs(hit.n));
-   vec3 a=abs(w)*2.;a*=a;
-   if(s.x!=0.)ao-=.20*a.x*occ(i,f+ivec3(s.x,0,0));
-   if(s.y!=0.)ao-=.20*a.y*occ(i,f+ivec3(0,s.y,0));
-   if(s.z!=0.)ao-=.20*a.z*occ(i,f+ivec3(0,0,s.z));
-  }
-  float grain=hash(cell+80.)-.5;
-  float bounce=dot(n,zenith);
-  vec3 ambient=vec3(.43,.48,.64)+vec3(.10,.14,.16)*bounce+max(0.,-bounce)*vec3(.26,.11,.07);
-  vec3 lamp=vec3(.56,.64,.68)*max(0.,dot(-rd,n))/(1.+.037*hit.t*hit.t);
-  vec3 light=ambient+vec3(.72,.60,.42)*l+lamp;
-  col=mat.rgb*light*ao*(1.+grain*.16);
-  col+=vec3(.04,.035,.065)*(1.-l);
-  if(mat.a>0.)col=mat.rgb*1.14+vec3(.04);
-  if(low[i].w>0.)col+=vec3(1.,.19,.1)*low[i].w;
-  float mist=(1.-exp(-.009*hit.t))*air;
-  col=mix(col,skyColor,mist*.67*exp(-max(dot(rd,zenith),0.)*4.));
-  col+=vec3(.14,.22,.33)*(1.-exp(-hit.t*.0014));
- }
- col=min(col,vec3(.80)+.2*(1.-exp(-max(vec3(0.),col-.80)*5.)));col*=1.025-.14*dot(uv,uv);
- frag=vec4(col,1);
-}`
+// sandbox/gravity.js
 
 
-// render/renderer.js
-
-
-
-function matrix(q) {
-  return [...rot(q, X), ...rot(q, Y), ...rot(q, Z)]
-}
-class Renderer {
-  constructor(canvas) {
-    const g = (this.g = canvas.getContext('webgl2', {
-      alpha: false,
-      antialias: false,
-      preserveDrawingBuffer: true,
-    }))
-    if (!g) throw Error('Для запуска нужен WebGL 2')
-    const program = g.createProgram()
-    for (const [type, src] of [
-      [
-        g.VERTEX_SHADER,
-        `#version 300 es
-  void main(){gl_Position=vec4(vec2((gl_VertexID<<1)&2,gl_VertexID&2)*2.-1.,0.,1.);}`,
-      ],
-      [g.FRAGMENT_SHADER, fragment],
-    ]) {
-      const shader = g.createShader(type)
-      g.shaderSource(shader, src)
-      g.compileShader(shader)
-      if (!g.getShaderParameter(shader, g.COMPILE_STATUS)) throw Error(g.getShaderInfoLog(shader))
-      g.attachShader(program, shader)
-    }
-    g.linkProgram(program)
-    if (!g.getProgramParameter(program, g.LINK_STATUS)) throw Error(g.getProgramInfoLog(program))
-    g.useProgram(program)
-    const u = (this.u = (name) => g.getUniformLocation(program, name))
-    g.uniform4fv(
-      u('tint'),
-      palette.flatMap(([_, hex, h, d, e]) =>
-        [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).concat(e || 0),
-      ),
-    )
-    for (const [i, t] of [g.TEXTURE_3D, g.TEXTURE_2D].entries()) {
-      g.activeTexture(g.TEXTURE0 + i)
-      g.bindTexture(t, g.createTexture())
-      for (const f of [g.TEXTURE_MIN_FILTER, g.TEXTURE_MAG_FILTER]) g.texParameteri(t, f, g.NEAREST)
-      if (i) g.texStorage2D(t, 1, g.R16UI, 256, 640)
-      else g.texStorage3D(t, 1, g.R8UI, 256, 256, 256)
-    }
-    g.uniform1i(u('pool'), 0)
-    g.uniform1i(u('pages'), 1)
-    this.reset()
-  }
-  reset() {
-    this.tables = new Map()
-    this.free = Array.from({ length: 4096 }, (_, i) => 4096 - i)
-  }
-  sync(bodies) {
-    const { g, tables, free } = this
-    for (const [b, t] of tables)
-      if (!bodies.includes(b)) {
-        for (const k of t.data) if (k) free.push(k)
-        tables.delete(b)
-      }
-    this.uploads = 0
-    g.activeTexture(g.TEXTURE0)
-    for (const [i, b] of bodies.entries()) {
-      let t = tables.get(b)
-      if (!t) {
-        t = { data: new Uint16Array(4096) }
-        tables.set(b, t)
-        for (const k of b.chunks.keys()) b.dirty.add(k)
-      }
-      let changed = i !== t.i
-      for (const k of b.dirty) {
-        const c = b.chunks.get(k)
-        if (c) {
-          if (!t.data[k]) {
-            if (!free.length) throw Error('Атлас заполнен')
-            t.data[k] = free.pop()
-            changed = true
-          }
-          let a = t.data[k] - 1
-          g.texSubImage3D(
-            g.TEXTURE_3D,
-            0,
-            (a & 15) * 16,
-            ((a >> 4) & 15) * 16,
-            (a >> 8) * 16,
-            16,
-            16,
-            16,
-            g.RED_INTEGER,
-            g.UNSIGNED_BYTE,
-            c.data,
+// Example of a self-contained playable extension. Local +Y is the normal
+// of the lit face. Grab and rotate the plate to change the direction of down.
+const gravityModule = {
+  models: {
+    gravity(p, q) {
+      const b = new Body('gravity', p, 0.15, q)
+      Object.assign(b, { name: 'Гравиплита', frozen: true, fieldRadius: 9, fieldG: 8 })
+      b.box(-8, -2, -8, 8, 1, 8, 8)
+      b.box(-7, 1, -7, 7, 2, 7, 6)
+      for (let x = -7; x < 7; x++)
+        for (let z = -7; z < 7; z++) {
+          const d = Math.hypot(x + 0.5, z + 0.5)
+          if (
+            (d > 5 && d < 6) ||
+            (Math.abs(x + 0.5) < 1 && z < 4) ||
+            (z === Math.floor(Math.abs(x + 0.5)) - 4 && Math.abs(x + 0.5) < 4)
           )
-          this.uploads++
-        } else if (t.data[k]) {
-          free.push(t.data[k])
-          t.data[k] = 0
-          changed = true
+            b.set(x, 1, z, 10)
         }
-      }
-      b.dirty.clear()
-      if (changed) {
-        t.i = i
-        g.activeTexture(g.TEXTURE1)
-        g.texSubImage2D(g.TEXTURE_2D, 0, 0, i * 16, 256, 16, g.RED_INTEGER, g.UNSIGNED_SHORT, t.data)
-        g.activeTexture(g.TEXTURE0)
-      }
-    }
-  }
-  draw(bodies, cam, env) {
-    const { g, u } = this
-    this.sync(bodies)
-    const w = g.canvas.width,
-      h = g.canvas.height
-    g.viewport(0, 0, w, h)
-    g.uniform3f(u('lens'), w, h, 2 * Math.tan((cam.fov * Math.PI) / 360))
-    g.uniform3fv(u('zenith'), env.up)
-    g.uniform3fv(u('sun'), env.sun)
-    g.uniform3fv(u('skyColor'), env.sky)
-    g.uniform1f(u('air'), env.air)
-    g.uniformMatrix3fv(u('view'), false, matrix(cam.q))
-    g.uniform1i(u('count'), bodies.length)
-    g.uniform4fv(
-      u('origin'),
-      bodies.flatMap((b) => [...sub(b.p, cam.p), 1 / b.s]),
-    )
-    g.uniform4fv(
-      u('low'),
-      bodies.flatMap((b) => [...b.lo, b.flash || 0]),
-    )
-    g.uniform4fv(
-      u('high'),
-      bodies.flatMap((b) => [...b.hi, 0]),
-    )
-    g.uniformMatrix3fv(
-      u('local'),
-      false,
-      bodies.flatMap((b) => matrix(inv(b.q))),
-    )
-    g.drawArrays(g.TRIANGLES, 0, 3)
-  }
+      return b
+    },
+  },
+  edited(game, { updates }) {
+    for (const [b] of updates) if (b.kind === 'gravity' && !b.get(0, 1, 0)) b.flash = 1
+  },
 }
 
 
-// world/save.js
+// world/space.js
 
-// RLE of edited chunks only, including tombstones for emptied base chunks.
-function encode(data) {
-  if (!data) return []
-  const runs = []
-  for (let i = 0; i < 4096; ) {
-    let j = i + 1
-    while (j < 4096 && data[j] === data[i]) j++
-    runs.push((j - i) * 256 + data[i])
-    i = j
+
+const BODY_LIMIT = 128,
+  ATLAS_LIMIT = 4096,
+  HOPS = 3
+function room(bodies, extra = 1) {
+  return bodies.length < BODY_LIMIT && bodies.reduce((n, b) => n + b.chunks.size, 0) + extra <= ATLAS_LIMIT
+}
+function linked(bodies) {
+  const rings = bodies.filter((b) => b.kind === 'gate' && b.chunks.size)
+  return rings.length === 2 ? rings : []
+}
+// World-space isometry, including roll. Only equal-size apertures are supported.
+function mapping(src, dst) {
+  const q = quat(dst.q, quat(axis(Y, Math.PI), inv(src.q)))
+  return { q, point: (p) => add(dst.p, rot(q, sub(p, src.p))), direction: (d) => rot(q, d) }
+}
+function crossing(gates, p, d, limit) {
+  let hit = null
+  for (let i = 0; i < gates.length; i++) {
+    const src = gates[i],
+      n = rot(src.q, Z),
+      speed = dot(n, d)
+    if (Math.abs(speed) < 1e-10) continue
+    const t = dot(n, sub(src.p, p)) / speed
+    if (t <= 1e-7 || t > limit) continue
+    const point = add(p, mul(d, t))
+    if (len(sub(point, src.p)) > 8.6 * src.s) continue
+    limit = t
+    const dst = gates[1 - i]
+    hit = { t, point, n, src, dst, map: mapping(src, dst) }
   }
-  return runs
+  return hit
 }
-function save(world) {
-  return JSON.stringify({
-    format: 1,
-    seed: world.seed,
-    objects: world.bodies.map((b) => {
-      const { chunks, dirty, changed, lo, hi, mass, revision, ...state } = b
-      return {
-        state,
-        delta: Array.from(b.baseId != null ? changed : chunks.keys(), (k) => [
-          k,
-          encode(chunks.get(k)?.data),
-        ]),
-      }
-    }),
-  })
-}
-function restore(factory, str) {
-  const { format, seed, objects } = JSON.parse(str)
-  if (format !== 1) throw Error('Формат сохранения')
-  const world = factory(seed),
-    originals = world.bodies
-  world.bodies = objects.map(({ state, delta }) => {
-    const b = Object.assign(
-      originals.find((x) => state.baseId != null && x.baseId === state.baseId) || new Body(state.kind),
-      state,
-    )
-    for (const [k, runs] of delta) {
-      let i = 0
-      const [x, y, z] = base(k)
-      for (const run of runs.length ? runs : [4096 * 256]) {
-        const end = i + (run >> 8)
-        for (; i < end; i++) b.set(x + (i & 15), y + ((i >> 4) & 15), z + (i >> 8), run & 255, true)
-      }
-      b.changed.add(k)
-    }
-    return b
-  })
-  return world
+// One optical path for editing, line-of-fire, projectiles and the grab tool.
+function pathRay(bodies, p, d, limit = 120, skip) {
+  const gates = linked(bodies),
+    segments = []
+  let travelled = 0,
+    turn = [0, 0, 0, 1]
+  for (let i = 0; i <= HOPS; i++) {
+    const gate = i < HOPS ? crossing(gates, p, d, limit) : null
+    const hit = ray(bodies, p, d, gate?.t ?? limit, skip)
+    const t = hit?.t ?? gate?.t ?? limit
+    const end = add(p, mul(d, t))
+    segments.push({ p, end })
+    travelled += t
+    if (hit || !gate)
+      return { hit: hit && { ...hit, t: travelled, d, turn, segments }, segments, end, d, turn }
+    limit -= t
+    turn = quat(gate.map.q, turn)
+    d = gate.map.direction(d)
+    p = gate.map.point(end)
+  }
 }
 
 
 // sim/physics.js
 
 
+
+
 const dt = 1 / 90
-function field(bodies, p) {
+function field(bodies, p, skip) {
   let g = 0,
     up = Y,
     body,
     air = 0
+  let plate
+  for (const b of bodies) {
+    if (!b.fieldRadius || b === skip || !b.get(0, 1, 0)) continue
+    const radius = len(sub(p, b.p))
+    if (radius < b.fieldRadius && (!plate || radius < plate.radius)) plate = { b, radius }
+  }
+  if (plate) {
+    const { b, radius } = plate
+    return { g: b.fieldG * clamp((b.fieldRadius - radius) / 1.5, 0, 1), up: rot(b.q, Y), body: b, air: 0 }
+  }
   for (const b of bodies) {
     if (b.flat) return { g: b.flat, up: Y, body: b, air: 1 }
     if (!b.g) continue
@@ -851,6 +865,19 @@ function skin(b) {
         const u = x + (i & 15),
           v = y + ((i >> 4) & 15),
           w = z + (i >> 8)
+        const tree = c.trees?.get(i)
+        if (tree) {
+          walkLeaves(tree, [u, v, w], 1, (min, size) => {
+            const pt = mul(
+              min.map((t) => t + size * 0.5),
+              b.s,
+            )
+            pt.edge = size
+            points.push(pt)
+            radius = Math.max(radius, len(pt) + b.s * size * 0.9)
+          })
+          continue
+        }
         if (
           b.get(u - 1, v, w) &&
           b.get(u + 1, v, w) &&
@@ -886,23 +913,26 @@ function touch(obj, other) {
   let best = null
   for (const pt of points) {
     const r = rot(obj.q, pt),
-      h = contact(other, add(obj.p, r), obj.s * 0.51)
+      h = contact(other, add(obj.p, r), obj.s * 0.51 * (pt.edge || 1))
     if (h && (!best || h.depth > best.depth)) best = { ...h, r }
   }
   return best
 }
 function fits(bodies, obj) {
-  return !bodies.some((b) => b !== obj && touch(obj, b))
+  return !bodies.some((b) => b !== obj && !b.projectile && touch(obj, b))
 }
 function integrate(bodies, obj, dt, up, driven = false) {
   const steps = Math.max(1, Math.ceil((len(obj.v) * dt) / (obj.walk ? 0.22 : obj.s * 0.42)))
+  const gates = linked(bodies)
   if (obj.walk) obj.up = up
   obj.grounded = false
   for (let i = 0; i < steps; i++) {
     const prev = obj.p
     obj.p = add(obj.p, mul(obj.v, dt / steps))
     if (len(obj.w) > 0.001) obj.q = quat(axis(obj.w, (len(obj.w) * dt) / steps), obj.q)
+    if (gates.length && obj.kind !== 'gate') transit(bodies, obj, prev, gates)
     for (const other of bodies) {
+      if (other.projectile) continue
       if (other === obj) continue
       const h = touch(obj, other)
       if (!h) continue
@@ -923,9 +953,7 @@ function integrate(bodies, obj, dt, up, driven = false) {
         const j = -speed * (driven ? 1 : 1.28) * ratio
         obj.v = add(obj.v, mul(n, j))
         if (movable) {
-          other.sleep = false
-          other.quiet = 0
-          other.v = sub(other.v, mul(n, (j * obj.mass) / other.mass))
+          pushAt(other, r ? add(obj.p, r) : obj.p, mul(n, -j * obj.mass))
         }
         if (!driven && r) obj.w = add(mul(obj.w, 0.86), mul(cross(r, n), j * 0.25))
       }
@@ -973,226 +1001,50 @@ function movePlayer(actor, bodies, input, f) {
   integrate(bodies, actor, dt, up, true)
 }
 
-
-// sandbox/lab.js
-
-
-// Rebuilt from measurements in HybridRenderCheck, origin (14,201,14).
-function lab(seed = 701) {
-  const b = new Body('stand', [0, 0, 0], 0.25)
-  Object.assign(b, { fixed: true, baseId: 0, flat: 8, name: 'Стенд' })
-  b.box(-48, -4, -36, 56, 0, 44, 7)
-  function block(x, y, z, m) {
-    b.box(x * 4, y * 4, z * 4, x * 4 + 4, y * 4 + 4, z * 4 + 4, m)
+// A rigid cluster crosses as a unit at its pivot. A blocked exit rejects the
+// crossing before it can move any material into a wall.
+function transit(bodies, obj, old, gates = linked(bodies)) {
+  const delta = sub(obj.p, old),
+    travel = len(delta)
+  if (!gates.length || travel < 1e-10) return false
+  const h = crossing(gates, old, mul(delta, 1 / travel), travel)
+  if (!h) return false
+  const dst = h.map.point(obj.p),
+    q = quat(h.map.q, obj.q)
+  const test = Object.assign(Object.create(Object.getPrototypeOf(obj)), obj, { p: dst, q })
+  if (obj.walk) test.up = h.map.direction(obj.up || Y)
+  if (
+    !fits(
+      bodies.filter((b) => b !== obj),
+      test,
+    )
+  ) {
+    obj.p = old
+    obj.v = sub(obj.v, mul(h.n, 1.05 * dot(obj.v, h.n)))
+    return false
   }
-  for (const c of [-6, 6])
-    for (let x = -4; x <= 4; x++)
-      for (let z = -4; z <= 4; z++)
-        for (let y = 0; y < 5 - Math.max(Math.abs(x), Math.abs(z)); y++) block(c + x, y, z - 1, 1)
-  block(6, 2, 4, 1)
-  for (let y = 0; y < 4; y++) block(11, y, 0, 5)
-  for (const x of [-4, -2]) {
-    block(x, 1, 5, x === -4 ? 17 : 5)
-    for (let i = 0; i < 4; i++)
-      for (let j = 0; j < 4; j++)
-        for (let k = 0; k < 4; k++)
-          if (Math.hypot(i - 3.1, j - 2.7, k - 3.1) < 1.8) b.set(x * 4 + i, 4 + j, 20 + k, 0)
+  obj.p = dst
+  obj.q = q
+  obj.v = add(h.dst.v, h.map.direction(sub(obj.v, h.src.v)))
+  obj.w = h.map.direction(obj.w)
+  if (obj.walk) {
+    obj.up = test.up
+    obj.lastUp = field(bodies, dst).up
   }
-  return {
-    seed,
-    bodies: [b],
-    start: [0, 9.62, 15],
-    q: axis(X, (-28 * Math.PI) / 180),
-    fov: 77.2,
-    sun: unit([-0.38, 1, 0.25]),
-    sky: [0.69, 0.81, 1],
-    air: 1,
-    nav: [],
-  }
+  obj.onFloor = false
+  obj.grounded = false
+  obj.transits = (obj.transits || 0) + 1
+  return true
 }
-function labCut(b, after = true) {
-  const edits = []
-  for (let i = 0; i < 8; i++)
-    for (let j = 0; j < 4; j++)
-      for (let k = 0; k < 4; k++) {
-        const m = i >= 4 ? (after ? 5 : 0) : after && Math.hypot(i - 1.5, j - 1.5, k - 3.3) < 2 ? 0 : 1
-        edits.push([24 + i, 8 + j, 16 + k, m])
-      }
-  return patch(b, edits)
-}
-
-
-// sandbox/orbit.js
-
-
-function planet(seed) {
-  const b = new Body('planet')
-  Object.assign(b, { fixed: true, radius: 80, g: 10, name: 'Кальдера', atmo: 1 })
-  for (let x = -88; x < 88; x++)
-    for (let z = -88; z < 88; z++) {
-      const u = x + 0.5,
-        v = z + 0.5
-      const waves =
-        3 * Math.sin(u * 0.19 + v * 0.08) +
-        2 * Math.cos(v * 0.31 - u * 0.11) +
-        1.5 * Math.sin(u * 0.52 + v * 0.24)
-      const ravine = Math.max(0, 1 - Math.abs(u + 14 + Math.sin(v * 0.2) * 3) / 5)
-      const mesa = Math.max(0, 1 - Math.hypot(u - 14, v + 22) / 17)
-      const ridge = Math.max(0, 1 - Math.hypot(u + 31, v + 22) / 15)
-      const r = 79 + waves * 0.62
-      const r2 = r * r - u * u - v * v
-      if (r2 < 0) continue
-      const bottom = Math.floor(-Math.sqrt(r2))
-      const top = Math.round(-bottom - 18 * ravine + mesa * 25 + ridge * 22)
-      for (let y = bottom; y < top; y++) {
-        let f = noise(x, y, z, seed),
-          h = top - y
-        let band = Math.sin(0.8 * y + 0.7 * Math.sin(u * 0.32) + v * 0.06)
-        let m =
-          h <= 2
-            ? f < 0.19
-              ? 3
-              : 4
-            : h < 14
-              ? band > 0.45
-                ? 3
-                : band < -0.45
-                  ? 5
-                  : 20
-              : f < 0.05
-                ? 14
-                : band > 0.5
-                  ? 2
-                  : 1
-        b.set(x, y, z, m)
-      }
-    }
-  // Pad and runway, inset landing lights, chevrons, pylons.
-  b.box(-10, 74, -9, 10, 80, 17, 6)
-  b.box(-10, 80, -9, 10, 87, 17, 0)
-  for (let x = -10; x < 10; x++)
-    for (let z = -9; z < 17; z++) {
-      const u = Math.abs(x + 0.5),
-        v = Math.abs(z - 6)
-      let m = (x + 10) % 5 === 0 || (z + 10) % 6 === 0 ? 8 : 6
-      if (u === 8.5) m = z % 4 ? 7 : 10
-      if (u === 9.5) m = z & 2 ? 8 : 9
-      if ((u === 6.5 && v < 6) || (v === 6 && u < 7)) m = 7
-      if (u < 4 && (z === Math.floor(u) - 5 || z === Math.floor(u) - 4)) m = 9
-      if ((v < 3 && u === 2.5) || (v === 0 && u < 3)) m = 7
-      b.set(x, 79, z, m)
-    }
-  for (const i of [-10, 9])
-    for (const k of [-8, 14]) {
-      b.box(i, 80, k, i + 1, 83, k + 1, 8)
-      b.set(i, 81, k, 9)
-      b.set(i, 83, k, 10)
-    }
-  // Industrial outcrop with a 90 degree bend and alternating restrictions.
-  b.box(8, 75, -31, 22, 89, -14, 2)
-  b.box(10, 78, -30, 19, 86, -7, 0)
-  b.box(14, 78, -29, 41, 86, -21, 0)
-  for (let z = -28; z <= -13; z += 5) {
-    b.box(9, 77, z, 20, 87, z + 1, 8)
-    b.box(10, 78, z, 19, 86, z + 1, 0)
-    for (let x of [9, 19]) {
-      b.box(x, 78, z, x + 1, 85, z + 1, 9)
-      b.box(x, 80, z + 1, x + 1, 84, z + 2, 10)
-    }
-    b.box(12, 86, z, 17, 87, z + 1, 18)
-  }
-  b.box(10, 78, -19, 13, 86, -18, 6)
-  b.box(16, 78, -19, 19, 86, -18, 6)
-  b.box(22, 78, -29, 23, 80, -21, 6)
-  b.box(22, 83, -29, 23, 86, -21, 6)
-  b.box(10, 87, -14, 19, 89, -13, 7)
-  for (let x = 10; x < 19; x += 2) b.set(x, 87, -13, 9)
-  for (const x of [10, 17]) {
-    b.box(x, 89, -20, x + 2, 97, -18, 8)
-    b.box(x, 93, -20, x + 2, 95, -18, 9)
-    b.box(x, 97, -20, x + 2, 98, -18, 11)
-  }
-  for (let z = -25; z < 0; z++)
-    for (let x = 13; x < 16; x++) b.set(x, 77, z, x === 14 && z % 3 === 0 ? 10 : 8)
-  // Crane on the opposite lip.
-  b.box(-24, 73, -15, -21, 98, -12, 8)
-  for (let y = 80; y < 98; y += 4) b.box(-24, y, -15, -21, y + 2, -12, 9)
-  b.box(-27, 96, -15, -10, 98, -13, 9)
-  b.box(-12, 89, -14, -11, 96, -13, 8)
-  b.set(-12, 88, -14, 17)
-  b.box(-25, 93, -13, -20, 96, -10, 6)
-  b.box(-24, 94, -10, -21, 95, -9, 10)
-  return b
-}
-function moon(seed) {
-  const b = new Body('moon', [4, 218, -412], 1.5)
-  Object.assign(b, { fixed: true, radius: 66, g: 2.4, name: 'Луна' })
-  for (let x = -44; x < 44; x++)
-    for (let y = -44; y < 44; y++)
-      for (let z = -44; z < 44; z++) {
-        const u = x + 0.5,
-          v = y + 0.5,
-          w = z + 0.5,
-          r = Math.sqrt(u * u + v * v + w * w)
-        if (r > 44) continue
-        const basin = Math.hypot(u + 12, v - 8, w - 44)
-        if (basin < 16 || Math.hypot(u - 21, v - 14, w - 33) < 7 || Math.hypot(u + 3, v + 29, w - 35) < 10)
-          continue
-        const f = noise(x, y, z, seed)
-        const grey =
-          Math.sin(u * 0.23 + v * 0.32) + Math.cos(w * 0.43 + u * 0.16) + Math.sin(v * 0.45 + w * 0.17)
-        b.set(x, y, z, basin < 18 ? 13 : r < 39 ? (f < 0.14 ? 14 : 1) : grey + f * 0.79 < -0.18 ? 13 : 12)
-      }
-  b.box(3, -6, 16, 5, 6, 45, 0)
-  b.box(3, -4, 14, 46, 4, 20, 0)
-  for (let z = 20; z <= 42; z += 4) for (let y of [-5, 4]) b.set(2, y, z, 10)
-  for (let x = 7; x < 44; x += 4) b.set(x, 4, 17, 17)
-  return b
-}
-function rock(p, r, seed, i) {
-  const b = new Body('rock', p, 0.8)
-  Object.assign(b, {
-    fixed: true,
-    name: ['Ядро', 'Вертекс', 'Осколок', 'Риф', 'Кварц', 'Фобос'][i],
-    radius: r * 0.8,
-    g: 0.26,
-    w: i === 1 ? [0.03, 0.095, 0] : O,
-  })
-  for (let x = -r; x <= r; x++)
-    for (let y = -r; y <= r; y++)
-      for (let z = -r; z <= r; z++) {
-        let h = noise(x, y, z, seed)
-        let f = Math.sin(x * 0.55 + y * 0.43) + Math.sin(y * 0.6 - z * 0.33) + Math.cos(x * 0.35 - z * 0.58)
-        if (Math.hypot(x * 0.93 + z * 0.2, y * 1.14, z) < r * 0.86 + f * 0.83 + h)
-          b.set(x, y, z, f < -1.35 ? (h > 0.87 ? 10 : 19) : f > 0.98 ? 13 : h > 0.69 ? 2 : 1)
-      }
-  return b
-}
-function orbit(seed = 42017) {
-  const bodies = [
-    planet(seed),
-    moon(seed),
-    ...[
-      [[190, 216, -284], 18],
-      [[-104, 148, -177], 19],
-      [[-64, 157, -206], 9],
-      [[239, 197, -261], 13],
-      [[-101, 161, -216], 11],
-      [[151, 174, -307], 11],
-    ].map(([p, r], i) => rock(p, r, seed, i)),
-  ]
-  bodies.forEach((b, i) => (b.baseId = i))
-  return {
-    seed,
-    bodies,
-    start: [0.25, 82.1, 11],
-    q: axis(X, 0.045),
-    fov: 69,
-    sun: unit([-0.72, 0.74, 0.36]),
-    sky: [1, 0.64, 0.43],
-    air: 0.84,
-    nav: [0, 1, 2, 3],
-  }
+function pushAt(obj, p, impulse) {
+  if (obj.fixed || obj.frozen || obj.mass < 1e-6) return
+  obj.sleep = false
+  obj.quiet = 0
+  const v = mul(impulse, 1 / obj.mass)
+  obj.v = add(obj.v, v)
+  const r2 = Math.max(0.15, skin(obj).radius ** 2)
+  const spin = mul(cross(sub(p, obj.p), impulse), 2.5 / (r2 * obj.mass))
+  obj.w = add(obj.w, mul(spin, Math.min(1, 6 / (len(spin) || 1))))
 }
 
 
@@ -1283,48 +1135,69 @@ function brain(game, b) {
 // sim/fracture.js
 
 
+
 const dirs = [X, Y, Z, ...[X, Y, Z].map((a) => mul(a, -1))]
-// Explore only bounded components adjacent to the cut. A large connected component stays put.
+const packCell = ([x, y, z]) => x + 256 * y + 65536 * z
+// Search the occupied frontier of a cut. Never flood the entire planet.
+// If an exploration reaches its budget it stays anchored. Dynamic bodies
+// retain their largest component even when every component is small.
 function fracture(b, cut, capacity) {
   const found = [],
+    dust = [],
     seen = new Set(),
-    dust = []
-  if (!capacity || !cut.length) return { found, dust }
-  const encode = ([x, y, z]) => x + 256 * y + 65536 * z
-  const candidates = cut.flatMap(([x, y, z]) => dirs.map((d) => add([x, y, z], d)))
-  let budget = 4800
-  for (const start of candidates) {
-    if (!capacity || budget <= 0) break
-    if (!b.get(...start) || seen.has(encode(start))) continue
-    let queue = [start],
-      anchored = false
-    const visit = new Set([encode(start)])
-    for (let i = 0; i < queue.length; i++) {
-      if (queue.length > 220 || --budget < 0) {
-        anchored = true
-        break
-      }
-      for (const d of dirs) {
-        const p = add(queue[i], d),
-          k = encode(p)
-        if (!b.get(...p) || visit.has(k)) continue
-        if (seen.has(k)) {
+    parts = []
+  if (capacity <= 0 || !cut.length) return { found, dust }
+  const maxSize = b.fixed ? 1536 : 4096
+  let budget = 32000,
+    hasRoot = false
+  const original = cut.length
+  outer: for (let j = 0; j < original; j++) {
+    const origin = cut[j]
+    if (b.get(...origin.slice(0, 3))) continue
+    for (const step of dirs) {
+      const start = add(origin, step)
+      if (!b.get(...start) || seen.has(packCell(start))) continue
+      const queue = [start],
+        group = new Set([packCell(start)])
+      let anchored = false,
+        mass = 0
+      for (let i = 0; i < queue.length; i++) {
+        if (queue.length > maxSize || --budget < 0) {
           anchored = true
           break
         }
-        visit.add(k)
-        queue.push(p)
+        const cell = queue[i]
+        mass += b.nodes ? summary(b.tree(...cell), palette).density : palette[b.get(...cell)][3]
+        for (const dir of dirs) {
+          const n = add(cell, dir),
+            k = packCell(n)
+          if (group.has(k) || !b.get(...n)) continue
+          if (seen.has(k)) {
+            anchored = true
+            break
+          }
+          group.add(k)
+          queue.push(n)
+        }
+        if (anchored) break
       }
-      if (anchored) break
+      for (const k of group) seen.add(k)
+      if (anchored) hasRoot = true
+      else parts.push({ queue, mass })
+      if (budget <= 0) break outer
     }
-    for (const k of visit) seen.add(k)
-    if (anchored || queue.length >= 220 || (!b.fixed && queue.length * b.s ** 3 > b.mass * 0.22)) continue
+  }
+  parts.sort((a, b) => b.mass - a.mass)
+  if (!hasRoot && parts.length && (!b.fixed || parts[0].mass * b.s ** 3 >= b.mass * 0.45)) parts.shift()
+  for (const { queue } of parts) {
+    if (found.length >= capacity) break
     const pivot = mul(queue.reduce(add, O), 1 / queue.length).map(Math.round)
     const part = new Body('debris', b.world(pivot), b.s, b.q)
     part.name = 'Обломок'
-    part.v = add(b.v, rot(b.q, [0.23, 0.52, -0.7]))
-    part.w = [0.41, 0.2, -0.18]
-    for (const p of queue) part.set(...sub(p, pivot), b.get(...p))
+    part.v = add(add(b.v, cross(b.w, sub(part.p, b.p))), rot(b.q, [0.23, 0.52, -0.7]))
+    part.w = add(b.w, [0.41, 0.2, -0.18])
+    for (const p of queue) part.set(...sub(p, pivot), b.tree(...p))
+    if (part.revision !== queue.length) continue
     cut.unshift(
       ...patch(
         b,
@@ -1332,12 +1205,187 @@ function fracture(b, cut, capacity) {
       ),
     )
     if (queue.length < 4) dust.push(part.p)
-    else {
-      found.push(part)
-      capacity--
-    }
+    else found.push(part)
   }
   return { found, dust }
+}
+
+
+// sim/destruction.js
+
+
+
+
+
+
+// All edits are in integer local coordinates, accepted as one transaction.
+function brush(hit, size, shape, material, paint = false) {
+  const center = material && !paint ? add(hit.cell, mul(hit.n, size + 1)) : hit.cell
+  const edits = []
+  for (let i = -size; i <= size; i++)
+    for (let j = -size; j <= size; j++)
+      for (let k = -size; k <= size; k++) {
+        if (shape === 'sphere' && i * i + j * j + k * k > (size + 0.25) ** 2) continue
+        const p = add(center, [i, j, k])
+        if (!valid(...p)) continue
+        const occupied = hit.b.get(...p)
+        if (paint ? !occupied : material && occupied) continue
+        if (occupied !== material) edits.push([...p, material])
+      }
+  return edits
+}
+function carve(b, p, radius, d = O, behind = 0, ahead = 0, hardness = false) {
+  const c = b.local(p),
+    v = rot(inv(b.q), d)
+  const edits = [],
+    end = add(c, mul(v, ahead / b.s)),
+    start = sub(c, mul(v, behind / b.s))
+  const low = start.map((x, i) => Math.max(b.lo[i], Math.floor(Math.min(x, end[i]) - radius / b.s)))
+  const high = start.map((x, i) => Math.min(b.hi[i], Math.ceil(Math.max(x, end[i]) + radius / b.s)))
+  for (let x = low[0]; x < high[0]; x++)
+    for (let y = low[1]; y < high[1]; y++)
+      for (let z = low[2]; z < high[2]; z++) {
+        const m = b.get(x, y, z)
+        if (!m) continue
+        const off = mul(sub([x + 0.5, y + 0.5, z + 0.5], c), b.s)
+        const reach = hardness ? radius / Math.sqrt(0.55 + 0.35 * palette[m][2]) : radius
+        if (len(sub(off, mul(v, clamp(dot(off, v), -behind, ahead)))) < reach) edits.push([x, y, z, 0])
+      }
+  return edits
+}
+function changeSet(bodies, updates, impulseCenter = null) {
+  const free = ATLAS_LIMIT - bodies.reduce((n, b) => n + b.chunks.size, 0)
+  let extra = 0,
+    nodes = bodies.reduce((n, b) => n + b.nodes, 0)
+  for (const [b, edits] of updates) {
+    const added = new Set()
+    for (const [x, y, z, m] of edits) {
+      if (m && !b.chunks.has(key(x, y, z))) added.add(key(x, y, z))
+      if (b.nodes || Array.isArray(m)) nodes += summary(m, palette).n - summary(b.tree(x, y, z), palette).n
+    }
+    extra += added.size
+  }
+  if (nodes > NODE_LIMIT) throw Error('Лимит детализации')
+  if (extra > free) throw Error('Атлас заполнен')
+  const back = [],
+    dust = [],
+    pieces = []
+  for (const [b, edits] of updates) {
+    if (b.kind === 'gate' || b.projectile || !edits.length) continue
+    const undo = patch(b, edits)
+    if (!undo.length) continue
+    if (!b.mob && edits.some((p) => !p[3])) {
+      const cap = Math.min(BODY_LIMIT - bodies.length, 24 - bodies.filter((b) => b.kind === 'debris').length)
+      const result = fracture(b, undo, cap)
+      dust.push(...result.dust)
+      for (const part of result.found) {
+        if (room(bodies, part.chunks.size)) {
+          bodies.push(part)
+          pieces.push(part)
+          if (impulseCenter) pushAt(part, part.p, mul(unit(sub(part.p, impulseCenter)), part.mass * 5))
+        } else dust.push(part.p)
+      }
+    }
+    const gone = !b.chunks.size && !b.fixed
+    if (gone) bodies.splice(bodies.indexOf(b), 1)
+    back.push({ b, undo, gone })
+  }
+  for (const b of bodies)
+    if (b.sleep) {
+      b.sleep = false
+      b.quiet = 0
+    }
+  return {
+    changed: back.length > 0,
+    dust,
+    pieces,
+    undo() {
+      for (const part of pieces) {
+        const i = bodies.indexOf(part)
+        if (i >= 0) bodies.splice(i, 1)
+      }
+      for (const { b, undo, gone } of back.reverse()) {
+        if (gone) bodies.push(b)
+        patch(b, undo)
+      }
+    },
+  }
+}
+
+
+// sim/energy.js
+
+
+
+
+
+// Two fictional tools with different space/time behaviour. Orbs are voxel
+// bodies; their centre follows a swept ray rather than sampling end points.
+function launch(game) {
+  if (!room(game.bodies, 8) || game.bodies.filter((b) => b.projectile).length >= 8) return
+  const b = new Body('nova', game.cam.p, 0.095, game.cam.q)
+  b.name = 'Нова'
+  b.projectile = true
+  b.life = 4
+  for (let x = -2; x < 2; x++)
+    for (let y = -2; y < 2; y++)
+      for (let z = -2; z < 2; z++) {
+        const r = Math.hypot(x + 0.5, y + 0.5, z + 0.5)
+        if (r < 2) b.set(x, y, z, r < 1 ? 18 : 16)
+      }
+  b.v = mul(game.front, 33)
+  game.bodies.push(b)
+  game.cool = 0.66
+  game.event('nova')
+  return b
+}
+function pulseCut(game, p, d) {
+  const path = pathRay(game.bodies, p, d, 155),
+    h = path.hit
+  game.cool = 0.33
+  game.event('slice')
+  const a = path.segments[0]
+  game.beam(add(add(a.p, mul(d, 0.65)), rot(game.actor.q, [-0.3, -0.17, 0])), a.end, '#ffe567')
+  if (!h || h.b.kind === 'gate' || h.b.projectile) return
+  game.dust(h.point, '#ffec70')
+  if (h.b.mob) return game.hurtMob(h.b, 42)
+  const edits = carve(h.b, h.point, Math.max(0.63, h.b.s * 1.08), h.d, 0.2, 2.1, true)
+  game.applyEdits([[h.b, edits]], h.point)
+  pushAt(h.b, h.point, mul(h.d, 8))
+}
+function detonate(game, p) {
+  const edits = []
+  for (const b of [...game.bodies]) {
+    if (b.kind === 'gate' || b.projectile) continue
+    const distance = len(sub(b.p, p))
+    if (!b.fixed && distance < 8) {
+      pushAt(b, add(b.p, [0, 0.2, 0]), mul(unit(sub(b.p, p)), (8 - distance) * Math.min(b.mass, 10) * 1.6))
+      if (b.mob) game.hurtMob(b, Math.ceil((8 - distance) * 21))
+    }
+    if (!b.mob) {
+      const cut = carve(b, p, 3.8, O, 0, 0, true)
+      if (cut.length) edits.push([b, cut])
+    }
+  }
+  if (edits.length) game.applyEdits(edits, p)
+  game.dust(p, '#ff337c')
+  game.dust(p, '#ffdf8a')
+  game.event('boom')
+  const distance = len(sub(game.actor.p, p))
+  if (distance < 5) game.damage(Math.round(12 * (5 - distance)))
+}
+function advanceShots(game) {
+  for (const orb of game.bodies.filter((b) => b.projectile)) {
+    const path = pathRay(game.bodies, orb.p, unit(orb.v), dt * len(orb.v), orb)
+    orb.p = path.end
+    orb.v = mul(path.d, len(orb.v))
+    orb.q = quat(path.turn, orb.q)
+    orb.life -= dt
+    if (path.hit || orb.life <= 0) {
+      game.remove(orb)
+      if (path.hit) detonate(game, path.end)
+    }
+  }
 }
 
 
@@ -1431,10 +1479,18 @@ function model(kind, p, q = I) {
 
 
 
-const toolsList = ['Импульс', 'Бур', 'Блок', 'Захват']
+
+
+
+
+
+
+const toolsList = ['Импульс', 'Бур', 'Кисть', 'Захват', 'Резак', 'Нова']
 const idle = { x: 0, y: 0, z: 0, roll: 0, boost: false, brake: 0 }
 class Game {
-  constructor(world, event = () => {}) {
+  constructor(world, event = () => {}, extensions = new Extensions().register('gravity', gravityModule)) {
+    this.extensions = extensions
+    world.components ??= {}
     Object.assign(this, {
       world,
       bodies: world.bodies,
@@ -1449,15 +1505,22 @@ class Game {
       tool: 0,
       material: 9,
       hold: 5,
+      size: 0,
+      depth: 0,
+      zoom: 1,
+      shape: 'sphere',
+      paint: false,
       hit: 0,
       notice: '',
       until: 0,
       deaths: 0,
     })
     this.respawn()
+    this.extensions.emit('ready', this)
   }
   respawn() {
     this.actor = model('glider', this.world.start, this.world.q)
+    this.zoom = 1
     this.hp = 100
     this.held = null
     this.dead = 0
@@ -1466,7 +1529,11 @@ class Game {
   }
   get cam() {
     let a = this.actor
-    return { p: a.walk ? add(a.p, mul(field(this.bodies, a.p).up, 0.96)) : a.p, q: a.q, fov: this.world.fov }
+    return {
+      p: a.walk ? add(a.p, mul(field(this.bodies, a.p).up, 0.96)) : a.p,
+      q: a.q,
+      fov: (360 / Math.PI) * Math.atan(Math.tan((this.world.fov * Math.PI) / 360) / this.zoom),
+    }
   }
   get front() {
     return rot(this.actor.q, F)
@@ -1475,7 +1542,41 @@ class Game {
     const f = field(this.bodies, this.actor.p)
     return { ...f, air: f.air * this.world.air, sky: this.world.sky, sun: this.world.sun }
   }
+  get presentation() {
+    const env = this.env
+    const h = this.tool === 2 ? this.target(38) : null
+    if (h && h.b.kind !== 'gate')
+      env.brush = {
+        b: h.b,
+        cell: this.depth ? brushCenter(h, this.depth) : h.cell,
+        scale: 1 << this.depth,
+        inspect: this.zoom > 1 ? h.n : null,
+        r: this.size,
+        square: this.shape === 'box',
+      }
+    return env
+  }
+  setDepth(n) {
+    this.depth = clamp(Math.round(n), 0, DETAIL_BITS)
+    this.select(2)
+    if (this.zoom > 1) this.magnify(true)
+  }
+  magnify(force = false) {
+    if (!force && this.zoom > 1) {
+      this.zoom = 1
+      return
+    }
+    this.select(2)
+    const h = this.target(38)
+    if (!h) {
+      this.zoom = 1
+      return this.message('Наведите на поверхность до 38 м')
+    }
+    this.zoom = clamp((h.t * (1 << this.depth)) / (h.b.s * 22), 2, 65536)
+  }
   look(x, y) {
+    x /= this.zoom
+    y /= this.zoom
     const a = this.actor,
       up = a.walk ? this.env.up : rot(a.q, Y)
     a.q = quat(axis(up, -x), a.q)
@@ -1487,7 +1588,7 @@ class Game {
     this.until = this.time + 2.25
   }
   target(limit = 55) {
-    return ray(this.bodies, this.cam.p, this.front, limit)
+    return pathRay(this.bodies, this.cam.p, this.front, limit).hit
   }
   remove(b) {
     const i = this.bodies.indexOf(b)
@@ -1530,113 +1631,116 @@ class Game {
       })
   }
   select(n) {
+    if (n !== 2) this.zoom = 1
     this.tool = n
     this.held = null
     this.cool = 0
   }
+  hurtMob(b, n) {
+    b.hp -= n
+    b.flash = 1
+    if (b.hp <= 0) {
+      this.remove(b)
+      this.message('Цель уничтожена')
+    }
+    this.event('change')
+  }
+  applyEdits(updates, origin = null) {
+    try {
+      const change = changeSet(this.bodies, updates, origin)
+      for (const p of change.dust.slice(0, 12)) this.dust(p)
+      if (this.held && !this.bodies.includes(this.held)) this.held = null
+      if (change.changed) {
+        this.remember(change.undo)
+        this.extensions.emit('edited', this, { updates, change })
+      }
+      return change
+    } catch (e) {
+      this.message(e.message)
+    }
+  }
   action(alt = false) {
     if (this.dead || this.cool > 0) return
     const p = this.cam.p,
-      d = this.front,
-      h = this.target(this.tool === 0 ? 130 : 38)
+      d = this.front
+    if (this.extensions.tools.has(String(this.tool)))
+      return this.extensions.tools.get(String(this.tool))(this, alt)
+    if (this.tool === 4) return pulseCut(this, p, d)
+    if (this.tool === 5) return launch(this)
+    const path = pathRay(this.bodies, p, d, this.tool === 0 ? 130 : 38),
+      h = path.hit
     if (this.tool === 3) {
       this.cool = 0.18
       if (this.held) {
-        if (alt) this.held.v = mul(d, 14)
+        if (alt) this.held.v = mul(pathRay(this.bodies, p, d, this.hold, this.held).d, 14)
         this.held = null
         return
       }
-      if (!h || h.b.fixed) return this.message('Наведите на объект')
+      if (!h || h.b.fixed || h.b.kind === 'gate' || h.b.projectile) return this.message('Наведите на объект')
       this.held = h.b
       this.held.frozen = false
       this.held.sleep = false
-      this.hold = clamp(len(sub(h.b.p, p)), 3, 15)
+      this.hold = clamp(h.t + 0.65, 3, 15)
       return
     }
     if (this.tool === 0) {
       this.cool = 0.205
       this.event('shot')
       const muzzle = add(add(p, mul(d, 0.95)), rot(this.actor.q, [0.34, -0.23, 0]))
-      this.beam(muzzle, h?.point || add(p, mul(d, 100)), '#7dfcff')
+      this.beam(muzzle, path.segments[0].end, '#7dfcff')
       if (h) {
         this.dust(h.point, '#86fff3')
-        if (h.b.mob) {
-          h.b.hp -= 28
-          h.b.flash = 1
-          if (h.b.hp <= 0) {
-            this.remove(h.b)
-            this.event('change')
-            this.message('Цель уничтожена')
-          }
-        } else if (!h.b.fixed && !h.b.frozen) {
-          h.b.sleep = false
-          h.b.v = add(h.b.v, mul(d, 12 / Math.max(0.5, h.b.mass)))
-        }
+        if (h.b.mob) this.hurtMob(h.b, 28)
+        else pushAt(h.b, h.point, mul(h.d, 12))
       }
       return
     }
-    if (!h) return
-    const { b, cell, n, m } = h
-    const edits = []
+    if (!h || h.b.projectile || h.b.kind === 'gate') return
+    const { b, m } = h
+    let edits
     if (this.tool === 1) {
-      const radius = 2.75
-      let c = b.local(h.point),
-        r = (radius + 4.1) / b.s,
-        dir = rot(inv(b.q), d)
-      for (let x = Math.floor(c[0] - r); x < c[0] + r; x++)
-        for (let y = Math.floor(c[1] - r); y < c[1] + r; y++)
-          for (let z = Math.floor(c[2] - r); z < c[2] + r; z++) {
-            const off = mul(sub([x + 0.5, y + 0.5, z + 0.5], c), b.s)
-            if (b.get(x, y, z) && len(sub(off, mul(dir, clamp(dot(off, dir), -1.6, 4.1)))) < radius)
-              edits.push([x, y, z, 0])
-          }
+      edits = carve(b, h.point, 2.75, h.d, 1.6, 4.1)
       this.cool = 0.085 * palette[m][2]
       this.dust(h.point)
       this.event('drill')
     } else {
       this.cool = 0.185
-      const dest = alt ? add(cell, n) : cell
-      if (!valid(...dest)) return this.message('Граница сетки')
-      if (alt && len(sub(b.world(add(dest, [0.5, 0.5, 0.5])), this.actor.p)) < 1.6)
+      edits = this.depth
+        ? refineBrush(h, this.depth, this.size, this.shape, alt ? this.material : 0, alt && this.paint)
+        : brush(h, this.size, this.shape, alt ? this.material : 0, alt && this.paint)
+      if (
+        alt &&
+        !this.paint &&
+        edits.some(([x, y, z]) => len(sub(b.world([x + 0.5, y + 0.5, z + 0.5]), this.actor.p)) < 1.6)
+      )
         return this.message('Слишком близко')
-      edits.push([...dest, alt ? this.material : 0])
       this.event('block')
     }
-    const undo = patch(b, edits)
-    const capacity = Math.min(
-      40 - this.bodies.length,
-      8 - this.bodies.filter((x) => x.kind === 'debris').length,
-    )
-    const { found, dust } = alt || b.mob ? { found: [], dust: [] } : fracture(b, undo, capacity)
-    this.bodies.push(...found)
-    for (const p of dust) this.dust(p)
-    for (const a of this.bodies)
-      if (a.sleep) {
-        a.sleep = false
-        a.quiet = 0
-      }
-    const gone = !b.chunks.size && !b.fixed
-    if (gone) this.remove(b)
-    this.remember(() => {
-      for (const a of found) this.remove(a)
-      if (gone && this.bodies.length < 40) this.bodies.push(b)
-      patch(b, undo)
-    })
+    this.applyEdits([[b, edits]])
+  }
+  insert(b) {
+    if (!room(this.bodies, b.chunks.size)) return this.message('Нет места в мире')
+    this.bodies.push(b)
+    this.remember(() => this.remove(b))
+    return b
   }
   spawn(kind) {
     if (this.dead) return
-    if (this.bodies.length >= 40) return this.message('Лимит тел • 40')
+    if (!room(this.bodies, 8)) return this.message('Нет места в мире')
     const d = this.front,
       cam = this.cam
     const dist = kind === 'drone' ? 8 : kind === 'gate' ? 7 : 6
-    const h = this.target(dist + 1)
+    const h = ray(this.bodies, cam.p, d, dist + 1)
     let p = h ? add(h.point, mul(h.normal, kind === 'gate' ? 3 : 1.55)) : add(cam.p, mul(d, dist))
     let f = field(this.bodies, p)
     if (kind === 'walker') {
       const floor = ray(this.bodies, p, mul(f.up, -1), 35)
       if (floor) p = add(floor.point, mul(f.up, 1.08))
     }
-    const b = model(kind, p, kind === 'gate' || kind === 'glider' ? cam.q : align(Y, f.up))
+    const custom = this.extensions.models.get(kind)
+    const b = custom
+      ? custom(p, cam.q)
+      : model(kind, p, kind === 'gate' || kind === 'glider' ? cam.q : align(Y, f.up))
     for (let i = 0; i < 8 && !fits(this.bodies, b); i++) b.p = add(b.p, mul(f.up, 0.6))
     if (!fits(this.bodies, b) || len(sub(b.p, this.actor.p)) < 2) return this.message('Нет места')
     if (kind === 'gate') {
@@ -1655,11 +1759,12 @@ class Game {
   }
   manipulate(del = false) {
     const b = this.held || this.target(28)?.b
-    if (!b || b.fixed) return this.message('Наведите на объект')
+    if (!b || b.fixed || b.projectile || (!del && b.kind === 'gate'))
+      return this.message('Наведите на объект')
     if (del) {
       this.remove(b)
       this.remember(() => {
-        if (this.bodies.length < 40) this.bodies.push(b)
+        if (this.bodies.length < BODY_LIMIT) this.bodies.push(b)
       })
       this.message('Объект удалён')
     } else {
@@ -1683,7 +1788,7 @@ class Game {
       this.message('Глайдер • 6DoF')
     } else {
       const { up, g } = this.env
-      if (g < 0.05 || len(a.v) > 4 || this.bodies.length >= 40)
+      if (g < 0.05 || len(a.v) > 4 || !room(this.bodies, 8))
         return this.message('Для выхода затормозите у поверхности')
       const walk = { walk: true, up, v: O, w: O, q: a.q, mass: 1 }
       let ok = false
@@ -1709,26 +1814,6 @@ class Game {
     this.held = null
     this.event('change')
   }
-  portals(old) {
-    if (this.time < this.lockUntil) return
-    const gates = this.bodies.filter((b) => b.kind === 'gate')
-    if (gates.length !== 2) return
-    for (let i = 0; i < 2; i++) {
-      const src = gates[i],
-        dst = gates[1 - i],
-        a = this.actor
-      const p = src.local(a.p),
-        prev = src.local(old)
-      if (p[2] * prev[2] > 0 || p[2] === prev[2] || Math.hypot(p[0], p[1]) > 8) continue
-      const q = quat(dst.q, quat(axis(Y, Math.PI), inv(src.q)))
-      a.p = dst.world([-p[0], p[1], -Math.sign(p[2] || 1) * 3])
-      a.q = quat(q, a.q)
-      a.v = rot(q, a.v)
-      this.lockUntil = this.time + 0.6
-      this.message('Переход')
-      break
-    }
-  }
   step(control = idle) {
     this.time += dt
     this.cool -= dt
@@ -1742,28 +1827,60 @@ class Game {
       }
       return
     }
-    const old = this.actor.p
-    movePlayer(this.actor, this.bodies, control, this.env)
-    this.portals(old)
+    this.extensions.emit('beforeStep', this, { dt, control })
+    const passages = this.actor.transits
+    const env = this.env
+    if (this.zoom > 1 && !this.actor.walk) {
+      if (control.x || control.y || control.z || control.roll) this.zoom = 1
+      else {
+        env.g = 0
+        this.actor.v = O
+      }
+    }
+    movePlayer(this.actor, this.bodies, control, env)
+    if (passages !== this.actor.transits) {
+      this.message('Переход')
+      this.extensions.emit('transit', this, this.actor)
+    }
+    advanceShots(this)
     if (control.fire && this.tool !== 3) this.action(control.alt)
     for (const b of this.bodies) {
+      if (b.projectile) continue
       b.flash = Math.max(0, (b.flash || 0) - dt * 4)
       if (b.fixed) {
         if (len(b.w)) b.q = quat(axis(b.w, len(b.w) * dt), b.q)
         continue
       }
       if (b.frozen || b.sleep) continue
-      const { up, g } = field(this.bodies, b.p)
+      const { up, g } = field(this.bodies, b.p, b)
+      const crossed = b.transits
       if (b === this.held) {
-        const target = add(this.cam.p, mul(this.front, this.hold))
+        const path = pathRay(this.bodies, this.cam.p, this.front, this.hold, b)
+        let target = path.end
+        // Pull through the plane using the virtual continuation on the object's side.
+        const virtual = add(this.cam.p, mul(this.front, this.hold))
+        if (path.segments.length > 1 && len(sub(b.p, virtual)) < len(sub(b.p, target))) target = virtual
+        if (path.segments.length === 1 && len(sub(target, b.p)) > 22) {
+          const far = pathRay(this.bodies, this.cam.p, this.front, 25, b)
+          if (far.segments.length > 1) {
+            const [a, c] = far.segments
+            target = add(c.p, mul(rot(far.turn, this.front), this.hold - len(sub(a.end, a.p))))
+          }
+        }
+        if (len(sub(target, b.p)) > 22) {
+          this.held = null
+          continue
+        }
         b.v = mul(sub(target, b.p), 8)
         if (len(b.v) > 18) b.v = mul(unit(b.v), 18)
         b.w = control.turn ? mul(rot(this.actor.q, control.turn), 2) : O
       } else if (b.mob) {
         if (this.ai) brain(this, b)
+        if (crossed !== b.transits) this.extensions.emit('transit', this, b)
         continue
       } else b.v = sub(b.v, mul(up, g * dt))
       integrate(this.bodies, b, dt, up)
+      if (crossed !== b.transits) this.extensions.emit('transit', this, b)
       if (b !== this.held && len(b.v) + len(b.w) < 0.14) {
         b.quiet = (b.quiet || 0) + dt
         if (b.quiet > 0.72) {
@@ -1773,7 +1890,1576 @@ class Game {
         }
       } else b.quiet = 0
     }
+    this.extensions.emit('afterStep', this, { dt, control })
   }
+}
+
+
+// sandbox/trial.js
+
+
+
+// A second reproducible flight in the play world. Each yield is a physics tick.
+function* trial(g) {
+  function* run(seconds, controls = {}) {
+    for (let i = 0; i < Math.round(seconds / dt); i++) {
+      g.step({ ...idle, ...controls })
+      yield
+    }
+  }
+  function mark(s) {
+    g.caption = s
+    console.log(
+      g.time.toFixed(2),
+      s,
+      g.actor.p.map((a) => a.toFixed(1)),
+    )
+  }
+  mark('01   Верфь • сквозной вид')
+  yield* run(1.3)
+  const hit = g.target()
+  if (hit?.b.kind !== 'vault' || hit.segments.length !== 2) throw Error('Нет линии через портал')
+  mark('02   Нова • выстрел сквозь портал')
+  g.select(5)
+  g.action()
+  yield* run(1.6)
+  if (g.target()?.point[0] < 90) throw Error('Переборка не разрушена')
+  mark('03   Контейнер • перенос импульса')
+  const box = g.spawn('crate')
+  g.select(3)
+  g.action()
+  yield* run(0.55, { turn: [0, 1, 0] })
+  g.action(true)
+  yield* run(1.42)
+  if (box.transits !== 1) throw Error('Груз не пересёк шлюз')
+  if (g.target()?.b === box) g.manipulate(true)
+  mark('04   Переход • поворот на 90°')
+  yield* run(2.84, { z: 1 })
+  yield* run(0.6, { brake: 10 })
+  if (!g.actor.transits || g.actor.p[0] < 81.8) throw Error('Глайдер не прошёл')
+  mark('05   Резак • точечный вырез')
+  g.select(4)
+  g.look(0.2, 0)
+  g.action()
+  yield* run(0.6)
+  g.look(-0.2, 0)
+  mark('06   Нова • разрушение переборки')
+  g.select(5)
+  g.action()
+  yield* run(1.15)
+  mark('07   Выход из отсека')
+  yield* run(2.5, { z: 1, roll: 0.15 })
+  mark('08   Верфь • внешний корпус')
+  for (let i = 0; i < 196; i++) {
+    g.actor.q = quat(axis(Y, Math.PI / 196), g.actor.q)
+    g.step({ ...idle, roll: -0.15 })
+    yield
+  }
+  yield* run(0.6, { brake: 10 })
+}
+
+// An isolated replay uses the same brush, camera and clock as the player.
+function* microscope(g) {
+  function* hold(seconds, label) {
+    g.caption = label
+    for (let i = 0; i < Math.round(seconds / dt); i++) {
+      g.step(idle)
+      yield
+    }
+  }
+  function edit(radius, paint = 0, shape = 'sphere') {
+    g.size = radius
+    g.paint = !!paint
+    g.material = paint || 19
+    g.shape = shape
+    g.action(!!paint)
+    g.size = 0
+  }
+  yield* hold(1.2, '01   Переборка за порталом')
+  g.setDepth(4)
+  g.magnify()
+  edit(8, 6, 'box')
+  yield* hold(0.8, '02   Сталь • шаг 1 см')
+  edit(6, 19)
+  yield* hold(0.9, '03   Малахит • шаг 1 см')
+  g.setDepth(8)
+  edit(8, 17, 'box')
+  yield* hold(0.8, '04   Золото • шаг 0,625 мм')
+  edit(7, 11)
+  yield* hold(0.9, '05   Лава • шаг 0,625 мм')
+  g.setDepth(12)
+  edit(8, 6, 'box')
+  yield* hold(0.9, '06   Экстрим • 17 × 17 ячеек')
+  edit(7, 17)
+  yield* hold(0.7, '07   Золотой контур')
+  edit(6)
+  yield* hold(0.7, '08   Первый вырез')
+  edit(5, 19)
+  yield* hold(0.7, '09   Покраска выреза')
+  edit(4)
+  yield* hold(0.7, '10   Второй вырез')
+  edit(3, 10)
+  yield* hold(0.7, '11   Ионная вставка')
+  edit(1)
+  yield* hold(2.2, '12   Глубина выреза • 0,547 мм')
+  g.undo()
+  yield* hold(1, '13   Отмена последней правки')
+  for (const d of [8, 4, 0]) {
+    g.setDepth(d)
+    if (!d) g.magnify()
+    yield* hold(0.85, '14   Обратный масштаб')
+  }
+}
+
+
+// sandbox/orbit.js
+
+
+function planet(seed) {
+  const b = new Body('planet')
+  const phase = seed === 42017 ? 0 : noise(4, 5, 13, seed) * Math.PI * 2
+  Object.assign(b, { fixed: true, radius: 80, g: 10, name: 'Кальдера', atmo: 1 })
+  for (let x = -88; x < 88; x++)
+    for (let z = -88; z < 88; z++) {
+      const u = x + 0.5,
+        v = z + 0.5
+      const waves =
+        3 * Math.sin(u * 0.19 + v * 0.08 + phase) +
+        2 * Math.cos(v * 0.31 - u * 0.11 - phase) +
+        1.5 * Math.sin(u * 0.52 + v * 0.24)
+      const ravine = Math.max(0, 1 - Math.abs(u + 14 + Math.sin(v * 0.2 + phase) * 3) / 5)
+      const mesa = Math.max(0, 1 - Math.hypot(u - 14, v + 22) / 17)
+      const ridge = Math.max(0, 1 - Math.hypot(u + 31, v + 22) / 15)
+      const r = 79 + waves * 0.62
+      const r2 = r * r - u * u - v * v
+      if (r2 < 0) continue
+      const bottom = Math.floor(-Math.sqrt(r2))
+      const top = Math.round(-bottom - 18 * ravine + mesa * 25 + ridge * 22)
+      for (let y = bottom; y < top; y++) {
+        let f = noise(x, y, z, seed),
+          h = top - y
+        let band = Math.sin(0.8 * y + 0.7 * Math.sin(u * 0.32) + v * 0.06)
+        let m =
+          h <= 2
+            ? f < 0.19
+              ? 3
+              : 4
+            : h < 14
+              ? band > 0.45
+                ? 3
+                : band < -0.45
+                  ? 5
+                  : 20
+              : f < 0.05
+                ? 14
+                : band > 0.5
+                  ? 2
+                  : 1
+        b.set(x, y, z, m)
+      }
+    }
+  // Pad and runway, inset landing lights, chevrons, pylons.
+  b.box(-10, 74, -9, 10, 80, 17, 6)
+  b.box(-10, 80, -9, 10, 87, 17, 0)
+  for (let x = -10; x < 10; x++)
+    for (let z = -9; z < 17; z++) {
+      const u = Math.abs(x + 0.5),
+        v = Math.abs(z - 6)
+      let m = (x + 10) % 5 === 0 || (z + 10) % 6 === 0 ? 8 : 6
+      if (u === 8.5) m = z % 4 ? 7 : 10
+      if (u === 9.5) m = z & 2 ? 8 : 9
+      if ((u === 6.5 && v < 6) || (v === 6 && u < 7)) m = 7
+      if (u < 4 && (z === Math.floor(u) - 5 || z === Math.floor(u) - 4)) m = 9
+      if ((v < 3 && u === 2.5) || (v === 0 && u < 3)) m = 7
+      b.set(x, 79, z, m)
+    }
+  for (const i of [-10, 9])
+    for (const k of [-8, 14]) {
+      b.box(i, 80, k, i + 1, 83, k + 1, 8)
+      b.set(i, 81, k, 9)
+      b.set(i, 83, k, 10)
+    }
+  // Industrial outcrop with a 90 degree bend and alternating restrictions.
+  b.box(8, 75, -31, 22, 89, -14, 2)
+  b.box(10, 78, -30, 19, 86, -7, 0)
+  b.box(14, 78, -29, 41, 86, -21, 0)
+  for (let z = -28; z <= -13; z += 5) {
+    b.box(9, 77, z, 20, 87, z + 1, 8)
+    b.box(10, 78, z, 19, 86, z + 1, 0)
+    for (let x of [9, 19]) {
+      b.box(x, 78, z, x + 1, 85, z + 1, 9)
+      b.box(x, 80, z + 1, x + 1, 84, z + 2, 10)
+    }
+    b.box(12, 86, z, 17, 87, z + 1, 18)
+  }
+  b.box(10, 78, -19, 13, 86, -18, 6)
+  b.box(16, 78, -19, 19, 86, -18, 6)
+  b.box(22, 78, -29, 23, 80, -21, 6)
+  b.box(22, 83, -29, 23, 86, -21, 6)
+  b.box(10, 87, -14, 19, 89, -13, 7)
+  for (let x = 10; x < 19; x += 2) b.set(x, 87, -13, 9)
+  for (const x of [10, 17]) {
+    b.box(x, 89, -20, x + 2, 97, -18, 8)
+    b.box(x, 93, -20, x + 2, 95, -18, 9)
+    b.box(x, 97, -20, x + 2, 98, -18, 11)
+  }
+  for (let z = -25; z < 0; z++)
+    for (let x = 13; x < 16; x++) b.set(x, 77, z, x === 14 && z % 3 === 0 ? 10 : 8)
+  // Crane on the opposite lip.
+  b.box(-24, 73, -15, -21, 98, -12, 8)
+  for (let y = 80; y < 98; y += 4) b.box(-24, y, -15, -21, y + 2, -12, 9)
+  b.box(-27, 96, -15, -10, 98, -13, 9)
+  b.box(-12, 89, -14, -11, 96, -13, 8)
+  b.set(-12, 88, -14, 17)
+  b.box(-25, 93, -13, -20, 96, -10, 6)
+  b.box(-24, 94, -10, -21, 95, -9, 10)
+  return b
+}
+function moon(seed) {
+  const craters = []
+  if (seed !== 42017)
+    for (let i = 0; i < 15; i++) {
+      const a = noise(i, 1, 1, seed) * Math.PI * 2,
+        y = noise(i, 2, 2, seed) * 80 - 40,
+        r = Math.sqrt(44 ** 2 - y ** 2)
+      craters.push([r * Math.cos(a), y, r * Math.sin(a), noise(i, 3, 3, seed) * 6 + 3])
+    }
+  const b = new Body('moon', [4, 218, -412], 1.5)
+  Object.assign(b, { fixed: true, radius: 66, g: 2.4, name: 'Луна' })
+  for (let x = -44; x < 44; x++)
+    for (let y = -44; y < 44; y++)
+      for (let z = -44; z < 44; z++) {
+        const u = x + 0.5,
+          v = y + 0.5,
+          w = z + 0.5,
+          r = Math.sqrt(u * u + v * v + w * w)
+        if (r > 44) continue
+        if (r > 34 && craters.some(([x, y, z, r]) => (u - x) ** 2 + (v - y) ** 2 + (w - z) ** 2 < r * r))
+          continue
+        const basin = Math.hypot(u + 12, v - 8, w - 44)
+        if (basin < 16 || Math.hypot(u - 21, v - 14, w - 33) < 7 || Math.hypot(u + 3, v + 29, w - 35) < 10)
+          continue
+        const f = noise(x, y, z, seed)
+        const grey =
+          Math.sin(u * 0.23 + v * 0.32) + Math.cos(w * 0.43 + u * 0.16) + Math.sin(v * 0.45 + w * 0.17)
+        b.set(x, y, z, basin < 18 ? 13 : r < 39 ? (f < 0.14 ? 14 : 1) : grey + f * 0.79 < -0.18 ? 13 : 12)
+      }
+  b.box(3, -6, 16, 5, 6, 45, 0)
+  b.box(3, -4, 14, 46, 4, 20, 0)
+  for (let z = 20; z <= 42; z += 4) for (let y of [-5, 4]) b.set(2, y, z, 10)
+  for (let x = 7; x < 44; x += 4) b.set(x, 4, 17, 17)
+  return b
+}
+function rock(p, r, seed, i) {
+  const b = new Body('rock', p, 0.8)
+  Object.assign(b, {
+    fixed: true,
+    name: ['Ядро', 'Вертекс', 'Осколок', 'Риф', 'Кварц', 'Фобос'][i],
+    radius: r * 0.8,
+    g: 0.26,
+    w: i === 1 ? [0.03, 0.095, 0] : O,
+  })
+  for (let x = -r; x <= r; x++)
+    for (let y = -r; y <= r; y++)
+      for (let z = -r; z <= r; z++) {
+        let h = noise(x, y, z, seed)
+        let f = Math.sin(x * 0.55 + y * 0.43) + Math.sin(y * 0.6 - z * 0.33) + Math.cos(x * 0.35 - z * 0.58)
+        if (Math.hypot(x * 0.93 + z * 0.2, y * 1.14, z) < r * 0.86 + f * 0.83 + h)
+          b.set(x, y, z, f < -1.35 ? (h > 0.87 ? 10 : 19) : f > 0.98 ? 13 : h > 0.69 ? 2 : 1)
+      }
+  return b
+}
+function orbit(seed = 42017) {
+  const bodies = [
+    planet(seed),
+    moon(seed),
+    ...[
+      [[190, 216, -284], 18],
+      [[-104, 148, -177], 19],
+      [[-64, 157, -206], 9],
+      [[239, 197, -261], 13],
+      [[-101, 161, -216], 11],
+      [[151, 174, -307], 11],
+    ].map(([p, r], i) => {
+      if (seed !== 42017 && i > 0) {
+        p = p.map((v, j) => v + (noise(i, j, 93, seed) - 0.5) * 34)
+        r += Math.floor(noise(i, 0, 151, seed) * 8) - 4
+      }
+      return rock(p, r, seed, i)
+    }),
+  ]
+  bodies.forEach((b, i) => (b.baseId = i))
+  return {
+    seed,
+    bodies,
+    start: [0.25, 82.1, 11],
+    q: axis(X, 0.045),
+    fov: 69,
+    sun: unit([-0.72, 0.74, 0.36]),
+    sky: [1, 0.64, 0.43],
+    air: 0.84,
+    nav: [0, 1, 2, 3],
+  }
+}
+
+
+// sandbox/foundry.js
+
+
+
+
+function randomStream(seed) {
+  let x = seed >>> 0
+  return () => {
+    x = (Math.imul(x, 1664525) + 1013904223) >>> 0
+    return x / 4294967296
+  }
+}
+// Ribbed annular shipyard. The trusses, lamps, plates and conduits are editable cells.
+function wheel(p, seed) {
+  const b = new Body('yard', p, 0.2)
+  Object.assign(b, { fixed: true, name: 'Верфь', radius: 22 })
+  const rng = randomStream(seed)
+  const paint = [9, 19, 17, 5][seed % 4]
+  for (let x = -110; x < 110; x++)
+    for (let y = -110; y < 110; y++) {
+      const u = x + 0.5,
+        v = y + 0.5,
+        r = Math.hypot(u, v)
+      const angle = Math.atan2(v, u) + Math.PI
+      const sector = Math.floor((angle * 12) / Math.PI)
+      const a = (angle * 12) / Math.PI - sector
+      const s = Math.abs(a - 0.5)
+      const gap = sector % 3 === 0,
+        fin = sector % 2 === 0
+      const deep = Math.floor(noise(sector, 1, 7, seed) * 6)
+      let depth = 0,
+        mat = 6
+      if (r >= 32 && r < 40) {
+        depth = 10
+        mat = r < 33 ? 10 : r < 35 ? 8 : r < 39 ? 7 : paint
+      }
+      if (r >= 40 && r < 70 && s < 0.14 && fin) {
+        depth = 4
+        mat = s < 0.065 ? 8 : 7
+      }
+      if (r >= 70 && r < 84) {
+        depth = 6
+        mat = r < 73 || r > 80 ? 8 : paint
+      }
+      if (r >= 84 && r < 104 && s < 0.45 && !gap) {
+        depth = 8 + deep
+        mat = r < 87 || r > 101 ? 6 : 7
+      }
+      if (r >= 104 && r < 109 && s < 0.24 && fin) {
+        depth = 5
+        mat = paint
+      }
+      if (!depth) continue
+      if (s > 0.445 && r < 84) mat = 8
+      if (s < 0.17 && r > 92 && r < 96) mat = 8
+      if (
+        (r > 93 && r < 95 && s < 0.13) ||
+        (r > 71 && r < 72 && s < 0.23) ||
+        (fin && s < 0.018 && r > 44 && r < 67)
+      )
+        mat = 10
+      if (s < 0.2 && r >= 35 && r < 37) mat = paint
+      for (let z = -depth; z <= depth; z++)
+        if (Math.abs(z) >= depth - 1 || s > 0.4 || r < 34 || r > 102 || x % 8 === 0 || y % 8 === 0)
+          b.set(x, y, z, Math.abs(z) === depth ? mat : 8)
+    }
+  for (let i = 0; i < 32; i++) {
+    const a = (Math.PI * 2 * i) / 32,
+      x = Math.round(Math.cos(a) * 76),
+      y = Math.round(Math.sin(a) * 76)
+    const w = 2 + Math.floor(rng() * 4),
+      d = 10 + Math.floor(rng() * 22)
+    b.box(x - w, y - w, -d, x + w, y + w, d, 8)
+    b.box(x - w, y - w, d - 6, x + w, y + w, d - 2, i % 3 ? 7 : paint)
+    b.box(x - 1, y - 1, d, x + 1, y + 1, d + 2, i % 4 ? 18 : 11)
+  }
+  for (const side of [-1, 1]) {
+    const x = side * 33
+    for (let z = 8; z < 110; z++) {
+      const k = z % 18
+      b.box(x - 4, -23, z, x + 4, -14, z + 1, k < 4 ? 8 : k < 8 ? paint : 6)
+      b.box(x - 1, -14, z, x + 1, -13, z + 1, k > 4 ? 10 : 8)
+      if (k === 0) {
+        b.box(x - 3, -26, z, x + 3, 10, z + 3, 8)
+        b.box(x - 3, -8, z, x + 3, 5, z + 3, 7)
+        b.box(x - 2, 10, z, x + 2, 11, z + 3, 11)
+      }
+    }
+  }
+  b.box(-35, -24, -40, 35, -20, 109, 8)
+  for (let z = -40; z < 109; z++)
+    for (let x = -30; x < 30; x++) {
+      const u = Math.abs(x + 0.5)
+      b.set(x, -20, z, u > 28 || z % 13 === 0 ? 8 : u > 26 || u < 1 ? 7 : u > 24 ? paint : 6)
+      if (u === 16.5) b.set(x, -20, z, z % 5 === 0 ? 10 : 8)
+    }
+  return b
+}
+function vault(p, seed) {
+  const b = new Body('vault', p, 0.16)
+  Object.assign(b, { fixed: true, name: 'Реактор', radius: 19 })
+  const rng = randomStream(seed)
+  // An open gallery in the X direction and removable pressure bulkheads.
+  for (let x = -115; x < 112; x++) {
+    const stripe = (x + 120) % 24
+    const rib = stripe < 3
+    const w = rib ? 24 : 29
+    for (let y = -34; y <= 34; y++)
+      for (let z = -34; z <= 34; z++) {
+        const r = Math.max(Math.abs(y), Math.abs(z), Math.floor((Math.abs(y) + Math.abs(z)) * 0.72))
+        if (r < w || r > 32) continue
+        let m = rib ? 8 : r > w ? 6 : stripe === 4 ? 8 : 7
+        if (rib && r === w) m = Math.abs(y) < 10 || Math.abs(z) < 10 ? 11 : 9
+        if (!rib && r === w && Math.abs(z) > 23 && Math.abs(y) < 3) m = stripe < 18 ? 9 : 8
+        if (!rib && r === w && Math.abs(y) > 24 && Math.abs(z) === 15) m = 18
+        b.set(x, y, z, m)
+      }
+  }
+  for (const x of [20, 85]) {
+    b.box(x, -30, -30, x + 3, 31, 31, 6)
+    b.box(x, -21, -21, x + 3, 22, 22, 8)
+    b.box(x, -18, -18, x + 3, 19, 19, 9)
+    b.box(x, -15, -15, x + 2, 16, 16, 7)
+    b.box(x, -2, -18, x + 1, 3, 19, 11)
+    b.box(x, -18, -2, x + 1, 19, 3, 11)
+  }
+  for (let i = 0; i < 25; i++) {
+    const x = Math.floor(rng() * 190) - 96,
+      z = Math.floor(rng() * 40) - 20
+    const h = 35 + Math.floor(rng() * 28)
+    b.box(x - 3, 31, z - 3, x + 4, h, z + 4, i % 3 === 0 ? 9 : 6)
+    b.box(x - 2, h, z - 2, x + 3, h + 1, z + 3, 10)
+  }
+  return b
+}
+function outpost(p, seed, side) {
+  const rng = randomStream(seed)
+  const b = new Body('dock', p, 0.25, axis(Z, side * 0.18))
+  Object.assign(b, { fixed: true, name: 'Причал', radius: 23 })
+  b.box(-14, -16, -100, 14, 16, 100, 8)
+  for (let z = -100; z < 100; z += 20) {
+    const w = 16 + Math.floor(rng() * 18),
+      h = 19 + Math.floor(rng() * 25)
+    b.box(-w, -h, z, w, h, z + 17, 7)
+    b.box(-w, -h, z + 4, w, h, z + 9, side < 0 ? 19 : 9)
+    b.box(-w + 1, -h + 1, z + 17, w - 1, h - 1, z + 19, 6)
+    for (let i = -h + 4; i < h - 3; i += 8) b.box(-w, i, z + 10, w, i + 2, z + 15, rng() < 0.3 ? 10 : 8)
+    if (rng() < 0.45) {
+      b.box(-3, h, z, 3, h + 30, z + 5, 6)
+      b.box(-2, h + 30, z, 2, h + 33, z + 4, 11)
+    }
+  }
+  return b
+}
+function foundry(seed = 9301) {
+  const world = orbit(seed)
+  const center = [0, 178, -149]
+  const station = wheel(center, seed),
+    bay = vault([78, 178, -149], seed)
+  const a = model('gate', add(center, [0, 0, 9]), I),
+    b = model('gate', add(bay.p, [-11, 0, 0]), axis(Y, Math.PI / 2))
+  a.name = 'Шлюз A'
+  b.name = 'Шлюз B'
+  for (let i = -11; i < 11; i++)
+    for (let j = -11; j < 11; j++) for (let z = -1; z <= 0; z++) if (b.get(i, j, z) === 10) b.set(i, j, z, 11)
+  const rand = randomStream(seed)
+  const extra = [station, bay, a, b]
+  for (let j = 0; j < 4; j++) {
+    const side = j % 2 === 0 ? -1 : 1
+    extra.push(
+      outpost(add(center, [side * (26 + rand() * 22), (rand() - 0.5) * 36, -12 - j * 18]), seed + j, side),
+    )
+  }
+  for (let j = 0; j < 11; j++) {
+    const p = add(center, [(rand() - 0.5) * 35, (rand() - 0.5) * 22, -25 - rand() * 45])
+    const item = model(j % 2 ? 'crate' : 'beam', p, axis(Y, rand() * 3))
+    item.w = [0.08, 0.14, rand() * 0.28]
+    extra.push(item)
+  }
+  for (const obj of extra) {
+    obj.baseId = world.bodies.length
+    world.bodies.push(obj)
+  }
+  return {
+    ...world,
+    site: true,
+    start: add(center, [0, 0, 19]),
+    q: I,
+    fov: 73,
+    nav: [0, 1, 2],
+    sun: unit([-0.58, 0.65, 0.49]),
+  }
+}
+
+
+// bridge/formats.js
+
+
+const maxBytes = 8 * 1024 * 1024
+// Java edition, named compound root. Length and element limits are checked
+// before allocating containers, including for gzip input.
+function parseTag(bytes) {
+  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let i = 0,
+    budget = 400000
+  const read = (method, n) => {
+    const a = data[method](i)
+    i += n
+    return a
+  }
+  const byte = () => read('getUint8', 1),
+    int = () => read('getInt32', 4)
+  function word() {
+    const n = read('getUint16', 2)
+    if (i + n > bytes.length) throw Error('NBT • строка')
+    const s = new TextDecoder().decode(bytes.subarray(i, i + n))
+    i += n
+    return s
+  }
+  function tag(type, depth) {
+    if (depth > 32 || --budget < 0) throw Error('NBT • превышен лимит')
+    switch (type) {
+      case 1:
+        return read('getInt8', 1)
+      case 2:
+        return read('getInt16', 2)
+      case 3:
+        return int()
+      case 4:
+        return read('getBigInt64', 8).toString()
+      case 5:
+        return read('getFloat32', 4)
+      case 6:
+        return read('getFloat64', 8)
+      case 8:
+        return word()
+      case 10: {
+        const obj = Object.create(null)
+        for (let id = byte(); id; id = byte()) obj[word()] = tag(id, depth + 1)
+        return obj
+      }
+      case 7:
+      case 9:
+      case 11:
+      case 12: {
+        const id = type === 9 ? byte() : type === 7 ? 1 : type === 11 ? 3 : 4,
+          n = int()
+        if (n < 0 || n > budget) throw Error('NBT • размер списка')
+        return Array.from({ length: n }, () => tag(id, depth + 1))
+      }
+      default:
+        throw Error('NBT • неизвестный тег')
+    }
+  }
+  if (byte() !== 10) throw Error('Ожидался составной тег NBT')
+  word()
+  return tag(10, 0)
+}
+function material(name) {
+  if (typeof name !== 'string') throw Error('Палитра без Name')
+  if (/:air$|:cave_air$/.test(name)) return 0
+  for (const [re, id] of [
+    [/sea_lantern|glowstone|light|lamp/, 10],
+    [/copper|orange/, 9],
+    [/gold|yellow/, 17],
+    [/redstone|magma/, 11],
+    [/glass|ice|diamond/, 14],
+    [/iron|quartz|white/, 7],
+    [/brick|red_/, 5],
+    [/wood|planks/, 3],
+    [/black|obsidian/, 8],
+    [/stone|rock/, 1],
+  ])
+    if (re.test(name)) return id
+  return 6
+}
+function asProp(cells, scale, name) {
+  if (!cells.length || cells.length > 524288) throw Error('Пустой объект или более 524288 вокселей')
+  const lo = [256, 256, 256],
+    hi = [-256, -256, -256]
+  for (const p of cells)
+    for (let i = 0; i < 3; i++) {
+      if (!Number.isInteger(p[i])) throw Error('Координата')
+      lo[i] = Math.min(lo[i], p[i])
+      hi[i] = Math.max(hi[i], p[i])
+    }
+  if (hi.some((v, i) => v - lo[i] > 255)) throw Error('Сторона больше 256 ячеек')
+  const pivot = lo.map((x, i) => Math.ceil((x + hi[i]) / 2))
+  const b = new Body('import', O, scale)
+  for (const [x, y, z, m] of cells) b.set(x - pivot[0], y - pivot[1], z - pivot[2], m)
+  b.name = name
+  b.frozen = true
+  b.sourceOrigin = pivot
+  return b
+}
+function fromShape(data, scale = 0.35) {
+  const s = data.shape || data
+  if (!Array.isArray(s.palette) || s.palette.length > 2048) throw Error('Палитра Ungravity')
+  const lut = s.palette.map((entry) => material(entry.Name))
+  const cells = [],
+    seen = new Set()
+  if (s.format === 2) {
+    if (
+      !Array.isArray(s.positions) ||
+      !Array.isArray(s.states) ||
+      s.positions.length !== s.states.length ||
+      s.positions.length > 32768
+    )
+      throw Error('Число ячеек BodyShapeCodec')
+    for (let i = 0; i < s.positions.length; i++) {
+      const k = s.positions[i],
+        mat = lut[s.states[i]]
+      const p = [k & 255, (k >> 8) & 255, k >> 16].map((x) => x - 32)
+      if (
+        !Number.isInteger(k) ||
+        k < 0 ||
+        k > 0xffffff ||
+        p.some((x) => x >= 128) ||
+        seen.has(k) ||
+        !Number.isInteger(s.states[i]) ||
+        !mat
+      )
+        throw Error('Недопустимая ячейка BodyShapeCodec')
+      seen.add(k)
+      if (!s.masks) cells.push([...p, mat])
+      else {
+        // Optional decimal strings use the Ungravity MicroGrid y,z,x bit order.
+        if (typeof s.masks[i] !== 'string' || s.masks[i].length > 22) throw Error('Маска MicroGrid')
+        const mask = BigInt.asUintN(64, BigInt(s.masks[i]))
+        for (let j = 0; j < 64; j++)
+          if (mask & (1n << BigInt(j))) {
+            if (cells.length >= 524288) throw Error('Слишком много микровокселей')
+            cells.push([p[0] * 4 + (j & 3), p[1] * 4 + (j >> 4), p[2] * 4 + ((j >> 2) & 3), mat])
+          }
+      }
+    }
+  } else if (Array.isArray(s.blocks)) {
+    for (const { pos, state } of s.blocks) {
+      if (
+        !Array.isArray(pos) ||
+        pos.length !== 3 ||
+        pos.some((x) => !Number.isInteger(x) || x < 0 || x > 255) ||
+        !Number.isInteger(state) ||
+        lut[state] === undefined
+      )
+        throw Error('Ячейка структуры')
+      if (lut[state]) cells.push([...pos, lut[state]])
+    }
+  } else throw Error('Нужен снимок shape формата 2 или структура NBT')
+  return asProp(cells, s.masks ? scale / 4 : scale, 'Импорт Ungravity')
+}
+const rgb = palette.map(([_, s]) => [0, 2, 4].map((i) => parseInt(s.slice(i, i + 2), 16)))
+function nearestColor(col) {
+  let best = Infinity,
+    index = 6
+  for (let i = 1; i < rgb.length; i++) {
+    const d = rgb[i].reduce((r, x, j) => r + (x - col[j]) ** 2, 0)
+    if (d < best) {
+      best = d
+      index = i
+    }
+  }
+  return index
+}
+function fromVox(bytes, scale) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const uint = (i) => v.getUint32(i, true)
+  let cells,
+    lut = Array.from({ length: 256 }, (_, i) =>
+      nearestColor(
+        [5 - Math.floor((i - 1) / 36), 5 - (Math.floor((i - 1) / 6) % 6), 5 - ((i - 1) % 6)].map(
+          (a) => a * 51,
+        ),
+      ),
+    )
+  for (let i = 8; i < bytes.length; ) {
+    const key = String.fromCharCode(...bytes.slice(i, i + 4)),
+      n = uint(i + 4)
+    i += 12
+    if (i + n > bytes.length) throw Error('Неполный VOX')
+    if (key === 'XYZI' && !cells) {
+      const count = uint(i)
+      if (count > 524288 || count * 4 + 4 !== n) throw Error('Объём VOX')
+      cells = []
+      for (let j = i + 4; j < i + n; j += 4) cells.push([bytes[j], bytes[j + 2], -bytes[j + 1], bytes[j + 3]])
+    }
+    if (key === 'RGBA' && n === 1024)
+      for (let j = 1; j <= 255; j++) lut[j] = nearestColor(bytes.subarray(i + (j - 1) * 4, i + j * 4))
+    i += n
+  }
+  if (!cells) throw Error('В VOX нет модели')
+  for (const cell of cells) cell[3] = lut[cell[3]]
+  return asProp(cells, scale, 'Импорт VOX')
+}
+async function decodeModel(file, scale = 0.2) {
+  if (file.size > maxBytes || !Number.isFinite(scale) || scale < 0.05 || scale > 1)
+    throw Error('Размер файла или масштаб')
+  let bytes = new Uint8Array(await file.arrayBuffer())
+  if (bytes[0] === 31 && bytes[1] === 139) {
+    const reader = file.stream().pipeThrough(new DecompressionStream('gzip')).getReader()
+    const out = new Uint8Array(maxBytes)
+    let n = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (n + value.length > maxBytes) {
+        await reader.cancel()
+        throw Error('NBT больше 8 МиБ')
+      }
+      out.set(value, n)
+      n += value.length
+    }
+    bytes = out.subarray(0, n)
+  }
+  if (String.fromCharCode(...bytes.subarray(0, 4)) === 'VOX ') return fromVox(bytes, scale)
+  const tag = bytes[0] === 10 ? parseTag(bytes) : JSON.parse(new TextDecoder().decode(bytes))
+  return fromShape(tag, scale)
+}
+// Single-model MagicaVoxel 150. The grid is local (no world transform).
+function encodeVox(body) {
+  const lo = [128, 128, 128],
+    hi = [-128, -128, -128]
+  const count = Array.from(body.chunks.values()).reduce((s, c) => s + c.count, 0)
+  if (!count) throw Error('Пустое тело')
+  const bytes = new Uint8Array(72 + count * 4 + 1024)
+  const view = new DataView(bytes.buffer)
+  function uint(pos, n) {
+    view.setUint32(pos, n, true)
+  }
+  function header(pos, name, size, children = 0) {
+    bytes.set(new TextEncoder().encode(name), pos)
+    uint(pos + 4, size)
+    uint(pos + 8, children)
+  }
+  bytes.set([86, 79, 88, 32])
+  uint(4, 150)
+  header(8, 'MAIN', 0, bytes.length - 20)
+  header(20, 'SIZE', 12)
+  header(44, 'XYZI', 4 + count * 4)
+  uint(56, count)
+  let offset = 60
+  for (const [k, c] of body.chunks) {
+    const origin = base(k)
+    for (let i = 0; i < 4096; i++) {
+      const m = c.data[i]
+      if (!m) continue
+      const x = origin[0] + (i & 15),
+        y = origin[1] + ((i >> 4) & 15),
+        z = origin[2] + (i >> 8)
+      const pos = [x + 128, 127 - z, y + 128]
+      for (let j = 0; j < 3; j++) {
+        lo[j] = Math.min(lo[j], pos[j])
+        hi[j] = Math.max(hi[j], pos[j])
+        bytes[offset++] = pos[j]
+      }
+      bytes[offset++] = m
+    }
+  }
+  for (let j = 0; j < 3; j++) uint(32 + 4 * j, hi[j] - lo[j] + 1)
+  for (let i = 60; i < offset; i += 4) for (let j = 0; j < 3; j++) bytes[i + j] -= lo[j]
+  header(offset, 'RGBA', 1024)
+  for (let i = 1; i < rgb.length; i++) bytes.set([...rgb[i], 255], offset + 12 + (i - 1) * 4)
+  return bytes
+}
+
+
+// render/detailPool.js
+
+// References 256..65255 address rows of 8 unsigned 16-bit child references.
+class DetailPool {
+  constructor(g, program) {
+    this.g = g
+    g.activeTexture(g.TEXTURE4)
+    g.bindTexture(g.TEXTURE_2D, g.createTexture())
+    for (const p of [g.TEXTURE_MIN_FILTER, g.TEXTURE_MAG_FILTER]) g.texParameteri(g.TEXTURE_2D, p, g.NEAREST)
+    g.texStorage2D(g.TEXTURE_2D, 1, g.R16UI, 1024, 512)
+    g.uniform1i(g.getUniformLocation(program, 'octants'), 4)
+    this.rows = new Uint16Array(1024 * 512)
+    this.buffer = new Uint16Array(4096)
+    this.reset()
+  }
+  reset() {
+    this.free = Array.from({ length: NODE_LIMIT }, (_, i) => NODE_LIMIT - 1 - i)
+    this.pending = new Set()
+  }
+  drop(table, k) {
+    for (const slot of table.slots.get(k) || []) this.free.push(slot)
+    table.slots.delete(k)
+  }
+  page(table, k, chunk) {
+    this.buffer.set(chunk.data)
+    if (!chunk.trees?.size) return this.buffer
+    const slots = []
+    table.slots.set(k, slots)
+    const encode = (tree) => {
+      if (typeof tree === 'number') return tree
+      const slot = this.free.pop()
+      if (slot == null) throw Error('Лимит детализации')
+      slots.push(slot)
+      for (let j = 0; j < 8; j++) this.rows[8 * slot + j] = encode(tree[j])
+      this.pending.add(slot >> 7)
+      return 256 + slot
+    }
+    for (const [idx, tree] of chunk.trees) this.buffer[idx] = encode(tree)
+    return this.buffer
+  }
+  flush() {
+    if (!this.pending.size) return
+    const g = this.g
+    g.activeTexture(g.TEXTURE4)
+    for (const i of this.pending)
+      g.texSubImage2D(
+        g.TEXTURE_2D,
+        0,
+        0,
+        i,
+        1024,
+        1,
+        g.RED_INTEGER,
+        g.UNSIGNED_SHORT,
+        this.rows.subarray(i * 1024, (i + 1) * 1024),
+      )
+    this.pending.clear()
+  }
+}
+
+
+// render/bloom.js
+// The same fullscreen vertex shader drives the world trace and this purely
+// screen-space pass. Mip levels filter emissive energy, never the base image.
+function makeBloom(g, vertex) {
+  const program = g.createProgram()
+  const f = g.createShader(g.FRAGMENT_SHADER)
+  g.shaderSource(
+    f,
+    `#version 300 es
+ precision highp float;
+ uniform sampler2D frame;
+ out vec4 result;
+ void main(){
+  vec2 uv=gl_FragCoord.xy/vec2(textureSize(frame,0));
+  vec3 c=texelFetch(frame,ivec2(gl_FragCoord.xy),0).rgb;
+  vec4 a=textureLod(frame,uv,2.),b=textureLod(frame,uv,3.8),d=textureLod(frame,uv,5.4);
+  vec3 halo=.42*a.rgb*a.a+.78*b.rgb*b.a+1.1*d.rgb*d.a;
+  result=vec4(c+(1.-c)*min(halo,vec3(.58)),1.);
+ }`,
+  )
+  g.compileShader(f)
+  g.attachShader(program, vertex)
+  g.attachShader(program, f)
+  g.linkProgram(program)
+  if (!g.getProgramParameter(program, g.LINK_STATUS))
+    throw Error(g.getShaderInfoLog(f) || g.getProgramInfoLog(program))
+  g.useProgram(program)
+  g.uniform1i(g.getUniformLocation(program, 'frame'), 3)
+  const buffer = g.createFramebuffer()
+  let width, height, texture
+  return {
+    begin(w, h) {
+      g.bindFramebuffer(g.FRAMEBUFFER, buffer)
+      g.activeTexture(g.TEXTURE3)
+      if (w !== width || h !== height) {
+        width = w
+        height = h
+        if (texture) g.deleteTexture(texture)
+        texture = g.createTexture()
+        g.bindTexture(g.TEXTURE_2D, texture)
+        g.texStorage2D(g.TEXTURE_2D, Math.min(7, 1 + Math.floor(Math.log2(Math.max(w, h)))), g.RGBA8, w, h)
+        for (const k of [g.TEXTURE_WRAP_S, g.TEXTURE_WRAP_T])
+          g.texParameteri(g.TEXTURE_2D, k, g.CLAMP_TO_EDGE)
+        g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR_MIPMAP_LINEAR)
+        g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, texture, 0)
+        if (g.checkFramebufferStatus(g.FRAMEBUFFER) !== g.FRAMEBUFFER_COMPLETE)
+          throw Error('WebGL • framebuffer')
+      }
+    },
+    end() {
+      g.bindFramebuffer(g.FRAMEBUFFER, null)
+      g.generateMipmap(g.TEXTURE_2D)
+      g.useProgram(program)
+      g.drawArrays(g.TRIANGLES, 0, 3)
+    },
+  }
+}
+
+
+// render/tree.js
+
+
+// A preorder stackless BVH. Node.w is the first index outside the subtree.
+// Rotated bounds are conservative. The leaf test is in the body's exact local frame.
+function buildTree(bodies, eye) {
+  const data = new Float32Array(2 * BODY_LIMIT * 32)
+  const bounds = bodies.map((b, i) => {
+    const center = add(sub(b.p, eye), rot(b.q, mul(add(b.hi, b.lo), b.s * 0.5)))
+    const extent = mul(sub(b.hi, b.lo), b.s * 0.5),
+      q = inv(b.q)
+    const basis = [X, Y, Z].map((a) => rot(q, a))
+    const size = basis.map((a) => a.reduce((s, n, j) => s + Math.abs(n * extent[j]), 0.003))
+    const row = 32 * i
+    data.set([...sub(b.p, eye), 1 / b.s, ...b.lo, b.flash || 0, ...b.hi, 0], row)
+    basis.forEach((v, j) => data.set(v, row + 12 + 4 * j))
+    return { i, center, lo: sub(center, size), hi: add(center, size) }
+  })
+  let count = 0
+  function node(items) {
+    const k = 32 * count++ + 24
+    const low = [Infinity, Infinity, Infinity],
+      high = low.map(() => -Infinity)
+    for (const item of items)
+      for (let i = 0; i < 3; i++) {
+        low[i] = Math.min(low[i], item.lo[i])
+        high[i] = Math.max(high[i], item.hi[i])
+      }
+    if (items.length > 1) {
+      const spans = sub(high, low),
+        axis = spans.indexOf(Math.max(...spans))
+      items.sort((a, b) => a.center[axis] - b.center[axis])
+      const m = items.length >> 1,
+        left = items.slice(0, m),
+        right = items.slice(m)
+      if (len(left[0].center) < len(right[0].center)) {
+        node(left)
+        node(right)
+      } else {
+        node(right)
+        node(left)
+      }
+    }
+    data.set([...low, count, ...high, items.length === 1 ? items[0].i : -1], k)
+  }
+  if (bounds.length) node(bounds)
+  return { data, count }
+}
+// Flatten the empty octree leaves into the page table, so a ray need not
+// descend from the root each time. 0x8000 | log2(edge in voxels).
+function skipPages(pages) {
+  const out = pages.slice()
+  function visit(x, y, z, n, depth) {
+    const k = x + 16 * y + 256 * z
+    if (n === 1) {
+      if (!pages[k]) out[k] = 0x8004
+      return !pages[k]
+    }
+    let empty = true
+    for (let i = 0; i < 8; i++)
+      if (
+        !visit(
+          x + ((i & 1) * n) / 2,
+          y + (((i >> 1) & 1) * n) / 2,
+          z + (((i >> 2) & 1) * n) / 2,
+          n / 2,
+          depth + 1,
+        )
+      )
+        empty = false
+    if (empty)
+      for (let j = 0; j < n; j++)
+        for (let m = 0; m < n; m++)
+          out.fill(0x8000 | (8 - depth), k + j * 16 + m * 256, k + j * 16 + m * 256 + n)
+    return empty
+  }
+  visit(0, 0, 0, 16, 0)
+  return out
+}
+
+
+// render/emission.js
+
+
+const colors = palette.map(([_, s, h, d, e]) =>
+  e ? [0, 2, 4].map((i) => parseInt(s.slice(i, i + 2), 16) / 255) : null,
+)
+// Rebuild the emissive clusters only for dirty pages. Store positions in local space.
+function sources(chunk, k) {
+  if (!chunk) return []
+  const clusters = new Map(),
+    a = base(k)
+  for (let i = 0; i < 4096; i++) {
+    const m = chunk.data[i]
+    if (!colors[m]) continue
+    const id = m * 8 + ((i >> 3) & 1) + 2 * ((i >> 7) & 1) + 4 * ((i >> 11) & 1)
+    if (!clusters.has(id)) clusters.set(id, { sum: [0, 0, 0], n: 0, color: colors[m] })
+    const c = clusters.get(id)
+    c.sum = add(c.sum, [(i & 15) + 0.5, ((i >> 4) & 15) + 0.5, (i >> 8) + 0.5])
+    c.n++
+  }
+  return [...clusters.values()].map((c) => ({ ...c, p: add(a, mul(c.sum, 1 / c.n)) }))
+}
+function lighting(tables, eye, gates) {
+  const lights = []
+  for (const [b, t] of tables)
+    for (const cluster of t.lights.values())
+      for (const c of cluster) {
+        const p = b.world(c.p),
+          dist = Math.min(len(sub(p, eye)), ...gates.map((g) => len(sub(p, g.p)) + 3))
+        const radius = Math.min(8, 1.7 + b.s * Math.sqrt(c.n) * 1.95)
+        if (dist < 45) lights.push({ p: sub(p, eye), radius, color: c.color, score: dist / radius })
+      }
+  return lights.sort((a, b) => a.score - b.score).slice(0, 16)
+}
+
+
+// render/light.js
+const fragment = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp usampler3D;
+precision highp usampler2D;
+out vec4 frag;
+uniform usampler3D pool;
+uniform usampler2D pages,octants;
+uniform float magnification;
+uniform vec3 inspect;
+uniform vec4 tint[24];
+uniform highp sampler2D tree;
+uniform mat3 view;
+uniform ivec2 gates;
+uniform vec4 lamps[16];
+uniform vec3 energy[16];
+uniform int lit,selected,square;
+uniform vec4 brushCell;
+vec4 meta(int i,int j){return texelFetch(tree,ivec2(j,i),0);}
+mat3 local(int i){return mat3(meta(i,3).xyz,meta(i,4).xyz,meta(i,5).xyz);}
+
+uniform int count;
+uniform vec3 sun, zenith, skyColor;
+uniform float air, time;
+uniform vec3 lens;
+
+float hash(vec3 p){
+ p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);
+}
+int brick(int id,ivec3 cell){
+ ivec3 a=(cell>>4)+8;
+ if(any(lessThan(a,ivec3(0)))||any(greaterThan(a,ivec3(15))))return -1;
+ return int(texelFetch(pages,ivec2(a.x+a.y*16,a.z+id*16),0).r)-1;
+}
+int sampleCell(int k,ivec3 c){
+ ivec3 base=ivec3(k&15,(k>>4)&15,k>>8)*16;
+ return int(texelFetch(pool,base+(c&15),0).r);
+}
+float occ(int i,ivec3 c){
+ int k=brick(i,c);
+ return k<0||k>=32767?0.:float(sampleCell(k,c)>0);
+}
+struct Hit{float t;int i;int m;vec3 n;ivec3 c;vec3 uv;};
+vec3 axisMin(vec3 d){
+ return d.x<=min(d.y,d.z)?vec3(1,0,0):d.y<=d.z?vec3(0,1,0):vec3(0,0,1);
+}
+// Descend the sparse octree, then cross the whole empty leaf in one step.
+// The local start is rebased to the current cell for submillimetre precision.
+int refine(int root,vec3 start,vec3 d,vec3 invD,float stop,inout float t,inout vec3 side,out vec3 uv){
+ vec3 pos=start+d*t;
+ float along=0.;
+ vec3 signD=sign(d);
+ for(int visit=0;visit<12289;visit++){
+  vec3 p=clamp(pos+d*(along+.000025),vec3(0.),vec3(.9999999));
+  vec3 lo=vec3(0.);
+  float width=1.;
+  int ref=root;
+  for(int level=0;level<12;level++){
+   if(ref<256)break;
+   width*=.5;
+   ivec3 bit=ivec3(step(lo+width,p));
+   lo+=vec3(bit)*width;
+   int entry=(ref-256)*8+bit.x+2*bit.y+4*bit.z;
+   ref=int(texelFetch(octants,ivec2(entry&1023,entry>>10),0).r);
+  }
+  if(ref!=0){
+   uv=clamp((pos+d*along-lo)/width,0.,1.);
+   t+=along;
+   return ref;
+  }
+  vec3 edge=lo+max(signD,0.)*width;
+  vec3 distances=(edge-pos)*invD;
+  side=axisMin(distances);
+  along=max(along+.000004,dot(side,distances));
+  if(t+along>=stop-.000003)break;
+ }
+ return 0;
+}
+Hit trace(vec3 eye,vec3 rd,float limit,bool shadow){
+ Hit best=Hit(limit,-1,0,vec3(0),ivec3(0),vec3(0));
+ int idx=0;
+ vec3 invDir=1./mix(rd,vec3(1e-10),lessThan(abs(rd),vec3(1e-10)));
+ for(int it=0;it<255;it++){
+  if(idx>=count)break;
+  vec4 lower=meta(idx,6),upper=meta(idx,7);
+  vec3 b0=(lower.xyz-eye)*invDir,b1=(upper.xyz-eye)*invDir;
+  vec3 l=min(b0,b1),h=max(b0,b1);
+  if(max(max(l.x,l.y),max(l.z,0.))>=min(min(h.x,h.y),min(h.z,best.t))){
+   idx=int(lower.w);continue;
+  }
+  idx++;
+  int i=int(upper.w);
+  if(i<0)continue;
+  vec4 org=meta(i,0);
+  mat3 basis=local(i);
+  vec3 o=basis*(eye-org.xyz)*org.w;
+  vec3 d=basis*rd;
+  d=mix(d,vec3(.0000001),lessThan(abs(d),vec3(.0000001)));
+  vec3 r=1./d;
+  vec3 a=(meta(i,1).xyz-o)*r,b=(meta(i,2).xyz-o)*r;
+  vec3 mn=min(a,b),mx=max(a,b);
+  float nearT=max(0.,max(max(mn.x,mn.y),mn.z));
+  float farT=min(best.t*org.w,min(min(mx.x,mx.y),mx.z));
+  if(farT<=nearT)continue;
+  vec3 signD=sign(d),positive=max(signD,0.);
+  vec3 side=axisMin(-mn);
+  // Two-level DDA, t in local cells. Never march by a guessed distance.
+  for(int j=0;j<52;j++){
+   if(nearT>=farT)break;
+   ivec3 c=ivec3(floor(o+d*(nearT+.0006)));
+   ivec3 ch=c>>4;
+   int k=brick(i,c);
+   if(k<0)break;
+   bool vacant=k>=32767;
+   int shift=vacant?((k+1)&15):4;
+   vec3 edge=vec3((c>>shift)<<shift)+positive*float(1<<shift);
+   vec3 exitT=(edge-o)*r;
+   float end=min(farT,min(exitT.x,min(exitT.y,exitT.z)));
+   if(!vacant){
+    vec3 steps=(vec3(c)+positive-o)*r;
+    for(int h=0;h<49;h++){
+     if(nearT>=end||any(notEqual(c>>4,ch)))break;
+     int m=sampleCell(k,c);
+     vec3 faceUV=clamp(o+nearT*d-vec3(c),0.,1.);
+     if(m>=256)m=refine(m,o-vec3(c),d,r,min(end,min(steps.x,min(steps.y,steps.z))),nearT,side,faceUV);
+     if(m>0){
+      best=Hit(nearT/org.w,i,m,-signD*side,c,faceUV);
+      if(shadow)return best;
+      farT=-1.;break;
+     }
+     side=axisMin(steps);
+     nearT=dot(steps,side);
+     c+=ivec3(side*signD);
+     steps+=abs(r)*side;
+    }
+   }
+   side=axisMin(exitT);
+   nearT=end;
+  }
+ }
+ return best;
+}
+float stars(vec3 d,float k){
+ vec3 p=d*k;
+ float f=hash(floor(p));
+ return smoothstep(.975,1.,f)*(1.-smoothstep(0.,.3,length(fract(p)-.5)));
+}
+vec3 sky(vec3 d){
+ float u=dot(d,zenith);
+ vec3 space=mix(vec3(.019,.029,.081),vec3(.10,.165,.29),.5+.5*d.y);
+ float band=dot(d,normalize(vec3(-.44,1.,.04)))+.045*sin(d.x*14.+d.z*3.);
+ space+=vec3(.13,.09,.19)*exp(-9.*abs(band))*(.8+.2*sin(d.x*33.+d.z*8.));
+ space+=vec3(.93,.94,1.)*(stars(d,94.)+stars(d,192.)*.7+stars(d,57.)*.8);
+ float h=exp(-max(0.,u)*3.2);
+ vec3 haze=mix(vec3(.04,.23,.44),skyColor,h);
+ float g=max(dot(d,sun),0.);
+ return mix(space,haze,air*(.34+.66*h))+vec3(1.,.7,.4)*(pow(g,18.)*.42+pow(g,240.)*.74+smoothstep(.99945,.99955,g)*2.);
+}
+void main(){
+ vec2 uv=(gl_FragCoord.xy-.5*lens.xy)/lens.y;
+ vec3 rd=view*normalize(vec3(uv*lens.z,-1));
+ vec3 eye=vec3(0.);
+ float distanceSoFar=0.;
+ Hit hit;
+ for(int hop=0;hop<4;hop++){
+  float limit=5000.-distanceSoFar;
+  int gate=-1;
+  if(gates.x>=0&&hop<3)for(int j=0;j<2;j++){
+   int src=gates[j];
+   vec4 center=meta(src,0);
+   vec3 ro=local(src)*(eye-center.xyz),d=local(src)*rd;
+   float t=-ro.z/d.z;
+   if(t>.00001&&t<limit&&length((ro+d*t).xy)*center.w<=8.6){
+    limit=t;gate=j;
+   }
+  }
+  hit=trace(eye,rd,limit,false);
+  if(hit.i>=0||gate<0)break;
+  int src=gates[gate],dst=gates[1-gate];
+  mat3 turn=transpose(local(dst))*mat3(-1,0,0,0,1,0,0,0,-1)*local(src);
+  eye=meta(dst,0).xyz+turn*(eye+rd*limit-meta(src,0).xyz);
+  rd=turn*rd;
+  distanceSoFar+=limit;
+ }
+ vec3 col;
+ float emission=0.;
+ if(hit.i<0)col=sky(rd);
+ else{
+  int i=hit.i;
+  vec3 n=transpose(local(i))*hit.n;
+  vec4 org=meta(i,0);
+  vec3 pt=eye+rd*hit.t;
+  float range=hit.t+distanceSoFar;
+  vec4 mat=tint[hit.m];
+  emission=mat.a;
+  float l=max(dot(n,sun),0.);
+  if(l>0.&&mat.a==0.&&trace(pt+n*(.002/org.w),sun,120.,true).i>=0)l=0.;
+  float ao=1.;
+  vec3 cell=vec3(hit.c);
+  if(hit.t*org.w<100.){
+   ivec3 f=hit.c+ivec3(hit.n);
+   vec3 w=hit.uv-.5;
+   vec3 s=sign(w)*(1.-abs(hit.n));
+   vec3 a=abs(w)*2.;a*=a;
+   if(s.x!=0.)ao-=.20*a.x*occ(i,f+ivec3(s.x,0,0));
+   if(s.y!=0.)ao-=.20*a.y*occ(i,f+ivec3(0,s.y,0));
+   if(s.z!=0.)ao-=.20*a.z*occ(i,f+ivec3(0,0,s.z));
+  }
+  float grain=hash(cell+80.)-.5;
+  float bounce=dot(n,zenith);
+  vec3 ambient=vec3(.36,.43,.60)+vec3(.10,.14,.16)*bounce+max(0.,-bounce)*vec3(.26,.11,.07);
+  vec3 lamp=vec3(.56,.64,.68)*max(0.,dot(-rd,n))/(1.+.037*range*range);
+  vec3 light=ambient+vec3(.82,.71,.55)*l+lamp;
+  vec3 glow=vec3(0.);
+  for(int j=0;j<16;j++){
+   if(j>=lit)break;
+   vec3 delta=lamps[j].xyz-pt;
+   float r=length(delta);
+   float falloff=max(0.,1.-r/lamps[j].w);
+   glow+=energy[j]*(falloff*falloff)*(.16+.84*max(dot(delta,n)/(r+.001),0.));
+  }
+  light+=glow*.92;
+  col=mat.rgb*light*ao*(1.+grain*.125)+glow*.15;
+  col+=vec3(.04,.035,.065)*(1.-l);
+  if(mat.a>0.)col=mat.rgb*1.14+vec3(.04);
+  if(meta(i,1).w>0.)col+=vec3(1.,.19,.1)*meta(i,1).w;
+  float mist=(1.-exp(-.009*range))*air;
+  col=mix(col,skyColor,mist*.67*exp(-max(dot(rd,zenith),0.)*4.));
+  col+=vec3(.14,.22,.33)*(1.-exp(-hit.t*.0014));
+  if(i==selected){
+    vec3 coord=local(i)*(pt-org.xyz)*org.w*magnification;
+    vec3 cursor=floor(coord-hit.n*.125);
+    vec3 dp=abs(cursor-brushCell.xyz);
+    float r=square==1?max(max(dp.x,dp.y),dp.z):length(dp);
+    vec3 edge=abs(fract(coord)-.5)*(1.-abs(hit.n));
+    float border=smoothstep(.39,.5,max(edge.x,max(edge.y,edge.z)));
+    bool micro=dot(inspect,inspect)>.5;
+    if(micro){
+     // Surface relief measured in units of the selected subdivision.
+     float dz=dot(cursor-brushCell.xyz,inspect);
+     float shade=mix(.16,1.,smoothstep(-7.,6.,dz));
+     col=mix(col,mat.rgb,.75)*shade*(.65+.35*abs(dot(hit.n,inspect)));
+     col*=1.-.26*border;
+     emission=0.;
+    }
+    if(r<=brushCell.w+.25){
+     col=mix(col,vec3(.29,1.,.79),(micro?.08:.24)+.52*border);
+    }
+  }
+ }
+ col=min(col,vec3(.80)+.2*(1.-exp(-max(vec3(0.),col-.80)*5.)));col*=1.025-.14*dot(uv,uv);
+ frag=vec4(col,emission);
+}`
+
+
+// render/renderer.js
+
+
+
+
+
+
+
+
+function matrix(q) {
+  return [...rot(q, X), ...rot(q, Y), ...rot(q, Z)]
+}
+class Renderer {
+  constructor(canvas) {
+    const g = (this.g = canvas.getContext('webgl2', {
+      alpha: false,
+      antialias: false,
+      preserveDrawingBuffer: true,
+    }))
+    if (!g) throw Error('Для запуска нужен WebGL 2')
+    let vertex
+    const program = (this.program = g.createProgram())
+    for (const [type, src] of [
+      [
+        g.VERTEX_SHADER,
+        `#version 300 es
+  void main(){gl_Position=vec4(vec2((gl_VertexID<<1)&2,gl_VertexID&2)*2.-1.,0.,1.);}`,
+      ],
+      [g.FRAGMENT_SHADER, fragment],
+    ]) {
+      const shader = g.createShader(type)
+      g.shaderSource(shader, src)
+      g.compileShader(shader)
+      if (!g.getShaderParameter(shader, g.COMPILE_STATUS)) throw Error(g.getShaderInfoLog(shader))
+      g.attachShader(program, shader)
+      if (type === g.VERTEX_SHADER) vertex = shader
+    }
+    g.linkProgram(program)
+    if (!g.getProgramParameter(program, g.LINK_STATUS)) throw Error(g.getProgramInfoLog(program))
+    g.useProgram(program)
+    const u = (this.u = (name) => g.getUniformLocation(program, name))
+    g.uniform4fv(
+      u('tint'),
+      palette.flatMap(([_, hex, h, d, e]) =>
+        [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).concat(e || 0),
+      ),
+    )
+    for (const [i, t] of [g.TEXTURE_3D, g.TEXTURE_2D].entries()) {
+      g.activeTexture(g.TEXTURE0 + i)
+      g.bindTexture(t, g.createTexture())
+      for (const f of [g.TEXTURE_MIN_FILTER, g.TEXTURE_MAG_FILTER]) g.texParameteri(t, f, g.NEAREST)
+      if (i) g.texStorage2D(t, 1, g.R16UI, 256, BODY_LIMIT * 16)
+      else g.texStorage3D(t, 1, g.R16UI, 256, 256, 256)
+    }
+    g.uniform1i(u('pool'), 0)
+    g.uniform1i(u('pages'), 1)
+    g.activeTexture(g.TEXTURE2)
+    g.bindTexture(g.TEXTURE_2D, g.createTexture())
+    for (const f of [g.TEXTURE_MIN_FILTER, g.TEXTURE_MAG_FILTER]) g.texParameteri(g.TEXTURE_2D, f, g.NEAREST)
+    g.texStorage2D(g.TEXTURE_2D, 1, g.RGBA32F, 8, 2 * BODY_LIMIT)
+    g.uniform1i(u('tree'), 2)
+    this.detail = new DetailPool(g, program)
+    this.bloom = makeBloom(g, vertex)
+    g.useProgram(program)
+    this.reset()
+  }
+  reset() {
+    this.detail.reset()
+    this.tables = new Map()
+    this.free = Array.from({ length: 4096 }, (_, i) => 4096 - i)
+  }
+  sync(bodies) {
+    const { g, tables, free } = this
+    for (const [b, t] of tables)
+      if (!bodies.includes(b)) {
+        for (const k of t.data) if (k) free.push(k)
+        for (const k of t.slots.keys()) this.detail.drop(t, k)
+        tables.delete(b)
+      }
+    for (const [b, t] of tables) for (const k of b.dirty) this.detail.drop(t, k)
+    this.uploads = 0
+    g.activeTexture(g.TEXTURE0)
+    for (const [i, b] of bodies.entries()) {
+      let t = tables.get(b)
+      if (!t) {
+        t = { slots: new Map(), lights: new Map(), data: new Uint16Array(4096) }
+        tables.set(b, t)
+        for (const k of b.chunks.keys()) b.dirty.add(k)
+      }
+      let changed = i !== t.i
+      for (const k of b.dirty) {
+        const c = b.chunks.get(k)
+        const emit = sources(c, k)
+        if (emit.length) t.lights.set(k, emit)
+        else t.lights.delete(k)
+        if (c) {
+          if (!t.data[k]) {
+            if (!free.length) throw Error('Атлас заполнен')
+            t.data[k] = free.pop()
+            changed = true
+          }
+          let a = t.data[k] - 1
+          g.texSubImage3D(
+            g.TEXTURE_3D,
+            0,
+            (a & 15) * 16,
+            ((a >> 4) & 15) * 16,
+            (a >> 8) * 16,
+            16,
+            16,
+            16,
+            g.RED_INTEGER,
+            g.UNSIGNED_SHORT,
+            this.detail.page(t, k, c),
+          )
+          this.uploads++
+        } else if (t.data[k]) {
+          free.push(t.data[k])
+          t.data[k] = 0
+          changed = true
+        }
+      }
+      b.dirty.clear()
+      if (changed) {
+        t.i = i
+        g.activeTexture(g.TEXTURE1)
+        g.texSubImage2D(
+          g.TEXTURE_2D,
+          0,
+          0,
+          i * 16,
+          256,
+          16,
+          g.RED_INTEGER,
+          g.UNSIGNED_SHORT,
+          skipPages(t.data),
+        )
+        g.activeTexture(g.TEXTURE0)
+      }
+    }
+  }
+  draw(bodies, cam, env) {
+    const { g, u } = this
+    g.useProgram(this.program)
+    this.sync(bodies)
+    this.detail.flush()
+    const w = g.canvas.width,
+      h = g.canvas.height
+    g.viewport(0, 0, w, h)
+    g.uniform3f(u('lens'), w, h, 2 * Math.tan((cam.fov * Math.PI) / 360))
+    g.uniform3fv(u('zenith'), env.up)
+    g.uniform3fv(u('sun'), env.sun)
+    g.uniform3fv(u('skyColor'), env.sky)
+    g.uniform1f(u('air'), env.air)
+    g.uniformMatrix3fv(u('view'), false, matrix(cam.q))
+    const { data, count } = buildTree(bodies, cam.p)
+    g.uniform1i(u('count'), count)
+    g.activeTexture(g.TEXTURE2)
+    if (count) g.texSubImage2D(g.TEXTURE_2D, 0, 0, 0, 8, count, g.RGBA, g.FLOAT, data.subarray(0, count * 32))
+    const gates = linked(bodies)
+    g.uniform2i(u('gates'), ...(gates.length ? gates.map((b) => bodies.indexOf(b)) : [-1, -1]))
+    const lamps = lighting(this.tables, cam.p, gates)
+    g.uniform1i(u('lit'), lamps.length)
+    if (lamps.length) {
+      g.uniform4fv(
+        u('lamps'),
+        lamps.flatMap((l) => [...l.p, l.radius]),
+      )
+      g.uniform3fv(
+        u('energy'),
+        lamps.flatMap((l) => l.color),
+      )
+    }
+    const focus = env.brush
+    g.uniform1i(u('selected'), focus ? bodies.indexOf(focus.b) : -1)
+    if (focus) {
+      g.uniform3fv(u('inspect'), focus.inspect || [0, 0, 0])
+      g.uniform1f(u('magnification'), focus.scale || 1)
+      g.uniform4f(u('brushCell'), ...focus.cell, focus.r)
+      g.uniform1i(u('square'), focus.square ? 1 : 0)
+    }
+    this.bloom.begin(w, h)
+    g.drawArrays(g.TRIANGLES, 0, 3)
+    this.bloom.end()
+    g.useProgram(this.program)
+  }
+}
+
+
+// world/save.js
+
+// RLE of edited chunks only, including tombstones for emptied base chunks.
+function encode(data) {
+  if (!data) return []
+  const runs = []
+  for (let i = 0; i < 4096; ) {
+    let j = i + 1
+    while (j < 4096 && data[j] === data[i]) j++
+    runs.push((j - i) * 256 + data[i])
+    i = j
+  }
+  return runs
+}
+function save(world) {
+  return JSON.stringify({
+    format: 1,
+    components: world.components || {},
+    seed: world.seed,
+    objects: world.bodies
+      .filter((b) => !b.projectile)
+      .map((b) => {
+        const { chunks, dirty, changed, lo, hi, mass, nodes, revision, ...state } = b
+        // Scheduling timestamps are relative to one Game clock, not the save slot.
+        delete state.nextPlan
+        return {
+          state,
+          delta: Array.from(b.baseId != null ? changed : chunks.keys(), (k) => [
+            k,
+            encode(chunks.get(k)?.data),
+            chunks.get(k)?.trees?.size ? [...chunks.get(k).trees] : null,
+          ]),
+        }
+      }),
+  })
+}
+function restore(factory, str) {
+  const { format, seed, objects, components } = JSON.parse(str)
+  if (format !== 1) throw Error('Формат сохранения')
+  const world = factory(seed),
+    originals = world.bodies
+  world.components = components || {}
+  world.bodies = objects.map(({ state, delta }) => {
+    const b = Object.assign(
+      originals.find((x) => state.baseId != null && x.baseId === state.baseId) || new Body(state.kind),
+      state,
+    )
+    delete b.nextPlan
+    for (const [k, runs, detail] of delta) {
+      let i = 0
+      const [x, y, z] = base(k)
+      for (const run of runs.length ? runs : [4096 * 256]) {
+        const end = i + (run >> 8)
+        for (; i < end; i++) b.set(x + (i & 15), y + ((i >> 4) & 15), z + (i >> 8), run & 255, true)
+      }
+      for (const [j, tree] of detail || []) b.set(x + (j & 15), y + ((j >> 4) & 15), z + (j >> 8), tree, true)
+      b.changed.add(k)
+    }
+    return b
+  })
+  return world
+}
+
+
+// sandbox/lab.js
+
+
+// Rebuilt from measurements in HybridRenderCheck, origin (14,201,14).
+function lab(seed = 701) {
+  const b = new Body('stand', [0, 0, 0], 0.25)
+  Object.assign(b, { fixed: true, baseId: 0, flat: 8, name: 'Стенд' })
+  b.box(-48, -4, -36, 56, 0, 44, 7)
+  function block(x, y, z, m) {
+    b.box(x * 4, y * 4, z * 4, x * 4 + 4, y * 4 + 4, z * 4 + 4, m)
+  }
+  for (const c of [-6, 6])
+    for (let x = -4; x <= 4; x++)
+      for (let z = -4; z <= 4; z++)
+        for (let y = 0; y < 5 - Math.max(Math.abs(x), Math.abs(z)); y++) block(c + x, y, z - 1, 1)
+  block(6, 2, 4, 1)
+  for (let y = 0; y < 4; y++) block(11, y, 0, 5)
+  for (const x of [-4, -2]) {
+    block(x, 1, 5, x === -4 ? 17 : 5)
+    for (let i = 0; i < 4; i++)
+      for (let j = 0; j < 4; j++)
+        for (let k = 0; k < 4; k++)
+          if (Math.hypot(i - 3.1, j - 2.7, k - 3.1) < 1.8) b.set(x * 4 + i, 4 + j, 20 + k, 0)
+  }
+  return {
+    seed,
+    bodies: [b],
+    start: [0, 9.62, 15],
+    q: axis(X, (-28 * Math.PI) / 180),
+    fov: 77.2,
+    sun: unit([-0.38, 1, 0.25]),
+    sky: [0.69, 0.81, 1],
+    air: 1,
+    nav: [],
+  }
+}
+function labCut(b, after = true) {
+  const edits = []
+  for (let i = 0; i < 8; i++)
+    for (let j = 0; j < 4; j++)
+      for (let k = 0; k < 4; k++) {
+        const m = i >= 4 ? (after ? 5 : 0) : after && Math.hypot(i - 1.5, j - 1.5, k - 3.3) < 2 ? 0 : 1
+        edits.push([24 + i, 8 + j, 16 + k, m])
+      }
+  return patch(b, edits)
 }
 
 
@@ -1862,7 +3548,7 @@ function hud(canvas, g, state) {
     }
   }
   const { body, g: accel } = g.env
-  if (state.nav)
+  if (state.nav && g.zoom === 1)
     for (const id of g.world.nav) {
       const b = g.bodies.find((a) => a.baseId === id)
       const dist = len(sub(b.p, eye)),
@@ -1999,7 +3685,38 @@ function hud(canvas, g, state) {
       muted,
     )
   }
+  if (g.tool === 2) {
+    const h = g.target(38),
+      step = h ? h.b.s / (1 << g.depth) : null
+    const size =
+      step == null
+        ? '—'
+        : step < 0.001
+          ? (step * 1e6).toFixed(1) + ' мкм'
+          : step < 0.1
+            ? (step * 1e3).toFixed(2) + ' мм'
+            : step.toFixed(3) + ' м'
+    panel(x - 205, 75, 410, 32)
+    mono(
+      (g.depth === 12 ? 'ЭКСТРИМ' : 'L' + g.depth) +
+        '   ×' +
+        (1 << g.depth) +
+        '   /   ' +
+        size +
+        '   /   M  ' +
+        (g.zoom > 1 ? '×' + Math.round(g.zoom) : 'ЛУПА'),
+      x,
+      96,
+      14,
+      mint,
+      'center',
+    )
+  }
   if (g.god || !g.ai) mono([g.god ? 'GOD' : '', !g.ai ? 'AI OFF' : ''].join(' '), 32, 136, 14, amber)
+  if (!g.caption && g.world.site) {
+    panel(x - 117, 21, 234, 39)
+    mono('ВЕРФЬ   /   ' + g.world.seed, x, 46, 13, mint, 'center')
+  }
   if (g.caption) {
     panel(x - 192, 24, 384, 39)
     text(g.caption, x, 49, 15, mint, 'center')
@@ -2025,8 +3742,8 @@ function hud(canvas, g, state) {
   mono(len(g.actor.v).toFixed(1) + ' м/с', W - 39, by + 28, 17, white, 'right')
   rect(W - 201, by + 43, 160, 6, '#384358')
   rect(W - 201, by + 43, 160 * Math.min(1, len(g.actor.v) / 24), 6, amber)
-  for (let i = 0; i < 4; i++) {
-    const u = x - 207 + i * 105,
+  for (let i = 0; i < 6; i++) {
+    const u = x - 312 + i * 105,
       col = g.tool === i ? mint : muted
     panel(u, by, 100, 66, g.tool === i ? 'rgba(9,43,53,.94)' : dark)
     if (g.tool === i) rect(u, by, 100, 3, mint)
@@ -2082,6 +3799,26 @@ function hud(canvas, g, state) {
       line([0, 0], [0, 11], col)
       rect(19, -4, 9, 9, '#' + palette[g.material][1])
     }
+    if (i === 4) {
+      for (const m of [-1, 1])
+        path(
+          [
+            [-14, m * 8],
+            [-4, m * 3],
+            [14, m * 1],
+          ],
+          g.tool === 4 ? '#ffe989' : col,
+          2,
+        )
+      line([-14, 0], [14, 0], col)
+    }
+    if (i === 5) {
+      c.strokeStyle = g.tool === 5 ? '#ff8eaf' : col
+      c.beginPath()
+      c.arc(0, 0, 10, 0, Math.PI * 2)
+      c.stroke()
+      rect(-3, -3, 6, 6, '#ff568b')
+    }
     if (i === 3) {
       for (let j of [-1, 1])
         path(
@@ -2103,7 +3840,14 @@ function hud(canvas, g, state) {
       ? g.held
         ? 'R + мышь  Поворот     G  Заморозить     ЛКМ  Отпустить'
         : g.tool === 2
-          ? 'ЛКМ  Снять    ПКМ  Поставить    ' + palette[g.material][0]
+          ? (g.shape === 'sphere' ? 'Сфера' : 'Куб') +
+            ' ' +
+            (2 * g.size + 1) +
+            '   /   ' +
+            palette[g.material][0] +
+            '   •   ПКМ  ' +
+            (g.paint ? 'Красить' : 'Ставить') +
+            '    B / T'
           : g.tool === 3
             ? 'ЛКМ  Захват     G  Заморозить     Del  Удалить'
             : 'WASD  Тяга     Пробел  Вверх     Shift  Форсаж     X  Тормоз'
@@ -2246,6 +3990,11 @@ function* tour(g) {
 
 
 
+
+
+
+
+
 const $ = (id) => document.getElementById(id),
   view = $('view'),
   ui = $('hud'),
@@ -2265,10 +4014,11 @@ let scene = 'orbit',
   dirty = false,
   saveAt = 0,
   audio
+let lastWorld, lastWidth, lastHeight, lastRevision
 let width = 960,
   frames = 0,
   quality = 0
-const scenes = { orbit, lab }
+const scenes = { orbit, lab, foundry }
 function fail(err) {
   $('error').hidden = false
   $('error').textContent = String(err)
@@ -2276,6 +4026,7 @@ function fail(err) {
 }
 function event(type) {
   if (type === 'change') {
+    if (game) game.drawVersion = (game.drawVersion || 0) + 1
     dirty = true
     saveAt = performance.now() + 800
     return
@@ -2284,7 +4035,18 @@ function event(type) {
   const t = audio.currentTime,
     osc = audio.createOscillator(),
     gain = audio.createGain()
-  const freq = { shot: 840, damage: 155, drill: 82, warn: 490, block: 260, death: 240 }[type] || 200
+  const freq =
+    {
+      slice: 1160,
+      nova: 380,
+      boom: 85,
+      shot: 840,
+      damage: 155,
+      drill: 82,
+      warn: 490,
+      block: 260,
+      death: 240,
+    }[type] || 200
   osc.type = type === 'drill' ? 'sawtooth' : 'triangle'
   osc.frequency.setValueAtTime(freq, t)
   osc.frequency.exponentialRampToValueAtTime(type === 'warn' ? 980 : 45, t + 0.16)
@@ -2308,7 +4070,7 @@ function persist() {
     $('status').textContent = String(e)
   }
 }
-function openScene(name, reset = false) {
+function openScene(name, reset = false, seed) {
   if (game && !reset) persist()
   scene = name
   state.beacon = -1
@@ -2321,17 +4083,26 @@ function openScene(name, reset = false) {
   } catch (e) {
     $('status').textContent = String(e)
   }
-  game = new Game(world || scenes[name](), event)
+  game = new Game(world || scenes[name](seed), event)
+  $('seed').value = game.world.seed
+  $('seedRow').hidden = scene === 'lab'
+  if (reset) persist()
   renderer.reset()
   dirty = false
   needsDraw = true
   updateButtons()
 }
 function updateButtons() {
-  for (const id of ['ai', 'god', 'profile', 'nav', 'lab', 'orbit'])
+  for (const id of ['ai', 'god', 'profile', 'nav', 'lab', 'orbit', 'foundry'])
     $(id).classList.toggle('on', !!(state[id] || game[id] || scene === id))
   $('ai').textContent = game.ai ? 'AI ON' : 'AI OFF'
   $('god').textContent = 'God mode ' + (game.god ? 'ON' : 'OFF')
+  $('paint').classList.toggle('on', game.paint)
+  $('paint').textContent = game.paint ? 'Покраска' : 'Постройка'
+  $('form').value = game.shape
+  $('depth').value = game.depth
+  $('brush').value = game.size
+  $('diameter').textContent = 1 + 2 * game.size
   $('labTools').hidden = scene !== 'lab'
 }
 function stopTour() {
@@ -2349,6 +4120,7 @@ function pane(tab) {
   menu.hidden = !tab
   needsDraw = true
   if (!tab) return
+  if (state.running && !auto) persist()
   state.running = false
   keys = {}
   mouse = 0
@@ -2381,6 +4153,102 @@ function play() {
   } catch {}
 }
 function setButtons() {
+  $('random').onclick = () => {
+    $('seed').value = crypto.getRandomValues(new Uint32Array(1))[0]
+  }
+  $('generate').onclick = () => {
+    const value = $('seed').value,
+      seed = Number(value)
+    if (!value || !Number.isInteger(seed) || seed < 0 || seed > 4294967295) {
+      $('status').textContent = 'Введите целое число от 0 до 4294967295'
+      return
+    }
+    if (confirm('Заменить текущую сцену новым миром? Правки в этом слоте будут сброшены.'))
+      openScene(scene, true, seed)
+  }
+  $('export').onclick = () => {
+    const obj = game.held || game.target(180)?.b
+    if (!obj) {
+      $('status').textContent = 'Наведите прицел на объект'
+      return
+    }
+    const file = new Blob([encodeVox(obj)], { type: 'application/octet-stream' })
+    const url = URL.createObjectURL(file),
+      link = document.createElement('a')
+    link.href = url
+    link.download = 'Vektor-' + obj.kind + '.vox'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 2000)
+    $('status').textContent = 'Экспорт • ' + obj.name
+    game.message('Экспорт • ' + obj.name)
+  }
+  $('openFile').onclick = () => $('file').click()
+  $('file').onchange = async () => {
+    const file = $('file').files[0]
+    if (!file) return
+    const active = game
+    try {
+      const b = await decodeModel(file, +$('scale').value)
+      if (active !== game || !state.menu) return
+      if (b.revision > 50000) throw Error('Для интерактивного объекта нужно до 50000 вокселей')
+      const r = skin(b).radius
+      b.q = game.cam.q
+      let placed = false
+      for (let i = 0; i < 10; i++) {
+        b.p = add(game.cam.p, mul(game.front, r + 4 + i * 1.25))
+        if (fits(game.bodies, b)) {
+          placed = true
+          break
+        }
+      }
+      if (!placed) throw Error('Недостаточно места. Выберите открытый участок')
+      if (!game.insert(b)) throw Error('Не хватает места в атласе')
+      game.message('Импорт • ' + b.revision + ' ячеек • G разморозить')
+      needsDraw = true
+      $('status').textContent = game.notice
+      persist()
+      if (!dirty) $('status').textContent = game.notice
+    } catch (e) {
+      $('status').textContent = e.message
+    }
+    $('file').value = ''
+  }
+  $('depth').onchange = () => {
+    game.setDepth(+$('depth').value)
+    lastWorld = null
+    needsDraw = true
+  }
+  $('magnify').onclick = () => {
+    game.magnify()
+    play()
+  }
+  $('form').onchange = () => {
+    game.shape = $('form').value
+    game.select(2)
+    lastWorld = null
+    needsDraw = true
+  }
+  $('brush').oninput = () => {
+    game.size = +$('brush').value
+    game.select(2)
+    lastWorld = null
+    $('diameter').textContent = 1 + 2 * game.size
+    needsDraw = true
+  }
+  $('paint').onclick = () => {
+    game.paint = !game.paint
+    game.select(2)
+    updateButtons()
+    needsDraw = true
+  }
+  $('arsenal').onclick = () => {
+    game.select(4)
+    play()
+  }
+  $('orb').onclick = () => {
+    game.select(5)
+    play()
+  }
   for (const id of ['create', 'settings', 'help']) $(id).onclick = () => pane(id)
   for (const id of ['ai', 'god', 'profile', 'nav'])
     $(id).onclick = () => {
@@ -2389,13 +4257,13 @@ function setButtons() {
       updateButtons()
       needsDraw = true
     }
-  for (const id of ['orbit', 'lab'])
+  for (const id of ['orbit', 'lab', 'foundry'])
     $(id).onclick = () => {
       if (scene !== id) openScene(id)
     }
   $('reset').onclick = () => {
     if (confirm('Удалить правки и объекты текущей сцены?')) {
-      openScene(scene, true)
+      openScene(scene, true, game.world.seed)
       $('status').textContent = 'Создана чистая сцена'
     }
   }
@@ -2406,6 +4274,7 @@ function setButtons() {
   }
   $('cam').onclick = () => {
     game.respawn()
+    lastWorld = null
     needsDraw = true
   }
   for (const id of ['before', 'after'])
@@ -2415,13 +4284,24 @@ function setButtons() {
       game.remember(() => patch(b, back))
       needsDraw = true
     }
-  $('replay').onclick = () => {
+  $('replay').onclick = () => repeat(false)
+  $('trial').onclick = () => repeat(true)
+  $('micro').onclick = () => repeat(true, microscope)
+  function repeat(dock, sequence = dock ? trial : tour) {
     persist()
     pane(null)
     previous = game
-    game = new Game(orbit(), event)
-    auto = tour(game)
+    game = new Game(dock ? foundry() : orbit(), event)
+    auto = sequence(game)
     state.running = true
+    if (!quality && !frames) {
+      const gl = renderer.g,
+        ext = gl.getExtension('WEBGL_debug_renderer_info')
+      if (ext && /swiftshader|llvmpipe/i.test(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL))) {
+        width = 320
+        resize()
+      }
+    }
     renderer.reset()
     last = performance.now()
   }
@@ -2441,9 +4321,9 @@ function setButtons() {
     }
     $('materials').append(el)
   }
-  for (const id of ['crate', 'beam', 'core', 'glider', 'gate', 'walker', 'drone']) {
+  for (const id of ['crate', 'beam', 'core', 'glider', 'gate', 'gravity', 'walker', 'drone']) {
     const el = document.createElement('button')
-    el.textContent = names[id]
+    el.textContent = id === 'gravity' ? 'Гравиплита' : names[id]
     el.onclick = () => {
       game.spawn(id)
       play()
@@ -2452,6 +4332,7 @@ function setButtons() {
   }
 }
 function resize() {
+  lastWorld = null
   ui.width = innerWidth
   ui.height = innerHeight
   view.width = Math.min(width, innerWidth)
@@ -2504,7 +4385,21 @@ function frame(now) {
     needsDraw = true
   }
   if (needsDraw) {
-    renderer.draw(game.bodies, game.cam, game.env)
+    // Menus and toggle changes must not retrace an unchanged paused frame.
+    if (
+      state.running ||
+      game !== lastWorld ||
+      view.width !== lastWidth ||
+      view.height !== lastHeight ||
+      game.drawVersion !== lastRevision ||
+      !state.menu
+    ) {
+      renderer.draw(game.bodies, game.cam, game.presentation)
+      lastWidth = view.width
+      lastHeight = view.height
+      lastWorld = game
+      lastRevision = game.drawVersion
+    }
     hud(ui, game, state)
     needsDraw = false
   }
@@ -2515,23 +4410,28 @@ function frame(now) {
   requestAnimationFrame(frame)
 }
 function pause() {
+  const active = state.running
   if (auto) stopTour()
   state.running = false
+  state.clean = false
   mouse = 0
   keys = {}
   needsDraw = true
-  if (!state.menu) persist()
+  if (!state.menu && (active || dirty)) persist()
 }
 document.addEventListener('pointerlockchange', () => {
   if (!document.pointerLockElement && !auto) pause()
 })
 window.addEventListener('blur', pause)
 window.addEventListener('resize', resize)
-window.addEventListener('pagehide', persist)
+window.addEventListener('pagehide', () => {
+  if (dirty || state.running) persist()
+})
 window.addEventListener('keydown', (e) => {
   const k = e.code
   if (['Tab', 'Space', 'KeyF'].includes(k)) e.preventDefault()
   if (e.repeat) return
+  if (e.target.tagName === 'INPUT' && k !== 'Escape' && k !== 'Tab') return
   if (k === 'Escape') {
     if (state.menu) pane(null)
     pause()
@@ -2548,13 +4448,28 @@ window.addEventListener('keydown', (e) => {
   }
   if (!state.running) return
   keys[k] = true
-  if (/^Digit[1-4]$/.test(k)) game.select(Number(k[5]) - 1)
+  if (/^Digit[1-6]$/.test(k)) game.select(Number(k[5]) - 1)
+  if (k === 'KeyM') game.magnify()
+  if (k === 'BracketLeft' || k === 'BracketRight') game.setDepth(game.depth + (k === 'BracketLeft' ? -1 : 1))
   if (k === 'KeyV' && game.world.nav.length) {
     state.beacon = (state.beacon + 1) % game.world.nav.length
     state.nav = true
     const b = game.bodies.find((b) => b.baseId === game.world.nav[state.beacon])
     game.message('Курс • ' + b.name)
   }
+  if (k === 'KeyB') {
+    game.shape = game.shape === 'sphere' ? 'box' : 'sphere'
+    game.select(2)
+  }
+  if (k === 'KeyT') {
+    game.paint = !game.paint
+    game.select(2)
+  }
+  if (k === 'KeyJ') {
+    state.clean = !state.clean
+    needsDraw = true
+  }
+  if (k === 'KeyO') $('export').click()
   if (k === 'KeyZ') game.undo()
   if (k === 'KeyK') {
     persist()
@@ -2580,6 +4495,11 @@ ui.onmousedown = (e) => {
   game.action(mouse === 3)
 }
 ui.onwheel = (e) => {
+  if (e.shiftKey && game.tool === 2) {
+    game.setDepth(game.depth - Math.sign(e.deltaY))
+    return
+  }
+  if (game.tool === 2) game.size = Math.max(0, Math.min(8, game.size - Math.sign(e.deltaY)))
   if (game.held) game.hold = Math.max(3, Math.min(16, game.hold + Math.sign(e.deltaY)))
 }
 window.addEventListener('mousemove', (e) => {
@@ -2594,7 +4514,7 @@ window.addEventListener('mousemove', (e) => {
 try {
   renderer = new Renderer(view)
   setButtons()
-  openScene('orbit')
+  openScene('foundry')
   resize()
   requestAnimationFrame(frame)
 } catch (e) {
