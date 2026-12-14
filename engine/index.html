@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>VEKTOR — орбитальная песочница</title>
+  <link rel="icon" href="data:," />
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #0a1322;
+      color: #edf6ff;
+      font:
+        14px Arial,
+        sans-serif;
+    }
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    #hud {
+      cursor: crosshair;
+    }
+    aside {
+      position: absolute;
+      right: 0;
+      top: 0;
+      width: min(456px, 100%);
+      height: 100%;
+      overflow: auto;
+      background: rgba(7, 15, 28, 0.97);
+      padding: 20px 24px;
+      border-left: 1px solid #455363;
+      box-shadow: -25px 0 110px #0005;
+      scrollbar-color: #506376 #081322;
+    }
+    header,
+    section,
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    header {
+      justify-content: space-between;
+      margin-bottom: 16px;
+    }
+    h1 {
+      font-size: 21px;
+      letter-spacing: 4px;
+      margin: 0;
+    }
+    h1 span {
+      color: #7fffe4;
+    }
+    h2 {
+      font: 600 12px monospace;
+      letter-spacing: 1.6px;
+      color: #8da7c3;
+      margin: 17px 0 9px;
+    }
+    button,
+    select {
+      font: 600 13px Arial;
+      color: #e3edf8;
+      background: #18263a;
+      border: 1px solid #31425a;
+      padding: 11px 9px;
+      border-radius: 4px;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.12s;
+    }
+    button:hover,
+    select:hover {
+      border-color: #80ffe4;
+      background: #20384a;
+    }
+    button.on {
+      color: #87ffe1;
+      background: #113337;
+      border-color: #427f7f;
+    }
+    section button,
+    .row > * {
+      flex: 1;
+      text-align: center;
+    }
+    .items {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 7px;
+    }
+    .items button {
+      padding: 13px 10px;
+    }
+    button b {
+      display: block;
+      color: #9eb0c8;
+      font: 11px monospace;
+      margin: 0 0 7px;
+    }
+    .swatch {
+      width: 13px;
+      height: 13px;
+      display: inline-block;
+      margin: 0 7px 0 0;
+      vertical-align: -2px;
+      border-radius: 2px;
+    }
+    #objects button:nth-last-child(-n + 2) {
+      color: #ffb38d;
+    }
+    #close {
+      background: #7fffe4;
+      color: #101827;
+      font-weight: 700;
+    }
+    .row {
+      margin-top: 7px;
+    }
+    #status {
+      margin-top: 13px;
+      color: #81f5df;
+      font: 12px monospace;
+      min-height: 16px;
+    }
+    input {
+      accent-color: #7fffe4;
+      width: 100%;
+    }
+    p {
+      line-height: 1.55;
+      color: #a8bed2;
+      margin: 9px 0;
+    }
+    dt {
+      float: left;
+      clear: both;
+      font: 600 13px monospace;
+      color: #8ffff0;
+    }
+    dd {
+      margin: 0 0 11px 139px;
+    }
+    #error {
+      position: fixed;
+      left: 2%;
+      top: 20%;
+      background: #341e26;
+      max-width: 90%;
+      white-space: pre-wrap;
+    }
+    #reset {
+      color: #ffa286;
+    }
+    [hidden] {
+      display: none !important;
+    }
+  </style>
+  <canvas id="view"></canvas
+  ><canvas id="hud"></canvas>
+  <aside id="menu" hidden>
+    <header>
+      <h1><span>///</span> VEKTOR</h1>
+      <button id="close">В игру</button>
+    </header>
+    <section>
+      <button id="create">Создать</button><button id="settings">Мир</button
+      ><button id="help">Управление</button>
+    </section>
+    <div id="createPane">
+      <h2>МАТЕРИАЛЫ</h2>
+      <div class="items" id="materials"></div>
+      <h2>ОБЪЕКТЫ</h2>
+      <div class="items" id="objects"></div>
+      <p>Объект появится у прицела. Для пары разместите два кольца в разных местах.</p>
+      <div class="row"><button id="undo">↶ Отменить · Z</button><button id="save">Сохранить · K</button></div>
+    </div>
+    <div id="settingsPane" hidden>
+      <h2>СЦЕНА</h2>
+      <div class="row"><button id="orbit">Орбита</button><button id="lab">Лаборатория</button></div>
+      <div id="labTools" hidden>
+        <div class="row">
+          <button id="cam">Камера A/B</button><button id="before">До</button><button id="after">После</button>
+        </div>
+      </div>
+      <div class="row">
+        <button id="replay">▶ Повтор маршрута</button><button id="reset">Сбросить сцену</button>
+      </div>
+      <h2>ИЗОБРАЖЕНИЕ</h2>
+      <div class="row"><button id="profile">Профиль</button><button id="nav">Метки</button></div>
+      <div class="row">
+        <select id="quality" aria-label="Ширина кадра">
+          <option value="0">Разрешение · Авто</option>
+          <option>320</option>
+          <option>640</option>
+          <option>960</option>
+          <option>1280</option>
+          <option>1920</option>
+        </select>
+      </div>
+      <h2>ИНТЕНСИВНОСТЬ ТОРМОЖЕНИЯ</h2>
+      <input aria-label="Торможение" type="range" min="1" max="14" value="8" id="brake" />
+      <p>Автосохранение в этом браузере. Для каждой сцены отдельный слот. Повтор не меняет слоты.</p>
+    </div>
+    <div id="helpPane" hidden>
+      <h2>ПИЛОТИРОВАНИЕ</h2>
+      <dl>
+        <dt>W S / A D</dt>
+        <dd>Тяга / стрейф</dd>
+        <dt>Пробел / C</dt>
+        <dd>Вверх / вниз</dd>
+        <dt>Q / E</dt>
+        <dd>Крен влево / вправо</dd>
+        <dt>Shift / X</dt>
+        <dd>Форсаж / гашение дрейфа</dd>
+        <dt>L</dt>
+        <dd>Выравнивание при удержании</dd>
+        <dt>F</dt>
+        <dd>Выйти у земли / сесть рядом</dd>
+      </dl>
+      <h2>ИНСТРУМЕНТЫ</h2>
+      <dl>
+        <dt>1 / 2</dt>
+        <dd>Импульс / бур · ЛКМ</dd>
+        <dt>3</dt>
+        <dd>ЛКМ снять, ПКМ поставить</dd>
+        <dt>4</dt>
+        <dd>ЛКМ взять или отпустить, ПКМ бросить</dd>
+        <dt>R + мышь</dt>
+        <dd>Поворот в захвате</dd>
+        <dt>Колесо</dt>
+        <dd>Дистанция захвата</dd>
+        <dt>G / Delete</dt>
+        <dd>Заморозить / удалить</dd>
+        <dt>Z / K</dt>
+        <dd>Отмена / сохранить</dd>
+        <dt>V</dt>
+        <dd>Следующее тело для навигации</dd>
+        <dt>P / N</dt>
+        <dd>Профиль / метки</dd>
+        <dt>Tab / Esc</dt>
+        <dd>Меню / пауза</dd>
+      </dl>
+    </div>
+    <h2>ЭКСПЕРИМЕНТ</h2>
+    <div class="row"><button id="ai"></button><button id="god"></button></div>
+    <div id="status"></div>
+  </aside>
+  <pre id="error" hidden></pre>
+  <script type="module" src="./sandbox/main.js"></script>
+</html>

@@ -1,0 +1,52 @@
+<!doctype html><meta charset="utf-8" /><title>WebGL2 DDA test</title>
+<canvas width="129" height="129"></canvas>
+<pre id="result">running</pre>
+<script type="module">
+  import { Renderer } from '../render/renderer.js'
+  import { Body, patch, cast, contact } from '../world/grid.js'
+  import { axis, Y, F, rot } from '../world/math.js'
+  import { save, restore } from '../world/save.js'
+  const r = new Renderer(document.querySelector('canvas')),
+    gl = r.g
+  const q = axis(Y, 0.41)
+  function fixture(seed = 86) {
+    const b = new Body('wall', [12, -14, 40], 0.5, q)
+    b.baseId = 0
+    b.box(-16, -16, -1, 16, 16, 1, 11)
+    const other = new Body('target', b.world([0, 0, -36]), 0.5, q)
+    other.baseId = 1
+    other.box(-12, -12, -12, 12, 12, -11, 10)
+    // Disjoint chunk forces traversal of empty bricks inside the bounds.
+    other.box(-4, 6, 16, 5, 8, 17, 10)
+    return { seed, bodies: [other, b] }
+  }
+  const w = fixture(),
+    b = w.bodies[1]
+  const cam = { p: b.world([0.5, 0.5, 20]), q, fov: 66 }
+  const read = (world) => {
+    r.draw(world.bodies, cam, { air: 0, up: Y, sun: Y, sky: Y })
+    const data = new Uint8Array(4)
+    gl.readPixels(64, 64, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, data)
+    if (gl.getError() !== 0) throw Error('GPU error')
+    return data[0] > data[1] ? 'wall' : 'target'
+  }
+  const log = []
+  function check(test, title) {
+    if (!test) throw Error(title)
+    log.push('PASS ' + title)
+  }
+  check(read(w) === 'wall', 'nearest of rotated bodies')
+  check(read(w) === 'wall' && r.uploads === 0, 'no voxel uploads on clean frame')
+  const edits = []
+  for (let x = -3; x <= 3; x++)
+    for (let y = -3; y <= 3; y++) for (let z = -1; z <= 0; z++) edits.push([x, y, z, 0])
+  const undo = patch(b, edits)
+  check(read(w) === 'target' && r.uploads === 8, 'one edit uploads only eight dirty chunks')
+  check(!cast(b, cam.p, rot(q, F)) && !contact(b, b.p, 0.6), 'CPU ray and collision agree')
+  const saved = save(w)
+  patch(b, undo)
+  check(read(w) === 'wall', 'undo on GPU')
+  const world = restore(fixture, saved)
+  check(read(world) === 'target', 'breach after restore')
+  document.querySelector('#result').textContent = log.join('\n')
+</script>
