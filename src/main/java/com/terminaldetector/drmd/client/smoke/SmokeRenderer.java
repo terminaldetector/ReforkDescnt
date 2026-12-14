@@ -136,11 +136,12 @@ public final class SmokeRenderer {
             float z = (float) (worldZ - cameraPos.z);
             double depth = x * forward.x + y * forward.y + z * forward.z;
             if (depth <= .15) continue;
-            double range = Math.min(visibleRange, SmokeSystem.viewDistance(cloud.radius));
+            float physicalRadius = cloud.radiusAt(blend);
+            double range = Math.min(visibleRange, SmokeSystem.viewDistance(physicalRadius));
             double distanceSq = x * x + y * y + z * z;
             if (distanceSq >= range * range) continue;
-            float radius = Math.min(cloud.radius, (float) depth * MAX_ANGULAR_RADIUS);
-            float alpha = .65f * cloud.density * Math.min(1f, radius / cloud.radius);
+            float radius = Math.min(physicalRadius, (float) depth * MAX_ANGULAR_RADIUS);
+            float alpha = .65f * cloud.densityAt(blend) * Math.min(1f, radius / physicalRadius);
             alpha *= MathHelper.clamp((float) ((1 - distanceSq / (range * range)) * 4), 0f, 1f);
             if (cloud.arriving) alpha *= blend;
             if (alpha < .01f) continue;

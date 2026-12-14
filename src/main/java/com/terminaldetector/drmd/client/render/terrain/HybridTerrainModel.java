@@ -105,8 +105,8 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         }
 
         if (data.mask() == 0) return BURIED;
-        var faces = TerrainPatches.faces(HybridTerrain.snapshot(world, pos, data));
-        if (faces.isEmpty()) return BURIED;
+        var patch = TerrainPatches.lookup(HybridTerrain.snapshot(world, pos, data));
+        if (patch.faces().isEmpty()) return BURIED;
 
         var source = data.source() == state ? originalModel : client.getBlockRenderManager().getModel(data.source());
         if (source instanceof HybridTerrainModel wrapper) source = wrapper.originalModel;
@@ -122,7 +122,7 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
                     probe.set(pos.getX()+x,pos.getY()+y,pos.getZ()+z)));
         }
         var base = iterator.next();
-        var baseQuads = bake(world, pos, data, faces, source, extra, base, random, true, lighting);
+        var baseQuads = bake(world, pos, data, patch, source, extra, base, random, true, lighting);
         Map<RenderLayer, List<BakedQuad>> batches;
         if (!iterator.hasNext()) {
             batches = Map.of(base, baseQuads);
@@ -131,7 +131,7 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
             all.put(base, baseQuads);
             while (iterator.hasNext()) {
                 var layer = iterator.next();
-                all.put(layer, bake(world, pos, data, faces, source, extra, layer, random, false, lighting));
+                all.put(layer, bake(world, pos, data, patch, source, extra, layer, random, false, lighting));
             }
             batches = java.util.Collections.unmodifiableMap(all);
         }
@@ -203,8 +203,9 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
     }
 
     private static List<BakedQuad> bake(BlockRenderView world, BlockPos pos, HybridTerrain.Data data,
-                                        List<HybridMesh.Face> faces, BakedModel source, ModelData extra,
+                                        TerrainPatches.Patch patch, BakedModel source, ModelData extra,
                                         RenderLayer layer, Random random, boolean baseLayer, HybridLighting lighting) {
+        var faces = patch.faces();
         long seed = data.source().getRenderingSeed(pos);
         random.setSeed(seed);
         var unculled = source.getQuads(data.source(), null, random, extra, layer);
@@ -221,7 +222,8 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         var templates = new ArrayList<BakedQuad>(2);
         int[] colours = new int[2];
         int lastTint = -1, lastColour = -1;
-        for (var face : faces) {
+        for (int faceIndex = 0; faceIndex < faces.size(); faceIndex++) {
+            var face = faces.get(faceIndex);
             if (face.direction() != last) {
                 last = face.direction();
                 var direction = DIRECTIONS[last];
@@ -253,16 +255,17 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
                 }
             }
             if (templates.isEmpty()) continue;
-            boolean split = triangulate && !(pack && (HybridLighting.canPackQuad(face)
-                    || HybridLighting.sharesSmoothDiagonal(face)));
+            var facet = pack && triangulate ? patch.at(faceIndex) : null;
+            boolean split = facet != null ? facet.split() : triangulate && !(pack &&
+                    (HybridLighting.canPackQuad(face) || HybridLighting.sharesSmoothDiagonal(face)));
             for (int index=0;index<templates.size();index++) {
                 var template=templates.get(index);
                 int colour=colours[index];
                 if (split) {
-                    var first = emit(out, face, TRIANGLE_A, template, colour, source, data.heat() > 0, lighting, null);
-                    emit(out, face, TRIANGLE_B, template, colour, source, data.heat() > 0, lighting, first);
+                    var first = emit(out, face, TRIANGLE_A, template, colour, source, data.heat() > 0, lighting, facet, null);
+                    emit(out, face, TRIANGLE_B, template, colour, source, data.heat() > 0, lighting, facet, first);
                 } else {
-                    emit(out, face, QUAD, template, colour, source, data.heat() > 0, lighting, null);
+                    emit(out, face, QUAD, template, colour, source, data.heat() > 0, lighting, facet, null);
                 }
             }
         }
@@ -271,27 +274,39 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
 
     private static int[] emit(List<BakedQuad> out, HybridMesh.Face face, int[] order, BakedQuad template,
                               int colour, BakedModel source, boolean emissive, HybridLighting lighting,
-                              int[] firstTriangle) {
-        var a = face.vertices().get(order[0]).position();
-        var b = face.vertices().get(order[1]).position();
-        var c = face.vertices().get(order[2]).position();
-        double ux = b.x()-a.x(), uy = b.y()-a.y(), uz = b.z()-a.z();
-        double vx = c.x()-a.x(), vy = c.y()-a.y(), vz = c.z()-a.z();
-        double nx = uy*vz-uz*vy, ny = uz*vx-ux*vz, nz = ux*vy-uy*vx;
-        double length = Math.sqrt(nx*nx + ny*ny + nz*nz);
-        if (length < 1e-10) return null;
+                              HybridLighting.Facet facet, int[] firstTriangle) {
+        double nx = 0, ny = 0, nz = 0, length = 0;
+        if (facet == null) {
+            var a = face.vertices().get(order[0]).position();
+            var b = face.vertices().get(order[1]).position();
+            var c = face.vertices().get(order[2]).position();
+            double ux = b.x()-a.x(), uy = b.y()-a.y(), uz = b.z()-a.z();
+            double vx = c.x()-a.x(), vy = c.y()-a.y(), vz = c.z()-a.z();
+            nx = uy*vz-uz*vy;
+            ny = uz*vx-ux*vz;
+            nz = ux*vy-uy*vx;
+            length = Math.sqrt(nx*nx + ny*ny + nz*nz);
+            if (length < 1e-10) return null;
+        }
+        int facetOffset = order == TRIANGLE_B ? 3 : 0;
         var sprite = template != null ? template.getSprite() : source.getParticleSprite();
         int[] packed = new int[STRIDE * 4];
         int count=order.length;
         for (int i = 0; i < count; i++) {
             var vertex = face.vertices().get(order[i]);
             int offset = i * STRIDE;
-            var n = vertex.normal();
-            boolean smooth = n.x()*nx + n.y()*ny + n.z()*nz > length * .15;
-            double ax=smooth?n.x():nx/length, ay=smooth?n.y():ny/length, az=smooth?n.z():nz/length;
-            int rgb = lighting==null ? colour : HybridLighting.shade(colour,ax,ay,az);
+            int rgb;
+            if (facet != null) {
+                rgb = facet.tint(colour, facetOffset + i);
+                packed[offset+7] = facet.normal(facetOffset + i);
+            } else {
+                var n = vertex.normal();
+                boolean smooth = n.x()*nx + n.y()*ny + n.z()*nz > length * .15;
+                double ax=smooth?n.x():nx/length, ay=smooth?n.y():ny/length, az=smooth?n.z():nz/length;
+                rgb = lighting==null ? colour : HybridLighting.shade(colour,ax,ay,az);
+                packed[offset+7] = HybridLighting.packNormal(ax,ay,az);
+            }
             packed[offset+3] = Integer.reverseBytes((rgb << 8) | 255);
-            packed[offset+7] = normal(ax,ay,az);
             if (firstTriangle != null && i < 2) {
                 // Triangle 0,2,3 reuses the position, atlas coordinates and lightmap
                 // of 0,1,2. Keep its own normal and directional shade across a bend.
@@ -332,10 +347,5 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         if (count==3) System.arraycopy(packed,2*STRIDE,packed,3*STRIDE,STRIDE);
         out.add(new BakedQuad(packed, -1, DIRECTIONS[face.direction()], sprite, !emissive && lighting==null, !emissive && lighting==null));
         return packed;
-    }
-
-    private static int normal(double x, double y, double z) {
-        return (Math.round((float)x * 127) & 255) | ((Math.round((float)y * 127) & 255) << 8)
-                | ((Math.round((float)z * 127) & 255) << 16);
     }
 }

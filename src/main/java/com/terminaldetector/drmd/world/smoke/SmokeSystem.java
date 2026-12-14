@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.smoke;
 
 import com.terminaldetector.drmd.world.atmosphere.AtmosphereBand;
+import com.terminaldetector.drmd.world.atmosphere.RegionalWeather;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.Vec3d;
@@ -192,19 +193,19 @@ public final class SmokeSystem {
             int phase = world == null ? -1 : Math.floorMod(world.getTime(), SNAPSHOT_INTERVAL);
             if (phase >= 0 && (weatherLoad(phase) == 0 ||
                     com.terminaldetector.drmd.world.level.PlanetScale.of(world) == null)) phase = -1;
-            advance(plumes, world, phase);
-            advance(puffs, world, phase);
+            var wind = phase < 0 ? null : new RegionalWeather.WindBatch(world);
+            advance(plumes, wind, phase);
+            advance(puffs, wind, phase);
         }
 
         int weatherLoad(int phase) { return weatherLoad[phase]; }
 
-        private void advance(ArrayDeque<Cloud> active, ServerWorld weather, int phase) {
+        private void advance(ArrayDeque<Cloud> active, RegionalWeather.WindBatch weather, int phase) {
             for (int remaining = active.size(); remaining > 0; remaining--) {
                 var cloud = active.removeFirst();
                 // Stagger samples across the existing smoke snapshot interval. No extra particles.
-                if (cloud.life > 1 && cloud.weatherPhase == phase) {
-                    var wind = com.terminaldetector.drmd.world.atmosphere.RegionalWeather.sample(
-                            weather, new Vec3d(cloud.x, cloud.y, cloud.z)).wind();
+                if (weather != null && cloud.life > 1 && cloud.weatherPhase == phase) {
+                    var wind = weather.wind(new Vec3d(cloud.x, cloud.y, cloud.z));
                     cloud.driftX += wind.x * .009;
                     cloud.driftY += wind.y * .009;
                     cloud.driftZ += wind.z * .009;
@@ -390,7 +391,12 @@ public final class SmokeSystem {
                     viewMaxZ = Math.max(viewMaxZ, cloud.z + range);
                 }
                 double d = viewer.squaredDistanceTo(cloud.x, cloud.y, cloud.z);
-                if (!(d <= range * range) || (size == MAX_VISIBLE && d >= distances[size - 1])) continue;
+                if (!(d <= range * range)) continue;
+                // Dense exhaust must not evict a plume covering the viewer from
+                // the HUD snapshot. Within either group preserve nearest-first order.
+                if (cloud.source.conceals && d < 4.0 * cloud.radius * cloud.radius)
+                    d -= MAX_VIEW_DISTANCE * MAX_VIEW_DISTANCE + 1;
+                if (size == MAX_VISIBLE && d >= distances[size - 1]) continue;
                 int low = 0, high = size;
                 while (low < high) {
                     int mid = (low + high) >>> 1;

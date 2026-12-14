@@ -245,4 +245,15 @@ class SmokeBudgetTest {
         assertTrue(clouds.visible(ORIGIN).isEmpty());
         assertEquals(1, clouds.visible(ORIGIN.add(200, 0, 0)).size());
     }
+
+    @Test void exhaustCannotPushLocalConcealmentOutOfSnapshot() {
+        var clouds = new SmokeSystem.Clouds();
+        for (int i=0; i<48; i++)
+            clouds.emit(i, ORIGIN, SmokeSystem.Source.ENGINE, .5f, .2f, 40, null);
+        clouds.emit(49, ORIGIN.add(4, 0, 0), SmokeSystem.Source.TNT, 5, .8f, 40, null);
+        var near = clouds.visible(ORIGIN);
+        assertEquals(SmokeSystem.MAX_VISIBLE, near.size());
+        assertTrue(near.getFirst().conceals());
+        assertFalse(clouds.visible(ORIGIN.add(-12, 0, 0)).getFirst().conceals());
+    }
 }

@@ -81,6 +81,26 @@ public final class FlightBodySystem {
         }
         return List.copyOf(nearby);
     }
+    /** The tracking query reserves 25.6 blocks for a hull moving at the speed
+     * limit. For the actual solve both endpoint COMs are known, and the hull's
+     * material radius encloses every intermediate rotation. Before first contact
+     * world sliding can only shorten the upright suit's sweep along each axis.
+     * Keep one extra block for material overhangs and numerical contact margins. */
+    public static boolean mayTouch(DynamicBodyAttachment.State suit,double width,double height,
+                                   Vec3 from,Vec3 to,double radius) {
+        if(!suit.frame().equals(Quat.IDENTITY)||width>2||height>2)return true;
+        var feet=suit.feet();var velocity=suit.velocity();
+        double vertical=radius+1.000001,horizontal=vertical+width*.5;
+        return overlaps(feet.x(),velocity.x(),from.x(),to.x(),horizontal,0)
+            && overlaps(feet.y(),velocity.y(),from.y(),to.y(),vertical,height)
+            && overlaps(feet.z(),velocity.z(),from.z(),to.z(),horizontal,0);
+    }
+    private static boolean overlaps(double feet,double speed,double from,double to,double pad,double height) {
+        double end=feet+speed*.05;
+        return Math.max(feet,end)+height+pad>=Math.min(from,to)
+            && Math.min(feet,end)-pad<=Math.max(from,to);
+    }
+
     public static boolean owns(ServerPlayerEntity p) {
         if(!pilot(p))return false;
         // Reserve positional authority before the ready handshake too. Never fall back to
@@ -138,10 +158,19 @@ public final class FlightBodySystem {
                 if(p.networkHandler instanceof BoardingConnection c)c.drmd$bodyMovementOwned();
                 sync(p,l,true,candidates);continue;
             }
-            var bodies=new ArrayList<BodyMotion>();for(var b:candidates){bodies.add(motions.computeIfAbsent(b.getId(),id->b.boardingMotion()));touched.add(b);}
             var state=new DynamicBodyAttachment.State(BoardingSystem.pure(p.getPos()),BoardingSystem.pure(data.getFlightVelocity()),false,-1);
+            List<BodyMotion> bodies=candidates.isEmpty()?List.of():new ArrayList<>(candidates.size());
+            boolean contactPossible=false;
+            for(var b:candidates){
+                var motion=motions.computeIfAbsent(b.getId(),id->b.boardingMotion());
+                bodies.add(motion);
+                if(!contactPossible)contactPossible=mayTouch(state,p.getWidth(),p.getHeight(),motion.position(0),motion.position(1),b.radius());
+            }
+            // A first impact can redirect the pilot toward a second hull. Reject
+            // the entire set only when no body could deliver that first impact.
+            if(contactPossible)touched.addAll(candidates);else bodies=List.of();
             var worldMotion=BoardingWorldMotion.captureFlight(p,state,bodies);
-            if(bodies.isEmpty()&&PortalTravel.crossFreeFlight(p,state.velocity().scaled(.05),worldMotion))continue;
+            if(candidates.isEmpty()&&PortalTravel.crossFreeFlight(p,state.velocity().scaled(.05),worldMotion))continue;
             var after=DynamicBodyAttachment.freeFlight(state,bodies,p.getWidth(),p.getHeight(),.05,worldMotion);
             float damage=com.terminaldetector.drmd.flight.CrashDamage.damageFor(state.velocity().minus(after.velocity()).length());
             if(damage>0)p.damage(world.getDamageSources().flyIntoWall(),damage);

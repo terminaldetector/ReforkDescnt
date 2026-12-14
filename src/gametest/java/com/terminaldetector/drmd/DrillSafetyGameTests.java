@@ -192,6 +192,55 @@ public final class DrillSafetyGameTests {
         context.complete();
     }
 
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="dense-loot-window")
+    public void pendingFlightLootRechecksReservationsAndRange(TestContext context) {
+        var world = context.getWorld();
+        var center = Vec3d.ofCenter(context.getAbsolutePos(new BlockPos(7,6,7)));
+        var profile = new GameProfile(UUID.randomUUID(), "loot-window");
+        var player = new ServerPlayerEntity(world.getServer(), world, profile,
+            ConnectedClientData.createDefault(profile,false).syncedOptions());
+        player.setPosition(center);
+        var data = DescentPlayerData.get(player);
+        data.setEnabled(true);
+        var items = new ArrayList<ItemEntity>();
+        Runnable cleanup = () -> {
+            items.forEach(ItemEntity::discard);
+            DescentPlayerData.remove(player.getUuid());
+            player.discard();
+        };
+        try {
+            for (int i=0; i<128; i++) {
+                var stack = new ItemStack(Items.COBBLESTONE,64);
+                var item = new ItemEntity(world,center.x+3,center.y,center.z,stack,0,0,0);
+                item.setNoGravity(true);
+                context.assertTrue(world.spawnEntity(item),"full stack spawned");
+                items.add(item);
+            }
+            LootField.tick(player,data);
+            LootField.tick(player,data);
+            var pending = items.stream().filter(item -> item.getVelocity().lengthSquared()==0).toList();
+            context.assertTrue(pending.size()==64,"one impulse batch per server tick");
+            pending.get(0).setOwner(UUID.randomUUID());
+            pending.get(1).setPosition(center.add(10,0,0));
+            pending.get(2).setPickupDelay(20);
+            context.waitAndRun(1, () -> {
+                try {
+                    LootField.tick(player,data);
+                    context.assertTrue(pending.subList(0,3).stream().allMatch(item -> item.getVelocity().x==0),
+                        "new owner, changed range and pickup delay respected");
+                    context.assertTrue(pending.subList(3,64).stream().allMatch(item -> item.getVelocity().x<0),
+                        "second batch receives the next impulse");
+                    context.assertTrue(items.stream().allMatch(item -> item.isAlive() && item.getStack().getCount()==64),
+                        "window does not merge or consume ordinary items");
+                    context.complete();
+                } finally { cleanup.run(); }
+            });
+        } catch (Throwable failure) {
+            cleanup.run();
+            throw failure;
+        }
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE)
     public void publicHeavyDropsAndBoundaryRingRejectUnknownAndKeepUnbreakableMaterial(TestContext context) {
         var world=context.getWorld();var at=context.getAbsolutePos(new BlockPos(4,5,4));

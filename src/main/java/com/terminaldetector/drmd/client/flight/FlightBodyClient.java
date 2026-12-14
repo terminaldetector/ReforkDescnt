@@ -69,21 +69,42 @@ public final class FlightBodyClient {
     }
     private static List<BodyMotion> motions(PlayerEntity p,DynamicBodyAttachment.State state,int lead) {
         var offset=BoardingSystem.mc(state.feet()).subtract(p.getPos());
-        var area=p.getBoundingBox().offset(offset).stretch(BoardingSystem.mc(state.velocity().scaled(.05))).expand(4+512*.05);
-        var candidates = BodySpatialIndex.query(p.getWorld(), area);
-        if (candidates.isEmpty()) return List.of();
-        var result = new ArrayList<BodyMotion>(candidates.size());
+        var box=offset.lengthSquared()==0?p.getBoundingBox():p.getBoundingBox().offset(offset);
+        var delta=BoardingSystem.mc(state.velocity().scaled(.05));
+        double margin=4+512*.05;
+        var candidates=BodySpatialIndex.querySwept(p.getWorld(),box,delta,margin);
+        if(candidates.isEmpty())return List.of();
+        var area=box.stretch(delta).expand(margin);
+        // Free prediction has no forces and its speed limiter can only shorten
+        // the linear path. Test the whole lead interval before allocating inertia
+        // tensors or integrating any of the candidate rotations.
+        int ticks=Math.min(16,lead);
+        List<BlockBodyEntity> tracked=null;
+        boolean inReach=false;
         for(var body:candidates) {
             if(body.cells().isEmpty())continue;
             var pos=body.massPosition();double r=body.radius();
-            if (!area.intersects(pos.x()-r,pos.y()-r,pos.z()-r,pos.x()+r,pos.y()+r,pos.z()+r)) continue;
+            if (!area.intersects(pos.x()-r,pos.y()-r,pos.z()-r,pos.x()+r,pos.y()+r,pos.z()+r))continue;
+            if(tracked==null)tracked=new ArrayList<>();
+            tracked.add(body);
+            if(!inReach) {
+                var end=body.boardingMotionPaused()?pos:pos.plus(body.physics().linearVelocity().scaled((ticks+1)*.05));
+                inReach=FlightBodySystem.mayTouch(state,p.getWidth(),p.getHeight(),pos,end,r);
+            }
+        }
+        if(!inReach||tracked==null)return List.of();
+        boolean contactPossible=false;
+        var result=new ArrayList<BodyMotion>(tracked.size());
+        for(var body:tracked) {
+            var pos=body.massPosition();
             var dynamics=new D6PhysicsBody().withLimits(512,2).withMass(body.physicsMass()).withInertia(body.physics().inertia())
                 .withPosition(pos).withRotation(body.rotation()).withLinearVelocity(body.physics().linearVelocity()).withAngularMomentum(body.physics().angularMomentum());
-            boolean paused=body.boardingMotionPaused();if(!paused)for(int i=0;i<Math.min(16,lead);i++)dynamics.step(.05);
+            boolean paused=body.boardingMotionPaused();if(!paused)for(int i=0;i<ticks;i++)dynamics.step(.05);
             var from=dynamics.position();var before=dynamics.rotation();if(!paused)dynamics.step(.05);
+            if(!contactPossible)contactPossible=FlightBodySystem.mayTouch(state,p.getWidth(),p.getHeight(),from,dynamics.position(),body.radius());
             result.add(new BodyMotion(body.getId(),body.collider(),body.localCentre(),from,before,dynamics.position(),dynamics.rotation(),dynamics,BodyGravityField.NONE,paused));
         }
-        return result;
+        return contactPossible?result:List.of();
     }
     /** Null retains ordinary flight when no hull or authority lease is nearby. */
     public static Vec3d travel(PlayerEntity p,Vec3d integrated) {

@@ -10,6 +10,19 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FlightSweepTest {
+    @Test void flightRejectsRemoteDebrisButKeepsAngularAndCrossingContacts() {
+        var feet=new Vec3(-20,523200,7);
+        var pilot=new DynamicBodyAttachment.State(feet,new Vec3(80,0,0),false,-1);
+        var debris=feet.plus(new Vec3(20,0,0));
+        assertFalse(FlightBodySystem.mayTouch(pilot,.6,1.8,debris,debris,1));
+        assertTrue(FlightBodySystem.mayTouch(pilot,.6,1.8,debris,debris,16),"rotation can reach the suit");
+        assertTrue(FlightBodySystem.mayTouch(pilot,.6,1.8,debris,feet.minus(new Vec3(4,0,0)),1),"fast hull crosses between endpoints");
+        var overhead=feet.plus(new Vec3(4,2,0));
+        assertTrue(FlightBodySystem.mayTouch(pilot,.6,1.8,overhead,overhead,.25),"head at end of sweep");
+        var parallel=feet.plus(new Vec3(1,0,-8));
+        assertFalse(FlightBodySystem.mayTouch(pilot,.6,1.8,parallel,parallel.plus(new Vec3(4,0,0)),.5));
+    }
+
     @Test void commandAndReplayMatchUnfilteredWorldIncludingSimultaneousContacts() {
         var random=new Random(37);
         long raw=0,filtered=0,shared=0;

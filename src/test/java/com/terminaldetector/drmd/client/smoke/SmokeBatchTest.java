@@ -58,4 +58,18 @@ class SmokeBatchTest {
         batch.replace(List.of(sample(1, 1, false)), 1, false);
         assertEquals(0, batch.size());
     }
+
+    @Test void changingShapeAndFadeContinueFromTheRenderedState() {
+        var batch = new SmokeBatch();
+        var a = sample(1, 0, true);
+        var b = new SmokeSystem.Sample(1, a.position(), 4, .25f, a.color(), true);
+        batch.replace(List.of(a), 1);
+        batch.replace(List.of(b), 1);
+        assertEquals(3f, batch.get(0).radiusAt(.5f));
+        assertEquals(.375f, batch.obscurity(a.position(), .5f));
+        batch.replace(List.of(a), .5f);
+        assertEquals(3f, batch.get(0).radiusAt(0));
+        assertEquals(.375f, batch.get(0).densityAt(0));
+        assertEquals(.5f, batch.obscurity(a.position(), 1));
+    }
 }

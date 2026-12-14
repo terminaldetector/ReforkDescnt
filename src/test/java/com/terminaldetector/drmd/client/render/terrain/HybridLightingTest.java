@@ -16,6 +16,29 @@ class HybridLightingTest {
                 (b.x()-a.x())*(c.y()-a.y())-(b.y()-a.y())*(c.x()-a.x()));
     }
 
+    private static void verifyDirectionalCache(HybridMesh.Face face) {
+        var facet = HybridLighting.Facet.prepare(face);
+        if (facet == null) {
+            // Degenerate faces take the existing triangle path.
+            var a = area(face,1,2);
+            var b = area(face,2,3);
+            assertTrue(a.x()*a.x()+a.y()*a.y()+a.z()*a.z() < 1e-20
+                    || b.x()*b.x()+b.y()*b.y()+b.z()*b.z() < 1e-20);
+            return;
+        }
+        int[] order = facet.split() ? new int[]{0,1,2,0,2,3} : new int[]{0,1,2,3};
+        for (int i = 0; i < order.length; i++) {
+            var cross = i < 3 ? area(face,1,2) : area(face,2,3);
+            var n = face.vertices().get(order[i]).normal();
+            double length = Math.sqrt(cross.x()*cross.x()+cross.y()*cross.y()+cross.z()*cross.z());
+            if (cross.x()*n.x()+cross.y()*n.y()+cross.z()*n.z() <= .15*length)
+                n = new Point(cross.x()/length,cross.y()/length,cross.z()/length);
+            assertEquals(HybridLighting.packNormal(n.x(),n.y(),n.z()), facet.normal(i));
+            for (int tint : new int[]{0xffffff,0x387713})
+                assertEquals(HybridLighting.shade(tint,n.x(),n.y(),n.z()), facet.tint(tint,i));
+        }
+    }
+
     @Test void quarterPatchesOnAllOneStepLedgesKeepBothTriangleNormals() {
         var earth=new HybridMesh.Block(-1,true,false,true);
         int packed=0, split=0, smooth=0;
@@ -33,6 +56,7 @@ class HybridLightingTest {
                 assertTrue(HybridLighting.canPackQuad(faces.getFirst()));
             }
             for(var face:faces) {
+                verifyDirectionalCache(face);
                 if (HybridLighting.canPackQuad(face)) {
                     packed++;
                     var first=area(face,1,2);

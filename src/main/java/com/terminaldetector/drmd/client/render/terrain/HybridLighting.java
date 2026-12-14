@@ -111,9 +111,71 @@ final class HybridLighting {
         System.arraycopy(first, from + 4, second, to + 4, 3);
     }
 
+    /**
+     * Directional attributes depend on the geometry alone. Share them among
+     * blocks with identical halos while sampling lightmaps and tint per block.
+     * Packed quads store 0123. A split stores 012 and 023 independently so a
+     * discontinuity on the diagonal retains its two distinct normals.
+     */
+    static final class Facet {
+        private final int[] normals;
+        private final double[] factors;
+
+        private Facet(int size) {
+            normals = new int[size];
+            factors = new double[size];
+        }
+
+        static Facet prepare(Face face) {
+            boolean split = !canPackQuad(face) && !sharesSmoothDiagonal(face);
+            var result = new Facet(split ? 6 : 4);
+            if (!result.triangle(face, 0, 1, 2, split ? 3 : 4)) return null;
+            if (split && !result.triangle(face, 3, 2, 3, 3)) return null;
+            return result;
+        }
+
+        private boolean triangle(Face face, int start, int second, int third, int count) {
+            var vertices = face.vertices();
+            var a = vertices.get(0).position();
+            var b = vertices.get(second).position();
+            var c = vertices.get(third).position();
+            double ux=b.x()-a.x(), uy=b.y()-a.y(), uz=b.z()-a.z();
+            double vx=c.x()-a.x(), vy=c.y()-a.y(), vz=c.z()-a.z();
+            double x=uy*vz-uz*vy, y=uz*vx-ux*vz, z=ux*vy-uy*vx;
+            double length=Math.sqrt(x*x+y*y+z*z);
+            if (length < 1e-10) return false;
+            for (int i=0; i<count; i++) {
+                var n = vertices.get(i == 0 ? 0 : second + i - 1).normal();
+                boolean smooth = n.x()*x+n.y()*y+n.z()*z > length*.15;
+                double nx = smooth ? n.x() : x/length;
+                double ny = smooth ? n.y() : y/length;
+                double nz = smooth ? n.z() : z/length;
+                normals[start+i] = packNormal(nx, ny, nz);
+                factors[start+i] = intensity(nx, ny, nz);
+            }
+            return true;
+        }
+
+        boolean split() { return normals.length == 6; }
+        int normal(int i) { return normals[i]; }
+        int tint(int rgb, int i) { return shade(rgb, factors[i]); }
+    }
+
+    static int packNormal(double x, double y, double z) {
+        return (Math.round((float)x * 127) & 255) | ((Math.round((float)y * 127) & 255) << 8)
+                | ((Math.round((float)z * 127) & 255) << 16);
+    }
+
     /** Continuous form of Minecraft directional shading, without a face-enum discontinuity. */
+    private static double intensity(double x,double y,double z) {
+        return Math.min(1,.6*x*x+(y<0?.5:1)*y*y+.8*z*z);
+    }
+
     static int shade(int rgb,double x,double y,double z) {
-        double s=Math.min(1,.6*x*x+(y<0?.5:1)*y*y+.8*z*z);
+        return shade(rgb, intensity(x,y,z));
+    }
+
+    private static int shade(int rgb, double s) {
         return (int)Math.round((rgb>>16&255)*s)<<16 | (int)Math.round((rgb>>8&255)*s)<<8
                 | (int)Math.round((rgb&255)*s);
     }

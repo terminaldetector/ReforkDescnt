@@ -65,13 +65,40 @@ public final class RegionalWeather {
         }
     }
 
+    /** One synchronous smoke update. Keep the section lookup local to this
+     * batch so changes to roofs and cube residency are visible next tick. */
+    public static final class WindBatch {
+        private final World world;
+        private final D6ChunkPos[] cubes = new D6ChunkPos[16];
+        private final WorldChunk[] columns = new WorldChunk[16];
+
+        public WindBatch(World world) { this.world = world; }
+
+        public Vec3d wind(Vec3d at) {
+            return sample(world, at, this).wind();
+        }
+
+        private WorldChunk loaded(D6ChunkPos cube) {
+            int slot = (cube.x() * 3 + cube.y() * 5 + cube.z() * 7) & 15;
+            if (!cube.equals(cubes[slot])) {
+                columns[slot] = CubicAvailability.fullColumnAt(world, cube);
+                cubes[slot] = cube;
+            }
+            return columns[slot];
+        }
+    }
+
     public static Sample sample(World world, Vec3d position) {
+        return sample(world, position, null);
+    }
+
+    private static Sample sample(World world, Vec3d position, WindBatch batch) {
         var scale = PlanetScale.of(world);
         if (scale == null) return CLEAR;
         var relative = position.subtract(0, scale.earthCenterY(), 0);
         var weather = sample(seed(world), world.getTime(), scale.earthRadius(), relative, true);
         if (weather == CLEAR) return CLEAR;
-        return exposed(world, position, relative.normalize()) ? weather : CLEAR;
+        return exposed(world, position, relative.normalize(), batch) ? weather : CLEAR;
     }
 
     static Sample sample(long seed, long time, int radius, Vec3d relative, boolean exposed) {
@@ -105,9 +132,13 @@ public final class RegionalWeather {
     /** Probe the actual local roof. A world heightmap would treat the Moon as a ceiling.
      * An unavailable cube is not evidence of open sky. */
     static boolean exposed(World world, Vec3d position, Vec3d up) {
+        return exposed(world, position, up, null);
+    }
+
+    private static boolean exposed(World world, Vec3d position, Vec3d up, WindBatch batch) {
         var pos = new BlockPos.Mutable();
         D6ChunkPos cube = null;
-        WorldChunk chunk = null;
+        net.minecraft.world.chunk.ChunkSection section = null;
         double stride = 1 / Math.max(Math.abs(up.y), Math.max(Math.abs(up.x), Math.abs(up.z)));
         for (int i = 1; i <= 32; i++) {
             double d = stride * i;
@@ -115,10 +146,13 @@ public final class RegionalWeather {
             int x = pos.getX() >> 4, y = pos.getY() >> 4, z = pos.getZ() >> 4;
             if (cube == null || cube.x() != x || cube.y() != y || cube.z() != z) {
                 cube = new D6ChunkPos(x,y,z);
-                chunk = CubicAvailability.fullColumnAt(world, cube);
+                var chunk = batch == null ? CubicAvailability.fullColumnAt(world, cube) : batch.loaded(cube);
                 if (chunk == null) return false;
+                section = chunk.getSection(world.getSectionIndex(pos.getY()));
+                if (section == null) return false;
             }
-            var state = chunk.getBlockState(pos);
+            if (section.isEmpty()) continue;
+            var state = section.getBlockState(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15);
             if (!state.isAir() && (!state.getFluidState().isEmpty() || state.blocksMovement())) return false;
         }
         return true;

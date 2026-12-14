@@ -11,13 +11,16 @@ final class SmokeBatch {
     static final class Cloud {
         long id;
         double fromX, fromY, fromZ, toX, toY, toZ;
-        float radius, density;
+        float fromRadius, radius, fromDensity, density;
         int color;
         boolean conceals, arriving;
 
         // Scratch for this pass only, always camera-relative.
         float x, y, z, size, alpha;
         double depth;
+
+        float radiusAt(float blend) { return MathHelper.lerp(blend, fromRadius, radius); }
+        float densityAt(float blend) { return MathHelper.lerp(blend, fromDensity, density); }
 
         double worldX(float blend) { return MathHelper.lerp(blend, fromX, toX); }
         double worldY(float blend) { return MathHelper.lerp(blend, fromY, toY); }
@@ -69,6 +72,8 @@ final class SmokeBatch {
             slot.toZ = pos.z;
             slot.radius = Math.min(24f, sample.radius());
             slot.density = Math.min(1f, sample.density());
+            slot.fromRadius = previous == null ? slot.radius : previous.radiusAt(blend);
+            slot.fromDensity = previous == null ? slot.density : previous.densityAt(blend);
             slot.color = sample.color();
             slot.conceals = sample.conceals();
             slot.arriving = previous == null;
@@ -86,13 +91,13 @@ final class SmokeBatch {
         float sum = 0;
         for (int i = 0; i < covering; i++) {
             var cloud = cover[i];
-            double radius = cloud.radius * 2;
+            double radius = cloud.radiusAt(blend) * 2;
             double dx = cloud.worldX(blend) - eye.x;
             double dy = cloud.worldY(blend) - eye.y;
             double dz = cloud.worldZ(blend) - eye.z;
             double distanceSq = dx * dx + dy * dy + dz * dz;
             if (distanceSq >= radius * radius) continue;
-            sum += cloud.density * (1f - (float) (Math.sqrt(distanceSq) / radius));
+            sum += cloud.densityAt(blend) * (1f - (float) (Math.sqrt(distanceSq) / radius));
             if (sum >= .85f) return .85f;
         }
         return sum;

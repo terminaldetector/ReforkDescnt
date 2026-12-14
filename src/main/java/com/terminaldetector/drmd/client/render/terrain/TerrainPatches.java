@@ -10,16 +10,29 @@ import java.util.List;
  * relief, axes, opacity and bore projection). No world, chunk, light, tint, atlas
  * or position is retained. Material edits select a new key on the next bake. */
 final class TerrainPatches {
-    private static final LoadingCache<HybridMesh.Neighbourhood, List<HybridMesh.Face>> CACHE =
+    record Patch(List<HybridMesh.Face> faces, HybridLighting.Facet[] shading) {
+        HybridLighting.Facet at(int index) { return shading == null ? null : shading[index]; }
+    }
+
+    private static final LoadingCache<HybridMesh.Neighbourhood, Patch> CACHE =
             CacheBuilder.newBuilder().maximumWeight(16384)
-                    .weigher((HybridMesh.Neighbourhood key, List<HybridMesh.Face> faces) -> 4 + faces.size())
-                    .build(CacheLoader.from(key -> new HybridMesh(key).faces()));
+                    .weigher((HybridMesh.Neighbourhood key, Patch patch) -> 4 + 2 * patch.faces().size())
+                    .build(CacheLoader.from(TerrainPatches::prepare));
 
     private TerrainPatches() {}
-    static List<HybridMesh.Face> faces(HybridMesh.Neighbourhood key) {
+
+    private static Patch prepare(HybridMesh.Neighbourhood key) {
+        var faces = new HybridMesh(key).faces();
+        var shading = new HybridLighting.Facet[faces.size()];
+        for (int i = 0; i < shading.length; i++) shading[i] = HybridLighting.Facet.prepare(faces.get(i));
+        return new Patch(faces, shading);
+    }
+
+    static Patch lookup(HybridMesh.Neighbourhood key) {
         // Unique, high-entropy bores should not evict recurring forest and hill surfaces.
         var self = key.at(0,0,0);
-        if (!self.organic() || self.mask() != -1L || !self.bores().isEmpty()) return new HybridMesh(key).faces();
+        if (!self.organic() || self.mask() != -1L || !self.bores().isEmpty())
+            return new Patch(new HybridMesh(key).faces(), null);
         return CACHE.getUnchecked(key);
     }
     static void clear() { CACHE.invalidateAll(); }
