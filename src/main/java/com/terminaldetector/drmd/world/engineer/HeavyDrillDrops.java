@@ -20,6 +20,7 @@ public final class HeavyDrillDrops implements AutoCloseable {
     private final List<Slot> slots = new ArrayList<>();
     private boolean initialized, closed;
     private int newSlots;
+    private DrillRecovery recovery;
 
     // At most 32 destinations, including already present unowned stacks.
     // Keep reservations separate from committed counts until the block is gone.
@@ -89,6 +90,7 @@ public final class HeavyDrillDrops implements AutoCloseable {
             int room = access.drmd$freshDropRoom();
             if (room > 0) slots.add(new Slot(item, item.getStack(), room));
         }
+        recovery = DrillRecovery.get(world);
         initialized = true;
         return true;
     }
@@ -98,12 +100,14 @@ public final class HeavyDrillDrops implements AutoCloseable {
         for (var slot : slots) {
             int room = slot.capacity - slot.committed - slot.reserved;
             if (room <= 0 || !ItemStack.areItemsAndComponentsEqual(slot.template, incoming)) continue;
+            if (slot.committed == 0 && slot.reserved == 0 && !recovery.reserve()) continue;
             int move = Math.min(left, room);
             slot.reserved += move;
             left -= move;
             if (left == 0) return true;
         }
         while (left > 0 && newSlots > 0) {
+            if (!recovery.reserve()) return false;
             var slot = new Slot(null, incoming, incoming.getMaxCount());
             slot.reserved = Math.min(left, slot.capacity);
             slots.add(slot);
@@ -114,6 +118,7 @@ public final class HeavyDrillDrops implements AutoCloseable {
     }
 
     private void rollback(int checkpoint) {
+        for (var slot : slots) if (slot.reserved > 0 && slot.committed == 0) recovery.release();
         newSlots += slots.size() - checkpoint;
         while (slots.size() > checkpoint) slots.removeLast();
         for (var slot : slots) slot.reserved = 0;
@@ -124,20 +129,27 @@ public final class HeavyDrillDrops implements AutoCloseable {
         closed = true;
         for (var slot : slots) {
             if (slot.committed == 0) continue;
-            var stack = slot.template.copyWithCount(slot.committed);
-            if (slot.target instanceof LooseItemBodyAccess access && slot.target.squaredDistanceTo(output) <= .25)
-                access.drmd$mergeFreshUnownedDrop(stack);
-            if (stack.isEmpty()) continue;
-            // A mod callback may reserve a previous merge target during the cut.
-            if (slot.target == null || newSlots > 0) {
-                if (slot.target != null) newSlots--;
-                var entity = new ItemEntity(world, output.x, output.y, output.z, stack);
-                entity.setToDefaultPickupDelay();
-                if (world.spawnEntity(entity)) continue;
+            try {
+                publish(slot);
+            } finally {
+                recovery.release();
             }
-            if (breaker instanceof PlayerEntity player) player.getInventory().insertStack(stack);
-            if (!stack.isEmpty()) com.terminaldetector.drmd.DescentMod.LOGGER.warn(
-                    "Heavy drill output rejected at {} after block removal: {}", output, stack);
         }
+    }
+
+    private void publish(Slot slot) {
+        var stack = slot.template.copyWithCount(slot.committed);
+        if (slot.target instanceof LooseItemBodyAccess access && slot.target.squaredDistanceTo(output) <= .25)
+            access.drmd$mergeFreshUnownedDrop(stack);
+        if (stack.isEmpty()) return;
+        // A mod callback may reserve a previous merge target during the cut.
+        if (slot.target == null || newSlots > 0) {
+            if (slot.target != null) newSlots--;
+            var entity = new ItemEntity(world, output.x, output.y, output.z, stack);
+            entity.setToDefaultPickupDelay();
+            if (world.spawnEntity(entity)) return;
+        }
+        if (breaker instanceof PlayerEntity player) player.getInventory().insertStack(stack);
+        if (!stack.isEmpty()) recovery.defer(output, stack);
     }
 }

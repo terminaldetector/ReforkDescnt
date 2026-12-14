@@ -63,7 +63,10 @@ public abstract class BoardingServerMovementMixin implements BoardingConnection 
         float yaw=packet.getYaw(player.getYaw()),pitch=packet.getPitch(player.getPitch());
         if(!Double.isFinite(x)||!Double.isFinite(y)||!Double.isFinite(z)||!Float.isFinite(yaw)||!Float.isFinite(pitch))
             handler.disconnect(Text.translatable("multiplayer.disconnect.invalid_player_movement"));
-        else if(!restoring&&(flight||BoardingSystem.state(player).gravityOwner()<0)) {player.setYaw(yaw);player.setPitch(net.minecraft.util.math.MathHelper.clamp(pitch,-90,90));}
+        // Boarding commands already carry the local look. A vanilla world-space
+        // packet can be older than this deck's rotation, including on a turntable
+        // with ordinary world gravity. Never overwrite the accepted heading with it.
+        else if(!restoring&&flight) {player.setYaw(yaw);player.setPitch(net.minecraft.util.math.MathHelper.clamp(pitch,-90,90));}
         drmd$bodyMovementOwned();ci.cancel();
     }
 }

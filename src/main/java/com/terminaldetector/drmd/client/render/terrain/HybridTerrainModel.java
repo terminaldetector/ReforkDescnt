@@ -290,6 +290,9 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         }
         int facetOffset = order == TRIANGLE_B ? 3 : 0;
         var sprite = template != null ? template.getSprite() : source.getParticleSprite();
+        var uv = TerrainUv.of(face.direction(), template != null && template.getFace() == Direction.UP);
+        int[] original = template == null ? null : template.getVertexData();
+        int stride = original == null ? 0 : original.length / 4;
         int[] packed = new int[STRIDE * 4];
         int count=order.length;
         for (int i = 0; i < count; i++) {
@@ -318,19 +321,13 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
             packed[offset] = Float.floatToRawIntBits((float)p.x());
             packed[offset+1] = Float.floatToRawIntBits((float)p.y());
             packed[offset+2] = Float.floatToRawIntBits((float)p.z());
-            double u = face.direction() < 4 ? t.x() : t.z();
-            double v = face.direction() < 2 ? t.z() : t.y();
+            double u = uv.u(t), v = uv.v(t);
             double texU = 0, texV = 0;
-            if (template != null) {
-                // Resample the original UVs so neighbouring fragments retain their texture phase.
-                int[] original = template.getVertexData();
-                int stride = original.length / 4;
-                boolean turf = face.direction() >= 2 && template.getFace() == Direction.UP;
-                int uAxis = turf || face.direction() < 4 ? 0 : 2;
-                int vAxis = turf || face.direction() < 2 ? 2 : 1;
+            if (original != null) {
+                // Retain the source model's rotations and atlas bounds.
                 for (int j = 0; j < 4; j++) {
-                    double ju = Float.intBitsToFloat(original[j*stride + uAxis]);
-                    double jv = Float.intBitsToFloat(original[j*stride + vAxis]);
+                    double ju = Float.intBitsToFloat(original[j*stride + uv.uAxis]);
+                    double jv = Float.intBitsToFloat(original[j*stride + uv.vAxis]);
                     double weight = (ju > .5 ? u : 1-u) * (jv > .5 ? v : 1-v);
                     texU += weight * Float.intBitsToFloat(original[j*stride+4]);
                     texV += weight * Float.intBitsToFloat(original[j*stride+5]);

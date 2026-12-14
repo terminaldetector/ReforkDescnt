@@ -72,6 +72,7 @@ public final class BoardingSystem {
         try {command=new DynamicBodyAttachment.Input(packet.strafe(),packet.forward(),packet.jump(),
             new Vec3(packet.lookX(),packet.lookY(),packet.lookZ()));}
         catch(IllegalArgumentException invalid){return false;}
+        if(com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p))command=command.lookOnly();
         l.acceptedSequence=packet.sequence();l.pending.addLast(new Lease.Command(packet.sequence(),command));return true;
     }
     private static boolean eligible(ServerPlayerEntity p) {
@@ -114,11 +115,16 @@ public final class BoardingSystem {
             if(!drives(p)||feet.minus(l.state.feet()).length()>2) {
                 release(p,l,pure(p.getVelocity()).scaled(20));continue;
             }
+            boolean piloting=com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p);
             if(!l.pending.isEmpty()) {
-                var next=l.pending.removeFirst();l.sequence=next.sequence();l.input=next.input();l.inputTick=world.getTime();
+                // The helm owns movement now. Retire all queued walking impulses
+                // together, preserving the newest local look and its acknowledgment.
+                var next=piloting?l.pending.removeLast():l.pending.removeFirst();
+                if(piloting)l.pending.clear();
+                l.sequence=next.sequence();l.input=next.input();l.inputTick=world.getTime();
             }
+            if(piloting)l.input=l.input.lookOnly();
             var command=l.input.afterSilence(world.getTime()-l.inputTick);
-            if(com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p))command=new DynamicBodyAttachment.Input(0,0,false,command.look());
             Quat beforeFrame=l.state.frame();
             // Preserve external impulses (knockback/explosions); the contact motor owns gravity.
             // The real collision-checked actor is authoritative. Dimension/contact adjustments
@@ -133,6 +139,8 @@ public final class BoardingSystem {
             Vec3 look=PassengerFrame.releaseLook(worldCommand.look(),beforeFrame,l.state.frame(),l.state.gravityOwner());
             var angles=com.terminaldetector.drmd.client.portal.PortalTransform.vectorToYawPitch(look);
             p.setYaw((float)angles.yawDegrees());p.setPitch((float)angles.pitchDegrees());
+            // LivingEntity.getRotationVec(1) reads headYaw, even before the next vanilla tick.
+            p.setHeadYaw(p.getYaw());
             if(l.input.jump())l.input=new DynamicBodyAttachment.Input(l.input.strafe(),l.input.forward(),false,l.input.look());
             p.setVelocity(mc(l.state.velocity().scaled(.05)));p.setOnGround(l.state.grounded());p.fallDistance=0;
             if(p.networkHandler instanceof BoardingConnection connection)connection.drmd$bodyMovementOwned();

@@ -75,6 +75,7 @@ public final class ServerEvents {
                 pending(world).drain(world);
                 ServerTickEvents.END_WORLD_TICK.fire(f -> f.accept(world));
                 SupportLossQueue.tick(world);
+                com.terminaldetector.drmd.world.engineer.DrillRecovery.tick(world);
             }
         });
         bus.addListener((LevelEvent.Unload e) -> {

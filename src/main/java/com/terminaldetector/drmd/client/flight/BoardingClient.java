@@ -207,8 +207,10 @@ public final class BoardingClient {
         } else {
             HISTORY.headMap(p.acknowledgment(),true).clear();
             var replay=authoritative;int lead=0;
+            boolean piloting=UfoControlClient.active();
             for(var entry:HISTORY.entrySet()) {
                 var command=entry.getValue().input();
+                if(piloting)command=command.lookOnly();
                 var bodies=nearby(player,replay,lead++);
                 var worldCommand=new DynamicBodyAttachment.Input(command.strafe(),command.forward(),command.jump(),replay.frame().rotate(command.look()));
                 replay=DynamicBodyAttachment.step(replay,worldCommand,bodies,player.getWidth(),player.getHeight(),.05,BoardingWorldMotion.capture(player,replay,true));
@@ -225,6 +227,9 @@ public final class BoardingClient {
     }
     public static void travel(ClientPlayerEntity player,Vec3d movement) {
         if(!ownsMovement(player))return;
+        // Track ascent even while the input window is full or the hull is loading.
+        boolean piloting=UfoControlClient.active();
+        if(piloting)jumpHeld=MinecraftClient.getInstance().options.jumpKey.isPressed();
         if(waitingForShape!=null||state==null||!fixedReady()){player.setVelocity(Vec3d.ZERO);player.fallDistance=0;return;}
         var mc=MinecraftClient.getInstance();
         Vec3 offset=correction;double length=offset.length();
@@ -242,12 +247,14 @@ public final class BoardingClient {
             player.setVelocity(BoardingSystem.mc(state.velocity().scaled(.05)));
             player.setOnGround(state.grounded());player.fallDistance=0;return;
         }
-        boolean piloting=UfoControlClient.active();
-        boolean jump=!piloting&&mc.currentScreen==null&&mc.options.jumpKey.isPressed();
+        // A held ascent key is not a new jump when leaving the controls.
+        boolean jumpPressed=mc.options.jumpKey.isPressed();
+        boolean jump=!piloting&&mc.currentScreen==null&&jumpPressed&&!jumpHeld;
+        jumpHeld=jumpPressed;
         double strafe=!piloting&&mc.currentScreen==null?Math.max(-1,Math.min(1,movement.x)):0;
         double forward=!piloting&&mc.currentScreen==null?Math.max(-1,Math.min(1,movement.z)):0;
-        Vec3 look=state.frame().inverse().rotate(BoardingSystem.pure(player.getRotationVec(1)));
-        var input=new DynamicBodyAttachment.Input(strafe,forward,jump&&!jumpHeld,look);jumpHeld=jump;
+        Vec3 look=state.frame().inverse().rotate(BoardingSystem.pure(Vec3d.fromPolar(player.getPitch(),player.getYaw())));
+        var input=new DynamicBodyAttachment.Input(strafe,forward,jump,look);
         int seq=sequence++;
         ClientPlayNetworking.send(new BoardingNetworking.Input(epoch,seq,(float)strafe,(float)forward,input.jump(),(float)look.x(),(float)look.y(),(float)look.z()));
         var bodies=nearby(player,state,HISTORY.size());
@@ -285,9 +292,10 @@ public final class BoardingClient {
         return bodies;
     }
     private static void orientLook(ClientPlayerEntity player,Quat before,Quat after,int gravityOwner) {
-        Vec3 look=PassengerFrame.releaseLook(BoardingSystem.pure(player.getRotationVec(1)),before,after,gravityOwner);
+        Vec3 look=PassengerFrame.releaseLook(BoardingSystem.pure(Vec3d.fromPolar(player.getPitch(),player.getYaw())),before,after,gravityOwner);
         var angles=com.terminaldetector.drmd.client.portal.PortalTransform.vectorToYawPitch(look);
         player.setYaw((float)angles.yawDegrees());player.setPitch((float)angles.pitchDegrees());
+        player.setHeadYaw(player.getYaw());
     }
     private static BodyMotion predictedMotion(BlockBodyEntity body,int ticks,PredictedDeck deck) {
         var snapshot=deck==null?null:deck.snapshot;

@@ -127,6 +127,21 @@ public final class BoardingGameTests {
             c.assertTrue(BoardingSystem.receive(f.p,input(f,1,0,false)),"rejected packet does not poison the next valid input");
         }c.complete();
     }
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="boarding-server-input")
+    public void vanillaLookCannotOverwriteBoardingHeadingOnAWorldGravityDeck(TestContext c) {
+        try(var f=fixture(c)) {
+            var world=c.getWorld();BoardingSystem.tick(world);
+            c.assertTrue(BoardingSystem.drives(f.p)&&BoardingSystem.state(f.p).gravityOwner()<0,"world-gravity deck acquired");
+            var right=new BoardingNetworking.Input(BoardingSystem.epoch(f.p),0,0,0,false,1,0,0);
+            c.assertTrue(BoardingSystem.receive(f.p,right),"local look command accepted");
+            f.body.tick();BoardingSystem.tick(world);
+            var heading=f.p.getRotationVec(1);
+            c.assertTrue(heading.x>.99,"authoritative look from the boarding input");
+            f.p.networkHandler.onPlayerMove(new PlayerMoveC2SPacket.LookAndOnGround(120,40,true));
+            c.assertTrue(f.p.getRotationVec(1).distanceTo(heading)<1e-7 && Math.abs(f.p.getYaw()+90)<.01,"late vanilla packet cannot rotate the pilot between boarding ticks");
+        }c.complete();
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="boarding-server-jump")
     public void jumpingReleasesThePlayerWithItsExistingCarrierWorldVelocity(TestContext c) {
         try(var f=fixture(c)) {
@@ -149,8 +164,17 @@ public final class BoardingGameTests {
         walkAcrossJoinedDecks(c, true);
     }
 
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="boarding-slider-large-offset")
+    public void sliderSeamRetainsSupportAtLargePositiveOffsets(TestContext c) {
+        walkAcrossJoinedDecks(c,true,new BlockPos(2263310,80,11891175));
+    }
+
     private void walkAcrossJoinedDecks(TestContext c, boolean slider) {
-        var w=c.getWorld();var at=c.getAbsolutePos(new BlockPos(8,140,8));
+        walkAcrossJoinedDecks(c,slider,c.getAbsolutePos(new BlockPos(8,140,8)));
+    }
+
+    private void walkAcrossJoinedDecks(TestContext c, boolean slider, BlockPos at) {
+        var w=c.getWorld();
         for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)w.getChunk((at.getX()>>4)+x,(at.getZ()>>4)+z);
         for(var pos:BlockPos.iterate(at.add(-4,-4,-4),at.add(12,8,12)))w.setBlockState(pos,Blocks.AIR.getDefaultState(),2);
         var cells=new java.util.ArrayList<BlockBodyEntity.Cell>();
@@ -182,7 +206,10 @@ public final class BoardingGameTests {
                 commands++;
                 c.assertTrue(BoardingSystem.receive(p,new BoardingNetworking.Input(BoardingSystem.epoch(p),i,1,0,false,0,0,1)),"bounded real walking command accepted");
                 a.tick();b.tick();com.terminaldetector.drmd.world.contraption.BodyContactSystem.solve(w);BoardingSystem.tick(w);
-                var state=BoardingSystem.state(p);c.assertTrue(state!=null&&state.grounded(),"joined seam cannot release a walking player's server contact");
+                var state=BoardingSystem.state(p);
+                if(state==null||!state.grounded()) c.assertTrue(false,"lost seam at step "+i+" feet "+p.getPos()+" velocity "+p.getVelocity()
+                        +" first "+a.worldToLocal(p.getPos())+" second "+b.worldToLocal(p.getPos())
+                        +" first surface "+a.surfaceVelocityAt(p.getPos())+" second surface "+b.surfaceVelocityAt(p.getPos()));
                 double localX=a.worldToLocal(p.getPos()).x;
                 if(localX<2.65){leftSamples++;c.assertTrue(state.support()==a.getId(),"a neighbouring toe contact cannot steal support before the seam");}
                 if(localX>3.35){rightSamples++;c.assertTrue(state.support()==b.getId(),"walking beyond the seam transfers support to the second physical component");}

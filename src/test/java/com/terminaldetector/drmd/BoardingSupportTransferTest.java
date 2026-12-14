@@ -20,6 +20,28 @@ class BoardingSupportTransferTest {
         var field=gravity?new BodyGravityField(v(0,-9.81,0),new BodyBounds(v(-12,-2,-12),v(12,10,12))):BodyGravityField.NONE;
         return new BodyMotion(id,shape,v(0,0,0),pos,q,pos.plus(velocity.scaled(.05)),q,dynamics,field);
     }
+    @Test void takingControlsRetiresWalkingImpulsesWithoutLosingTheDeckRelativeLook(){
+        var moving=new DynamicBodyAttachment.Input(.5,1,true,v(1,0,0));
+        var piloting=moving.lookOnly();
+        assertEquals(new DynamicBodyAttachment.Input(0,0,false,moving.look()),piloting);
+        assertSame(piloting,piloting.afterSilence(1),"releasing the helm cannot repeat the old jump");
+        assertSame(piloting,piloting.lookOnly());
+    }
+    @Test void smallWalkingGapRequiresTwoFloorsAndDoesNotChangeVelocity(){
+        var a=deck(10,-4,Quat.IDENTITY,v(0,0,0),false);
+        var b=deck(20,4,Quat.IDENTITY,v(0,0,0),false);
+        var player=new DynamicBodyAttachment.State(v(-.11,.532,0),v(2,.94,0),true,10);
+        var walk=new DynamicBodyAttachment.Input(1,0,false,v(0,0,1));
+        var single=DynamicBodyAttachment.step(player,walk,List.of(a),.6,1.8,.05,FREE);
+        var seam=DynamicBodyAttachment.step(player,walk,List.of(a,b),.6,1.8,.05,FREE);
+        assertFalse(single.grounded());
+        assertTrue(seam.grounded());
+        assertEquals(single.velocity(),seam.velocity());
+        assertEquals(single.feet(),seam.feet());
+        var jump=new DynamicBodyAttachment.Input(1,0,true,v(0,0,1));
+        assertFalse(DynamicBodyAttachment.step(player,jump,List.of(a,b),.6,1.8,.05,FREE).grounded());
+    }
+
     @Test void touchingDecksRetainTheExistingSupportRegardlessOfCandidateOrder(){
         for(boolean reverse:new boolean[]{false,true}){
             var a=deck(10,-4,Quat.IDENTITY,v(0,0,3),false);var b=deck(20,4,Quat.IDENTITY,v(0,0,3),false);

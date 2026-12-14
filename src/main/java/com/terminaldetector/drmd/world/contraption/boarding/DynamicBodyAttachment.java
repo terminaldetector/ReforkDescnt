@@ -16,10 +16,12 @@ public final class DynamicBodyAttachment {
             if(!Double.isFinite(strafe)||!Double.isFinite(forward)||Math.abs(strafe)>1||Math.abs(forward)>1
                 ||look.lengthSquared()<1e-8||look.lengthSquared()>4)throw new IllegalArgumentException("invalid boarding input");
         }
+        public Input lookOnly() {
+            return strafe!=0||forward!=0||jump ? new Input(0,0,false,look) : this;
+        }
         /** Steering expires on packet loss. Look remains relative to the rotating deck. */
         public Input afterSilence(long ticks) {
-            return ticks > 4 && (strafe != 0 || forward != 0 || jump)
-                    ? new Input(0,0,false,look) : this;
+            return ticks>4 ? lookOnly() : this;
         }
         public static Input idle(){return new Input(0,0,false,new Vec3(0,0,1));}
     }
@@ -219,6 +221,13 @@ public final class DynamicBodyAttachment {
         // resting margin preserves a genuine near contact while still letting an opening jump go.
         if(flight&&!passive)return new State(feet,velocity,false,-1,frame,-1);
         var support = bearing(bodies, 1, feet, frame, velocity, lastSpin, width, height, state.support);
+        // A rotating slider can briefly lift the sole off both touching edges.
+        // Keep walking authority through a short step only if the sole spans
+        // two real floors and gravity can arrest separation within one tick.
+        // Do not move the actor or change the velocity to force a contact.
+        if (support == null && !flight && !input.jump && state.grounded && bodies.size() > 1
+                && owner == null && (input.forward != 0 || input.strafe != 0))
+            support = seam(bodies, feet, frame, velocity, lastSpin, width, height, state.support, seconds);
         Vec3 up=PassengerFrame.up(frame);
         // Do not release the lease to vanilla for a tick when crossing directly
         // into another field. Free flight and passive actors own their own forces.
@@ -229,6 +238,29 @@ public final class DynamicBodyAttachment {
     }
 
     private record Bearing(BodyMotion body, Vec3 point, double distance, double alignment) {}
+
+    private static Bearing seam(List<BodyMotion> bodies, Vec3 feet, Quat frame, Vec3 velocity,
+                                Vec3 spin, double width, double height, int previous, double seconds) {
+        var up = PassengerFrame.up(frame);
+        if (up.dot(UP) < .99) return null;
+        var box = PassengerFrame.box(feet, width, height, frame);
+        var down = up.scaled(-.06);
+        Bearing primary = null, adjacent = null;
+        for (var body : bodies) {
+            var query = body.query(1);
+            var hit = query.sweep(box, down, ZERO, true).orElse(null);
+            if (hit == null || hit.normal().dot(up) < .98) continue;
+            var point = query.closestPoint(hit.localShape(), feet);
+            var relative = velocity.plus(spin.cross(point.minus(feet))).minus(body.surfaceVelocity(point, 1));
+            if (Math.abs(relative.dot(hit.normal())) > 32 * seconds) continue;
+            var next = new Bearing(body, point, point.minus(feet).lengthSquared(), hit.normal().dot(up));
+            if (body.id == previous) primary = next;
+            else if (adjacent == null || next.distance < adjacent.distance) adjacent = next;
+        }
+        if (primary == null || adjacent == null || Math.abs(primary.point.minus(adjacent.point).dot(up)) > .01)
+            return null;
+        return adjacent.distance < primary.distance - 1e-8 ? adjacent : primary;
+    }
 
     private static Bearing bearing(List<BodyMotion> bodies, double time, Vec3 feet, Quat frame, Vec3 velocity,
                                    Vec3 spin, double width, double height, int previous) {
