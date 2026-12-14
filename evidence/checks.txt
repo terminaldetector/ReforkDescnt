@@ -1,0 +1,35 @@
+
+> test
+> node tests/check.js && node tests/play.js && node tests/route.js
+
+PASS rotated DDA, empty gap, 8-chunk breach, collision, restore, undo, lab
+PASS boarding, walking, lunar slot clearance, AI OFF, god mode, walker damage
+PASS grab, rotation, freeze, object persistence, deletion, undo, portal transit
+PASS detached beam and undo
+0.00 01   Старт • Кальдера [ 0.25, 82.1, 11 ] 100
+1.30 02   Форсаж • курс на Луну [ 0.25, 81.96, 10.98 ] 100
+18.69 03   Луна • крен на 90° [ 9.99, 217.89, -336.71 ] 100
+22.64 03   Выработка • задний ход [ 10, 218, -360.76 ] 100
+26.64 04   Пояс • курс на Ядро [ 10, 218, -334.28 ] 100
+37.53 05   Бур • сквозной проход [ 190.07, 216.28, -260.1 ] 100
+38.81 06   Вход в астероид [ 190.07, 216.28, -260.1 ] 100
+42.21 07   Спавн • перехватчик [ 190.32, 216.28, -282.75 ] 100
+43.03 08   Бой • God mode выключен [ 190.32, 216.28, -282.75 ] 74
+48.12 09   Глайдер потерян [ 190.31, 216.28, -282.76 ] 0
+50.23 10   Возрождение • Кальдера [ 0.25, 82.1, 11 ] 100
+51.43 11   Возврат к астероиду [ 0.25, 81.97, 10.98 ] 100
+69.20 12   Пролом и перехватчик сохранились [ 190.18, 216.18, -259.79 ] 74
+PASS route and reload, save bytes 40313
+PASS glider clearance across restored bore
+npm notice
+npm notice New major version of npm available! 11.19.1 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+PASS nearest of rotated bodies
+PASS no voxel uploads on clean frame
+PASS one edit uploads only eight dirty chunks
+PASS CPU ray and collision agree
+PASS undo on GPU
+PASS breach after restore
+PASS single HTML startup, menu, lab edit, localStorage reload, spawn, undo, replay
