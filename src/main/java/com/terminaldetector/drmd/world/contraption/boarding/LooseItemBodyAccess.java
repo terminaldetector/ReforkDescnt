@@ -9,5 +9,6 @@ public interface LooseItemBodyAccess {
     void drmd$nativeTryMerge();
     void drmd$finishBodyMove();
     boolean drmd$canPickUpAs(UUID player);
+    int drmd$freshDropRoom();
     void drmd$mergeFreshUnownedDrop(ItemStack incoming);
 }

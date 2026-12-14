@@ -88,6 +88,28 @@ public final class FlightRouteSpace implements BoundedFlightPath.Space {
         return clear(initial.offset(a.x(),a.y(),a.z()),point(b).subtract(point(a)));
     }
     boolean clearActual(Vec3d displacement){return clear(actor.getBoundingBox(),displacement);}
+    /** Only planned shortcuts use a diagonal narrow phase. Axis-aligned A* edges
+     * and other callers keep their cheap, conservative full-volume check. */
+    boolean clearShortcut(Vec3d displacement){
+        return clear(actor,world,actor.getBoundingBox(),displacement,true);
+    }
+    private static double entry(double a0,double a1,double b0,double b1,double velocity){
+        if(velocity>0)return (b0-a1)/velocity;
+        if(velocity<0)return (b1-a0)/velocity;
+        return a1<=b0 || a0>=b1 ? Double.POSITIVE_INFINITY : Double.NEGATIVE_INFINITY;
+    }
+    /** Simultaneous overlap on all three axes during [0,1]. The time of exit
+     * is minus the entry time when travelling backwards. Grazing is allowed. */
+    static boolean crosses(Box hull,Vec3d delta,Box obstacle){
+        double begin=Math.max(0,Math.max(entry(hull.minX,hull.maxX,obstacle.minX,obstacle.maxX,delta.x),
+                Math.max(entry(hull.minY,hull.maxY,obstacle.minY,obstacle.maxY,delta.y),
+                         entry(hull.minZ,hull.maxZ,obstacle.minZ,obstacle.maxZ,delta.z))));
+        if(begin>=1)return false;
+        double end=Math.min(1,-Math.max(entry(hull.minX,hull.maxX,obstacle.minX,obstacle.maxX,-delta.x),
+                Math.max(entry(hull.minY,hull.maxY,obstacle.minY,obstacle.maxY,-delta.y),
+                         entry(hull.minZ,hull.maxZ,obstacle.minZ,obstacle.maxZ,-delta.z))));
+        return begin<end;
+    }
     public static boolean clearMovement(Entity actor,Vec3d delta){return clear(actor,actor.getWorld(),actor.getBoundingBox(),delta);}
     /** Probe a later segment of a committed move using the same hull and loaded-only checks. */
     public static boolean clearMovementFrom(Entity actor,Vec3d centre,Vec3d delta){
@@ -96,6 +118,9 @@ public final class FlightRouteSpace implements BoundedFlightPath.Space {
     }
     private boolean clear(Box from,Vec3d delta){return clear(actor,world,from,delta);}
     private static boolean clear(Entity actor,World world,Box from,Vec3d delta) {
+        return clear(actor,world,from,delta,false);
+    }
+    private static boolean clear(Entity actor,World world,Box from,Vec3d delta,boolean shortcut) {
         if(!CubicAvailability.onWorldThread(world)||!Double.isFinite(delta.lengthSquared())||delta.lengthSquared()>16)return false;
         Box swept=from.union(from.offset(delta)).contract(1e-6),halo=swept.expand(1);
         if(swept.minY<world.getBottomY()||swept.maxY>world.getTopY()||!world.getWorldBorder().contains(swept))return false;
@@ -104,7 +129,19 @@ public final class FlightRouteSpace implements BoundedFlightPath.Space {
             for(int y=MathHelper.floor(halo.minY)>>4;y<=MathHelper.floor(halo.maxY)>>4;y++)
                 for(int z=MathHelper.floor(halo.minZ)>>4;z<=MathHelper.floor(halo.maxZ)>>4;z++)
                     if(!access.isVolumeAvailable(new D6ChunkPos(x,y,z)))return false;
-        if(world.getBlockCollisions(actor,swept).iterator().hasNext())return false;
+        var collisions=world.getBlockCollisions(actor,swept).iterator();
+        if(collisions.hasNext()){
+            if(!shortcut || (delta.x==0?0:1)+(delta.y==0?0:1)+(delta.z==0?0:1)<2)return false;
+            var hull=from.contract(1e-6);
+            int budget=32;
+            do{
+                var shape=collisions.next();
+                if(--budget<0)return false;
+                if(!crosses(hull,delta,shape.getBoundingBox()))continue;
+                for(var obstacle:shape.getBoundingBoxes())
+                    if(--budget<0 || crosses(hull,delta,obstacle))return false;
+            }while(collisions.hasNext());
+        }
         var bodies=BodySpatialIndex.query(world,swept);if(bodies.size()>32)return false;
         var centre=from.getCenter();var half=new Vec3(from.getLengthX()/2,from.getLengthY()/2,from.getLengthZ()/2);
         var box=new OrientedBox(new Vec3(centre.x,centre.y,centre.z),half,Quat.IDENTITY);

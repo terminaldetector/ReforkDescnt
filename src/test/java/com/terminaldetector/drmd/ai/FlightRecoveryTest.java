@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.ai;
 
 import com.terminaldetector.drmd.ai.BoundedFlightPath.Cell;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
@@ -61,6 +62,29 @@ class FlightRecoveryTest {
         pursuit.step(8);
         assertEquals(BoundedFlightPath.Status.NO_ROUTE,pursuit.status());
         assertTrue(pursuit.path().isEmpty());
+    }
+
+    @Test void diagonalShortcutDistinguishesAFreeCornerFromAThinPanel() {
+        var hull=new Box(-5,70_000,-2,-4.5,70_000.5,-1.5);
+        var step=new Vec3d(2,-2,1);
+        var corner=new Box(-3.5,70_000,-2,-3,70_001,-1);
+        var panel=new Box(-4,69_999,-1.5,-3.98,69_999.25,-1);
+        assertTrue(hull.stretch(step).intersects(corner));
+        assertFalse(FlightRouteSpace.crosses(hull,step,corner));
+        assertFalse(FlightRouteSpace.crosses(hull.offset(step),step.negate(),corner));
+        assertTrue(FlightRouteSpace.crosses(hull,step,panel));
+        assertTrue(FlightRouteSpace.crosses(hull.offset(step),step.negate(),panel));
+    }
+
+    @Test void touchingEdgesAndParallelWallsDoNotBlockButInitialOverlapDoes() {
+        var hull=new Box(0,0,0,1,1,1);
+        var step=new Vec3d(2,2,0);
+        assertFalse(FlightRouteSpace.crosses(hull,step,new Box(2,0,0,3,1,1)));
+        assertFalse(FlightRouteSpace.crosses(hull,step,new Box(1,1,1,2,2,2)));
+        assertFalse(FlightRouteSpace.crosses(hull,step,new Box(3,2,0,4,3,1)));
+        assertTrue(FlightRouteSpace.crosses(hull,step,new Box(2,0,0,3,1.01,1)));
+        assertTrue(FlightRouteSpace.crosses(hull,step,new Box(-.5,-.5,0,.25,.25,1)));
+        assertTrue(FlightRouteSpace.crosses(hull,Vec3d.ZERO,hull));
     }
 
     @Test void aMovingObstacleForcesAShorterSweepOrAReplan() {

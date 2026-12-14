@@ -159,6 +159,7 @@ public final class ThermalDrillCut {
                 boolean geometry=after!=mask||!before.bores().equals(next.bores());
                 if(after==MicroGrid.EMPTY){
                     if(drops.breakBlock(pos)){budget.writes++;budget.cuts++;changes++;updates(world,pos);}
+                    else {budget.refused++;cursor.retryDeferred=true;}
                     continue;
                 }
                 boolean wrapped=carved==null;

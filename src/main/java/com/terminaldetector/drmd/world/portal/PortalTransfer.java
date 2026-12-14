@@ -222,7 +222,7 @@ final class PortalTransfer {
         var data=e instanceof ServerPlayerEntity p?DescentPlayerData.get(p):null;boolean flight=data!=null&&data.isEnabled();
         var foot=e instanceof ServerPlayerEntity p&&!flight&&FootGravitySystem.isActive(p)?FootGravitySystem.get(p):null;
         Vec3 velocity=flight?pure(data.getFlightVelocity()).scaled(.05):boarding!=null?boarding.velocity().scaled(.05):currentVelocity||rawItems&&e instanceof ItemEntity?pure(e.getVelocity()):pure(((PortalMotionAccess)e).drmd$portalVelocity(tick));
-        return new Actor(e,pure(e.getPos()),velocity,pure(e.getVelocity()),e.getYaw(),e.getPitch(),e.getVehicle(),List.copyOf(e.getPassengerList()),boarding,foot,pure(foot==null?ActorFrames.up(e):foot.up()),pure(e instanceof net.minecraft.entity.player.PlayerEntity?e.getRotationVec(1):e.getRotationVector()),pure(e instanceof com.terminaldetector.drmd.entity.DroneEntity drone?Vec3d.fromPolar(drone.getPitch(),drone.getHeadYaw()):e.getRotationVec(1)),data==null?ZERO:pure(data.shipForward((ServerPlayerEntity)e)),data==null?ZERO:pure(data.shipUp((ServerPlayerEntity)e)),data==null?ZERO:pure(data.getFlightVelocity()),flight);
+        return new Actor(e,pure(e.getPos()),velocity,pure(e.getVelocity()),e.getYaw(),e.getPitch(),e.getVehicle(),List.copyOf(e.getPassengerList()),boarding,foot,pure(foot==null?ActorFrames.up(e):foot.up()),pure(e instanceof net.minecraft.entity.player.PlayerEntity?Vec3d.fromPolar(e.getPitch(),e.getYaw()):e.getRotationVector()),pure(e instanceof com.terminaldetector.drmd.entity.DroneEntity drone?Vec3d.fromPolar(drone.getPitch(),drone.getHeadYaw()):e.getRotationVec(1)),data==null?ZERO:pure(data.shipForward((ServerPlayerEntity)e)),data==null?ZERO:pure(data.shipUp((ServerPlayerEntity)e)),data==null?ZERO:pure(data.getFlightVelocity()),flight);
     }
     private static OrientedBox currentBox(Actor a){
         if(a.boarding!=null)return PassengerFrame.box(a.before,a.entity.getWidth(),a.entity.getHeight(),a.boarding.frame());
@@ -315,11 +315,16 @@ final class PortalTransfer {
             return true;
         }
         private void applyActor(Actor a){
-            var e=a.entity;var feet=destination(a);Vec3 forward=transform.rotation().rotate(a.forward),head=transform.rotation().rotate(a.headForward);
+            var e=a.entity;var feet=destination(a);
+            // Player yaw/pitch is world-space even on a rotated deck. The boarding
+            // lease converts that look to local input itself. Applying its inverse
+            // here would cancel the portal turn and rotate the view a second time.
+            // In flight the authoritative suit basis can lead vanilla look packets.
+            Vec3 forward=transform.rotation().rotate(a.flight?a.flightForward:a.forward);
+            Vec3 head=transform.rotation().rotate(a.headForward);
             if (e instanceof com.terminaldetector.drmd.entity.PyroShipEntity ship && ship.isSolGlider()) ship.crossSolPortal(transform);
-            Vec3 movedUp=transform.rotation().rotate(a.actorUp);var boardingFrame=a.boarding==null?null:transform.transformOrientation(a.boarding.frame());
-            if(boardingFrame!=null){forward=boardingFrame.inverse().rotate(forward);head=boardingFrame.inverse().rotate(head);}
-            else if(a.foot==null&&movedUp.lengthSquared()>.5){forward=pure(ActorFrameMath.toLocal(mc(forward),mc(movedUp)));head=pure(ActorFrameMath.toLocal(mc(head),mc(movedUp)));}
+            Vec3 movedUp=transform.rotation().rotate(a.actorUp);
+            if(a.boarding==null&&a.foot==null&&movedUp.lengthSquared()>.5){forward=pure(ActorFrameMath.toLocal(mc(forward),mc(movedUp)));head=pure(ActorFrameMath.toLocal(mc(head),mc(movedUp)));}
             float yaw=(float)Math.toDegrees(Math.atan2(-forward.x(),forward.z())),pitch=(float)-Math.toDegrees(Math.atan2(forward.y(),Math.hypot(forward.x(),forward.z())));
             var drone=e instanceof com.terminaldetector.drmd.entity.DroneEntity d?drones.get(d):null;if(drone!=null){yaw=drone.destinationYaw();pitch=drone.destinationPitch();}
             if(e instanceof ServerPlayerEntity p){
@@ -328,7 +333,17 @@ final class PortalTransfer {
                 com.terminaldetector.drmd.world.LocalOrientation.setUp(p.getUuid(),mc(transform.rotation().rotate(pure(com.terminaldetector.drmd.world.LocalOrientation.getUp(p.getUuid())))));
                 if(a.foot!=null)FootGravitySystem.adoptServer(p.getUuid(),mc(movedUp),a.foot.label());
                 if(p.networkHandler!=null)p.networkHandler.requestTeleport(feet.x(),feet.y(),feet.z(),yaw,pitch,Set.of());else p.refreshPositionAndAngles(feet.x(),feet.y(),feet.z(),yaw,pitch);
-                if(a.boarding!=null)BoardingSystem.portalTransfer(p,a.boarding,transform,bodyIds);
+                // Vanilla reads LivingEntity.headYaw in getRotationVec(1), but
+                // requestTeleport writes only the body look. Align both now.
+                p.setHeadYaw(yaw);
+                p.prevHeadYaw=yaw;
+                if(a.boarding!=null){
+                    BoardingSystem.portalTransfer(p,a.boarding,transform,bodyIds);
+                    // The deck can move again before the client confirms this placement.
+                    // Tie that single confirmation to the replacement boarding lease.
+                    if(p.networkHandler instanceof BoardingConnection connection)
+                        connection.drmd$preserveBoardingPlacementOnConfirm(BoardingSystem.epoch(p));
+                }
                 if(p.networkHandler!=null&&ServerPlayNetworking.canSend(p,com.terminaldetector.drmd.network.ModNetworking.PortalFramePayload.ID))ServerPlayNetworking.send(p,new com.terminaldetector.drmd.network.ModNetworking.PortalFramePayload(data.nextPortalEpoch(),mc(f),mc(u),mc(transform.transformVelocity(a.velocity))));
             }else e.refreshPositionAndAngles(feet.x(),feet.y(),feet.z(),yaw,pitch);
             if(a.foot!=null){e.calculateDimensions();if(e instanceof ServerPlayerEntity p&&p.networkHandler!=null&&ServerPlayNetworking.canSend(p,com.terminaldetector.drmd.network.ModNetworking.SyncPayload.ID))com.terminaldetector.drmd.network.ModNetworking.syncPlayer(p,DescentPlayerData.get(p));}

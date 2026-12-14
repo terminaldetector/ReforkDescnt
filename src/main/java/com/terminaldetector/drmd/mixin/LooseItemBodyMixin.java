@@ -33,9 +33,17 @@ public abstract class LooseItemBodyMixin extends Entity implements LooseItemBody
 
     @Override public boolean drmd$canPickUpAs(UUID player) {return owner == null || owner.equals(player);}
 
-    @Override public void drmd$mergeFreshUnownedDrop(ItemStack incoming) {
+    @Override public int drmd$freshDropRoom() {
         var item = (ItemEntity)(Object)this;
-        if (item.getClass() != ItemEntity.class || owner != null || throwerUuid != null || !drmd$nativeCanMerge()) return;
+        if (item.getClass() != ItemEntity.class || !item.isAlive() || owner != null || throwerUuid != null
+                || !drmd$nativeCanMerge()) return 0;
+        var stack = item.getStack();
+        return Math.max(0, Math.min(64, stack.getMaxCount()) - stack.getCount());
+    }
+
+    @Override public void drmd$mergeFreshUnownedDrop(ItemStack incoming) {
+        if (drmd$freshDropRoom() == 0) return;
+        var item = (ItemEntity)(Object)this;
         ItemStack current = item.getStack();
         if (!ItemStack.areItemsAndComponentsEqual(current, incoming) || current.getCount() >= 64) return;
         item.setStack(ItemEntity.merge(current, incoming, 64));

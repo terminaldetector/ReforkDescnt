@@ -278,6 +278,45 @@ public final class DrillSafetyGameTests {
         world.getEntitiesByClass(net.minecraft.entity.ItemEntity.class,area,e->true).forEach(net.minecraft.entity.Entity::discard);
         context.complete();
     }
+    @GameTest(templateName="drmd:collapse_lab",batchId="drill-backpressure")
+    public void heavyDrillReservesLootBeforeRemovingMaterial(TestContext c) {
+        var world = c.getWorld();
+        var at = c.getAbsolutePos(new BlockPos(12,8,12));
+        var output = Vec3d.ofCenter(at);
+        var items = new ArrayList<ItemEntity>();
+        try {
+            for (int i=0; i<HeavyDrillDrops.MAX_NEARBY_ENTITIES; i++) {
+                var item = new ItemEntity(world,output.x,output.y,output.z,
+                        new ItemStack(Items.COBBLESTONE,i==0?1:i==1?63:64));
+                if (i==0) item.setOwner(UUID.randomUUID());
+                c.assertTrue(world.spawnEntity(item),"test pile admitted");
+                items.add(item);
+            }
+            world.setBlockState(at, Blocks.STONE.getDefaultState(), 2);
+            world.setBlockState(at.up(), Blocks.STONE.getDefaultState(), 2);
+            var drops = new HeavyDrillDrops(world,null,output);
+            try (drops) {
+                c.assertTrue(drops.breakBlock(at),"last unreserved space can be used");
+                c.assertTrue(!drops.breakBlock(at.up()),"overflow refused before removal");
+            }
+            drops.close();
+            c.assertTrue(world.getBlockState(at.up()).isOf(Blocks.STONE)
+                    && items.get(0).getStack().getCount()==1 && items.get(1).getStack().getCount()==64,
+                    "protected stack unchanged and excess material intact");
+            items.get(2).discard();
+            try (var retry = new HeavyDrillDrops(world,null,output)) {
+                c.assertTrue(retry.breakBlock(at.up()),"new pulse resumes after making room");
+            }
+            var pile = world.getEntitiesByClass(ItemEntity.class,new Box(at).expand(1),ItemEntity::isAlive);
+            c.assertTrue(pile.size()==32 && pile.stream().mapToInt(e->e.getStack().getCount()).sum()==30*64+2,
+                    "retry creates exactly one additional item within the local limit");
+        } finally {
+            world.getEntitiesByClass(ItemEntity.class,new Box(at).expand(1),ItemEntity::isAlive)
+                    .forEach(ItemEntity::discard);
+        }
+        c.complete();
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE)
     public void softenedStoneMakesProgressInsteadOfReturningCobblestoneForever(TestContext context) {
         var world=context.getWorld();var at=context.getAbsolutePos(new BlockPos(4,5,4));world.setBlockState(at,Blocks.STONE.getDefaultState(),2);

@@ -33,7 +33,7 @@ public final class DroneNavigation {
     private SquadFlightRoutes.Trail pending;
     private SquadFlightRoutes.Request leader;
     private UUID objective;
-    private long waitUntil=Long.MIN_VALUE,soloUntil=Long.MIN_VALUE;
+    private long waitUntil=Long.MIN_VALUE,soloUntil=Long.MIN_VALUE,strictUntil=Long.MIN_VALUE;
     public DroneNavigation(DroneEntity drone){this((Entity)drone);}
     public DroneNavigation(Entity actor){
         this.actor=actor;
@@ -57,7 +57,7 @@ public final class DroneNavigation {
                 retryAt = 0;
             }
             observedWorld = server;
-            soloUntil = Long.MIN_VALUE;
+            soloUntil = strictUntil = Long.MIN_VALUE;
             pathOrigin = null;
             nextReplan = 0;
             sightChanges = TerrainChanges.subscribe(server);
@@ -66,7 +66,7 @@ public final class DroneNavigation {
         if(drone==null){
             if(previous==null||previous.squaredDistanceTo(actor.getBoundingBox().getCenter())<=64)return;
         }else if(portalFrame==drone.portalFrameRevision())return;
-        stop();soloUntil=Long.MIN_VALUE;pathOrigin=null;nextReplan=0;destination=null;visibilityOrigin=null;visibilityAt=0;blockedSight=false;retryAt=actor.getWorld().getTime();expires=0;index=0;portalFrame=drone==null?0:drone.portalFrameRevision();
+        stop();soloUntil=strictUntil=Long.MIN_VALUE;pathOrigin=null;nextReplan=0;destination=null;visibilityOrigin=null;visibilityAt=0;blockedSight=false;retryAt=actor.getWorld().getTime();expires=0;index=0;portalFrame=drone==null?0:drone.portalFrameRevision();
     }
     private void clearSquadRoute() {
         if(pending!=null)DroneSquadCoordinator.routes(observedWorld).abandon(pending);
@@ -125,11 +125,11 @@ public final class DroneNavigation {
             return true;
         }
         var candidate=new FlightRouteSpace(actor,trail.anchor);
-        int entry=waypoint(trail.path(),0,cell->candidate.clearActual(candidate.point(cell).subtract(request.centre())));
+        int entry=waypoint(trail.path(),0,cell->candidate.clearShortcut(candidate.point(cell).subtract(request.centre())));
         if(entry<0){soloUntil=tick+24;return false;}
         trail.entered(tick,speed);
         leader=trail.lead;objective=request.objective();waitUntil=Long.MIN_VALUE;
-        space=candidate;route=trail.path();index=entry;destination=request.destination();sightRoute=true;
+        stalled=0;space=candidate;route=trail.path();index=entry;destination=request.destination();sightRoute=true;
         expires=tick+200;pathOrigin=request.centre();pathChanges.reset();
         routeBounds=SquadFlightRoutes.Bounds.of(pathOrigin,destination,trail.anchor,route,pathMargin());
         trace("joined "+leader.pilot());
@@ -156,14 +156,24 @@ public final class DroneNavigation {
         }
         if((search!=null||!route.isEmpty())&&(tick>expires||destination.squaredDistanceTo(target)>64))cancel(tick,2);
         boolean directBlocked=guardMaterial&&!FlightRouteSpace.clearMovement(actor,velocity);
-        if(directBlocked)stalled=Math.max(stalled,3);
+        if(directBlocked&&route.isEmpty())stalled=Math.max(stalled,3);
+        if(!route.isEmpty()&&stalled>=3){
+            // Vanilla may resolve a diagonal one axis at a time or a crowd may
+            // obstruct it. Re-anchor here and keep the next route conservative.
+            soloUntil=strictUntil=tick+40;
+            if(leader==null&&objective!=null)DroneSquadCoordinator.routes(observedWorld).forget(actor.getUuid());
+            cancel(tick,0);
+        }
         Vec3d result=directBlocked?Vec3d.ZERO:velocity;
         if(!route.isEmpty()) {
             while(index<route.size()&&space.point(route.get(index)).squaredDistanceTo(centre)<.0004)index++;
             if(index>=route.size())cancel(tick,20);
             else {
                 // Smooth short turns for solo flyers too. Revalidate against current moving hulls.
-                int next=waypoint(route,index,cell->space.clearActual(space.point(cell).subtract(centre)));
+                int next=waypoint(route,index,cell->{
+                    var offset=space.point(cell).subtract(centre);
+                    return tick<strictUntil ? space.clearActual(offset) : space.clearShortcut(offset);
+                });
                 if(next<0){
                     // A moving hull may plug a shared passage without a terrain edit. Do not
                     // keep rejoining the blocked route or invite more pilots into that opening.
@@ -182,7 +192,7 @@ public final class DroneNavigation {
             if(!budget().begin(actor.getUuid(),tick)){cancel(tick,4);var fallback=directBlocked?Vec3d.ZERO:velocity;previous=centre;issued=fallback;return fallback;}
             search.step(budget().take(actor.getUuid(),tick));
             if(search.status()==BoundedFlightPath.Status.FOUND) {
-                route=search.path();trace("found "+route);index=0;search=null;budget().release(actor.getUuid());
+                stalled=0;route=search.path();trace("found "+route);index=0;search=null;budget().release(actor.getUuid());
                 var anchor=space.point(route.get(0));
                 routeBounds=SquadFlightRoutes.Bounds.of(pathOrigin,destination,anchor,route,pathMargin());
                 if(pending!=null){
@@ -226,7 +236,9 @@ public final class DroneNavigation {
         }
         // The unmodified velocity already passed the full sweep above. Only probe a changed
         // command again, so open-space Scanner and Seeker flight needs one sweep per update.
-        if(guardMaterial&&result!=velocity&&result!=Vec3d.ZERO&&!FlightRouteSpace.clearMovement(actor,result))result=Vec3d.ZERO;
+        if(guardMaterial&&result!=velocity&&result!=Vec3d.ZERO
+                && !(route.isEmpty()||tick<strictUntil ? FlightRouteSpace.clearMovement(actor,result) : space.clearShortcut(result)))
+            result=Vec3d.ZERO;
         previous=centre;issued=result;return result;
     }
     /** Three sweeps at most. A blocked longer segment may still have a safe prefix. */

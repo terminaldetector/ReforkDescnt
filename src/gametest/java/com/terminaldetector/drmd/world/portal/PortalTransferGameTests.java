@@ -5,6 +5,8 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.d6.D6PortalTransform;
 import com.terminaldetector.drmd.physics.collision.BodyJointConstraint;
 import com.terminaldetector.drmd.world.contraption.*;
+import com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem;
+import com.terminaldetector.drmd.network.BoardingNetworking;
 import net.minecraftforge.gametest.GameTestPrefix;
 import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
@@ -95,11 +97,15 @@ public final class PortalTransferGameTests {
         try{
             c.assertTrue(w.getServer().getPlayerManager().getPlayerList().contains(player),"fixture uses an actual online player");
             DescentPlayerData.get(player).setEnabled(true);DescentPlayerData.get(player).setFlightVelocity(new Vec3d(0,0,800));player.setPosition(source.getX()+.5,source.getY()-.4,source.getZ()-2);player.setVelocity(0,0,40);
+            player.setYaw(120);player.setPitch(-20);
+            DescentPlayerData.get(player).setShipAttitude(0,0,1,1,0,0);
             player.move(MovementType.SELF,new Vec3d(0,0,42));var moved=player.getPos();c.assertTrue(moved.z>source.getZ()+39,"real completed step leaves 32-block portal broadphase");
             player.prevX=player.getX();player.prevY=player.getY();player.prevZ=player.getZ();
             PortalTravel.carry(w,source,Direction.NORTH,exit,Direction.EAST,2);
             c.assertTrue(player.getX()>exit.getX()+30&&player.getPos().distanceTo(moved)>20,"genuine movement memo survives vanilla prev reset and online candidate is not lost");
             c.assertTrue(player.getVelocity().distanceTo(new Vec3d(40,0,0))<1e-7,"flight velocity turns once instead of using a clipped walking cache");
+            c.assertTrue(player.getRotationVec(1).distanceTo(DescentPlayerData.get(player).shipForward(player))<1e-4,
+                "native teleport look matches the rolled suit even if vanilla yaw and pitch lag behind");
         }finally{player.discard();PortalTravel.clear();}c.complete();
     }
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-riding-tree")
@@ -145,6 +151,51 @@ public final class PortalTransferGameTests {
             var expected=com.terminaldetector.drmd.world.gravity.GravityMount.standingBox(player.getPos(),PortalTransfer.mc(up),player.getWidth()/2.0,player.getHeight());
             c.assertTrue(player.getBoundingBox().equals(expected)&&w.isSpaceEmpty(player,expected.contract(1e-6)),"real active physical shape agrees with destination admission");
         }finally{com.terminaldetector.drmd.world.gravity.FootGravitySystem.forget(player.getUuid());player.discard();PortalTravel.clear();}c.complete();
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-boarded-confirm")
+    public void boardedPlayerKeepsWorldHeadingAndPostExitMovementOnLateConfirmation(TestContext c){
+        var w=c.getWorld();var at=origin(c);room(c,at,6,6,6);room(c,at.east(24),6,6,6);
+        var client=net.minecraft.server.network.ConnectedClientData.createDefault(new com.mojang.authlib.GameProfile(UUID.randomUUID(),"portal-deck"),false);
+        var player=new net.minecraft.server.network.ServerPlayerEntity(w.getServer(),w,client.gameProfile(),client.syncedOptions());
+        var connection=new net.minecraft.network.ClientConnection(net.minecraft.network.NetworkSide.SERVERBOUND);
+        var channel=new io.netty.channel.embedded.EmbeddedChannel(connection);
+        w.getServer().getPlayerManager().onPlayerConnect(connection,player,client);
+        var body=BlockBodyEntity.createLocal(w,List.of(new BlockBodyEntity.Cell(BlockPos.ORIGIN,Blocks.IRON_BLOCK.getDefaultState())),Vec3d.of(at));
+        try{
+            channel.runPendingTasks();channel.flushOutbound();
+            for(var packet:List.copyOf(channel.outboundMessages()))
+                if(packet instanceof net.minecraft.network.packet.s2c.play.PlayerPositionLookS2CPacket initial)
+                    channel.writeInbound(new net.minecraft.network.packet.c2s.play.TeleportConfirmC2SPacket(initial.getTeleportId()));
+            DescentPlayerData.get(player).setEnabled(false);player.getAbilities().flying=false;
+            com.terminaldetector.drmd.world.gravity.FootGravitySystem.forget(player.getUuid());
+            body.setPassengerGravity(new Vec3(0,-16,0));
+            player.setPosition(body.localToWorld(new Vec3d(.5,1.001,.5)));
+            player.setVelocity(Vec3d.ZERO);player.setYaw(21);player.setPitch(-18);
+            BoardingSystem.ready(player,BoardingNetworking.PROTOCOL);BoardingSystem.tick(w);BoardingSystem.tick(w);
+            var before=BoardingSystem.state(player);
+            c.assertTrue(before!=null&&before.support()==body.getId(),"physical contact before crossing");
+            var plan=prepare(c,body,mapping(body.massPosition(),p(Vec3d.ofCenter(at.east(24))))).accepted();
+            var look=p(Vec3d.fromPolar(player.getPitch(),player.getYaw()));
+            c.assertTrue(plan!=null&&plan.members.contains(player)&&plan.apply(),"the carrier and player cross together");
+            var expected=plan.transform.rotation().rotate(look);
+            c.assertTrue(p(player.getRotationVec(1)).minus(expected).length()<5e-4,"passenger look is still in world axes");
+            channel.runPendingTasks();channel.flushOutbound();
+            var placement=channel.outboundMessages().stream()
+                .filter(net.minecraft.network.packet.s2c.play.PlayerPositionLookS2CPacket.class::isInstance)
+                .map(net.minecraft.network.packet.s2c.play.PlayerPositionLookS2CPacket.class::cast).toList().getLast();
+            var landing=player.getPos();int epoch=BoardingSystem.epoch(player);
+            player.move(MovementType.SELF,new Vec3d(.12,0,0));BoardingSystem.tick(w);
+            var advanced=player.getPos();
+            c.assertTrue(advanced.distanceTo(landing)>.08&&BoardingSystem.drives(player),"contact movement advanced before confirmation");
+            channel.writeInbound(new net.minecraft.network.packet.c2s.play.TeleportConfirmC2SPacket(placement.getTeleportId()));
+            c.assertTrue(player.getPos().distanceTo(advanced)<1e-7&&BoardingSystem.epoch(player)==epoch,
+                "confirmation of the original exit cannot rewind the moving passenger");
+        }finally{
+            BoardingSystem.externalTeleport(player);body.discard();w.getServer().getPlayerManager().remove(player);
+            player.discard();channel.finishAndReleaseAll();PortalTravel.clear();
+        }
+        c.complete();
     }
 
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-occupied-packet-order")
