@@ -301,12 +301,12 @@ public final class HybridMesh {
         boolean parallel=true, spanX=false, spanY=false, spanZ=false;
         for(int dy=y==0?-1:0;dy<=(y==4?1:0);dy++)for(int dz=z==0?-1:0;dz<=(z==4?1:0);dz++)for(int dx=x==0?-1:0;dx<=(x==4?1:0);dx++) {
             var block=neighbours.at(dx,dy,dz);pinned|=block.anchor||!block.bores.isEmpty();
-            if(block.logAxis==LogAxis.NONE)continue;
+            if(block.logAxis==LogAxis.NONE || !touches(block,x-4*dx,y-4*dy,z-4*dz))continue;
             if(axis==LogAxis.NONE) {
                 axis=block.logAxis;
                 ox=dx; oy=dy; oz=dz;
             }
-            parallel &= axis==block.logAxis && block.mask==MicroGrid.FULL;
+            parallel &= axis==block.logAxis;
             spanX |= dx!=ox;
             spanY |= dy!=oy;
             spanZ |= dz!=oz;
@@ -315,11 +315,11 @@ public final class HybridMesh {
             // quarter-voxel to either side of the joint.
             if (parallel && !pinned) {
                 if (!spanX && axis!=LogAxis.X && x!=2)
-                    spanX = joined(axis, dx+(p.x>dx+.5?1:-1),dy,dz);
+                    spanX = joined(block,dx,dy,dz,p.x>dx+.5?1:-1,0,0,x,y,z);
                 if (!spanY && axis!=LogAxis.Y && y!=2)
-                    spanY = joined(axis,dx,dy+(p.y>dy+.5?1:-1),dz);
+                    spanY = joined(block,dx,dy,dz,0,p.y>dy+.5?1:-1,0,x,y,z);
                 if (!spanZ && axis!=LogAxis.Z && z!=2)
-                    spanZ = joined(axis,dx,dy,dz+(p.z>dz+.5?1:-1));
+                    spanZ = joined(block,dx,dy,dz,0,0,p.z>dz+.5?1:-1,x,y,z);
             }
             double a,b;
             if(block.logAxis==LogAxis.X){a=p.y-dy-.5;b=p.z-dz-.5;}
@@ -346,9 +346,31 @@ public final class HybridMesh {
         return best;
     }
 
-    private boolean joined(LogAxis axis,int x,int y,int z) {
-        Block block=neighbours.at(x,y,z);
-        return block.logAxis==axis && block.mask==MicroGrid.FULL && block.bores.isEmpty() && !block.anchor;
+    // Each quarter voxel contributes exactly eight lattice vertices.
+    // A cut only changes the bark where its last adjacent voxel disappeared.
+    private static final long[] INCIDENT = incidentMasks();
+    private static long[] incidentMasks() {
+        long[] masks=new long[125];
+        for (int y=0;y<4;y++) for (int z=0;z<4;z++) for (int x=0;x<4;x++) {
+            long bit=1L<<MicroGrid.index(x,y,z);
+            for (int i=0;i<8;i++) masks[index(x+(i&1),y+(i>>2),z+((i>>1)&1))] |= bit;
+        }
+        return masks;
+    }
+
+    private static boolean touches(Block block,int x,int y,int z) {
+        return block.mask==MicroGrid.FULL || (block.mask & INCIDENT[index(x,y,z)])!=0;
+    }
+
+    private boolean joined(Block source,int dx,int dy,int dz,int sx,int sy,int sz,int x,int y,int z) {
+        Block next=neighbours.at(dx+sx,dy+sy,dz+sz);
+        if (next.logAxis!=source.logAxis || !next.bores.isEmpty() || next.anchor) return false;
+        if (source.mask==MicroGrid.FULL && next.mask==MicroGrid.FULL) return true;
+        // Project this sample onto the seam in both local quarter grids.
+        int u=sx==0 ? x-4*dx : 2+2*sx;
+        int v=sy==0 ? y-4*dy : 2+2*sy;
+        int w=sz==0 ? z-4*dz : 2+2*sz;
+        return touches(source,u,v,w) && touches(next,u-4*sx,v-4*sy,w-4*sz);
     }
 
     /** The radial normal is evaluated on the same warped quarter lattice as
@@ -356,7 +378,7 @@ public final class HybridMesh {
      * At a trunk join the shared coordinate is on the plane, with zero radial
      * contribution, so both owners return the same outward vector. */
     private Point barkNormal(Point grid, Point pos) {
-        if (self.mask!=MicroGrid.FULL || !self.bores.isEmpty() || grid.equals(pos)) return ZERO;
+        if (!self.bores.isEmpty() || grid.equals(pos)) return ZERO;
         double x=self.logAxis==LogAxis.X || grid.x==pos.x ? 0 : pos.x-.5;
         double y=self.logAxis==LogAxis.Y || grid.y==pos.y ? 0 : pos.y-.5;
         double z=self.logAxis==LogAxis.Z || grid.z==pos.z ? 0 : pos.z-.5;
@@ -585,9 +607,10 @@ public final class HybridMesh {
         if (self.rigid) return RIGID_VERTICES[key];
         if (canopyTips==255) return LEAF_BALL[key];
         Point tex=LATTICE[key];
-        // End grain shares positions with bark but has a sharp shading rim.
-        // Do not let the first emitted face choose the other's normal.
-        if (self.logAxis!=LogAxis.NONE && self.logAxis==(d<2?LogAxis.Y:d<4?LogAxis.Z:LogAxis.X))
+        // End grain and exposed cuts share positions with bark but have
+        // sharp shading rims. Do not cache their normals on the outer arc.
+        if (self.logAxis!=LogAxis.NONE && (plane>0 && plane<4
+                || self.logAxis==(d<2?LogAxis.Y:d<4?LogAxis.Z:LogAxis.X)))
             return new Vertex(vertex(x,y,z),tex,ZERO);
         if (shared!=null && shared[key]!=null) return shared[key];
         Point position=vertex(x,y,z);

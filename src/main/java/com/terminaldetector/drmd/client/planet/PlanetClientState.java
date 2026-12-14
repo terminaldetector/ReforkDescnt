@@ -5,10 +5,8 @@ import com.terminaldetector.drmd.diag.DiagTrace;
 import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.planet.PlanetMap;
 import com.terminaldetector.drmd.world.store.EarthSurfaceWindow;
-import com.terminaldetector.drmd.world.store.MemorySectionStorage;
 import com.terminaldetector.drmd.world.store.SectionKey;
 import com.terminaldetector.drmd.world.store.SurfaceSection;
-import com.terminaldetector.drmd.world.store.SurfaceStore;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -82,7 +80,7 @@ public final class PlanetClientState {
 	private final PlanetSurveyTiles survey = new PlanetSurveyTiles();
     public PlanetSurveyTiles survey() { return survey; }
     private final RecentSurfaceTiles recent = new RecentSurfaceTiles();
-	private volatile SurfaceStore observed = new SurfaceStore(MemorySectionStorage.streamed());
+	private volatile StreamedObservations observed = new StreamedObservations();
 
 	private PlanetClientState() {}
 
@@ -115,7 +113,7 @@ public final class PlanetClientState {
 				relief = null;
 				survey.clear();
 				recent.clear();
-				observed = new SurfaceStore(MemorySectionStorage.streamed());
+				observed = new StreamedObservations();
 				earthRevision++;
 			}
 			this.seed = seed;
@@ -160,9 +158,12 @@ public final class PlanetClientState {
 		var previous = observed.peek(key);
         boolean unchanged = section.sameData(previous);
         if (!unchanged && activeReader != null) activeReader.preserve(key,previous);
-		// A retransmission renews the backing slot even when the decoded resident
-		// copy survived eviction. Keep packet order aligned without a redundant build.
-		observed.put(key, section);
+        // Retransmission renews the server-matched window without a redundant rebuild.
+		long expired = observed.put(key, section, activeReader);
+        if (expired != Long.MIN_VALUE) {
+            recent.remove(expired);
+            survey.expire(expired);
+        }
 		// An unchanged packet can still restore an atlas slot evicted by distant flight.
 		survey.receive(key, section, unchanged);
 		if (unchanged) return;
@@ -173,13 +174,15 @@ public final class PlanetClientState {
             // is in flight the current mesh tells us exactly which pitches matter.
             var basis = mesh;
             if (!building.get() && basis != null && !touchesMesh(basis, key)
-                    && (evicted == Long.MIN_VALUE || !touchesMesh(basis, evicted))) {
+                    && (evicted == Long.MIN_VALUE || !touchesMesh(basis, evicted))
+                    && (expired == Long.MIN_VALUE || !touchesMesh(basis, expired))) {
                 generation.incrementAndGet();
                 return;
             }
             changedTiles.add(key);
             // Expiry of a local projection reveals its authoritative parent again.
             if (evicted != Long.MIN_VALUE) changedTiles.add(evicted);
+            if (expired != Long.MIN_VALUE) changedTiles.add(expired);
             if (changedTiles.size() > 192) {
                 invalidate();
                 return;
@@ -247,7 +250,7 @@ public final class PlanetClientState {
     /** New reader for one worker build. The revision/epoch check still governs publication. */
     MeshSurfaceReader readForMesh() { return readForMesh(false); }
     synchronized MeshSurfaceReader readForMesh(boolean includeRelief) {
-        return new MeshSurfaceReader(observed, (includeRelief || relief != null && relief.flat()) ? relief : null, recent.snapshot());
+        return new MeshSurfaceReader(observed::peek, (includeRelief || relief != null && relief.flat()) ? relief : null, recent.snapshot());
     }
 
 	/** Ignore unrelated edits, orbital catalogue packets and coarser tiles when sampling Earth. */
@@ -279,7 +282,7 @@ public final class PlanetClientState {
         landmarkMembership=Set.of();
 		survey.clear();
 		recent.clear();
-		observed = new SurfaceStore(MemorySectionStorage.streamed());
+		observed = new StreamedObservations();
 		// The one case where the field really does go: the world it described is gone.
 		mesh = null;
 		invalidate();

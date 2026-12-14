@@ -50,6 +50,12 @@ public final class PlanetSurveyTiles {
         refreshEdges(x, z, sameKey ? old.section : null, section);
     }
 
+    synchronized void expire(long key) {
+        if (SectionKey.level(key)!=0) return;
+        int x=SectionKey.sectionX(key), z=SectionKey.sectionZ(key);
+        if (at(x,z)!=null) receive(key,new SurfaceSection());
+    }
+
     private static int slot(int x,int z) {
         return Math.floorMod(z, SIDE) * SIDE + Math.floorMod(x, SIDE);
     }

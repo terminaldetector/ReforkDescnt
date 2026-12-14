@@ -10,7 +10,7 @@ import java.util.Arrays;
 
 /** Keeps neighbouring footprints at each detail level while a worker traverses the horizon rings. */
 final class MeshSurfaceReader {
-    private final SurfaceStore source;
+    private final java.util.function.LongFunction<SurfaceSection> source;
     // Client sections are replaced, never mutated. Pin only keys overwritten during
     // this build, including the absence of a section that arrives for the first time.
     private final java.util.concurrent.ConcurrentHashMap<Long,java.util.Optional<SurfaceSection>> before =
@@ -23,7 +23,7 @@ final class MeshSurfaceReader {
     private SurfaceSection read(long key) {
         // Writer records "before" prior to publishing the replacement. Reading the
         // live value first prevents a racing packet from slipping between lookups.
-        var current = source.peek(key);
+        var current = source.apply(key);
         var pinned = before.get(key);
         return pinned == null ? current : pinned.orElse(null);
     }
@@ -40,10 +40,10 @@ final class MeshSurfaceReader {
     MeshSurfaceReader(SurfaceStore source) { this(source, null); }
 
     MeshSurfaceReader(SurfaceStore source, EarthRelief relief) {
-        this(source, relief, null);
+        this(source::peek, relief, null);
     }
 
-    MeshSurfaceReader(SurfaceStore source, EarthRelief relief, RecentSurfaceTiles.Snapshot recent) {
+    MeshSurfaceReader(java.util.function.LongFunction<SurfaceSection> source, EarthRelief relief, RecentSurfaceTiles.Snapshot recent) {
         this.recent = recent;
         this.relief = relief;
         this.source = source;

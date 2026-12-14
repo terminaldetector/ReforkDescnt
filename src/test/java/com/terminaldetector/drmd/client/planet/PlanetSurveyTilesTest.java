@@ -53,6 +53,28 @@ class PlanetSurveyTilesTest {
         }
     }
 
+    @Test void leavingThePacketWindowWithdrawsBothGeometryAndAtlasUntilRetransmission() {
+        var client = PlanetClientState.INSTANCE;
+        client.clear();
+        try {
+            var surface = new SurfaceSection();
+            surface.set(0,0,78,0x99bbaa);
+            var packet = surface.toBytes();
+            long home = SectionKey.of(0,3,0);
+            client.acceptSection(SectionKey.of(0,0,0),packet);
+            client.acceptSection(home,packet);
+            client.survey().poll();
+            client.survey().poll();
+            for (int i=0;i<512;i++) client.acceptSection(SectionKey.of(1,20+i,0),packet);
+            assertEquals(78,client.observedHeight(0,0,0),"fixed ingress observations remain pinned");
+            assertEquals(SurfaceSection.NO_HEIGHT,client.readForMesh().height(1536,0,0));
+            assertEquals(0,client.survey().poll().encode(buffer()).getInt(0),"no ghost pixels");
+            client.acceptSection(home,packet);
+            assertEquals(78,client.readForMesh().height(1536,0,0));
+            assertEquals(0x99bbaaff,client.survey().poll().encode(buffer()).getInt(0));
+        } finally { client.clear(); }
+    }
+
     @Test void sameMaterialCutsSurviveBothOrbitalTextureScales() {
         var ground = new SurfaceSection();
         ground.set(0, 0, 72, 0x808080, 0, 0x0100_0100_0100_0100L);

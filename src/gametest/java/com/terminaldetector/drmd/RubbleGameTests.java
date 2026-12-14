@@ -193,13 +193,17 @@ public final class RubbleGameTests {
         var world = c.getWorld();
         var at = new BlockPos(-9, 251, 1536087);
         var area = new Box(at).expand(3);
-        var chunks = AiFixtureChunks.request(world, at, 1);
+        // The entire three-block observation box lies inside this column.
+        // Keep its FULL halo, without eight unrelated entity-ticking leases.
+        var chunks = AiFixtureChunks.request(world, at, 0);
         var falling = new BlockBodyEntity[2];
         long[] phase = {-1};
         c.runAtEveryTick(() -> {
             try {
                 world.resetIdleTimeout();
-                c.assertTrue(c.getTick() < 1640, "waiting for falling brickwork and loss of support");
+                if (c.getTick() >= 1640) c.assertTrue(false,
+                        "rubble timeout first="+(falling[0]!=null)+" second="+(falling[1]!=null)
+                        +" phase="+phase[0]+" "+chunks.readiness(at));
                 if (!chunks.entityTicking(at)) return;
                 if (falling[0] == null) {
                     world.setBlockState(at.down(), Blocks.BEDROCK.getDefaultState(), 2);

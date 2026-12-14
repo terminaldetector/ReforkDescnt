@@ -11,10 +11,10 @@ public final class MemorySectionStorage implements SectionStorage {
 	static final int STREAM_CAPACITY = 512;
 
 	/** One writer per connection. Reads by mesh workers never change delivery order. */
-	static final class PacketWindow {
+	public static final class PacketWindow {
 		private final LinkedHashSet<Long> order = new LinkedHashSet<>();
 
-		Long received(long key) {
+		public Long received(long key) {
 			if (EarthSurfaceWindow.contains(key)) return null;
 			order.addLast(key);
 			return order.size() > STREAM_CAPACITY ? order.removeFirst() : null;

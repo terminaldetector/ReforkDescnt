@@ -24,12 +24,15 @@ public final class HeavyDrillDrops implements AutoCloseable {
     private int newSlots;
     private DrillRecovery recovery;
 
-    // At most 32 destinations, including already present unowned stacks.
+    // The pilot's 36 main slots and the world's 32 destinations have separate limits.
+    private ServerPlayerEntity pilot;
+    private long bookedCargo;
     // Keep reservations separate from committed counts until the block is gone.
     private static final class Slot {
         final ItemEntity target;
         final ItemStack template;
         final int capacity;
+        int cargoIndex = -1;
         int committed, reserved;
 
         Slot(ItemEntity target, ItemStack template, int capacity) {
@@ -92,14 +95,57 @@ public final class HeavyDrillDrops implements AutoCloseable {
             int room = access.drmd$freshDropRoom();
             if (room > 0) slots.add(new Slot(item, item.getStack(), room));
         }
+        if (breaker instanceof ServerPlayerEntity player && flying(player)) pilot = player;
         recovery = DrillRecovery.get(world);
         initialized = true;
         return true;
     }
 
+    private boolean flying(ServerPlayerEntity player) {
+        return player.isAlive() && player.getServerWorld() == world && !player.isSpectator()
+                && !player.isCreative() && DescentPlayerData.get(player).isEnabled();
+    }
+
+    // Reserve a matching partial stack before an empty slot. No inventory
+    // mutation is allowed until world.breakBlock has confirmed the cut.
+    private int reserveCargo(ItemStack incoming, int left) {
+        var inventory = pilot.getInventory();
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < 36; i++) {
+                if ((bookedCargo & (1L << i)) != 0) continue;
+                var stack = inventory.getStack(i);
+                if (stack.isEmpty() != (pass == 1)) continue;
+                if (!stack.isEmpty() && !ItemStack.areItemsAndComponentsEqual(stack, incoming)) continue;
+                int room = incoming.getMaxCount() - stack.getCount();
+                if (room <= 0) continue;
+                if (!recovery.reserve()) return left;
+                var slot = new Slot(null, incoming, room);
+                slot.cargoIndex = i;
+                bookedCargo |= 1L << i;
+                slot.reserved = Math.min(left, room);
+                slots.add(slot);
+                left -= slot.reserved;
+                if (left == 0) return 0;
+            }
+        }
+        return left;
+    }
+
     private boolean reserve(ItemStack incoming) {
         int left = incoming.getCount();
+        if (pilot != null && flying(pilot)) {
+            for (var slot : slots) {
+                if (slot.cargoIndex < 0 || !ItemStack.areItemsAndComponentsEqual(slot.template, incoming)) continue;
+                int move = Math.min(left, slot.capacity - slot.committed - slot.reserved);
+                slot.reserved += move;
+                left -= move;
+                if (left == 0) return true;
+            }
+            left = reserveCargo(incoming, left);
+            if (left == 0) return true;
+        }
         for (var slot : slots) {
+            if (slot.cargoIndex >= 0) continue;
             int room = slot.capacity - slot.committed - slot.reserved;
             if (room <= 0 || !ItemStack.areItemsAndComponentsEqual(slot.template, incoming)) continue;
             if (slot.committed == 0 && slot.reserved == 0 && !recovery.reserve()) continue;
@@ -121,8 +167,11 @@ public final class HeavyDrillDrops implements AutoCloseable {
 
     private void rollback(int checkpoint) {
         for (var slot : slots) if (slot.reserved > 0 && slot.committed == 0) recovery.release();
-        newSlots += slots.size() - checkpoint;
-        while (slots.size() > checkpoint) slots.removeLast();
+        while (slots.size() > checkpoint) {
+            var slot = slots.removeLast();
+            if (slot.cargoIndex >= 0) bookedCargo &= ~(1L << slot.cargoIndex);
+            else newSlots++;
+        }
         for (var slot : slots) slot.reserved = 0;
     }
 
@@ -141,14 +190,12 @@ public final class HeavyDrillDrops implements AutoCloseable {
 
     private void publish(Slot slot) {
         var stack = slot.template.copyWithCount(slot.committed);
-        // The cut is committed. Offer only new material to the pilot, never
-        // transfer any pre-existing drops from a reserved merge destination.
-        boolean cargo = breaker instanceof ServerPlayerEntity pilot && pilot.isAlive()
-                && pilot.getServerWorld()==world && !pilot.isSpectator() && !pilot.isCreative()
-                && DescentPlayerData.get(pilot).isEnabled();
-        if (cargo) {
-            ((ServerPlayerEntity)breaker).getInventory().insertStack(stack);
-            if (stack.isEmpty()) return;
+        if (slot.cargoIndex >= 0) {
+            // Callbacks can fill the planned slot or disconnect the pilot.
+            // Recheck through vanilla insertion and never spend a world slot twice.
+            if (flying(pilot)) pilot.getInventory().insertStack(stack);
+            if (!stack.isEmpty()) recovery.defer(output,stack);
+            return;
         }
         if (slot.target instanceof LooseItemBodyAccess access && slot.target.squaredDistanceTo(output) <= .25)
             access.drmd$mergeFreshUnownedDrop(stack);
@@ -160,7 +207,7 @@ public final class HeavyDrillDrops implements AutoCloseable {
             entity.setToDefaultPickupDelay();
             if (world.spawnEntity(entity)) return;
         }
-        if (!cargo && breaker instanceof PlayerEntity player && player.isAlive() && player.getWorld()==world
+        if (breaker instanceof PlayerEntity player && player.isAlive() && player.getWorld()==world
                 && !player.isSpectator() && !player.isCreative()) player.getInventory().insertStack(stack);
         if (!stack.isEmpty()) recovery.defer(output, stack);
     }

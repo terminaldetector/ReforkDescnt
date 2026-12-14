@@ -23,6 +23,8 @@ final class RecentSurfaceTiles {
         return recent.size() > CAP ? recent.pollFirstEntry().getKey() : Long.MIN_VALUE;
     }
 
+    void remove(long key) { recent.remove(key); }
+
     void clear() {
         recent.clear();
         serial = 0;

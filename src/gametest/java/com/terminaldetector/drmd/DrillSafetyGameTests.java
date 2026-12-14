@@ -310,7 +310,27 @@ public final class DrillSafetyGameTests {
             c.assertTrue(inventory.count(Items.COBBLESTONE)==64 && prior.getStack().getCount()==6
                     && world.getEntitiesByClass(ItemEntity.class,nearby,ItemEntity::isAlive).size()==1,
                     "only the remaining item merges with the public drop");
-            System.out.println("DRILL_CARGO_PASS direct=2 overflow=1 newEntities=0");
+            prior.setOwner(UUID.randomUUID());
+            for (int i=1;i<HeavyDrillDrops.MAX_NEARBY_ENTITIES;i++) {
+                var item=new ItemEntity(world,output.x,output.y,output.z,new ItemStack(Items.DIRT,64));
+                c.assertTrue(world.spawnEntity(item),"saturate nearby item limit");
+            }
+            inventory.setStack(0,new ItemStack(Items.COBBLESTONE,63));
+            inventory.setStack(1,ItemStack.EMPTY);
+            world.setBlockState(at,Blocks.STONE.getDefaultState(),2);
+            world.setBlockState(at.up(),Blocks.DIRT.getDefaultState(),2);
+            world.setBlockState(at.up(2),Blocks.STONE.getDefaultState(),2);
+            try (var capped=new HeavyDrillDrops(world,pilot,output)) {
+                c.assertTrue(capped.breakBlock(at) && capped.breakBlock(at.up()),"pilot has two independent destinations");
+                c.assertTrue(!capped.breakBlock(at.up(2)),"no double booking of the final empty slot");
+                c.assertTrue(inventory.count(Items.COBBLESTONE)==63,"no premature delivery");
+            }
+            c.assertTrue(inventory.count(Items.COBBLESTONE)==64 && inventory.getStack(1).isOf(Items.DIRT)
+                    && inventory.getStack(1).getCount()==1 && prior.getStack().getCount()==6
+                    && world.getBlockState(at.up(2)).isOf(Blocks.STONE)
+                    && world.getEntitiesByClass(ItemEntity.class,nearby,ItemEntity::isAlive).size()==32,
+                    "cargo works at cap, excess block remains and private drops stay intact");
+            System.out.println("DRILL_CARGO_PASS direct=2 overflow=1 capped=2 protected=true newEntities=0");
         } finally {
             world.getEntitiesByClass(ItemEntity.class,nearby,ItemEntity::isAlive).forEach(ItemEntity::discard);
             DescentPlayerData.remove(pilot.getUuid());
