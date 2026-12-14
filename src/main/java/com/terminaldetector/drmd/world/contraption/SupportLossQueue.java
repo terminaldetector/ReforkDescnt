@@ -426,11 +426,17 @@ public final class SupportLossQueue extends PersistentState {
             parked = active;
             active = null;
         }
+        // Cold traversal of a multi-storey building could take over two seconds
+        // before its first gravity tick. Only extend a foreground traversal that
+        // already spans a full batch and still fits one body. The hard node and
+        // transfer limits stay identical for terrain and player edits.
+        long sliceNanos = active != null && active.foreground && active.material.size() >= VISITS
+                && (active.prefixCuts == null || active.extension != null) ? 2 * SLICE_NS : SLICE_NS;
         int bodies = 0;
         for (int i = 0; i < VISITS && bodies < TRANSFERS; i++) {
             // Always make progress, even on the first tick after a GC pause.
             if (i > 0 && ((i & 7) == 0 || bodies != 0)
-                    && System.nanoTime() - start >= SLICE_NS) break;
+                    && System.nanoTime() - start >= sliceNanos) break;
             if (active == null) {
                 boolean backlog = parked != null || !seeds.isEmpty() || detached != null && now >= retryDetachedAt;
                 boolean urgent = !recent.isEmpty() && (!oldFirst || i > 0 || !backlog);
@@ -454,7 +460,7 @@ public final class SupportLossQueue extends PersistentState {
             // cut and permission checks still run before any world mutation.
             var result = job.frontier.isEmpty() ? Result.FREE : job.step(world, slice, supported);
             if (result == Result.FREE && i > 0 && job.material.size() >= VISITS
-                    && System.nanoTime() - start >= SLICE_NS) break;
+                    && System.nanoTime() - start >= sliceNanos) break;
             if (result == Result.PENDING) continue;
             active = null;
             if (job.parent != null && result != Result.FREE) {

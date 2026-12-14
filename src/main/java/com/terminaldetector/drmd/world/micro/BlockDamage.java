@@ -80,7 +80,11 @@ public final class BlockDamage {
             if (!world.breakBlock(pos, false)) return HitResult.UNCHANGED;
             world.setBlockBreakingInfo(breakerId(pos), pos, -1);
             FractureEffects.destroyed(world,pos,material);
-            if (loose) MasonryRubble.release(world,pos,material,before,impact);
+            // A natural rock face keeps its vanilla loot while it still exists.
+            // Here the final cut explicitly suppressed that loot, so its remaining
+            // stone can safely become loose cobble instead.
+            if (loose || MasonryRubble.rock(material,carved))
+                MasonryRubble.release(world,pos,loose ? material : MasonryRubble.brokenRock(material),before,impact);
             com.terminaldetector.drmd.world.store.SurfaceIngest.onGroundChanged(world, pos);
             return HitResult.DESTROYED;
 		}
@@ -167,7 +171,10 @@ public final class BlockDamage {
         long after = MicroGrid.carve(before, centre.x - pos.getX(), centre.y - pos.getY(), centre.z - pos.getZ(), radius);
         if (after == before) return false;
         if (!MicroGrid.isEmpty(after)) return applyShape(world, pos, state, after);
+        boolean loose = MasonryRubble.eligible(state,owner);
         if (!world.breakBlock(pos, false)) return false;
+        if (loose || MasonryRubble.rock(material,owner))
+            MasonryRubble.release(world,pos,loose ? material : MasonryRubble.brokenRock(material),before,centre);
         world.setBlockBreakingInfo(breakerId(pos), pos, -1);
         com.terminaldetector.drmd.world.store.SurfaceIngest.onGroundChanged(world, pos);
         return true;

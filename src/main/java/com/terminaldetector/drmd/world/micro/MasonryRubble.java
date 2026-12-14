@@ -13,6 +13,7 @@ import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.terminaldetector.drmd.world.geometry.RigidTerrainBlock;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
@@ -58,6 +59,16 @@ final class MasonryRubble {
     static boolean eligible(BlockState state, CarvedBlockEntity carved) {
         if (carved != null) return carved.transferableRigid() && !carved.rubble();
         return state.getBlock() instanceof RigidTerrainBlock || CarvedBlock.constructionMaterial(state);
+    }
+
+    static boolean rock(BlockState source, CarvedBlockEntity cell) {
+        return CarvedBlock.rigidMaterial(source)
+                && com.terminaldetector.drmd.world.geometry.NaturalGeometry.applies(source)
+                && (cell == null || cell.organic() && cell.thermal() == null && !cell.thermalReadOnly());
+    }
+
+    static BlockState brokenRock(BlockState source) {
+        return source.isOf(Blocks.STONE) ? Blocks.COBBLESTONE.getDefaultState() : source;
     }
 
     static void release(ServerWorld world, BlockPos pos, BlockState source, long removed, Vec3d impact) {

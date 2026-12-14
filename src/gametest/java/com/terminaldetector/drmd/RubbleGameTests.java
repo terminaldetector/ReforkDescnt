@@ -39,6 +39,43 @@ public final class RubbleGameTests {
         return body;
     }
 
+    @GameTest(templateName=ForgeGameTests.EMPTY_STRUCTURE,batchId="hyrender-rockfall",tickLimit=300)
+    public void aFinalRockCutReleasesOnlyRemainingCobble(TestContext c) {
+        var world = c.getWorld();
+        var at = c.getAbsolutePos(new BlockPos(608256,141,65000));
+        var chunks = new AiFixtureChunks(world,at,1);
+        c.runAtEveryTick(() -> {
+            if (!chunks.entityTicking(at)) return;
+            var area = new Box(at).expand(3);
+            var drops = world.getGameRules().get(net.minecraft.world.GameRules.DO_TILE_DROPS);
+            var grief = world.getGameRules().get(net.minecraft.world.GameRules.DO_MOB_GRIEFING);
+            boolean oldDrops = drops.get(), oldGrief = grief.get();
+            try {
+                drops.set(true,world.getServer());
+                grief.set(true,world.getServer());
+                var stone = Blocks.STONE.getDefaultState();
+                world.setBlockState(at,stone,2);
+                var remnant = CarvedBlock.replace(world,at,stone,0xFFFFL);
+                c.assertTrue(remnant != null && remnant.organic(),"natural stone remnant");
+                c.assertTrue(BlockDamage.hit(world,at,Vec3d.ofCenter(at).add(0,-.375,0),500)
+                        && world.getBlockState(at).isAir(),"cut removes last layer");
+                var bodies = world.getEntitiesByClass(BlockBodyEntity.class,area,Entity::isAlive);
+                c.assertTrue(bodies.size()==1 && bodies.getFirst().getLocalBlock(BlockPos.ORIGIN).isOf(Blocks.COBBLESTONE)
+                        && Long.bitCount(bodies.getFirst().localCut(BlockPos.ORIGIN).mask())==16
+                        && world.getEntitiesByClass(ItemEntity.class,area,Entity::isAlive).isEmpty(),
+                        "last layer becomes 16/64 of cobblestone without a second drop");
+                System.out.println("HYRENDER_ROCK_RUBBLE_PASS volume=16/64 cobblestone=true");
+            } finally {
+                drops.set(oldDrops,world.getServer());
+                grief.set(oldGrief,world.getServer());
+                for(var body:world.getEntitiesByClass(BlockBodyEntity.class,area,Entity::isAlive))body.discard();
+                world.setBlockState(at,Blocks.AIR.getDefaultState(),2);
+                chunks.close();
+            }
+            c.complete();
+        });
+    }
+
     @GameTest(templateName=ForgeGameTests.EMPTY_STRUCTURE,batchId="hyrender-rubble-physical",tickLimit=300)
     public void masonryChipsBecomeRecoverablePhysicalRubble(TestContext c) {
         var world = c.getWorld();
