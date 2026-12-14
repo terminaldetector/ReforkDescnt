@@ -1,4 +1,8 @@
 {
+  "message.drmd.calibrator.mirror_hint": "Inside the mirror alcove, aim at each of its three walls and hold Use for 3 s. Only your sky changes.",
+  "message.drmd.calibrator.mirror_scan": "Calibrating mirror %s%%",
+  "message.drmd.calibrator.mirror_done": "Walls %s/3 · Sky phase %s/100",
+  "message.drmd.calibrator.mirror_lost": "Mirror signal lost",
   "message.drmd.enclave.offer": "Offer: %s",
   "message.drmd.enclave.preview": "Sneak and use the contact at %s to accept %s.",
   "message.drmd.enclave.accepted": "Accepted %s. Complete the objectives and return here to earn reputation.",

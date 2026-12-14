@@ -22,29 +22,29 @@ public final class RigidFallback {
     private RigidFallback() {}
 
     static void draw(long mask, MatrixStack matrices, VertexConsumerProvider consumers,
-                     int light, int overlay, Sprite sprite, int visible) {
+                     int light, int overlay, Sprite outer, Sprite inner, int visible) {
         if (mask == 0 || mask == MicroGrid.FULL) return;
         var out = consumers.getBuffer(TexturedRenderLayers.getEntitySolid());
-        emit(Terrain.CACHE.borrow(mask), matrices, out, light, overlay, sprite, visible);
+        emit(Terrain.CACHE.borrow(mask), matrices, out, light, overlay, outer, inner, visible);
     }
 
     /** Use the body's already culled faces on moving grids. Each rectangle has one
      * flat normal and needs just one quad, even for a subdivided or rotated cut. */
     public static void emit(List<HybridMesh.Face> faces, MatrixStack matrices, VertexConsumer out,
-                            int light, int overlay, Sprite sprite) {
-        emit(faces, matrices, out, light, overlay, sprite, CellView.ALL);
+                            int light, int overlay, Sprite sprite, net.minecraft.block.BlockState source) {
+        emit(faces, matrices, out, light, overlay, sprite, CutSurface.inner(source), CellView.ALL);
     }
 
     private static void emit(List<HybridMesh.Face> faces, MatrixStack matrices, VertexConsumer out,
-                             int light, int overlay, Sprite sprite, int visible) {
+                             int light, int overlay, Sprite outer, Sprite inner, int visible) {
         var pose = matrices.peek();
         var scratch = new Vector3f();
-        // Apply the atlas inset to the whole source block, never to each merged rectangle.
-        float inset = sprite.getAnimationFrameDelta() * .5f;
-        float span = 1 - 2 * inset;
         for (int i = 0; i < faces.size(); i++) {
             var face = faces.get(i);
             if ((visible & (1 << face.direction())) == 0) continue;
+            Sprite sprite = inner != null && CutSurface.interior(face) ? inner : outer;
+            float inset = sprite.getAnimationFrameDelta() * .5f;
+            float span = 1 - 2 * inset;
             Direction dir = DIRECTIONS[face.direction()];
             pose.transformNormal(dir.getOffsetX(), dir.getOffsetY(), dir.getOffsetZ(), scratch);
             float nx = scratch.x, ny = scratch.y, nz = scratch.z;

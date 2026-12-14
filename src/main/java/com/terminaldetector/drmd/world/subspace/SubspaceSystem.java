@@ -133,6 +133,7 @@ public final class SubspaceSystem extends PersistentState {
     private long victoryTime;
     private static final int ENTERED=1, INSIDE=2, ENERGY=4, CLAIMED=8, RETURNED=16;
     private final Map<UUID,Integer> members=new HashMap<>();
+    private final SubspaceMirrorSurvey mirrors=new SubspaceMirrorSurvey();
     private NbtCompound unsupported;
     private long retryAt;
 
@@ -200,6 +201,7 @@ public final class SubspaceSystem extends PersistentState {
                     throw new IllegalArgumentException("progress");
                 s.members.put(player,flags);
             }
+            s.mirrors.read(tag.getCompound("mirrorWalls"),s.members.keySet());
             return s;
         } catch(IllegalArgumentException malformed) {
             var closed=new SubspaceSystem();
@@ -236,6 +238,8 @@ public final class SubspaceSystem extends PersistentState {
         var rows=new NbtCompound();
         members.forEach((id,flags)->rows.putByte(id.toString(),flags.byteValue()));
         tag.put("members",rows);
+        var walls=mirrors.write();
+        if(walls.isEmpty())tag.remove("mirrorWalls");else tag.put("mirrorWalls",walls);
         tag.putInt("count",members.size());
         return tag;
     }
@@ -567,6 +571,23 @@ public final class SubspaceSystem extends PersistentState {
             chart=new SubspaceSync.Chart(entry,exit,null,null,null,true);
         SubspaceSync.send(player,view(player),inside?exit:null,chart);
     }
+    static boolean surveyWall(ServerPlayerEntity player, BlockPos origin, int wall) {
+        var s=get(player.getServerWorld());
+        if(wall==0 || s.variant<0 || !origin.equals(insideOrigin(player))
+                || wall!=SubspaceMirrorSurvey.aimedWall(player,origin))return false;
+        var id=player.getUuid();
+        if(s.mirrors.record(id,wall)){
+            // Preserve a higher phase already set by the map author. A duplicate
+            // scan must never undo a manual reduction after a completed survey.
+            SubspacePhase.set(player,Math.max(SubspacePhase.get(player),s.mirrors.phase(id)));
+            s.markDirty();
+            s.sync(player);
+        }
+        player.sendMessage(Text.translatable("message.drmd.calibrator.mirror_done",
+                s.mirrors.count(id),SubspacePhase.get(player)),true);
+        return true;
+    }
+
     private void update(ServerPlayerEntity p,int next){
         members.put(p.getUuid(),next);
         markDirty();

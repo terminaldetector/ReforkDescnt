@@ -1,4 +1,8 @@
 {
+  "message.drmd.calibrator.mirror_hint": "В зеркальной нише наведитесь на каждую из трёх стен и удерживайте ПКМ 3 с. Меняется только ваше небо.",
+  "message.drmd.calibrator.mirror_scan": "Калибровка стены %s%%",
+  "message.drmd.calibrator.mirror_done": "Стены %s/3 · Фаза неба %s/100",
+  "message.drmd.calibrator.mirror_lost": "Сигнал зеркала потерян",
   "message.drmd.enclave.offer": "Задание — %s",
   "message.drmd.enclave.preview": "Присядьте и нажмите ПКМ по вестнику в точке %s, чтобы принять задание %s.",
   "message.drmd.enclave.accepted": "Задание %s принято. Выполните цели и вернитесь сюда за репутацией.",

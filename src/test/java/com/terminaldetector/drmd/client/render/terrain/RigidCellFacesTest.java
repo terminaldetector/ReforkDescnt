@@ -37,6 +37,16 @@ class RigidCellFacesTest {
         }
     }
 
+    @Test void cutSurfaceKeepsTheFinishOnlyOnTheOriginalSixPlanes() {
+        var cache = new RigidCellFaces(2);
+        for (int y=0; y<4; y++) for (int z=0; z<4; z++) for (int x=0; x<4; x++) {
+            var faces = cache.borrow(1L << (16*y+4*z+x));
+            assertEquals(6, faces.size());
+            boolean[] exterior = {y==0, y==3, z==0, z==3, x==0, x==3};
+            for (var face : faces) assertEquals(!exterior[face.direction()], CutSurface.interior(face));
+        }
+    }
+
     @Test void checkerboardFitsAndReusesAllRectanglesAfterEviction() {
         var cache = new RigidCellFaces(1);
         long mask = MicroGrid.build((x,y,z) -> ((x+y+z) & 1) == 0);

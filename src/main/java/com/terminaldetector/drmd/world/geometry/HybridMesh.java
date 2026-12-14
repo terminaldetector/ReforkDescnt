@@ -88,6 +88,7 @@ public final class HybridMesh {
     private Point[] vertices;
     private Point[] cornerOffsets;
     private Point[] cornerNormals;
+    private int ridgeCorners;
     private record Bend(int start, int axis, Point from, Point to) {}
     private Bend[] bends;
     private int bendCount;
@@ -136,14 +137,46 @@ public final class HybridMesh {
         int end = start | axis;
         Point n = cornerNormals[start], m = cornerNormals[end];
         double nn = squared(n,ZERO), mm = squared(m,ZERO);
+        double dot = n.x*m.x+n.y*m.y+n.z*m.z;
+        // A one-block rock rib has no flat endpoint. Its opposite corners
+        // have orthogonal gradients and would otherwise stay a square tube.
+        if (dot == 0 && (ridgeCorners & (1 << start)) != 0 && (ridgeCorners & (1 << end)) != 0) {
+            roundRidge(start, axis, n, m);
+            return;
+        }
         // Exactly four occupied neighbours on one side form a level endpoint.
-        if ((nn == 16) == (mm == 16) || n.x*m.x+n.y*m.y+n.z*m.z <= 0) return;
+        if ((nn == 16) == (mm == 16) || dot <= 0) return;
         Point a = cornerOffsets[start], b = cornerOffsets[end];
         double dx = b.x-a.x+(axis==1?1:0), dy = b.y-a.y+(axis==4?1:0), dz = b.z-a.z+(axis==2?1:0);
         double d0 = -(dx*n.x+dy*n.y+dz*n.z)/nn, d1 = (dx*m.x+dy*m.y+dz*m.z)/mm;
         if (Math.abs(d0)+Math.abs(d1)<1e-10) return;
         if (bends == null) bends = new Bend[12];
         bends[bendCount++] = new Bend(start,axis,n.times(d0),m.times(d1));
+    }
+
+    /**
+     * A convex pair at each end must refer to the same two incident solids.
+     * Their unit edge is shared by both blocks, including at a section seam.
+     * Match a quarter-circle cubic in its cross-section, retaining the original
+     * material-dependent endpoints and all positions along the longitudinal axis.
+     */
+    private void roundRidge(int start, int axis, Point n, Point m) {
+        double from = axis == 1 ? n.x : axis == 4 ? n.y : n.z;
+        double to = axis == 1 ? m.x : axis == 4 ? m.y : m.z;
+        if (from != -2 || to != 2) return;
+        Point a = cornerOffsets[start], b = cornerOffsets[start | axis];
+        double span = 1 + (axis == 1 ? b.x-a.x : axis == 4 ? b.y-a.y : b.z-a.z);
+        // The cubic's endpoint derivative is three times its control offset.
+        // In these axes each tangent component is 2*tan(pi/8) times the chord.
+        double tangent = 2 * (Math.sqrt(2) - 1) * span;
+        double turn = tangent - span;
+        double x = (n.x + m.x) * .25 * tangent;
+        double y = (n.y + m.y) * .25 * tangent;
+        double z = (n.z + m.z) * .25 * tangent;
+        Point first = new Point(axis == 1 ? turn : x, axis == 4 ? turn : y, axis == 2 ? turn : z);
+        Point last = new Point(axis == 1 ? -turn : x, axis == 4 ? -turn : y, axis == 2 ? -turn : z);
+        if (bends == null) bends = new Bend[12];
+        bends[bendCount++] = new Bend(start,axis,first,last);
     }
 
     private Point curved(Point p, Point grid) {
@@ -320,6 +353,7 @@ public final class HybridMesh {
     /** Same eight world blocks choose the offset on either side of any section boundary. */
     private Point cornerOffset(int x, int y, int z) {
         int solid = 0;
+        boolean natural = true;
         double smoothing = 0;
         for (int dy=0;dy<2;dy++) for (int dz=0;dz<2;dz++) for (int dx=0;dx<2;dx++) {
             Block block = neighbours.at(x+dx-1,y+dy-1,z+dz-1);
@@ -327,11 +361,16 @@ public final class HybridMesh {
             if (block.anchor || !block.bores.isEmpty()
                     || (block.mask != 0 && block.mask != MicroGrid.FULL)) return ZERO;
             if (block.mask == 0) continue;
+            natural &= block.organic && block.logAxis == LogAxis.NONE;
             smoothing += block.relief.smoothing();
             solid |= 1 << ((dy*2+dz)*2+dx);
         }
         Corner corner = CORNERS[solid];
-        if (smoothLighting) cornerNormals[(y*2+z)*2+x] = corner.normal;
+        int site = (y*2+z)*2+x;
+        if (smoothLighting) cornerNormals[site] = corner.normal;
+        // Two occupied cells sharing a face, never a concavity or diagonal contact.
+        if (natural && Integer.bitCount(solid)==2 && squared(corner.normal, ZERO)==8)
+            ridgeCorners |= 1 << site;
         if (corner.divisor == 0) return ZERO;
         double weight = corner.scale * smoothing / corner.divisor;
         return new Point(corner.x*weight, corner.y*weight, corner.z*weight);

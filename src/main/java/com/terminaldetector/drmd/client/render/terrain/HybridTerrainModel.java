@@ -221,6 +221,7 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         int last = -1;
         var templates = new ArrayList<BakedQuad>(2);
         int[] colours = new int[2];
+        var inner = data.rigid() && data.mask() != MicroGrid.FULL ? CutSurface.inner(data.source()) : null;
         int lastTint = -1, lastColour = -1;
         for (int faceIndex = 0; faceIndex < faces.size(); faceIndex++) {
             var face = faces.get(faceIndex);
@@ -255,6 +256,7 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
                 }
             }
             if (templates.isEmpty()) continue;
+            var substrate = inner != null && CutSurface.interior(face) ? inner : null;
             var facet = pack && triangulate ? patch.at(faceIndex) : null;
             boolean split = facet != null ? facet.split() : triangulate && !(pack &&
                     (HybridLighting.canPackQuad(face) || HybridLighting.sharesSmoothDiagonal(face)));
@@ -262,10 +264,10 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
                 var template=templates.get(index);
                 int colour=colours[index];
                 if (split) {
-                    var first = emit(out, face, TRIANGLE_A, template, colour, source, data.heat() > 0, lighting, facet, null);
-                    emit(out, face, TRIANGLE_B, template, colour, source, data.heat() > 0, lighting, facet, first);
+                    var first = emit(out, face, TRIANGLE_A, template, colour, source, substrate, data.heat() > 0, lighting, facet, null);
+                    emit(out, face, TRIANGLE_B, template, colour, source, substrate, data.heat() > 0, lighting, facet, first);
                 } else {
-                    emit(out, face, QUAD, template, colour, source, data.heat() > 0, lighting, facet, null);
+                    emit(out, face, QUAD, template, colour, source, substrate, data.heat() > 0, lighting, facet, null);
                 }
             }
         }
@@ -273,7 +275,7 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
     }
 
     private static int[] emit(List<BakedQuad> out, HybridMesh.Face face, int[] order, BakedQuad template,
-                              int colour, BakedModel source, boolean emissive, HybridLighting lighting,
+                              int colour, BakedModel source, net.minecraft.client.texture.Sprite substrate, boolean emissive, HybridLighting lighting,
                               HybridLighting.Facet facet, int[] firstTriangle) {
         double nx = 0, ny = 0, nz = 0, length = 0;
         if (facet == null) {
@@ -289,7 +291,8 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
             if (length < 1e-10) return null;
         }
         int facetOffset = order == TRIANGLE_B ? 3 : 0;
-        var sprite = template != null ? template.getSprite() : source.getParticleSprite();
+        var outer = template != null ? template.getSprite() : source.getParticleSprite();
+        var sprite = substrate != null ? substrate : outer;
         var uv = TerrainUv.of(face.direction(), template != null && template.getFace() == Direction.UP);
         int[] original = template == null ? null : template.getVertexData();
         int stride = original == null ? 0 : original.length / 4;
@@ -331,6 +334,11 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
                     double weight = (ju > .5 ? u : 1-u) * (jv > .5 ? v : 1-v);
                     texU += weight * Float.intBitsToFloat(original[j*stride+4]);
                     texV += weight * Float.intBitsToFloat(original[j*stride+5]);
+                }
+                if (substrate != null) {
+                    // Retain rotated template UVs, changing only the atlas rectangle.
+                    texU = sprite.getFrameU(outer.getFrameFromU((float)texU));
+                    texV = sprite.getFrameV(outer.getFrameFromV((float)texV));
                 }
             } else {
                 texU = sprite.getFrameU((float)u);

@@ -119,16 +119,17 @@ final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity>
         // Only geometry occupies a page. Identical holes in different masonry materials
         // share an upload while each instance keeps its own cube_all sprite in UV0/UV1.
         var sprite = MinecraftClient.getInstance().getBlockRenderManager().getModel(data.source()).getParticleSprite();
+        var inner = CutSurface.inner(data.source());
         var pose = matrices.peek().getPositionMatrix();
         boolean ordinary = ordinaryView(pose);
-        int slot = ordinary && view.perspectiveEye(RenderSystem.getProjectionMatrix(),
+        int slot = ordinary && CutSurface.fits(sprite, inner) && view.perspectiveEye(RenderSystem.getProjectionMatrix(),
                 RenderSystem.getModelViewMatrix()) != null ? page(data.mask(), pose) : -1;
         int bounds = slot < 0 ? 0x404040 : CellLayer.ATLAS.bounds(slot);
         int faces = ordinary ? view.faces(RenderSystem.getProjectionMatrix(), RenderSystem.getModelViewMatrix(),
                 pose, bounds, slot >= 0) : CellView.ALL;
         if (slot < 0) {
             if (!OffscreenWorldView.busy()) fallback++;
-            RigidFallback.draw(data.mask(), matrices, consumers, light, overlay, sprite, faces);
+            RigidFallback.draw(data.mask(), matrices, consumers, light, overlay, sprite, inner, faces);
             if (!fallbackReported) {
                 DescentMod.LOGGER.info("HyRender rigid mesh fallback at {}, direct frame={}, simple pose={}",
                         entity.getPos(), directFrame, (pose.properties() & Matrix4fc.PROPERTY_TRANSLATION) != 0);
@@ -139,6 +140,8 @@ final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity>
         direct++;
         var buffer = consumers.getBuffer(CellLayer.INSTANCE);
         int width = sprite.getContents().getWidth(), height = sprite.getContents().getHeight();
+        int blue = inner == null ? 255 : width - 1, alpha = inner == null ? 255 : height - 1;
+        int u = inner == null ? width : inner.getX(), v = inner == null ? height : inner.getY();
         // Rasterize only the occupied extent of thin remnants. The local coordinates
         // still refer to the original block, so DDA, UVs and depth share the mesh frame.
         for (; faces != 0; faces &= faces - 1) {
@@ -148,8 +151,8 @@ final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity>
                 float x = CellUploads.edge(bounds, 0, corner);
                 float y = CellUploads.edge(bounds, 1, corner);
                 float z = CellUploads.edge(bounds, 2, corner);
-                buffer.vertex(pose.m30() + x, pose.m31() + y, pose.m32() + z).color(slot & 63, slot >> 6, 255, 255)
-                        .texture(sprite.getMinU(), sprite.getMinV()).overlay(width, height)
+                buffer.vertex(pose.m30() + x, pose.m31() + y, pose.m32() + z).color(slot & 63, slot >> 6, blue, alpha)
+                        .texture(sprite.getMinU(), sprite.getMinV()).overlay(u, v)
                         .light(light).normal(x, y, z);
             }
         }

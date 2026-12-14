@@ -6,7 +6,7 @@ import com.terminaldetector.drmd.forge.client.rendering.v1.CoreShaderRegistratio
 import net.minecraft.client.render.*;
 import net.minecraft.util.Identifier;
 
-/** Sampler1 replaces the overlay only for this draw. UV1 carries the sprite size. */
+/** Sampler1 replaces the overlay only for this draw. UV1 carries the sprite size or the cut sprite origin. */
 final class CellLayer extends RenderLayer {
     private static net.minecraft.client.gl.ShaderProgram program;
     static final CellAtlas ATLAS = new CellAtlas();

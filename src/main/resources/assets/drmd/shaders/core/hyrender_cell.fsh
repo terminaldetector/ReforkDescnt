@@ -14,6 +14,7 @@ flat in vec3 localEye;
 flat in vec4 clipEye;
 flat in ivec2 page;
 flat in vec4 sprite;
+flat in vec2 cutOrigin;
 flat in vec4 light;
 in vec3 ray;
 in vec4 clipExit;
@@ -116,7 +117,11 @@ void main() {
     vec2 uv = uvBasis * (p - 0.5) + 0.5;
     vec2 pixel = 1.0 / vec2(textureSize(Sampler0, 0));
     float inset = 2.0 * min(pixel.x, pixel.y);
-    vec2 atlasUv = sprite.xy + (inset + clamp(uv, 0.0, 1.0) * (1.0 - 2.0 * inset)) * sprite.zw * pixel;
+    // The hit plane belongs to the quarter lattice. Snap only the material
+    // decision, keeping true hit depth and gradients even at shallow angles.
+    float plane = round(dot(abs(n), p) * 4.0);
+    vec2 origin = cutOrigin.x >= 0.0 && plane > 0.0 && plane < 4.0 ? cutOrigin * pixel : sprite.xy;
+    vec2 atlasUv = origin + (inset + clamp(uv, 0.0, 1.0) * (1.0 - 2.0 * inset)) * sprite.zw * pixel;
     // Use gradients on the hit plane, not across discontinuous depth/UVs.
     vec3 slope = ray / dot(n, ray);
     vec2 du = uvBasis * (dx - slope * dot(n, dx)) * t;

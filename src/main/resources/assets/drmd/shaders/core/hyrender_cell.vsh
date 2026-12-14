@@ -16,6 +16,7 @@ flat out vec3 localEye;
 flat out vec4 clipEye;
 flat out ivec2 page;
 flat out vec4 sprite;
+flat out vec2 cutOrigin;
 flat out vec4 light;
 out vec3 ray;
 out vec4 clipExit;
@@ -33,6 +34,9 @@ void main() {
     gl_Position = clipExit;
 
     page = ivec2(round(Color.rg * 255.0)) * ivec2(3, 1);
-    sprite = vec4(UV0, vec2(UV1));
+    vec2 extent = round(Color.ba * 255.0);
+    bool coated = extent.x < 255.0;
+    sprite = vec4(UV0, coated ? extent + 1.0 : vec2(UV1));
+    cutOrigin = coated ? vec2(UV1) : vec2(-1.0);
     light = texelFetch(Sampler2, UV2 / 16, 0);
 }

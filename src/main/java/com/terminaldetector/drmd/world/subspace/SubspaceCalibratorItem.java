@@ -59,6 +59,7 @@ public final class SubspaceCalibratorItem extends Item {
         final BlockPos entry, exit, preview;
         final SubspaceGate.Repair repair;
         final boolean returning;
+        final int mirrorWall;
         int checked;
         Survey(ServerPlayerEntity p, Hand hand, Profile profile) {
             this.hand = hand;
@@ -69,6 +70,7 @@ public final class SubspaceCalibratorItem extends Item {
             preview=entry;
             repair=null;
             returning=false;
+            mirrorWall=0;
         }
 
         Survey(ServerPlayerEntity p, Hand hand, BlockPos inside) {
@@ -78,6 +80,7 @@ public final class SubspaceCalibratorItem extends Item {
             entry=exit=preview=inside;
             repair=null;
             returning=p.isSneaking();
+            mirrorWall=returning?0:SubspaceMirrorSurvey.aimedWall(p,inside);
         }
 
         boolean navigating() { return repair==null && profile==null; }
@@ -87,6 +90,7 @@ public final class SubspaceCalibratorItem extends Item {
             this.repair=repair;
             this.profile=null;
             returning=false;
+            mirrorWall=0;
             origin=p.getPos();
             entry=repair.entry();
             exit=repair.exit();
@@ -136,6 +140,7 @@ public final class SubspaceCalibratorItem extends Item {
         tooltip.add(label("limits"));
         tooltip.add(label("repair_hint"));
         tooltip.add(label("navigation"));
+        tooltip.add(label("mirror_hint"));
     }
 
     @Override public int getMaxUseTime(ItemStack stack, LivingEntity owner) { return HOLD; }
@@ -199,6 +204,14 @@ public final class SubspaceCalibratorItem extends Item {
             if (!allowed(p) || p.getActiveHand()!=s.hand || !s.entry.equals(SubspaceSystem.insideOrigin(p))) {
                 pending.remove(p);
                 p.clearActiveItem();
+            } else if(s.mirrorWall!=0) {
+                if(SubspaceMirrorSurvey.aimedWall(p,s.entry)!=s.mirrorWall) {
+                    reject(p,stack,label("mirror_lost"));
+                    p.clearActiveItem();
+                    return;
+                }
+                s.checked++;
+                if(left%10==0)p.sendMessage(label("mirror_scan",100*(HOLD-left)/HOLD),true);
             } else if (left%10==0) SubspaceNavigation.pulse(p,s.entry,s.returning);
             return;
         }
@@ -241,7 +254,16 @@ public final class SubspaceCalibratorItem extends Item {
     @Override public ItemStack finishUsing(ItemStack stack, World world, LivingEntity user) {
         if (!(user instanceof ServerPlayerEntity p)) return stack;
         var s = pending.remove(p);
-        if (s == null || s.navigating()) return stack;
+        if (s == null) return stack;
+        if (s.navigating()) {
+            if (s.mirrorWall!=0) {
+                if (!allowed(p) || s.checked<HOLD-1 || p.getActiveHand()!=s.hand || !stack.isOf(this)
+                        || !p.getStackInHand(s.hand).isOf(this) || !SubspaceSystem.surveyWall(p,s.entry,s.mirrorWall))
+                    reject(p,stack,label("mirror_lost"));
+                else p.getItemCooldownManager().set(this,10);
+            }
+            return stack;
+        }
         var w = p.getServerWorld();
         if(s.repair!=null){
             // The single-use survey has already been removed. Recheck both permissions and, on

@@ -128,6 +128,45 @@ class CarvedHorizonTest {
         assertEquals(SurfaceSection.NO_HEIGHT, projected.height(-1, -1, 6));
     }
 
+    @Test void orbitalPeakFallsToSurvivingNeighbourBeforeParentPacketsArrive() {
+        var survey = new SurfaceSection();
+        survey.set(31, 0, 211, MATERIAL);
+        survey.set(15, 0, 121, 0x258455, 3, 0L);
+        state.acceptSection(SectionKey.of(1, -1, 0), survey.toBytes());
+        var damage = new SurfaceSection();
+        damage.set(31, 0, 73, 0x623126, 1, 0x0400_0400_0400_0400L);
+        state.acceptSection(SectionKey.of(0, -1, 0), damage.toBytes());
+        var during = state.readForMesh();
+        assertEquals(120.25, during.height(-1, 0, 6), "the undamaged west hill now dominates");
+        assertEquals(0x258455, during.colour(-1024, 1023, 6));
+        assertEquals(211, state.observedHeight(-1, 0, 1), "the display projection is never a server observation");
+
+        state.acceptSection(SectionKey.of(0, -2, 0), new SurfaceSection().toBytes());
+        var cleared = state.readForMesh();
+        assertEquals(72.75 - 1.0 / 1024, cleared.height(-1024, 1023, 6));
+        assertEquals(1L << 16, cleared.relief(-1, 0, 6), "remaining cut belongs to the positive-X quadrant");
+        assertEquals(0x623126, cleared.colour(-1, 0, 6));
+        assertEquals(120.25, during.height(-1, 0, 6), "an in-flight build retains its snapshot");
+        survey.set(31, 0, 163, 0x112233);
+        state.acceptSection(SectionKey.of(1, -1, 0), survey.toBytes());
+        assertEquals(163, state.readForMesh().height(-1, 0, 6), "later survey replaces the temporary projection");
+    }
+
+    @Test void aCompleteQuartetCanReplaceAnOrbitalPeakButThreeTilesCannot() {
+        var orbital = new SurfaceSection();
+        orbital.set(16, 31, 250, 0xaaaaaa);
+        state.acceptSection(SectionKey.of(6, 0, -1), orbital.toBytes());
+        for (int i = 0; i < 4; i++) {
+            var quadrant = new SurfaceSection();
+            quadrant.set(15, 15, 70+i, MATERIAL+i);
+            state.acceptSection(SectionKey.of(0, 32+(i&1), -2+(i>>1)), quadrant.toBytes());
+            var reader = state.readForMesh();
+            assertEquals(i==3 ? 73 : 250, reader.height(16384, -1, 6));
+            assertEquals(i==3 ? MATERIAL+3 : 0xaaaaaa, reader.colour(17407, -1024, 6));
+        }
+        assertEquals(250, state.observedHeight(16384, -1, 6));
+    }
+
     @Test void movingTheTargetWithinAPatchUpdatesHudButDoesNotInvalidateTheMesh() {
         state.apply(17, List.of(), List.of(), List.of(0L));
         long earth = state.earthRevision();

@@ -23,7 +23,7 @@ final class SmoothBodySurface {
         var model=client.getBlockRenderManager().getModel(source);
         var out=consumers.getBuffer(Ps1BodyGeometryLayer.select(RenderLayers.getEntityBlockLayer(source,false)));
         if (cell.cut()!=null) {
-            RigidFallback.emit(surface, matrices, out, light, OverlayTexture.DEFAULT_UV, model.getParticleSprite());
+            RigidFallback.emit(surface, matrices, out, light, OverlayTexture.DEFAULT_UV, model.getParticleSprite(), source);
             return;
         }
         var entry=matrices.peek();
