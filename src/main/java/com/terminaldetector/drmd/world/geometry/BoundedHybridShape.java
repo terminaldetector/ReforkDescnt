@@ -115,7 +115,7 @@ public final class BoundedHybridShape extends ArrayVoxelShape {
     /** Same face triangulation as the render mesh, conservatively quantized only to the fixed1/16 collider. */
     public static VoxelShape from(HybridMesh mesh) {
         if (mesh.unwarpedFullCube()) return VoxelShapes.fullCube();
-        var occupied=HybridCellRaster.raster(mesh.collisionCells());
+        var occupied=HybridCellRaster.raster(mesh);
         if(occupied.isEmpty())return VoxelShapes.empty();
         var cells=new BitSetVoxelSet(CELLS,CELLS,CELLS);
         for(int i=occupied.nextSetBit(0);i>=0;i=occupied.nextSetBit(i+1))cells.set(i%CELLS,i/(CELLS*CELLS),(i/CELLS)%CELLS);

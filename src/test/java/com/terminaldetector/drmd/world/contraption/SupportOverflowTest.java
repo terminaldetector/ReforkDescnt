@@ -6,6 +6,29 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SupportOverflowTest {
+    @Test void pendingWorkRoundTripsAsSectionPagesAndCanBeSubtractedByComponent() {
+        var seeds = new SupportOverflow();
+        var reached = new SupportOverflow();
+        var other = new BlockPos(-17, -523287, 300000);
+        seeds.add(other);
+        for (int i=0;i<70000;i++) {
+            var pos = new BlockPos((i&63)-17, 523200+(i>>12), (i>>6)&63);
+            seeds.add(pos);
+            reached.add(pos);
+        }
+        var tag = new net.minecraft.nbt.NbtCompound();
+        tag.put("pending",seeds.snapshot());
+        var saved = SupportLossQueue.read(tag,null).writeNbt(new net.minecraft.nbt.NbtCompound(),null);
+        var reloaded = new SupportOverflow();
+        reloaded.restore(saved.getList("pending",net.minecraft.nbt.NbtElement.COMPOUND_TYPE));
+        assertTrue(reloaded.contains(new BlockPos(-17,523200,0)));
+        assertTrue(reloaded.contains(other));
+        assertFalse(reloaded.allLoaded(cube -> cube.y() >= 0));
+        reloaded.removeAll(reached);
+        assertEquals(other,reloaded.removeFirst());
+        assertTrue(reloaded.isEmpty());
+    }
+
     @Test void denseExcavationSurvivesDrainDeduplicationAndHighNegativeCoordinates() {
         var overflow = new SupportOverflow();
         var pending = new HashSet<BlockPos>();

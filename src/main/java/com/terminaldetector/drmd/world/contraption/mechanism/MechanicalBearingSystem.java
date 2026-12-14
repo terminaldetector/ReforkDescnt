@@ -137,17 +137,21 @@ public final class MechanicalBearingSystem {
             if((!carved&&(state.hasBlockEntity()||!BlockBodyEntity.supports(state)))||state.getHardness(world,cursor)<0){message(player,"selection_blocked");return false;}
             cells.put(cursor.toImmutable(),state);
         }
-        if (hasCuts) {
+        boolean mounting = workpieceSelected(player) && (hasCuts
+                || cells.values().stream().anyMatch(state -> usable(state) && !isDrive(state)));
+        if (hasCuts || mounting) {
+            // Even an intact stair may touch the neighbouring slab only across
+            // empty space. A mounted workpiece needs real structural continuity.
             var selection = CreateAssembly.checkSelection(world, cells, previous.corner(), corner);
             if (selection != CreateAssembly.Selection.READY) {
-                message(player, selection == CreateAssembly.Selection.LOCKED_CUT ? "cut_locked" : "cut_disconnected");
+                message(player, selection == CreateAssembly.Selection.LOCKED_CUT ? "cut_locked"
+                        : hasCuts ? "cut_disconnected" : "selection_blocked");
                 return false;
             }
         } else if (!CreateAssembly.connected(cells.keySet(),previous.corner(),corner)) {
             message(player,"selection_blocked");
             return false;
         }
-        boolean mounting = hasCuts && workpieceSelected(player);
         if (mounting && !CreateWorkpiece.supportsSelection(cells.values())) {
             message(player,"workpiece_selection");
             return false;

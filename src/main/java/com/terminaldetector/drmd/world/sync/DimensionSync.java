@@ -65,7 +65,8 @@ public final class DimensionSync {
 		if (tick % 20 == 0) {
 			persist(server, ow);
 		}
-		if (tick % SmokeSystem.SNAPSHOT_INTERVAL == 0) {
+		if (tick % SmokeSystem.SNAPSHOT_INTERVAL == 0
+                && (!VIEWERS_WITH_SMOKE.isEmpty() || SmokeSystem.hasClouds())) {
 			for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) sendSmoke(player);
 		}
 		// Reactor HUD snapshot ~2 Hz

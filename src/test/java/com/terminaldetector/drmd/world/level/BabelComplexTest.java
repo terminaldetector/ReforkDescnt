@@ -99,6 +99,24 @@ class BabelComplexTest {
         }
     }
 
+    @Test void workshopRetainsBothPathsAndThreeIndependentContacts() {
+        for(var scale:PlanetScale.values()) {
+            var s=site(scale,1);
+            for(var p:new Point[]{HiddenWorkshop.MARKET,HiddenWorkshop.DESK,HiddenWorkshop.SPARE}) {
+                assertEquals(Cell.HERALD,s.cell(s.x()+p.x(),s.y()+p.y(),p.z()));
+                standing(s,p.x()-1,p.y()-1,p.z()-1);
+            }
+            assertEquals(Cell.COVER,s.cell(s.x()+17,s.y()-127,420));
+            assertEquals(Cell.WORKSHOP_CONTROL,s.cell(s.x()+58,s.y()-127,422));
+            assertEquals(Cell.WORKSHOP_FEED,s.cell(s.x()+59,s.y()-127,422));
+            for(int x=16;x<=56;x++) {
+                if(x!=17)standing(s,x,-128,420);
+                standing(s,x,-128,435);
+            }
+            for(int z=420;z<=435;z++)standing(s,47,-128,z);
+        }
+    }
+
     @Test void interpolationCannotErasePlannedMaterial() {
         var random=new Random(9348);
         for (var scale:PlanetScale.values()) {

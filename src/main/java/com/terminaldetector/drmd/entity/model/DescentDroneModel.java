@@ -6,9 +6,15 @@ import net.minecraft.client.render.entity.model.EntityModel;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.entity.Entity;
 
-/** Placeholder Descent scout drone — core + 4 spars. */
+/** Role-bound panels in play. Keep the original named nodes for baked-layer consumers. */
 public class DescentDroneModel<T extends Entity> extends EntityModel<T> {
 	private final ModelPart root;
+    private com.terminaldetector.drmd.ai.AiRole role;
+    private float clock,pulse,thrust;
+    private int wear,emitted,clamps;
+    private boolean detail=true,powered,chipped;
+    public void detail(boolean detail){this.detail=detail;}
+    public int emittedPanels(){return emitted;}
 
 	public DescentDroneModel(ModelPart root) {
 		this.root = root;
@@ -49,7 +55,21 @@ public class DescentDroneModel<T extends Entity> extends EntityModel<T> {
 
 	@Override
 	public void setAngles(T entity, float limbAngle, float limbDistance, float animationProgress, float headYaw, float headPitch) {
-		// The complete hull attitude is applied once by setupTransforms, including pitch.
+		role=null;
+        emitted=0;
+        if(entity instanceof com.terminaldetector.drmd.entity.DroneEntity drone){
+            role=drone.getRole();
+            clock=animationProgress+drone.getId();
+            wear=drone.moduleState();
+            clamps=drone.loadedClamps();
+            powered=drone.isAlive()&&!drone.isAiDisabled();
+            pulse=powered?drone.workPulse(net.minecraft.util.math.MathHelper.clamp(animationProgress-drone.age,0,1)):0;
+            chipped=drone.getHealth()<drone.getMaxHealth()*.7f||role.armor>0&&drone.getDroneArmor()<=0;
+            double x=drone.getX()-drone.prevX,y=drone.getY()-drone.prevY,z=drone.getZ()-drone.prevZ;
+            thrust=(float)Math.min(1,Math.sqrt(x*x+y*y+z*z)*2);
+            return;
+        }
+        // The complete hull attitude is applied once by setupTransforms, including pitch.
 		root.yaw = 0;
 		root.pitch = 0;
 		float spin = animationProgress * 0.15f;
@@ -61,6 +81,9 @@ public class DescentDroneModel<T extends Entity> extends EntityModel<T> {
 
 	@Override
 	public void render(MatrixStack matrices, VertexConsumer vertices, int light, int overlay, int color) {
-		root.render(matrices, vertices, light, overlay, color);
+		if(role==null){root.render(matrices,vertices,light,overlay,color);return;}
+        emitted=0;
+        for(int part=0;part<5;part++)emitted+=com.terminaldetector.drmd.client.render.DronePanels.draw(
+            part,role,wear,clamps,detail,powered,chipped,clock,pulse,thrust,matrices.peek(),vertices,light,overlay,color);
 	}
 }

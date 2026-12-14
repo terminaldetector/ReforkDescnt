@@ -50,7 +50,7 @@ public final class SmokeSystem {
         Sample snapshot;
         float radius;
         float density;
-        int life;
+        int life, weatherPhase;
 
         void reset(long id, Source source, Vec3d position, Vec3d drift, float radius, float density, int life) {
             snapshot = null;
@@ -121,6 +121,9 @@ public final class SmokeSystem {
         private int decorationCount;
         private long sequence, budgetTick = Long.MIN_VALUE;
         private int plumeBirths, puffBirths;
+        private final int[] weatherLoad = new int[SNAPSHOT_INTERVAL];
+        private boolean viewDirty = true;
+        private double viewMinX, viewMinY, viewMinZ, viewMaxX, viewMaxY, viewMaxZ;
 
         // All sight queries between simulation changes share one conservative world-space
         // envelope and a compact list. Exhaust and steam never reach the segment solver.
@@ -159,12 +162,23 @@ public final class SmokeSystem {
             if (plume) plumeBirths++;
             else puffBirths++;
             var clouds = plume ? plumes : puffs;
-            var cloud = clouds.size() >= (plume ? MAX_PLUMES : MAX_PUFFS)
-                    ? clouds.removeFirst() : recycled.pollLast();
+            boolean evict = clouds.size() >= (plume ? MAX_PLUMES : MAX_PUFFS);
+            var cloud = evict ? clouds.removeFirst() : recycled.pollLast();
+            if (evict) weatherLoad[cloud.weatherPhase]--;
             if (cloud == null) cloud = new Cloud();
             // A decorative puff can evict the oldest concealing puff before the next tick.
             if (source.conceals || cloud.source != null && cloud.source.conceals) coverDirty = true;
             cloud.reset(++sequence, source, position, initialDrift, boundedRadius, density, life);
+            // One weather sample can walk 32 roof blocks. An id-based phase can
+            // concentrate every surviving cloud into one tick after uneven expiry.
+            // The least loaded slot has at most floor((capacity-1) / interval)
+            // occupants before this insertion. Keep each cloud's cadence stable.
+            int phase = Math.floorMod(-sequence, SNAPSHOT_INTERVAL);
+            for (int i = 0; i < SNAPSHOT_INTERVAL; i++)
+                if (weatherLoad[i] < weatherLoad[phase]) phase = i;
+            cloud.weatherPhase = phase;
+            weatherLoad[phase]++;
+            viewDirty = true;
             clouds.addLast(cloud);
             if (!source.conceals) freshDecorations[decorationCount++] = cloud;
         }
@@ -173,17 +187,22 @@ public final class SmokeSystem {
 
         private void tick(ServerWorld world) {
             if (size() == 0) return;
+            viewDirty = true;
             if (coverCount > 0) coverDirty = true;
-            var weather = com.terminaldetector.drmd.world.level.PlanetScale.of(world) == null ? null : world;
-            advance(plumes, weather);
-            advance(puffs, weather);
+            int phase = world == null ? -1 : Math.floorMod(world.getTime(), SNAPSHOT_INTERVAL);
+            if (phase >= 0 && (weatherLoad(phase) == 0 ||
+                    com.terminaldetector.drmd.world.level.PlanetScale.of(world) == null)) phase = -1;
+            advance(plumes, world, phase);
+            advance(puffs, world, phase);
         }
 
-        private void advance(ArrayDeque<Cloud> active, ServerWorld weather) {
+        int weatherLoad(int phase) { return weatherLoad[phase]; }
+
+        private void advance(ArrayDeque<Cloud> active, ServerWorld weather, int phase) {
             for (int remaining = active.size(); remaining > 0; remaining--) {
                 var cloud = active.removeFirst();
                 // Stagger samples across the existing smoke snapshot interval. No extra particles.
-                if (weather != null && (weather.getTime() + cloud.id) % SNAPSHOT_INTERVAL == 0) {
+                if (cloud.life > 1 && cloud.weatherPhase == phase) {
                     var wind = com.terminaldetector.drmd.world.atmosphere.RegionalWeather.sample(
                             weather, new Vec3d(cloud.x, cloud.y, cloud.z)).wind();
                     cloud.driftX += wind.x * .009;
@@ -191,6 +210,7 @@ public final class SmokeSystem {
                     cloud.driftZ += wind.z * .009;
                 }
                 if (cloud.tick()) {
+                    weatherLoad[cloud.weatherPhase]--;
                     cloud.snapshot = null;
                     recycled.addLast(cloud);
                 } else active.addLast(cloud);
@@ -339,8 +359,18 @@ public final class SmokeSystem {
         }
 
         List<Sample> visible(Vec3d viewer) {
+            if (size() == 0) return List.of();
+            // The first viewer builds a conservative visibility box during the
+            // normal scan. Distant viewers then skip both queues for this snapshot.
+            if (viewDirty) {
+                viewMinX = viewMinY = viewMinZ = Double.POSITIVE_INFINITY;
+                viewMaxX = viewMaxY = viewMaxZ = Double.NEGATIVE_INFINITY;
+            } else if (viewer.x < viewMinX || viewer.x > viewMaxX
+                    || viewer.y < viewMinY || viewer.y > viewMaxY
+                    || viewer.z < viewMinZ || viewer.z > viewMaxZ) return List.of();
             int size = collectNearby(plumes, viewer, 0);
             size = collectNearby(puffs, viewer, size);
+            viewDirty = false;
             if (size == 0) return List.of();
             var samples = new ArrayList<Sample>(size);
             for (int i = 0; i < size; i++) samples.add(nearest[i].sample());
@@ -351,6 +381,14 @@ public final class SmokeSystem {
         private int collectNearby(ArrayDeque<Cloud> clouds, Vec3d viewer, int size) {
             for (Cloud cloud : clouds) {
                 double range = viewDistance(cloud.radius);
+                if (viewDirty) {
+                    viewMinX = Math.min(viewMinX, cloud.x - range);
+                    viewMinY = Math.min(viewMinY, cloud.y - range);
+                    viewMinZ = Math.min(viewMinZ, cloud.z - range);
+                    viewMaxX = Math.max(viewMaxX, cloud.x + range);
+                    viewMaxY = Math.max(viewMaxY, cloud.y + range);
+                    viewMaxZ = Math.max(viewMaxZ, cloud.z + range);
+                }
                 double d = viewer.squaredDistanceTo(cloud.x, cloud.y, cloud.z);
                 if (!(d <= range * range) || (size == MAX_VISIBLE && d >= distances[size - 1])) continue;
                 int low = 0, high = size;
@@ -380,7 +418,14 @@ public final class SmokeSystem {
 
     public static void clear() { WORLDS.clear(); }
 
+    public static boolean hasClouds() {
+        if (WORLDS.isEmpty()) return false;
+        for (var clouds : WORLDS.values()) if (clouds.size() != 0) return true;
+        return false;
+    }
+
     public static void tick(MinecraftServer server) {
+        if (WORLDS.isEmpty()) return;
         for (ServerWorld world : server.getWorlds()) {
             var clouds = WORLDS.get(world);
             if (clouds != null) clouds.tick(world);
@@ -409,7 +454,7 @@ public final class SmokeSystem {
     }
 
     public static void emit(ServerWorld world, Vec3d pos, Source source, float radius, float density, int lifeTicks, Vec3d drift) {
-        if (!world.getServer().isOnThread()) return;
+        if (!world.getServer().isOnThread() || (!source.conceals && world.getPlayers().isEmpty())) return;
         WORLDS.computeIfAbsent(world, ignored -> new Clouds())
                 .emit(world.getServer().getTicks(), pos, source, radius, density, lifeTicks, drift);
     }

@@ -110,7 +110,8 @@ public final class RagdollRenderer extends EntityRenderer<RagdollEntity> {
 		List<RagdollEntity.RenderPart> current = entity.currentRenderParts();
 		List<RagdollRig.Segment> segments = entity.rig().segments();
 		int count = Math.min(segments.size(), Math.min(previous.size(), current.size()));
-		VertexConsumer vertices = consumers.getBuffer(entity.shapesHull()?RenderLayer.getEntityCutoutNoCull(SHAPES):entity.tripodHull()?RenderLayer.getEntityCutoutNoCull(TRIPOD):RenderLayer.getEntitySolid(WHITE));
+		VertexConsumer vertices = consumers.getBuffer(entity.airframe()!=null||entity.flightHullKind()!=null?
+                RenderLayer.getEntityCutoutNoCull(DronePanels.SKIN):entity.shapesHull()?RenderLayer.getEntityCutoutNoCull(SHAPES):entity.tripodHull()?RenderLayer.getEntityCutoutNoCull(TRIPOD):RenderLayer.getEntitySolid(WHITE));
 
 		if (entity.tripodHull()) prepareTripod(TripodWreckRig.variant(entity.hullScale()));
 		for (int i = 0; i < count; i++) {
@@ -136,13 +137,19 @@ public final class RagdollRenderer extends EntityRenderer<RagdollEntity> {
                 infantry[i].render(matrices,vertices,light,OverlayTexture.DEFAULT_UV);
             }else if(entity.tripodHull()){
                 drawTripodPart(i,segment,entity.hullScale(),matrices,vertices,light);
+            }else if(entity.airframe()!=null){
+                matrices.translate(-segment.restPosition().x(),-segment.restPosition().y(),-segment.restPosition().z());
+                float scale=entity.hullScale();matrices.scale(scale,scale,scale);
+                DronePanels.draw(i,entity.airframe(),entity.airframeWear(),entity.loadedClamps(),
+                    com.terminaldetector.drmd.ai.DroneFlightDetail.showSmallHullDetails(dispatcher.getSquaredDistanceToCamera(entity)),
+                    false,true,0,0,0,matrices.peek(),vertices,light,OverlayTexture.DEFAULT_UV,0xffafa299);
             }else if(entity.flightHullKind()==null){
                 int colour=i==0?0xFF33434B:(i%2==0?0xFF9B382E:0xFF6F2B2B);
                 drawBox(vertices,matrices.peek(),(float)segment.halfExtents().x(),(float)segment.halfExtents().y(),(float)segment.halfExtents().z(),colour,light);
             }else{
                 matrices.translate(-segment.restPosition().x(),-segment.restPosition().y(),-segment.restPosition().z());
                 float scale=entity.hullScale();matrices.scale(scale,scale,scale);
-                drawHull(entity.flightHullKind(),i,consumers.getBuffer(RenderLayer.getEntityCutoutNoCull(WHITE)),matrices.peek(),light);
+                drawHull(entity.flightHullKind(),i,vertices,matrices.peek(),light);
             }
 			matrices.pop();
 		}
@@ -153,7 +160,7 @@ public final class RagdollRenderer extends EntityRenderer<RagdollEntity> {
         var faces=com.terminaldetector.drmd.entity.model.FlightEnemyMesh.faces(kind);
         for(int i=0;i<faces.size();i++)if(com.terminaldetector.drmd.entity.model.FlightWreckRig.partForFace(kind,i)==part){
             var face=faces.get(i);var normal=face.normal();
-            for(int j=0;j<4;j++){var p=face.vertices().get(Math.min(j,face.vertices().size()-1));vertices.vertex(entry,p.x(),p.y(),p.z()).color(0xff000000|face.rgb()).texture(0,0).overlay(net.minecraft.client.render.OverlayTexture.DEFAULT_UV).light(light).normal(entry,normal.x(),normal.y(),normal.z());}
+            for(int j=0;j<4;j++){var p=face.vertices().get(Math.min(j,face.vertices().size()-1));vertices.vertex(entry,p.x(),p.y(),p.z()).color(0xff000000|(face.emissive()?0x292d30:face.rgb())).texture(face.panel().u(j,true),face.panel().v(j)).overlay(net.minecraft.client.render.OverlayTexture.DEFAULT_UV).light(light).normal(entry,normal.x(),normal.y(),normal.z());}
         }
     }
 

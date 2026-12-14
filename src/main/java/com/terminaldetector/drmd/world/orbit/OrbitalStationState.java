@@ -7,15 +7,18 @@ import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import net.minecraft.nbt.NbtCompound;
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
-import net.minecraft.block.Blocks;
-import net.minecraft.state.property.Properties;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.GameMode;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.text.Text;
+import net.minecraft.item.Items;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 
+import java.util.Arrays;
 import java.util.List;
+import java.util.WeakHashMap;
 import java.util.UUID;
 
 /** Shared material frame of the paged station. Entity grids own all edits once materialized. */
@@ -25,6 +28,13 @@ final class OrbitalStationState {
     AsteroidOrbitSystem.BeltStationFrame frame;
     private int welded, broken;
     private int offline, deployed;
+    private final UUID[] owners = new UUID[4];
+    private boolean gravityBypass;
+    private final WeakHashMap<ServerPlayerEntity,Integer> briefed = new WeakHashMap<>();
+    // Do not hold world references or scan the bridge conduits every five ticks.
+    private final long[] revisions = new long[4];
+    private final int[] entities = {-1,-1,-1,-1};
+    private final boolean[] indicatorDirty = {true,true,true,true};
     private static final Vec3 DECK_GRAVITY=new Vec3(0,-4,0), ZERO=new Vec3(0,0,0);
     private static final int FIRST_WING=OrbitalStationPage.COUNT+1;
 
@@ -33,7 +43,7 @@ final class OrbitalStationState {
         int severed=1<<(FIRST_WING+wing-1);
         return (broken&(severed|((1<<CitadelMount.PAGE)-1)))==0&&(offline&(1<<wing))==0;
     }
-    private int destroyed;
+    private int destroyed, previousIndicator;
     int powerLoss(){
         int loss=0;
         for(int i=0;i<4;i++)if(!online(0)||!online(i))loss|=1<<i;
@@ -44,7 +54,121 @@ final class OrbitalStationState {
         if((destroyed&bit)!=0)return "DESTROYED";
         if((broken&(1<<(FIRST_WING+wing-1)))!=0)return "DETACHED";
         if(!online(wing))return "ISOLATED";
-        return online(0)?"ONLINE":"POWER_LOSS";
+        if (!online(0)) return "POWER_LOSS";
+        return owners[wing]==null?"ONLINE":"CAPTURED";
+    }
+
+    private boolean samplePanel(int wing, BlockBodyEntity body) {
+        if (entities[wing]==body.getId() && revisions[wing]==body.shapeRevision()) return false;
+        entities[wing]=body.getId();
+        revisions[wing]=body.shapeRevision();
+        indicatorDirty[wing]=true;
+        var previous=owners[wing];
+        int old=offline;
+        if (CitadelWing.fed(body,wing)) offline&=~(1<<wing);
+        else {
+            offline|=1<<wing;
+            // Loss of generation is temporary. A removed terminal itself loses its credentials.
+            if (!CitadelWing.panel(body,wing)) release(wing);
+        }
+        return old!=offline || previous!=owners[wing];
+    }
+
+    boolean rememberPanel(int wing,BlockBodyEntity body) {
+        boolean changed=samplePanel(wing,body);
+        entities[wing]=-1;
+        return changed;
+    }
+
+    private void release(int wing) {
+        owners[wing]=null;
+        if (wing==0) gravityBypass=false;
+    }
+
+    private static Text label(int wing) {
+        return Text.translatable("citadel.drmd.district."+wing);
+    }
+
+    private static void notice(ServerPlayerEntity player,String key,Object... values) {
+        player.sendMessage(Text.translatable("citadel.drmd."+key,values),false);
+    }
+
+    /** Access is acquired in person. Repeated use services the selected function.
+     * Power cycling and releasing a claim never reset the one-shot garrison budget. */
+    void access(ServerPlayerEntity player, BlockBodyEntity body, int wing, Runnable readArchive) {
+        var actor=player.getUuid();
+        samplePanel(wing,body);
+        if(owners[wing]!=null && !owners[wing].equals(actor)) {
+            notice(player,"occupied",label(wing));
+            return;
+        }
+        if(player.isSneaking() && owners[wing]!=null) {
+            release(wing);
+            notice(player,"release",label(wing));
+            return;
+        }
+        if (!online(0) || !online(wing)) {
+            notice(player,"offline",label(wing));
+            return;
+        }
+        if(owners[wing]==null) {
+            owners[wing]=actor;
+            notice(player,"claim",label(wing));
+            notice(player,"service."+wing);
+            return;
+        }
+        switch(wing) {
+            case 0 -> {
+                gravityBypass=!gravityBypass;
+                notice(player,gravityBypass?"gravity_off":"gravity_on");
+            }
+            case 1 -> service(player);
+            case 2 -> {
+                if(!CitadelWing.openBypass(player,body)) notice(player,"blocked");
+                readArchive.run();
+            }
+            case 3 -> {
+                for(int i=0;i<4;i++) {
+                    String status=districtStatus(i).toLowerCase(java.util.Locale.ROOT);
+                    notice(player,"report",label(i),Text.translatable("citadel.drmd.state."+status),
+                            Text.translatable("citadel.drmd."+((deployed&(1<<i))!=0?"deployed":"standby")));
+                }
+            }
+        }
+    }
+
+    private static void service(ServerPlayerEntity player) {
+        var tool=player.getOffHandStack();
+        if (tool.getCount()!=1 || !tool.isDamageable() || !tool.isDamaged()) {
+            notice(player,"service.1");
+            return;
+        }
+        var inventory=player.getInventory();
+        if (!player.isCreative()) {
+            int slot=0;
+            while (slot<36 && !inventory.getStack(slot).isOf(Items.IRON_INGOT)) slot++;
+            if (slot==36) { notice(player,"need_iron"); return; }
+            inventory.getStack(slot).decrement(1);
+        }
+        int restored=Math.min(tool.getDamage(),Math.clamp(tool.getMaxDamage()/4,1,128));
+        tool.setDamage(tool.getDamage()-restored);
+        inventory.markDirty();
+        player.currentScreenHandler.sendContentUpdates();
+        notice(player,"repaired",restored);
+    }
+
+    /** One district hint per player session, only at the actual local panel. */
+    private void brief(ServerWorld world,BlockBodyEntity body,int wing) {
+        if (world.getTime()%20!=0 || !CitadelWing.panel(body,wing)) return;
+        var panel=body.localToWorld(Vec3d.ofCenter(CitadelWing.switchPos(wing)));
+        int flag=1<<wing;
+        for(var player:world.getPlayers()) {
+            if (!player.isAlive() || player.isSpectator() || player.squaredDistanceTo(panel)>12*12)continue;
+            int seen=briefed.getOrDefault(player,0);
+            if((seen&flag)!=0)continue;
+            briefed.put(player,seen|flag);
+            notice(player,"intro",label(wing));
+        }
     }
 
     // Unloaded physical sections keep their last observed switch position.
@@ -52,25 +176,29 @@ final class OrbitalStationState {
     boolean updateDistricts(ServerWorld world,List<UUID> pages,java.util.function.Predicate<UUID> destroyed){
         if(!started||pages.size()<FIRST_WING+4)return false;
         int previous=offline,previousGuards=deployed,previousBreaks=broken,previousLost=this.destroyed;
+        boolean changed=false;
         if(destroyed.test(pages.get(CitadelMount.PAGE)))broken|=1<<(CitadelMount.PAGE-1);
         for(int i=0;i<4;i++){
             int bit=1<<i;
             var id=pages.get(FIRST_WING+i);
-            if(destroyed.test(id)){this.destroyed|=bit;offline|=bit;continue;}
+            if(destroyed.test(id)){this.destroyed|=bit;offline|=bit;release(i);continue;}
             var body=BodySpatialIndex.find(world,id).orElse(null);
-            if(body==null)continue;
-            var p=CitadelWing.switchPos(i);
-            var lever=body.getLocalBlock(p);
-            if(!body.getLocalBlock(BlockPos.ORIGIN).isAir()&&lever.isOf(Blocks.LEVER)
-                    &&lever.get(Properties.POWERED)&&!body.getLocalBlock(p.down()).isAir())offline&=~bit;
-            else offline|=bit;
+            if(body!=null) changed|=samplePanel(i,body);
         }
+        int lost=powerLoss();
         for(int i=0;i<4;i++){
             var body=BodySpatialIndex.find(world,pages.get(FIRST_WING+i)).orElse(null);
             if(body==null)continue;
-            var gravity=online(0)&&online(i)?DECK_GRAVITY:ZERO;
+            brief(world,body,i);
+            boolean active=(lost&(1<<i))==0;
+            var gravity=active&&!gravityBypass?DECK_GRAVITY:ZERO;
             if(!gravity.equals(body.passengerGravity()))body.setPassengerGravity(gravity);
-            if(!online(i)||!online(1)||!gridOnline()||(deployed&(1<<i))!=0
+            if(indicatorDirty[i] || (previousIndicator&(1<<i))!=(lost&(1<<i))) {
+                CitadelWing.indicate(body,active);
+                indicatorDirty[i]=false;
+            }
+            if(!active || owners[i]!=null || owners[1]!=null || owners[3]!=null
+                    ||!online(1)||!gridOnline()||(deployed&(1<<i))!=0
                     ||world.getDifficulty()==Difficulty.PEACEFUL||world.getTime()%40!=0||body.boardingMotionPaused())continue;
             var bay=CitadelWing.guardPos(i);
             if(body.getLocalBlock(bay.down()).isAir())continue;
@@ -93,7 +221,8 @@ final class OrbitalStationState {
             guard.setPersistent();
             if(world.spawnEntity(guard))deployed|=1<<i;
         }
-        return previousLost!=this.destroyed||previous!=offline||previousGuards!=deployed||previousBreaks!=broken;
+        previousIndicator=lost;
+        return changed||previousLost!=this.destroyed||previous!=offline||previousGuards!=deployed||previousBreaks!=broken;
     }
 
     static AsteroidOrbitRecord.Pose physicalFrame(BlockBodyEntity body, BlockPos offset) {
@@ -148,8 +277,18 @@ final class OrbitalStationState {
             var lower = BodySpatialIndex.find(world, belowId).orElse(null);
             var upper = BodySpatialIndex.find(world, pages.get(page)).orElse(null);
             var socket = mount!=null?mount.socket:page == 1 ? OrbitalStationEngineering.TOP_SOCKET : OrbitalStationPage.roofSocket(page - 1);
+            var mate = mount==null?OrbitalStationPage.BOTTOM_SOCKET:BlockPos.ORIGIN;
+            // Dormant interfaces have no live solver link. Removing either
+            // physical attachment still severs a previously connected assembly.
+            if ((lower!=null && lower.getLocalBlock(socket).isAir())
+                    || (upper!=null && upper.getLocalBlock(mate).isAir())) {
+                if (prior!=null) registry.remove(id);
+                welded&=~bit;
+                broken|=bit;
+                continue;
+            }
             Vec3d joint = lower != null ? lower.localToWorld(Vec3d.ofCenter(socket)) :
-                    upper != null ? upper.localToWorld(Vec3d.ofCenter(mount==null?OrbitalStationPage.BOTTOM_SOCKET:BlockPos.ORIGIN)) : null;
+                    upper != null ? upper.localToWorld(Vec3d.ofCenter(mate)) : null;
             boolean nearby = joint != null && world.getPlayers().stream().anyMatch(p -> p.isAlive() && !p.isSpectator() && p.squaredDistanceTo(joint) < 56 * 56);
             if (prior != null) {
                 if (nearby) welded |= bit;
@@ -177,6 +316,8 @@ final class OrbitalStationState {
         station.putInt("welded", welded);
         station.putInt("broken", broken);
         station.putInt("destroyed",destroyed);
+        for (int i=0;i<4;i++) if (owners[i]!=null) station.putUuid("districtOwner"+i,owners[i]);
+        if (gravityBypass) station.putBoolean("gravityBypass",true);
         station.putInt("offline",offline);station.putInt("deployed",deployed);
         if (frame != null) {
             var p = frame.pose();
@@ -193,6 +334,10 @@ final class OrbitalStationState {
         if (tag.getInt("layout") != 1) return;
         started = true;
         destroyed=tag.getInt("destroyed")&15;
+        Arrays.fill(entities,-1);
+        for (int i=0;i<4;i++) owners[i]=tag.containsUuid("districtOwner"+i) && (destroyed&(1<<i))==0
+                ? tag.getUuid("districtOwner"+i) : null;
+        gravityBypass=owners[0]!=null && tag.getBoolean("gravityBypass");
         offline=tag.getInt("offline")&15;deployed=tag.getInt("deployed")&15;
         welded = tag.getInt("welded"); broken = tag.getInt("broken");
         if (tag.contains("originX") && tag.contains("qw")) {

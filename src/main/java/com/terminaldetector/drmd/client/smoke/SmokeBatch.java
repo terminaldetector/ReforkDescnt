@@ -26,7 +26,8 @@ final class SmokeBatch {
 
     private Cloud[] active = slots(), spare = slots();
     private final Cloud[] draw = new Cloud[SmokeSystem.MAX_VISIBLE];
-    private int count, drawn;
+    private final Cloud[] cover = new Cloud[SmokeSystem.MAX_VISIBLE];
+    private int count, drawn, covering;
 
     private static Cloud[] slots() {
         Cloud[] slots = new Cloud[SmokeSystem.MAX_VISIBLE];
@@ -34,7 +35,8 @@ final class SmokeBatch {
         return slots;
     }
 
-    void clear() { count = drawn = 0; }
+    void clear() { count = drawn = covering = 0; }
+    boolean hasCover() { return covering > 0; }
     int size() { return count; }
     Cloud get(int index) { return active[index]; }
 
@@ -44,9 +46,14 @@ final class SmokeBatch {
     }
 
     void replace(List<SmokeSystem.Sample> samples, float blend) {
+        replace(samples, blend, true);
+    }
+
+    void replace(List<SmokeSystem.Sample> samples, float blend, boolean decorative) {
         int n = 0;
         for (int i = 0; i < Math.min(samples.size(), spare.length); i++) {
             var sample = samples.get(i);
+            if (!decorative && !sample.conceals()) continue;
             var pos = sample.position();
             if (!Double.isFinite(pos.lengthSquared()) || !Float.isFinite(sample.radius()) ||
                     !Float.isFinite(sample.density()) || sample.radius() <= 0 || sample.density() <= 0) continue;
@@ -70,14 +77,15 @@ final class SmokeBatch {
         active = spare;
         spare = old;
         count = n;
-        drawn = 0;
+        drawn = covering = 0;
+        // Deduplicated, stable order. Pure exhaust has no client sensor work between packets.
+        for (int i = 0; i < count; i++) if (active[i].conceals) cover[covering++] = active[i];
     }
 
     float obscurity(Vec3d eye, float blend) {
         float sum = 0;
-        for (int i = 0; i < count; i++) {
-            var cloud = active[i];
-            if (!cloud.conceals) continue;
+        for (int i = 0; i < covering; i++) {
+            var cloud = cover[i];
             double radius = cloud.radius * 2;
             double dx = cloud.worldX(blend) - eye.x;
             double dy = cloud.worldY(blend) - eye.y;

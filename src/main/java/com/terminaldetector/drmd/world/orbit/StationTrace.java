@@ -14,15 +14,37 @@ import java.util.UUID;
 /** A render receipt for an existing physical section. Never drives a spawn or a joint. */
 public record StationTrace(UUID id,int member,BeltStationFrame frame,int occupied) {
     public static final int ENGINEERING=-1;
-    public static final int LIMIT=2+OrbitalStationPage.COUNT+4;
+    private static final int FIRST_RUIN=CitadelMount.FIRST+4;
+    private static final OrbitalBeltSector[] RUINS = {OrbitalBeltSector.BROKEN_SPINDLE,
+            OrbitalBeltSector.SHEARED_GALLERY,OrbitalBeltSector.RELAY_SHELTER};
+    private static final int FIRST_FRAGMENT=FIRST_RUIN+RUINS.length;
+    public static final int LIMIT=2+OrbitalStationPage.COUNT+4+RUINS.length+CitadelFragment.MODEL_COUNT;
+
+    static int ruinMember(OrbitalBeltSector sector,int member) {
+        var fragment=CitadelFragment.find(sector,member);
+        if (fragment!=null)return FIRST_FRAGMENT+fragment.ordinal();
+        for (int i=0;i<RUINS.length;i++) if (RUINS[i]==sector) return FIRST_RUIN+i;
+        throw new IllegalArgumentException("Not a derelict sector");
+    }
+    private static boolean ruin(int member) {
+        return member>=FIRST_RUIN && member<FIRST_FRAGMENT+CitadelFragment.MODEL_COUNT;
+    }
+    /** Reuse the analytic dock mesh slot when authority passes to a derelict grid. */
+    public int ruinMesh() {
+        if (member>=FIRST_FRAGMENT)return CitadelFragment.ALL[member-FIRST_FRAGMENT].mesh();
+        return ruin(member)?RUINS[member-FIRST_RUIN].ordinal():-1;
+    }
+
     public StationTrace {
         Objects.requireNonNull(id);
         Objects.requireNonNull(frame);
-        if(member!=ENGINEERING && member!=0 && !OrbitalStationPage.isPage(member) && !OrbitalBeltSector.isWing(member))
+        if(!ruin(member) && member!=ENGINEERING && member!=0 && !OrbitalStationPage.isPage(member) && !OrbitalBeltSector.isWing(member))
             throw new IllegalArgumentException("Invalid station section");
     }
 
     public List<BlockBodyEntity.Cell> design() {
+        if(member>=FIRST_FRAGMENT)return CitadelFragment.ALL[member-FIRST_FRAGMENT].cells();
+        if(ruin(member))return RUINS[member-FIRST_RUIN].boardingModule();
         return switch(member){
             case ENGINEERING -> OrbitalStationEngineering.cells();
             case 0 -> OrbitalBeltSector.LASER_DOCK.boardingModule();

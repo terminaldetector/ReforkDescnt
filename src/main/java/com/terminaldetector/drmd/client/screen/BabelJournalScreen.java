@@ -23,10 +23,11 @@ public final class BabelJournalScreen extends Screen {
     private final ClientWorld source;
     private int left,top,right,bottom;
     private boolean returning;
-    private enum Topic { BABEL, EXPEDITION, ORBIT }
+    private enum Topic { BABEL, EXPEDITION, ORBIT, WORKSHOP, ARCHIVE }
+    private int archiveIndex;
     private Topic topic=Topic.BABEL;
     private boolean reports;
-    private JournalButton map,babelTab,expeditionTab,orbitTab,targetPin,sourcePin;
+    private JournalButton map,babelTab,expeditionTab,orbitTab,workshopTab,archiveTab,targetPin,sourcePin;
 
     public BabelJournalScreen(InventoryScreen parent,ClientWorld world){
         super(label("title"));
@@ -54,12 +55,15 @@ public final class BabelJournalScreen extends Screen {
             returning=true;
             client.setScreen(new WireMapScreen(parent,source));
         }));
-        // Keep the longer translated expedition name in the wider central tab.
-        int tabWidth=(right-left-24)*3/10;
+        int available=right-left-32;
+        int tabWidth=available*18/100;
+        int expeditionWidth=available-4*tabWidth;
         babelTab=reportTab(left+8,tabWidth,Text.literal("BABEL"),Topic.BABEL);
-        expeditionTab=reportTab(left+12+tabWidth,right-left-24-2*tabWidth,
+        expeditionTab=reportTab(left+12+tabWidth,expeditionWidth,
                 Text.translatable("drmd.expedition.title"),Topic.EXPEDITION);
-        orbitTab=reportTab(right-8-tabWidth,tabWidth,label("orbit"),Topic.ORBIT);
+        orbitTab=reportTab(right-16-3*tabWidth,tabWidth,label("orbit"),Topic.ORBIT);
+        workshopTab=reportTab(right-12-2*tabWidth,tabWidth,label("workshop"),Topic.WORKSHOP);
+        archiveTab=reportTab(right-8-tabWidth,tabWidth,label("archive"),Topic.ARCHIVE);
         targetPin=addDrawableChild(new JournalButton(right-100,bottom-78,92,label("pin"),b->pin(false)));
         sourcePin=addDrawableChild(new JournalButton(right-100,bottom-54,92,label("pin"),b->pin(true)));
         refreshReports();
@@ -67,6 +71,7 @@ public final class BabelJournalScreen extends Screen {
 
     private JournalButton reportTab(int x,int width,Text title,Topic selection){
         return addDrawableChild(new JournalButton(x,top+32,width,title,b->{
+            if(selection==Topic.ARCHIVE && topic==selection)archiveIndex++;
             topic=selection;
             refreshReports();
         }));
@@ -78,6 +83,8 @@ public final class BabelJournalScreen extends Screen {
             case BABEL -> view.babel();
             case EXPEDITION -> view.expedition();
             case ORBIT -> view.orbital();
+            case WORKSHOP -> view.workshop();
+            case ARCHIVE -> view.archive().isEmpty()?null:view.archive().get(Math.floorMod(archiveIndex,view.archive().size()));
         };
     }
 
@@ -89,15 +96,20 @@ public final class BabelJournalScreen extends Screen {
     }
 
     private void refreshReports(){
-        map.visible=babelTab.visible=expeditionTab.visible=orbitTab.visible=reports;
+        map.visible=babelTab.visible=expeditionTab.visible=orbitTab.visible=workshopTab.visible=archiveTab.visible=reports;
         var view=IntelSync.current(source.getRegistryKey().getValue());
         babelTab.active=view.babel()!=null;
         expeditionTab.active=view.expedition()!=null;
         orbitTab.active=view.orbital()!=null;
-        if(note()==null)topic=babelTab.active?Topic.BABEL:expeditionTab.active?Topic.EXPEDITION:Topic.ORBIT;
+        workshopTab.active=view.workshop()!=null;
+        archiveTab.active=!view.archive().isEmpty();
+        if(note()==null)topic=babelTab.active?Topic.BABEL:expeditionTab.active?Topic.EXPEDITION:
+                orbitTab.active?Topic.ORBIT:workshopTab.active?Topic.WORKSHOP:Topic.ARCHIVE;
         babelTab.marked=babelTab.active&&topic==Topic.BABEL;
         expeditionTab.marked=expeditionTab.active&&topic==Topic.EXPEDITION;
         orbitTab.marked=orbitTab.active&&topic==Topic.ORBIT;
+        archiveTab.marked=archiveTab.active&&topic==Topic.ARCHIVE;
+        workshopTab.marked=workshopTab.active&&topic==Topic.WORKSHOP;
         var note=note();
         sourcePin.visible=targetPin.visible=reports && note!=null;
         if(!targetPin.visible)return;

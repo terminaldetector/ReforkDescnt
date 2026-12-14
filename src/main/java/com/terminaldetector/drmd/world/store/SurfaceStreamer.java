@@ -90,6 +90,7 @@ public final class SurfaceStreamer {
 		boolean reliefSent;
 		final Delivered delivered = new Delivered();
 		final EarthSurfaceWindow earth = new EarthSurfaceWindow();
+        final SurfaceInterest interest = new SurfaceInterest();
 	}
 
 	private static final SurfaceLookupBudget lookup = new SurfaceLookupBudget();
@@ -160,7 +161,11 @@ public final class SurfaceStreamer {
 			budget -= subscription.earth.send(2, key -> deliver(player, subscription, key));
 		}
 
-		// Fine levels first: they are what the pilot is closest to and notices missing.
+		subscription.interest.move(px, pz);
+        // Reserve at least one packet for near terrain even on an active edit stream.
+        if (budget > 1 && subscription.interest.revision(key -> deliver(player, subscription, key))) budget--;
+
+        // Fine levels first: they are what the pilot is closest to and notices missing.
 		for (int level = 0; level <= SectionKey.MAX_LEVEL && budget > 0; level++) {
 			int centreX = SectionKey.sectionOf(px, level);
 			int centreZ = SectionKey.sectionOf(pz, level);
@@ -170,9 +175,10 @@ public final class SurfaceStreamer {
 				if (deliver(player, subscription, key)) budget--;
 			}
 		}
-	}
+        if (budget > 0) subscription.interest.extend(budget, key -> deliver(player, subscription, key));
+    }
 
-	private static EarthRelief flatSurface(FlatChunkGenerator flat, int bottom, int top) {
+    private static EarthRelief flatSurface(FlatChunkGenerator flat, int bottom, int top) {
 		int y = bottom;
 		net.minecraft.block.BlockState surface = null;
 		int height = bottom;
@@ -197,6 +203,7 @@ public final class SurfaceStreamer {
 		if (!ServerPlayNetworking.canSend(player, ModNetworking.SurfacePayload.ID)) return false;
 		ServerPlayNetworking.send(player, new ModNetworking.SurfacePayload(key, section.toBytes()));
 		subscription.delivered.sent(key);
+        subscription.interest.delivered(key);
 		return true;
 	}
 
@@ -209,7 +216,8 @@ public final class SurfaceStreamer {
 	public static void invalidate(long key) {
 		lookup.invalidate(key);
 		for (var subscription : sent.values()) {
-			subscription.delivered.invalidate(key);
+			if (subscription.delivered.contains(key)) subscription.interest.changed(key);
+            subscription.delivered.invalidate(key);
 		}
 	}
 }

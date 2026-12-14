@@ -37,7 +37,7 @@ public abstract class SupportLossMixin {
         // Leave the common placement path free of chunk lookups and queue allocations.
         if (world.restoringBlockSnapshots || previous.isAir() || previous.isReplaceable()
                 || !(next.isAir() || next.isReplaceable())) {
-            SupportLossQueue.changed(world, pos);
+            SupportLossQueue.replaced(world, pos, previous, next);
             return;
         }
 

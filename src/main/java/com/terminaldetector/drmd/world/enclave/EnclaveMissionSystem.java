@@ -196,7 +196,7 @@ public final class EnclaveMissionSystem {
                 if(world.getRegistryKey().equals(net.minecraft.world.World.OVERWORLD) && survivor(world,player)){
                     interactable(world,player,herald,hit);
                     if(!world.getBlockState(herald).isOf(ModWorldBlocks.ENCLAVE_HERALD))return ActionResult.CONSUME;
-                    EnclaveContact.talk(world,player,herald,EnclaveSite.generate(world.getSeed(),herald),memory);
+                    EnclaveContact.talk(world,player,herald,WorkshopContact.site(world,herald),memory);
                 } else {
                     player.sendMessage(EnclaveDialogue.line(EnclaveSite.generate(world.getSeed(),herald),world.getTime()),false);
                 }

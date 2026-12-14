@@ -5,6 +5,9 @@ import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.physics.collision.*;
 import com.terminaldetector.drmd.world.access.*;
 import com.terminaldetector.drmd.world.geometry.BoundedHybridShape;
+import com.terminaldetector.drmd.world.geometry.NaturalGeometry;
+import com.terminaldetector.drmd.world.geometry.OrganicBlock;
+import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import net.minecraft.block.ShapeContext;
 import net.minecraft.entity.MovementType;
 import net.minecraft.entity.player.PlayerEntity;
@@ -148,6 +151,12 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
             if(chunk==null){(nativeFlight?unknown:shapes).add(new BodyBounds(new Vec3(x,y,z),new Vec3(x+1,y+1,z+1)));continue;}
             var stateAt=chunk.getBlockState(pos);
             if(stateAt.isAir())continue;
+            // HyRender clips every vertex, including rims, to [-.5,1.5].
+            // Reject the whole domain before sampling 26 neighbours. Dynamic and
+            // third-party shape providers retain their original overhang rules.
+            if (sweep != null && !sweep.intersects(x-.5,y-.5,z-.5,x+1.5,y+1.5,z+1.5)
+                    && (stateAt.getBlock() instanceof OrganicBlock || stateAt.getBlock() instanceof CarvedBlock
+                    || NaturalGeometry.usesLiveShape(stateAt,world))) continue;
             var shape=stateAt.getCollisionShape(world,pos,context);
             appendBlockCollision(shapes,shape,x,y,z,sweep);
             if(shapes.size()>16000){overflow=true;break outer;}

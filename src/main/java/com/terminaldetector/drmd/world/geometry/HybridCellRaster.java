@@ -14,24 +14,56 @@ public final class HybridCellRaster {
     public static int index(int x,int y,int z){return (y*SIZE+z)*SIZE+x;}
     public static BitSet raster(List<HybridMesh.Cell> cells) {
         if(cells.size()>64)throw new IllegalArgumentException("quarter cell cap64");
-        var result=new BitSet(SIZE*SIZE*SIZE);
+        return raster(cells, null, 0);
+    }
+
+    /** Walk only occupied lattice cells. The production path never materializes
+     * Cell, ArrayList or immutable vertex lists for individual subvoxels. */
+    public static BitSet raster(HybridMesh mesh) {
+        return raster(null, mesh, mesh.occupancy());
+    }
+
+    private static BitSet raster(List<HybridMesh.Cell> cells, HybridMesh mesh, long rest) {
+        var result = new BitSet(SIZE*SIZE*SIZE);
         Tetra scratch = null;
-        for(var cell:cells) {
-            var points=cell.vertices();double x0=MAX,y0=MAX,z0=MAX,x1=MIN,y1=MIN,z1=MIN;double sx=0,sy=0,sz=0;
-            for(var p:points){check(p);x0=Math.min(x0,p.x());x1=Math.max(x1,p.x());y0=Math.min(y0,p.y());y1=Math.max(y1,p.y());z0=Math.min(z0,p.z());z1=Math.max(z1,p.z());sx+=p.x();sy+=p.y();sz+=p.z();}
-            int ax=lower(x0),ay=lower(y0),az=lower(z0),bx=upper(x1),by=upper(y1),bz=upper(z1);
+        var points = new Point[8];
+        int cellIndex = 0;
+        while (mesh == null ? cellIndex < cells.size() : rest != 0) {
+            if (mesh == null) {
+                cells.get(cellIndex++).vertices().toArray(points);
+            } else {
+                int bit = Long.numberOfTrailingZeros(rest);
+                rest &= rest-1;
+                readCell(mesh, bit, points);
+            }
+            double x0=MAX,y0=MAX,z0=MAX,x1=MIN,y1=MIN,z1=MIN,sx=0,sy=0,sz=0;
+            for (var p:points) {
+                check(p);
+                x0=Math.min(x0,p.x()); x1=Math.max(x1,p.x());
+                y0=Math.min(y0,p.y()); y1=Math.max(y1,p.y());
+                z0=Math.min(z0,p.z()); z1=Math.max(z1,p.z());
+                sx+=p.x(); sy+=p.y(); sz+=p.z();
+            }
             if (axisAligned(points,x0,y0,z0,x1,y1,z1)) {
+                int ax=lower(x0),ay=lower(y0),az=lower(z0),bx=upper(x1),by=upper(y1),bz=upper(z1);
                 for(int y=ay;y<by;y++)for(int z=az;z<bz;z++)result.set(index(ax,y,z),index(bx,y,z));
                 continue;
             }
             var centre = new Point(sx*.125,sy*.125,sz*.125);
             if (scratch == null) scratch = new Tetra();
-            for(var q:QUADS){
-                scratch.fill(result,centre,points.get(q[0]),points.get(q[1]),points.get(q[2]));
-                scratch.fill(result,centre,points.get(q[2]),points.get(q[3]),points.get(q[0]));
+            for (var q:QUADS) {
+                scratch.fill(result,centre,points[q[0]],points[q[1]],points[q[2]]);
+                scratch.fill(result,centre,points[q[2]],points[q[3]],points[q[0]]);
             }
         }
         return result;
+    }
+
+    private static void readCell(HybridMesh mesh, int bit, Point[] points) {
+        int bx=bit&3, by=bit>>>4, bz=bit>>>2&3;
+        for (int i=0; i<8; i++) {
+            points[i]=mesh.vertex(bx+(i&1), by+(i>>>2), bz+(i>>>1&1));
+        }
     }
     /**
      * Invert a hit on the collision raster. A curved corner can move across one or
@@ -49,11 +81,11 @@ public final class HybridCellRaster {
         var scratch = new Tetra();
         for (long rest = occupied; rest != 0; rest &= rest - 1) {
             int bit = Long.numberOfTrailingZeros(rest);
-            int bx = bit & 3, by = bit >>> 4, bz = bit >>> 2 & 3;
+            readCell(mesh, bit, points);
             double loX = MAX, loY = MAX, loZ = MAX, hiX = MIN, hiY = MIN, hiZ = MIN;
             double sx = 0, sy = 0, sz = 0;
             for (int i = 0; i < 8; i++) {
-                Point p = points[i] = mesh.vertex(bx + (i & 1), by + (i >>> 2), bz + (i >>> 1 & 1));
+                Point p = points[i];
                 loX = Math.min(loX,p.x()); loY = Math.min(loY,p.y()); loZ = Math.min(loZ,p.z());
                 hiX = Math.max(hiX,p.x()); hiY = Math.max(hiY,p.y()); hiZ = Math.max(hiZ,p.z());
                 sx += p.x(); sy += p.y(); sz += p.z();
@@ -64,7 +96,7 @@ public final class HybridCellRaster {
             double dx = centre.x()-x, dy = centre.y()-y, dz = centre.z()-z;
             double distance = dx*dx + dy*dy + dz*dz;
             if (distance >= nearest) continue;
-            boolean covers = axisAligned(java.util.Arrays.asList(points),loX,loY,loZ,hiX,hiY,hiZ);
+            boolean covers = axisAligned(points,loX,loY,loZ,hiX,hiY,hiZ);
             if (!covers) {
                 for (var q : QUADS) {
                     if (scratch.covers(ix,iy,iz,centre,points[q[0]],points[q[1]],points[q[2]])
@@ -82,9 +114,9 @@ public final class HybridCellRaster {
         return owner;
     }
 
-    private static boolean axisAligned(List<Point> p,double x0,double y0,double z0,double x1,double y1,double z1){
+    private static boolean axisAligned(Point[] p,double x0,double y0,double z0,double x1,double y1,double z1){
         for(int y=0;y<2;y++)for(int z=0;z<2;z++)for(int x=0;x<2;x++){
-            var v=p.get((y*2+z)*2+x);if(v.x()!=(x==0?x0:x1)||v.y()!=(y==0?y0:y1)||v.z()!=(z==0?z0:z1))return false;
+            var v=p[(y*2+z)*2+x];if(v.x()!=(x==0?x0:x1)||v.y()!=(y==0?y0:y1)||v.z()!=(z==0?z0:z1))return false;
         }return true;
     }
     /**
@@ -110,22 +142,37 @@ public final class HybridCellRaster {
             return ab>cd?ab:cd;
         }
 
-        boolean prepare(Point a,Point b,Point c,Point d){
-            var ab=minus(b,a);var ac=minus(c,a);var ad=minus(d,a);
-            var acd=cross(ac,ad);
-            if(Math.abs(dot(ab,acd))<=1e-15)return false;
-            p[0]=a;p[1]=b;p[2]=c;p[3]=d;
+        // Up to 768 tetrahedra per damaged block. Keep edge and face
+        // vectors as scalars, in the same order as the separating axes.
+        boolean prepare(Point a,Point b,Point c,Point d) {
+            double abx=b.x()-a.x(), aby=b.y()-a.y(), abz=b.z()-a.z();
+            double acx=c.x()-a.x(), acy=c.y()-a.y(), acz=c.z()-a.z();
+            double adx=d.x()-a.x(), ady=d.y()-a.y(), adz=d.z()-a.z();
+            double nx=acy*adz-acz*ady, ny=acz*adx-acx*adz, nz=acx*ady-acy*adx;
+            if (Math.abs(abx*nx+aby*ny+abz*nz)<=1e-15) return false;
+            p[0]=a; p[1]=b; p[2]=c; p[3]=d;
             used=0;
-            var bc=minus(c,b);var bd=minus(d,b);var cd=minus(d,c);
-            rowAxis(ab);rowAxis(ac);rowAxis(ad);rowAxis(bc);rowAxis(bd);rowAxis(cd);
+            double bcx=c.x()-b.x(), bcy=c.y()-b.y(), bcz=c.z()-b.z();
+            double bdx=d.x()-b.x(), bdy=d.y()-b.y(), bdz=d.z()-b.z();
+            double cdx=d.x()-c.x(), cdy=d.y()-c.y(), cdz=d.z()-c.z();
+            axis(0,abz,-aby); axis(0,acz,-acy); axis(0,adz,-ady);
+            axis(0,bcz,-bcy); axis(0,bdz,-bdy); axis(0,cdz,-cdy);
             rowEnd=used;
-            face(cross(ab,ac));face(cross(ab,ad));face(acd);face(cross(bc,bd));
-            edgeAxes(ab);edgeAxes(ac);edgeAxes(ad);edgeAxes(bc);edgeAxes(bd);edgeAxes(cd);
+            face(abx,aby,abz,acx,acy,acz);
+            face(abx,aby,abz,adx,ady,adz);
+            axis(nx,ny,nz);
+            face(bcx,bcy,bcz,bdx,bdy,bdz);
+            edgeAxes(abx,aby,abz); edgeAxes(acx,acy,acz); edgeAxes(adx,ady,adz);
+            edgeAxes(bcx,bcy,bcz); edgeAxes(bdx,bdy,bdz); edgeAxes(cdx,cdy,cdz);
             return true;
         }
-        private void rowAxis(Point e) { axis(0,e.z(),-e.y()); }
-        private void edgeAxes(Point e) { axis(-e.z(),0,e.x());axis(e.y(),-e.x(),0); }
-        private void face(Point n) { axis(n.x(),n.y(),n.z()); }
+        private void edgeAxes(double x,double y,double z) {
+            axis(-z,0,x);
+            axis(y,-x,0);
+        }
+        private void face(double ax,double ay,double az,double bx,double by,double bz) {
+            axis(ay*bz-az*by,az*bx-ax*bz,ax*by-ay*bx);
+        }
 
         private static boolean inside(int i,double a,double b,double c,double d) {
             double mid=centre(i);
@@ -195,7 +242,4 @@ public final class HybridCellRaster {
     private static int lower(double v){return (int)Math.floor((v-MIN)/PITCH);}
     private static int upper(double v){return (int)Math.ceil((v-MIN)/PITCH);}
     private static void check(Point p){if(!Double.isFinite(p.x())||!Double.isFinite(p.y())||!Double.isFinite(p.z())||p.x()<MIN||p.y()<MIN||p.z()<MIN||p.x()>MAX||p.y()>MAX||p.z()>MAX)throw new IllegalArgumentException("hybrid vertex outside bounded collider");}
-    private static Point minus(Point a,Point b){return new Point(a.x()-b.x(),a.y()-b.y(),a.z()-b.z());}
-    private static Point cross(Point a,Point b){return new Point(a.y()*b.z()-a.z()*b.y(),a.z()*b.x()-a.x()*b.z(),a.x()*b.y()-a.y()*b.x());}
-    private static double dot(Point a,Point b){return a.x()*b.x()+a.y()*b.y()+a.z()*b.z();}
 }

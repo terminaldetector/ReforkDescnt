@@ -94,4 +94,18 @@ class SmokeFootprintTest {
         assertFalse(footprint.visible(-7.2f, 0, -10, 1));
         assertFalse(footprint.visible(0, 0, -51, 1));
     }
+
+    @Test void projectedFillTracksZoomAndViewportClipping() {
+        var footprint = new SmokeFootprint();
+        var right = new Vector3f(1,0,0);
+        var up = new Vector3f(0,1,0);
+        var bounds = SmokeFootprint.Bounds.FULL;
+        footprint.begin(new Matrix4f().frustum(-1, 1, -1, 1, 1, 100), new Matrix4f(), right, up);
+        assertEquals(.04f, footprint.coverage(0, 0, -10, 2, bounds), .00001f);
+        assertEquals(.02f, footprint.coverage(10, 0, -10, 2, bounds), .00001f);
+        assertEquals(0f, footprint.coverage(13, 0, -10, 2, bounds), .00001f);
+        footprint.begin(new Matrix4f().frustum(-.1f,.1f,-.1f,.1f,1,100), new Matrix4f(), right, up);
+        assertEquals(1f, footprint.coverage(0, 0, -10, 2, bounds), .00001f);
+        assertSame(SmokeFootprint.Bounds.EMPTY, SmokeFootprint.bounds(1,1, (x,y) -> 0));
+    }
 }

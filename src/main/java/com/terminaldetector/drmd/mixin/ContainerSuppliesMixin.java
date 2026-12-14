@@ -2,8 +2,11 @@ package com.terminaldetector.drmd.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.terminaldetector.drmd.world.level.ContainerSupplies;
-import com.terminaldetector.drmd.world.level.WorldGenerationProfile;
+import com.terminaldetector.drmd.world.level.WorldInclusion;
+import com.llamalad7.mixinextras.sugar.Local;
+import net.minecraft.loot.context.LootContext;
+import net.minecraft.loot.context.LootContextParameters;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.item.ItemStack;
 import net.minecraft.loot.LootTable;
 import net.minecraft.loot.context.LootContextType;
@@ -24,12 +27,17 @@ abstract class ContainerSuppliesMixin {
             at = @At(value = "INVOKE", target =
             "Lnet/minecraft/loot/LootTable;processStacks(Lnet/minecraft/server/world/ServerWorld;Ljava/util/function/Consumer;)Ljava/util/function/Consumer;"), require = 1, allow = 1)
     private Consumer<ItemStack> drmd$rollSupplies(ServerWorld world, Consumer<ItemStack> output,
-                                                  Operation<Consumer<ItemStack>> original) {
+                                                  Operation<Consumer<ItemStack>> original,
+                                                  @Local(argsOnly=true) LootContext context) {
         Consumer<ItemStack> splitAndDeliver = original.call(world, output);
-        if (getType() != LootContextTypes.CHEST || !WorldGenerationProfile.usesUngravityContent(world)) {
-            return splitAndDeliver;
-        }
+        if (getType()!=LootContextTypes.CHEST) return splitAndDeliver;
+        var origin=context.get(LootContextParameters.ORIGIN);
+        var rules=WorldInclusion.policy(world,origin==null?null:BlockPos.ofFloored(origin));
+        if (rules==null) return splitAndDeliver;
         // Apply before vanilla splits the rolls. Some supplies stack to 16 instead of 64.
-        return stack -> splitAndDeliver.accept(ContainerSupplies.fromRoll(stack));
+        return stack -> {
+            var goods=rules.supply(stack);
+            if (!goods.isEmpty()) splitAndDeliver.accept(goods);
+        };
     }
 }

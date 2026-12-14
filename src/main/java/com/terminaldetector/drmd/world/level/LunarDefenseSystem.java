@@ -12,6 +12,11 @@ import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerEntityEvents;
 import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerLifecycleEvents;
 import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
 import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerWorldEvents;
+import com.terminaldetector.drmd.world.mega.SkyUfoBeaconItem;
+import com.terminaldetector.drmd.world.mega.SkyUfoEntity;
+import net.minecraft.block.Blocks;
+import net.minecraft.world.GameRules;
+import net.minecraft.world.Difficulty;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.registry.RegistryWrapper;
@@ -25,16 +30,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.WeakHashMap;
+import java.util.UUID;
 
-/** Two finite lunar encounters, authored with the existing physical modular operator.
+/** Two finite surface stations and one powered logistics hangar.
  * No terrain edits, generation requests, remote tickets, replacement actors or new gun AI.
  * Cleared sites remain cleared; unloading an intact sentry never creates a replacement. */
 public final class LunarDefenseSystem {
     private static final String SAVE_KEY="drmd_lunar_defenses",TAG="drmd.lunar.sentry.",STATION="drmd.lunar.station.v1=";
+    private static final String HANGAR="drmd.lunar.hangar.1";
     private static final int CADENCE=20,ACTIVATION_RANGE=72,MAX_PLAYERS_PER_CHECK=32;
     private static final Quat UNDERSIDE=ImmPtlQuaternions.rotationByDegrees(new Vec3(1,0,0),180);
     private static final Map<ServerWorld,Visits> VISITS=new WeakHashMap<>();
-    private static final class Visits {int playerCursor,siteCursor;boolean warned;}
+    private static final class Visits {int playerCursor,siteCursor,hangarCursor;boolean warned;}
     record Site(int id,int x,int z,boolean upper) {
         Vec3d reference(ContinuumAltitudeProfile.MoonBounds moon){
             int pole=upper?moon.maxY():moon.minY();
@@ -79,6 +86,8 @@ public final class LunarDefenseSystem {
         // Loaded entity provenance repairs an older interrupted authoring save, never absence.
         ServerEntityEvents.ENTITY_LOAD.register((entity,world)->{
             if(!(entity instanceof BlockBodyEntity)||!ContinuumAltitudeProfile.hasCubicMoon(world))return;
+            if(entity instanceof SkyUfoEntity && entity.getCommandTags().contains(HANGAR))
+                saved(world).reserveHangar(entity.getUuid());
             for(int id=0;id<2;id++)if(entity.getCommandTags().contains(TAG+id))saved(world).reserve(id);
         });
         ServerWorldEvents.UNLOAD.register((server,world)->VISITS.remove(world));
@@ -95,8 +104,12 @@ public final class LunarDefenseSystem {
         var visit=VISITS.computeIfAbsent(world,w->new Visits());var players=world.getPlayers();
         int count=Math.min(MAX_PLAYERS_PER_CHECK,players.size()),first=Math.floorMod(visit.playerCursor,players.size());
         visit.playerCursor=(first+count)%players.size();
-        var sites=sites(world.getSeed());var ledger=saved(world);
+        var ledger=saved(world);
         if(ledger.readOnly())return;
+        var scale=PlanetScale.of(world);
+        if(scale!=null && ledger.hangar==null && world.getTime()%40==0
+                && launch(world,scale,ledger,visit)) return;
+        var sites=sites(world.getSeed());
         var moon=ContinuumAltitudeProfile.moonBounds(world);
         for(int n=0;n<sites.size();n++){
             var site=sites.get(Math.floorMod(visit.siteCursor++,sites.size()));
@@ -125,6 +138,33 @@ public final class LunarDefenseSystem {
             return; // At most one bounded authoring attempt per world and second.
         }
     }
+    /** A single persisted hull. Power, the ship and the full launch envelope
+     * have to be present together. Never replenish a captured or destroyed UFO. */
+    private static boolean launch(ServerWorld world,PlanetScale scale,Saved ledger,Visits visit) {
+        if (world.getDifficulty()==Difficulty.PEACEFUL || !world.getGameRules().getBoolean(GameRules.DO_MOB_SPAWNING)
+                || !com.terminaldetector.drmd.world.fate.WorldEndings.allowMachineSpawn(world.getServer())) return false;
+        var power=LunarDistricts.of(scale).hangarPower();
+        var players=world.getPlayers();
+        boolean nearby=false;
+        for(int i=0;i<Math.min(MAX_PLAYERS_PER_CHECK,players.size());i++) {
+            var player=players.get(Math.floorMod(visit.hangarCursor++,players.size()));
+            if(player.isAlive() && !player.isSpectator() && !player.isCreative()
+                    && power.getSquaredDistance(player.getPos())<=96*96) { nearby=true;break; }
+        }
+        if(!nearby || ArchonReactor.isFailed(world)) return false;
+        var access=WorldAccess.of(world);
+        if(access.readIfLoaded(power).filter(s->s.isOf(Blocks.REDSTONE_BLOCK)).isEmpty()) return false;
+        // The four powered lamps are also the hardwired clamps around the supply.
+        for (var side:net.minecraft.util.math.Direction.Type.HORIZONTAL)
+            if (access.readIfLoaded(power.offset(side)).filter(s->s.isOf(Blocks.REDSTONE_LAMP)
+                    && s.get(net.minecraft.state.property.Properties.LIT)).isEmpty()) return false;
+        var ship=SkyUfoBeaconItem.prepareLaunch(world,power.east(32).up(16)).ship();
+        if (ship==null || !ship.addCommandTag(HANGAR) || !ledger.reserveHangar(ship.getUuid())) return false;
+        if (world.spawnEntity(ship)) return true;
+        ledger.releaseHangar(ship.getUuid());
+        return false;
+    }
+
     private static Vec3d origin(ServerWorld world,Site site,ContinuumAltitudeProfile.MoonBounds moon){
         if(!site.upper()){
             // Density is exactly zero at the analytic base: read the real first
@@ -174,6 +214,14 @@ public final class LunarDefenseSystem {
     private static Saved saved(ServerWorld world){return world.getPersistentStateManager().getOrCreate(new PersistentState.Type<>(Saved::new,Saved::read,null),SAVE_KEY);}
     static final class Saved extends PersistentState {
         private int deployed;private NbtCompound opaque;
+        private UUID hangar;
+        boolean reserveHangar(UUID id){
+            if(id==null || readOnly() || hangar!=null)return false;
+            hangar=id;markDirty();return true;
+        }
+        private void releaseHangar(UUID id){
+            if(!readOnly() && id.equals(hangar)){hangar=null;markDirty();}
+        }
         boolean readOnly(){return opaque!=null;}
         boolean claimed(int id){return id<0||id>=2||readOnly()||(deployed&(1<<id))!=0;}
         boolean reserve(int id){if(claimed(id))return false;deployed|=1<<id;markDirty();return true;}
@@ -182,11 +230,17 @@ public final class LunarDefenseSystem {
             var s=new Saved();
             if(!n.contains("schema",NbtElement.INT_TYPE)||n.getInt("schema")!=1
                 ||!n.contains("deployed",NbtElement.INT_TYPE)||n.getInt("deployed")<0||(n.getInt("deployed")&~3)!=0)s.opaque=n.copy();
-            else s.deployed=n.getInt("deployed");
+            else if (n.contains("hangar") && !n.containsUuid("hangar")) s.opaque=n.copy();
+            else {
+                s.deployed=n.getInt("deployed");
+                if(n.containsUuid("hangar"))s.hangar=n.getUuid("hangar");
+            }
             return s;
         }
         @Override public NbtCompound writeNbt(NbtCompound n,RegistryWrapper.WrapperLookup registries){
-            if(opaque!=null)return opaque.copy();n.putInt("schema",1);n.putInt("deployed",deployed);return n;
+            if(opaque!=null)return opaque.copy();
+            if(hangar!=null)n.putUuid("hangar",hangar);
+            n.putInt("schema",1);n.putInt("deployed",deployed);return n;
         }
     }
 }

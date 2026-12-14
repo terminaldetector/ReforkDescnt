@@ -62,28 +62,38 @@ public final class SkyUfoBeaconItem extends Item {
         var cooldown = player.getItemCooldownManager();
         if (cooldown.isCoolingDown(ModItems.SKY_UFO_BEACON)) return null;
 
-        var origin = spawnOrigin(player);
-        int r = SkyUfoHull.MAJOR, h = SkyUfoHull.MINOR;
-        var min = origin.add(-r, -h, -r);
-        var max = origin.add(r, h + 1, r);
-        if (world.isOutOfHeightLimit(min) || world.isOutOfHeightLimit(max)
-                || !world.getWorldBorder().contains(min) || !world.getWorldBorder().contains(max))
-            return reject(player, "bounds");
-        var failure = checkSpace(world, min, max);
-        if (failure != null) return reject(player, failure);
-
-        var ship = ModEntities.SKY_UFO.create(world);
-        if (ship == null) return reject(player, "failed");
-        ship.refreshPositionAndAngles(origin.getX(), origin.getY(), origin.getZ(), 0, 0);
-        // Reserve the whole blueprint immediately, even for two players using beacons on the same tick.
-        ship.setBoundingBox(Box.enclosing(min, max));
-        ship.setAutopilot(true);
+        var launch=prepareLaunch(world,spawnOrigin(player));
+        var ship=launch.ship();
+        if (ship==null) return reject(player,launch.failure());
         if (!world.spawnEntity(ship)) return reject(player, "failed");
         if (training) ship.setTrainingTarget(player);
         cooldown.set(ModItems.SKY_UFO_BEACON, 40);
         player.sendMessage(Text.translatable(training ? "message.drmd.sky_ufo_beacon.training"
                 : "message.drmd.sky_ufo_beacon.launched"), true);
         return ship;
+    }
+
+    /** Server-side construction only. The owning terminal or hangar publishes
+     * this hull after recording its own slot. Never bypass the loaded-volume check. */
+    public record Launch(SkyUfoEntity ship, String failure) {}
+    public static Launch prepareLaunch(ServerWorld world, BlockPos origin) {
+        if (!world.getServer().isOnThread()) return new Launch(null,"failed");
+        int r = SkyUfoHull.MAJOR, h = SkyUfoHull.MINOR;
+        var min = origin.add(-r, -h, -r);
+        var max = origin.add(r, h + 1, r);
+        if (world.isOutOfHeightLimit(min) || world.isOutOfHeightLimit(max)
+                || !world.getWorldBorder().contains(min) || !world.getWorldBorder().contains(max))
+            return new Launch(null, "bounds");
+        var failure = checkSpace(world, min, max);
+        if (failure != null) return new Launch(null, failure);
+
+        var ship = ModEntities.SKY_UFO.create(world);
+        if (ship == null) return new Launch(null, "failed");
+        ship.refreshPositionAndAngles(origin.getX(), origin.getY(), origin.getZ(), 0, 0);
+        // Reserve the whole blueprint immediately, even for two players using beacons on the same tick.
+        ship.setBoundingBox(Box.enclosing(min, max));
+        ship.setAutopilot(true);
+        return new Launch(ship,null);
     }
 
     private static String checkSpace(ServerWorld world, BlockPos min, BlockPos max) {

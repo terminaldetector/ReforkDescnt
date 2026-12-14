@@ -5,6 +5,16 @@ import java.util.*;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 class HybridCellRasterTest {
+    @Test void streamedCellsMatchMaterializedCellsIncludingTopBitAndQuarterCuts() {
+        for (long mask : new long[]{0, Long.MIN_VALUE, -1L, 0x81ffddee5533ff91L}) {
+            var blocks = new ArrayList<>(Collections.nCopies(27,HybridMesh.Block.AIR));
+            blocks.set(13,new HybridMesh.Block(mask,true,false,true));
+            blocks.set(12,new HybridMesh.Block(-1L,true,false,true));
+            var mesh=new HybridMesh(new HybridMesh.Neighbourhood(blocks));
+            assertEquals(HybridCellRaster.raster(mesh.collisionCells()), HybridCellRaster.raster(mesh));
+        }
+    }
+
     private static HybridMesh.Cell shear(double shift){
         var p=new ArrayList<HybridMesh.Point>();
         for(int y=0;y<2;y++)for(int z=0;z<2;z++)for(int x=0;x<2;x++)p.add(new HybridMesh.Point(shift+(x+y)*.25,y*.25,z*.25));

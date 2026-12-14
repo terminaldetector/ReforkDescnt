@@ -18,9 +18,9 @@ final class RecentSurfaceTiles {
     private final LinkedHashMap<Long, Tile> recent = new LinkedHashMap<>();
     private long serial;
 
-    void received(long key, SurfaceSection section) {
+    long received(long key, SurfaceSection section) {
         recent.putLast(key, new Tile(key, ++serial, section));
-        if (recent.size() > CAP) recent.pollFirstEntry();
+        return recent.size() > CAP ? recent.pollFirstEntry().getKey() : Long.MIN_VALUE;
     }
 
     void clear() {

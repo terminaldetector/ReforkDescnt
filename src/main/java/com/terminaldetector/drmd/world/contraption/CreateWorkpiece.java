@@ -37,8 +37,18 @@ public final class CreateWorkpiece {
     }
 
     private static boolean supports(BlockState state) {
-        return state.getBlock() instanceof MechanicalBearingBlock || BlockBodyEntity.canCutMaterial(state)
-                || state.getEntries().isEmpty() && CreateAssembly.classify(state) == CreateAssembly.Kind.MATERIAL;
+        if (state.hasBlockEntity() || state.getBlock() instanceof net.minecraft.block.BlockEntityProvider
+                || StructuralMaterials.wet(state) || CreateAssembly.protectedComponent(state)) return false;
+        if (state.getBlock() instanceof MechanicalBearingBlock || BlockBodyEntity.canCutMaterial(state)) return true;
+        // State-only fittings follow their mount, including Create's passive casings,
+        // panes, girders and cut stone. Kinetic networks remain in the world.
+        if (CreateAssembly.classify(state)==CreateAssembly.Kind.MATERIAL) return true;
+        return BlastStructuralCollapse.inert(state) && (BodyLocalDoors.supports(state)
+                || BodyLocalHatches.supports(state) || BodyLocalGates.supports(state)
+                || state.getBlock() instanceof net.minecraft.block.SlabBlock
+                || state.getBlock() instanceof net.minecraft.block.StairsBlock
+                || state.getBlock() instanceof net.minecraft.block.PaneBlock
+                || !StructuralMaterials.terrain(state) && state.getEntries().isEmpty());
     }
 
     /** Called by the validated bearing interaction. A stopped stage can release its
@@ -49,11 +59,11 @@ public final class CreateWorkpiece {
                 || BodySpatialIndex.find(world, body.getId()).orElse(null) != body
                 || body.getClass() != BlockBodyEntity.class || body.isOrbitalConstruction()
                 || body.cells().size() > 4096 || !(body.getLocalBlock(bearing).getBlock() instanceof MechanicalBearingBlock)
-                || body.cells().stream().noneMatch(c -> c.cut() != null)) return Result.UNSUPPORTED;
+                || body.controlCore().bound() || body.passengerGravity().lengthSquared()>0) return Result.UNSUPPORTED;
 
         if (body.hasPassengers() || body.hasVehicle() || FragmentCarry.held(body.getUuid())
                 || GravyPhysics.held(body.getUuid())) return Result.BUSY;
-        for (var rider : world.getPlayers()) {
+        for (var rider : BoardingSystem.players(world)) {
             var state = BoardingSystem.state(rider);
             if (state != null && (state.support() == body.getId() || state.gravityOwner() == body.getId()))
                 return Result.BUSY;
@@ -77,10 +87,15 @@ public final class CreateWorkpiece {
         if (!(Math.abs(q.x()*r.x()+q.y()*r.y()+q.z()*r.z()+q.w()*r.w()) >= Math.cos(Math.toRadians(2)))
                 || !(body.physics().angularVelocity().lengthSquared() <= .01)) return Result.ALIGN;
         var cells = new HashSet<BlockPos>();
+        var doors = new java.util.HashMap<BlockPos,BlockState>();
         int x0=Integer.MAX_VALUE, y0=x0, z0=x0, x1=Integer.MIN_VALUE, y1=x1, z1=x1;
         for (var cell : body.cells()) {
             if (body.materialDamage(cell.pos()) != 0 || !supports(cell.state())) return Result.UNSUPPORTED;
             var p = grid.at(cell.pos());
+            BlockState target;
+            try { target = BodyLanding.landingState(cell.state(),grid.turn()); }
+            catch (IllegalArgumentException cannotTurn) { return Result.ALIGN; }
+            if (BodyLocalDoors.supports(target)) doors.put(p,target);
             var point = body.localToWorld(Vec3d.ofCenter(cell.pos()));
             if (!(point.squaredDistanceTo(Vec3d.ofCenter(p)) <= .125*.125)
                     || !(body.surfaceVelocityAt(point).lengthSquared() <= .1*.1)) return Result.ALIGN;
@@ -91,6 +106,7 @@ public final class CreateWorkpiece {
             cells.add(p);
         }
 
+        if (!BodyLocalDoors.completeSelection(doors)) return Result.UNSUPPORTED;
         try {
             var min = new BlockPos(x0,y0,z0);
             var max = new BlockPos(x1,y1,z1);

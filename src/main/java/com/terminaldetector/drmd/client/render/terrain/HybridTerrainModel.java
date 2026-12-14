@@ -52,9 +52,18 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         super(delegate);
     }
 
+    public static void applyVoxelPreference(MinecraftClient client) {
+        DirectCellRenderer.applyPreference(client);
+    }
+
+    public static net.minecraft.text.Text voxelStatus() {
+        return DirectCellRenderer.status();
+    }
+
     public static void register() {
         DirectCellRenderer.register();
         ForgeModels.onBake(event -> {
+            TerrainPatches.clear();
             var models = event.getModels();
             // Only actual block-state variants. Never replace an inventory, partial or
             // kinetic model sharing the registry name of a block.
@@ -96,7 +105,7 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         }
 
         if (data.mask() == 0) return BURIED;
-        var faces = new HybridMesh(HybridTerrain.snapshot(world, pos, data)).faces();
+        var faces = TerrainPatches.faces(HybridTerrain.snapshot(world, pos, data));
         if (faces.isEmpty()) return BURIED;
 
         var source = data.source() == state ? originalModel : client.getBlockRenderManager().getModel(data.source());
@@ -211,6 +220,7 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         int last = -1;
         var templates = new ArrayList<BakedQuad>(2);
         int[] colours = new int[2];
+        int lastTint = -1, lastColour = -1;
         for (var face : faces) {
             if (face.direction() != last) {
                 last = face.direction();
@@ -234,13 +244,17 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
                 if (templates.size()>colours.length) colours=new int[templates.size()];
                 for (int i=0;i<templates.size();i++) {
                     var template=templates.get(i);
-                    int tint=template!=null && template.hasColor()
-                            ? client.getBlockColors().getColor(data.source(),world,pos,template.getColorIndex()) : -1;
-                    colours[i]=ThermalDrillCell.tint(tint,data.heat());
+                    int tintIndex = template != null && template.hasColor() ? template.getColorIndex() : -1;
+                    if (tintIndex >= 0 && tintIndex != lastTint) {
+                        lastColour = client.getBlockColors().getColor(data.source(),world,pos,tintIndex);
+                        lastTint = tintIndex;
+                    }
+                    colours[i]=ThermalDrillCell.tint(tintIndex < 0 ? -1 : lastColour,data.heat());
                 }
             }
             if (templates.isEmpty()) continue;
-            boolean split = triangulate && !(pack && HybridLighting.canPackQuad(face));
+            boolean split = triangulate && !(pack && (HybridLighting.canPackQuad(face)
+                    || HybridLighting.sharesSmoothDiagonal(face)));
             for (int index=0;index<templates.size();index++) {
                 var template=templates.get(index);
                 int colour=colours[index];

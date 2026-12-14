@@ -4,6 +4,7 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
+import com.terminaldetector.drmd.world.level.BabelComplex;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.enums.BlockFace;
@@ -19,14 +20,14 @@ import java.util.UUID;
 
 /** The boarding module of each belt sector. After approach its pose and damage belong to BlockBody. */
 public enum OrbitalBeltSector {
-    LASER_DOCK("laser_dock", 0.0, 3840),
+    LASER_DOCK("laser_dock", 0.0, BabelComplex.ORBIT_NODE),
     BROKEN_SPINDLE("broken_spindle", 1.17, 3696),
     SHEARED_GALLERY("sheared_gallery", 3.04, 3952),
     RELAY_SHELTER("relay_shelter", 4.81, 3816);
 
     public static final int CYCLE_TICKS = 96_000;
     // Includes every rotated cell of the largest dock module, one step of linear travel and a collision halo.
-    static final int ADMISSION_REACH = 14;
+    static final int ADMISSION_REACH = 60;
     static final double BASE_Y = ContinuumAltitudeProfile.EARTH_REFERENCE_Y + 4_032;
     private static final double TILT = 0.12;
     static final double RATE = 2 * Math.PI * 20 / CYCLE_TICKS;
@@ -140,6 +141,7 @@ public enum OrbitalBeltSector {
         if (this == LASER_DOCK || this == RELAY_SHELTER) {
             cells.put(new BlockPos(0, mastHeight, -3), Blocks.SEA_LANTERN.getDefaultState());
         }
+        if (this != LASER_DOCK) CitadelRuin.complete(this, cells);
         return cells.entrySet().stream().map(entry -> new BlockBodyEntity.Cell(entry.getKey(), entry.getValue())).toList();
     }
 

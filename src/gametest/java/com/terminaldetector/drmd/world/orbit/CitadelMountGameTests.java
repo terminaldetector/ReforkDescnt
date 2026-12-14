@@ -43,6 +43,21 @@ public final class CitadelMountGameTests {
             c.assertTrue(power.setLocalBlock(at,lever),"repair");
             restored.updateDistricts(world,ids,id->false);
             c.assertTrue(restored.gridOnline(),"repair restores supply");
+            var left=new BlockPos(18,0,-3);
+            var right=new BlockPos(25,0,3);
+            var supply=power.getLocalBlock(left);
+            var air=net.minecraft.block.Blocks.AIR.getDefaultState();
+            c.assertTrue(power.setLocalBlock(left,air) && CitadelWing.fed(power,0),
+                    "one cut leaves the other cable live");
+            c.assertTrue(power.setLocalBlock(right,air),"second cable can be removed");
+            restored.updateDistricts(world,ids,id->false);
+            var lamp=new BlockPos(90,1,-6);
+            c.assertTrue(!restored.gridOnline() && !power.getLocalBlock(lamp).get(Properties.LIT),
+                    "both damaged supplies darken the dock with the lever still on");
+            c.assertTrue(power.setLocalBlock(left,supply),"replace one conductor");
+            restored.updateDistricts(world,ids,id->false);
+            c.assertTrue(restored.gridOnline() && power.getLocalBlock(lamp).get(Properties.LIT),
+                    "the power indicator follows a material repair");
             System.out.println("CITADEL_BUS_PASS cells="+power.cells().size());
         } finally {power.discard();hub.discard();}
         c.complete();

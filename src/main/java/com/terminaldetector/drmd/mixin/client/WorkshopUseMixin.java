@@ -25,7 +25,7 @@ public abstract class WorkshopUseMixin {
         var payment = player.getMainHandStack();
         var tool = player.getOffHandStack();
         boolean repair = payment.isOf(Items.IRON_INGOT) && tool.getCount() == 1 && tool.isDamaged() && tool.isDamageable();
-        boolean supply = payment.isOf(Items.RAW_IRON) && tool.isEmpty();
+        boolean supply = (payment.isOf(Items.RAW_IRON) || payment.isOf(Items.EMERALD)) && tool.isEmpty();
         if (!(repair || supply) || !(client.world.getBlockState(hit.getBlockPos()).getBlock() instanceof EnclaveHeraldBlock)) return;
         if (!((WorkshopPress.Binding)client.options.useKey).drmd$takeWorkshopPress()) ci.cancel();
     }

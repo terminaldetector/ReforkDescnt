@@ -13,10 +13,14 @@ import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
 import com.terminaldetector.drmd.forge.networking.v1.PayloadTypeRegistry;
 import com.terminaldetector.drmd.forge.networking.v1.ServerPlayConnectionEvents;
 import com.terminaldetector.drmd.forge.networking.v1.ServerPlayNetworking;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
 import net.minecraft.network.packet.CustomPayload;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
+import com.terminaldetector.drmd.world.level.LunarDebrisBelt;
+import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import net.minecraft.util.Identifier;
 
 import java.util.ArrayList;
@@ -24,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.WeakHashMap;
+import java.util.UUID;
 
 /** The shared orbit evaluator needs only membership, identities and the cycle offsets of surviving tracks. */
 public final class BeltCatalogueSync {
@@ -31,7 +36,118 @@ public final class BeltCatalogueSync {
     private record Sent(Snapshot catalogue, StationPose station, long strikeAt) {}
     private static final Map<ServerPlayerEntity, Sent> SENT = new WeakHashMap<>();
 
+    private static final Map<ServerPlayerEntity, LunarDebris> LUNAR_SENT = new WeakHashMap<>();
+
+    // Physical receipts are shared by all observers in a world. No world or
+    // entity references escape a sample, and no query requests a new ticket.
+    private static final Map<ServerWorld, LunarObserver> OBSERVERS = new WeakHashMap<>();
+
+    private static final class LunarObserver {
+        private final UUID[] ids = new UUID[LunarDebrisBelt.COUNT];
+        private long captured;
+        private LunarDebris last;
+
+        LunarDebris sample(ServerWorld world, UUID event, long epoch, int edge, long transferred) {
+            long now = world.getTime();
+            if (last == null || !event.equals(last.eventId())) {
+                for (int i = 0; i < ids.length; i++) ids[i] = LunarDebrisBelt.id(event, i);
+            } else if (captured == now && transferred == last.handedOff()) {
+                return last;
+            }
+            var tracked = new ArrayList<LunarPoint>();
+            for (long bits = transferred; bits != 0; bits &= bits - 1) {
+                int index = Long.numberOfTrailingZeros(bits);
+                var body = BodySpatialIndex.find(world, ids[index]).orElse(null);
+                if (body == null || body.cells().isEmpty()) continue;
+                var velocity = body.boardingMotionPaused() ? Vec3d.ZERO : body.physicsVelocity();
+                tracked.add(new LunarPoint(index, velocity.lengthSquared() == 0 ? 0 : now,
+                        body.physicsCentre(), velocity, (float)body.radius()));
+            }
+            captured = now;
+            last = new LunarDebris(world.getRegistryKey().getValue(), event, epoch, edge, transferred, tracked);
+            return last;
+        }
+    }
+
+    public record LunarPoint(int index, long tick, Vec3d centre, Vec3d velocity, float radius) {
+        public LunarPoint {
+            if (index < 0 || index >= LunarDebrisBelt.COUNT || tick < 0 || !Float.isFinite(radius) || radius <= 0
+                    || !Double.isFinite(centre.lengthSquared()) || !Double.isFinite(velocity.lengthSquared()))
+                throw new IllegalArgumentException("Invalid physical lunar sample");
+        }
+        public Vec3d at(double time) {
+            if (tick == 0) return centre;
+            return centre.add(velocity.multiply(Math.clamp(time-tick, 0, 10) / 20));
+        }
+    }
+
     private BeltCatalogueSync() {}
+
+    /** One immutable orbit recipe per failure. A bit is permanently set once the
+     * matching fragment has handed ownership to the physical entity system. */
+    public record LunarDebris(Identifier world, UUID eventId, long epochTick, int moonEdge, long handedOff, List<LunarPoint> tracked)
+            implements CustomPayload {
+        public LunarDebris(Identifier world, UUID eventId, long epochTick, int moonEdge, long handedOff) {
+            this(world, eventId, epochTick, moonEdge, handedOff, List.of());
+        }
+        public LunarDebris {
+            tracked = List.copyOf(tracked);
+            long remaining = handedOff;
+            for (var point : tracked) {
+                long bit = 1L << point.index();
+                if ((remaining & bit) == 0) throw new IllegalArgumentException("Duplicate or untransferred lunar sample");
+                remaining &= ~bit;
+            }
+            if (world == null || eventId == null || epochTick < 0 ||
+                    moonEdge < 1 || moonEdge > 1_000_000)
+                throw new IllegalArgumentException("Invalid lunar debris epoch");
+        }
+        public static final Id<LunarDebris> ID = new Id<>(Identifier.of("drmd", "lunar_debris_v1"));
+        public static final PacketCodec<RegistryByteBuf,LunarDebris> CODEC = PacketCodec.of((packet, buf) -> {
+            buf.writeIdentifier(packet.world);
+            buf.writeUuid(packet.eventId);
+            buf.writeVarLong(packet.epochTick);
+            buf.writeVarInt(packet.moonEdge);
+            buf.writeLong(packet.handedOff);
+            buf.writeByte(packet.tracked.size());
+            for (var point : packet.tracked) {
+                buf.writeByte(point.index);
+                buf.writeVarLong(point.tick);
+                buf.writeVec3d(point.centre);
+                buf.writeVec3d(point.velocity);
+                buf.writeFloat(point.radius);
+            }
+        }, buf -> {
+            var world = buf.readIdentifier();
+            var event = buf.readUuid();
+            long epoch = buf.readVarLong();
+            int edge = buf.readVarInt();
+            long mask = buf.readLong();
+            int count = buf.readUnsignedByte();
+            if (count > Long.bitCount(mask)) throw new IllegalArgumentException("Excess lunar samples");
+            var points = new ArrayList<LunarPoint>(count);
+            for (int i = 0; i < count; i++) points.add(new LunarPoint(buf.readUnsignedByte(),
+                    buf.readVarLong(),buf.readVec3d(),buf.readVec3d(),buf.readFloat()));
+            return new LunarDebris(world, event, epoch, edge, mask, points);
+        });
+        @Override public Id<? extends CustomPayload> getId() { return ID; }
+    }
+
+    public static void sendLunar(ServerPlayerEntity player, UUID eventId, long epochTick,
+                                 int moonEdge, long handedOff) {
+        if (!ServerPlayNetworking.canSend(player, LunarDebris.ID)) return;
+        var world = player.getServerWorld();
+        var packet = OBSERVERS.computeIfAbsent(world, ignored -> new LunarObserver())
+                .sample(world, eventId, epochTick, moonEdge, handedOff);
+        if (packet.equals(LUNAR_SENT.get(player))) return;
+        ServerPlayNetworking.send(player, packet);
+        LUNAR_SENT.put(player, packet);
+    }
+
+    private static void forget(ServerPlayerEntity player) {
+        SENT.remove(player);
+        LUNAR_SENT.remove(player);
+    }
 
     public record Snapshot(Identifier world, List<BeltContact> contacts) implements CustomPayload {
         public Snapshot {
@@ -146,10 +262,11 @@ public final class BeltCatalogueSync {
 
     public static void register() {
         PayloadTypeRegistry.playS2C().register(Snapshot.ID, Snapshot.CODEC);
+        PayloadTypeRegistry.playS2C().register(LunarDebris.ID, LunarDebris.CODEC);
         PayloadTypeRegistry.playS2C().register(StationPose.ID, StationPose.CODEC);
         PayloadTypeRegistry.playS2C().register(StationStrike.ID, StationStrike.CODEC);
-        ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((player, before, after) -> SENT.remove(player));
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> SENT.remove(handler.player));
+        ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((player, before, after) -> forget(player));
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> forget(handler.player));
         ServerTickEvents.END_WORLD_TICK.register(world -> {
             if (world.getTime() % 5 != 0 || world.getPlayers().isEmpty()) return;
             var payload = new Snapshot(world.getRegistryKey().getValue(), AsteroidOrbitSystem.distantBelt(world));

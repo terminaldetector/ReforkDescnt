@@ -285,6 +285,35 @@ public final class SupportLossGameTests {
         c.complete();
     }
 
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="folding-gate")
+    public void aRayThroughAnOpenMovingGateBelongsToTheWallBehindIt(TestContext c) {
+        var gate = Blocks.OAK_FENCE_GATE.getDefaultState().with(Properties.OPEN,true)
+                .with(Properties.HORIZONTAL_FACING,Direction.SOUTH);
+        var wall = BlockPos.ORIGIN.south(2);
+        var rotation = com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions.rotationByRadians(
+                new com.terminaldetector.drmd.client.portal.PortalTransform.Vec3(1,2,3).normalized(),.52);
+        var body = BlockBodyEntity.createLocal(c.getWorld(), java.util.List.of(
+                new BlockBodyEntity.Cell(BlockPos.ORIGIN,gate),
+                new BlockBodyEntity.Cell(wall,Blocks.BRICKS.getDefaultState())),
+                Vec3d.of(c.getAbsolutePos(new BlockPos(6,4,6))), rotation, Vec3d.ZERO, Vec3d.ZERO);
+        try {
+            var access = new com.terminaldetector.drmd.world.contraption.BlockBodyWorldAccess(body);
+            var start = body.localToWorld(new Vec3d(.5,.7,-1));
+            var end = body.localToWorld(new Vec3d(.5,.7,4));
+            c.assertTrue(body.canUseLocalBlock(BlockPos.ORIGIN), "a folded gate can be closed");
+            c.assertTrue(access.raycastBlockBody(start,end).orElseThrow().localBlock().equals(wall),
+                    "empty interval is not a grip or a hit");
+            var side = access.raycastBlockBody(body.localToWorld(new Vec3d(.1,.7,-1)),
+                    body.localToWorld(new Vec3d(.1,.7,4))).orElseThrow();
+            c.assertTrue(side.localBlock().equals(BlockPos.ORIGIN),"the folded leaf remains physical");
+            c.assertTrue(body.setLocalBlock(BlockPos.ORIGIN,gate.with(Properties.OPEN,false)),
+                    "close folded gate in flight");
+            c.assertTrue(access.raycastBlockBody(start,end).orElseThrow().localBlock().equals(BlockPos.ORIGIN),
+                    "the occupant changes immediately with the collider");
+        } finally { body.discard(); }
+        c.complete();
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="supported-plate",tickLimit=300)
     public void widePlateWakesWhenFeetAreRemoved(TestContext c) {
         var world=c.getWorld();

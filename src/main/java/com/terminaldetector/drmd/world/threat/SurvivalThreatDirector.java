@@ -84,7 +84,8 @@ public final class SurvivalThreatDirector {
         var backend=WorldAccess.of(world).backend();return backend==CubicAvailability.Backend.UNSUPPORTED?null:
             new ReconAdmission.Context(world.getRegistryKey().getValue().toString(),world.getSeed(),backend.name(),world.getBottomY(),world.getTopY());
     }
-    static boolean enabled(ServerWorld w){return w.getDifficulty()!=Difficulty.PEACEFUL&&w.getGameRules().getBoolean(GameRules.DO_MOB_SPAWNING);}
+    static boolean enabled(ServerWorld w){return !com.terminaldetector.drmd.world.subspace.SubspaceSystem.lostEarth(w)
+            && w.getDifficulty()!=Difficulty.PEACEFUL&&w.getGameRules().getBoolean(GameRules.DO_MOB_SPAWNING);}
     /** Explicit authored episode; normal alarm and timed recon selection stay unchanged. */
     public static Optional<RocketSiegeRuntime.Deployment> deployRocketPair(ServerWorld world,ServerPlayerEntity player,BlockPos site,Vec3d first,Vec3d second){
         return RocketSiegeRuntime.deploy(world,player,site,first,second);

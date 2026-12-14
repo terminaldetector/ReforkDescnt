@@ -213,4 +213,36 @@ class SmokeBudgetTest {
         clouds.tick();
         assertTrue(clouds.obscures(a, b));
     }
+
+    @Test void weatherStaysBoundedUnderUnevenExpiryAndEviction() {
+        var clouds = new SmokeSystem.Clouds();
+        int capacity = SmokeSystem.Clouds.MAX_PLUMES + SmokeSystem.Clouds.MAX_PUFFS;
+        int ceiling = Math.ceilDiv(capacity, SmokeSystem.SNAPSHOT_INTERVAL);
+        for (int tick = 0; tick < 40; tick++) {
+            for (int i = 0; i < 24; i++) {
+                var source = i < 8 ? SmokeSystem.Source.TNT : SmokeSystem.Source.FIRE;
+                clouds.emit(tick, ORIGIN, source, 1, .5f, (24 * tick + i) % 5 == 0 ? 1 : 50, null);
+            }
+            clouds.tick();
+            int total = 0;
+            for (int i = 0; i < SmokeSystem.SNAPSHOT_INTERVAL; i++) {
+                assertTrue(clouds.weatherLoad(i) >= 0 && clouds.weatherLoad(i) <= ceiling);
+                total += clouds.weatherLoad(i);
+            }
+            assertEquals(clouds.size(), total);
+        }
+    }
+
+    @Test void visibilityEnvelopeFollowsSameTickEmissionsAndMovement() {
+        var clouds = new SmokeSystem.Clouds();
+        clouds.emit(0, ORIGIN, SmokeSystem.Source.FIRE, 1, .5f, 20, new Vec3d(200, 0, 0));
+        var far = ORIGIN.add(1200, 0, 0);
+        assertEquals(1, clouds.visible(ORIGIN).size());
+        assertTrue(clouds.visible(far).isEmpty());
+        clouds.emit(0, far, SmokeSystem.Source.ENGINE, 1, .5f, 20, null);
+        assertEquals(1, clouds.visible(far).size());
+        clouds.tick();
+        assertTrue(clouds.visible(ORIGIN).isEmpty());
+        assertEquals(1, clouds.visible(ORIGIN.add(200, 0, 0)).size());
+    }
 }

@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.client.smoke;
 
 import com.terminaldetector.drmd.client.DescentClientState;
+import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.diag.DiagProblems;
 import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayConnectionEvents;
@@ -29,6 +30,7 @@ import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
 public final class SmokeRenderer {
+    private static final boolean RENDER = !"false".equalsIgnoreCase(System.getProperty("drmd.smoke.render"));
     private static final int SNAPSHOT_TIMEOUT = 20;
     private static final float MAX_ANGULAR_RADIUS = .35f;
     private static final SmokeBatch BATCH = new SmokeBatch();
@@ -42,7 +44,7 @@ public final class SmokeRenderer {
     private SmokeRenderer() {}
 
     public static void register() {
-        ResourceManagerHelper.get(ResourceType.CLIENT_RESOURCES).registerReloadListener(new SimpleSynchronousResourceReloadListener() {
+        if (RENDER) ResourceManagerHelper.get(ResourceType.CLIENT_RESOURCES).registerReloadListener(new SimpleSynchronousResourceReloadListener() {
             @Override public Identifier getReloadId() { return Identifier.of("drmd", "smoke_footprint"); }
             @Override public void reload(ResourceManager resources) {
                 bounds = SmokeFootprint.Bounds.FULL;
@@ -59,14 +61,19 @@ public final class SmokeRenderer {
                 context.client().execute(() -> accept(context.client().world, payload)));
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> clear());
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            if (world != client.world || ++snapshotAge >= SNAPSHOT_TIMEOUT) clear();
-            DescentClientState.smokeObscurity = client.player == null || BATCH.size() == 0 ? 0f
+            if (world == null) return;
+            if (world != client.world || ++snapshotAge >= SNAPSHOT_TIMEOUT) {
+                clear();
+                return;
+            }
+            DescentClientState.smokeObscurity = client.player == null || !BATCH.hasCover() ? 0f
                     : BATCH.obscurity(client.player.getEyePos(), blend(snapshotAge));
         });
-        WorldRenderEvents.AFTER_TRANSLUCENT.register(SmokeRenderer::render);
+        if (RENDER) WorldRenderEvents.AFTER_TRANSLUCENT.register(SmokeRenderer::render);
     }
 
     private static void clear() {
+        DescentClientState.smokeObscurity = 0f;
         world = null;
         snapshotAge = 0;
         BATCH.clear();
@@ -75,8 +82,13 @@ public final class SmokeRenderer {
     private static void accept(ClientWorld current, SmokePayload payload) {
         if (current == null || !current.getRegistryKey().getValue().equals(payload.dimension())) return;
         if (world != current) clear();
+        // Preserve HUD/AI concealment even with a disabled renderer. No decorative interpolation.
+        BATCH.replace(payload.clouds(), blend(snapshotAge), RENDER && DescentConfig.smokeBudget > 0 && bounds != SmokeFootprint.Bounds.EMPTY);
+        if (BATCH.size() == 0) {
+            clear();
+            return;
+        }
         world = current;
-        BATCH.replace(payload.clouds(), blend(snapshotAge));
         snapshotAge = 0;
     }
 
@@ -86,6 +98,9 @@ public final class SmokeRenderer {
 
     private static void render(WorldRenderContext context) {
         if (world == null || world != context.world() || BATCH.size() == 0 || context.matrixStack() == null) return;
+        int budget = DescentConfig.smokeBudget;
+        if (budget <= 0) return;
+        int visibleRange = DescentConfig.smokeRange;
         var sprite = bounds;
         if (sprite == SmokeFootprint.Bounds.EMPTY) return;
         float extent = sprite.extent();
@@ -101,7 +116,12 @@ public final class SmokeRenderer {
             case DECREASED -> 16;
             case ALL -> SmokeSystem.MAX_VISIBLE;
         };
-        double coverageLimit = .65 * drawLimit / SmokeSystem.MAX_VISIBLE;
+        drawLimit = Math.min(drawLimit, budget);
+        // Allow at least one foreground cloud on the lowest nonzero dynamic budget.
+        double coverageLimit = Math.max(.65 * drawLimit / SmokeSystem.MAX_VISIBLE,
+                (double) MAX_ANGULAR_RADIUS * MAX_ANGULAR_RADIUS + 1e-6);
+        double fillLimit = (double) drawLimit / SmokeSystem.MAX_VISIBLE;
+        double fill = 0;
         float blend = blend(snapshotAge + context.tickCounter().getTickDelta(false));
         double coverage = 0;
         BATCH.beginDraw();
@@ -116,7 +136,7 @@ public final class SmokeRenderer {
             float z = (float) (worldZ - cameraPos.z);
             double depth = x * forward.x + y * forward.y + z * forward.z;
             if (depth <= .15) continue;
-            double range = SmokeSystem.viewDistance(cloud.radius);
+            double range = Math.min(visibleRange, SmokeSystem.viewDistance(cloud.radius));
             double distanceSq = x * x + y * y + z * z;
             if (distanceSq >= range * range) continue;
             float radius = Math.min(cloud.radius, (float) depth * MAX_ANGULAR_RADIUS);
@@ -129,9 +149,13 @@ public final class SmokeRenderer {
             if (coverage + area > coverageLimit) continue;
             // Keep the original coverage budget, even when the transparent border is removed.
             if (!FOOTPRINT.visible(x, y, z, radius * extent)) continue;
+            float projected = FOOTPRINT.coverage(x, y, z, radius, sprite);
+            // Keep the nearest visible plume even when one zoomed sprite fills the view.
+            if (!(projected > 0) || (fill > 0 && fill + projected > fillLimit)) continue;
+            fill += projected;
             coverage += area;
             BATCH.add(cloud, depth, x, y, z, radius, alpha);
-            if (BATCH.drawCount() == drawLimit) break;
+            if (BATCH.drawCount() == drawLimit || fill >= fillLimit) break;
         }
 
         if (BATCH.drawCount() == 0) return;

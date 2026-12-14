@@ -67,7 +67,7 @@ final class GroundHorizonCoverage {
             double y = groundHeight(seed, x, z, observedOnly);
             if (!Double.isFinite(y)) continue;
             var surface = BlockPos.ofFloored(x, y, z);
-            if (access.readIfLoaded(surface).isPresent()) resident++;
+            if (access.readIfLoaded(surface).isPresent() && client.worldRenderer.isRenderingReady(surface)) resident++;
         }
         return resident / (FOOTPRINT.length * FOOTPRINT.length);
     }

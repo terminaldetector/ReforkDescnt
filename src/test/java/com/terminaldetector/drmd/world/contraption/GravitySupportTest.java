@@ -24,6 +24,16 @@ class GravitySupportTest {
         support.contact(plate,new Box(2,523199,2,3,523200.1875,3),.1875);
         assertFalse(support.balanced(.1875));
     }
+    @Test void aSinglePatchMustStraddleTheCentreAndNotMerelyTouchIt() {
+        var centre = new Vec3(0, 524101, 0);
+        var support = new GravitySupport(centre, Quat.IDENTITY, 8, new Vec3(0,-9.81,0), 1, 1);
+        var block = new Box(-.5,524100,-.5,.5,524101,.5);
+        support.contact(block, new Box(0,524099,-.3,.3,524100.02,.3), .02);
+        assertFalse(support.balanced(.02));
+        support.contact(block, new Box(-.2,524099,-.25,.2,524100.03,.25), .03);
+        assertTrue(support.balanced(.03));
+    }
+
     @Test void changedGravityForcesAndMovementPreventReuse() {
         var g=new Vec3(9,0,0);
         var body=new D6PhysicsBody().withMass(2).withLinearVelocity(g);

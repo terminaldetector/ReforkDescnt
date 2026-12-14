@@ -60,7 +60,31 @@ public final class PlanetCoast {
         double macro = noise(seed, u*11, v*11, w*11);
         double shelves = noise(seed+X, u*53, v*53, w*53);
         double detail = noise(seed+Y,u*radius/128,v*radius/128,w*radius/128);
-        double height = Math.clamp(54*macro + 20*shelves + 6*detail - 13, -MAX_BASIN, 36);
+        double base = 54*macro + 20*shelves + 6*detail - 13;
+        // The two caps have opposite drainage. Perturb both margins with the
+        // same 3-D continental field, never longitude or world-space Y.
+        double latitude = Math.abs(v);
+        if (latitude > .84) {
+            double front = latitude + .018*macro + .006*shelves;
+            double belt = fade(Math.clamp((front-.86)/.055,0,1));
+            double cap = fade(Math.clamp((front-.94)/.038,0,1));
+            // At the north pole the shelf encloses a basin with scattered
+            // raised islands. At the south pole a strait surrounds an ice cap.
+            double shelf = v>0 ? 4+30*macro+14*shelves : -22+19*macro+11*shelves;
+            double polar = v>0 ? -19+21*macro+9*shelves : 17+15*macro+8*shelves;
+            base = lerp(base,lerp(shelf,polar,cap)+5*detail,belt);
+        }
+        double height = Math.clamp(base, -MAX_BASIN, 36);
+        // Reserve a persistent shipping channel beyond the quay. Project to
+        // sea level before cutting so the channel cannot drift with depth.
+        if (v>0 && w<0 && Math.abs(Math.abs(u)*radius-BabelComplex.ORBIT_NODE)<128) {
+            var site=BabelComplex.site(scale,seed);
+            double across=Math.abs(u*radius-site.x()), along=-w*radius;
+            double width=fade(Math.clamp((124-across)/64,0,1));
+            double mouth=fade(Math.clamp((along-560)/88,0,1))
+                    *fade(Math.clamp((2048-along)/384,0,1));
+            height=lerp(height,Math.min(height,-25+5*detail),width*mouth);
+        }
         // A dry landing headland leads east to both entrances. The northern bay is
         // present even on continental seeds. Blend into the native coast over 160 m.
         if (v > 0 && Math.abs(x)<640 && Math.abs(z)<640) {
@@ -76,6 +100,16 @@ public final class PlanetCoast {
         return height;
     }
 
+    /** One snow line for the distant planet and the material pass. */
+    private static boolean glacier(double latitudeSin,double height) {
+        return height > 1.5 && Math.abs(latitudeSin) > .965 - .002 * height;
+    }
+
+    public static int polarTint(double latitudeSin,double height,int rgb) {
+        if (!glacier(latitudeSin,height)) return rgb;
+        return height>24 ? 0xeaf5fa : 0xa5d5ed;
+    }
+
     static BlockState material(PlanetScale scale, int x, int y, int z, double depth, long seed) {
         if (depth > MAX_BASIN + 5) return Blocks.STONE.getDefaultState();
         double relief = height(scale,x,y,z,depth,seed);
@@ -86,6 +120,8 @@ public final class PlanetCoast {
             // Sandstone stays attached on the lower hemisphere, unlike falling sand.
             return (relief < -12 ? Blocks.CLAY : Blocks.SANDSTONE).getDefaultState();
         }
+        if (glacier((y-scale.earthCenterY())/(scale.earthRadius()-depth), relief))
+            return (cover<1.2 && relief>24 ? Blocks.SNOW_BLOCK : Blocks.PACKED_ICE).getDefaultState();
         if (relief > 27) return Blocks.ANDESITE.getDefaultState();
         if (cover < 1.2 && y > scale.earthCenterY()) return Blocks.GRASS_BLOCK.getDefaultState();
         return Blocks.DIRT.getDefaultState();

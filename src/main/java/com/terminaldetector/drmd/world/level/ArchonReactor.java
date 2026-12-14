@@ -77,13 +77,22 @@ public final class ArchonReactor {
         return local(30 + index % 5, 22 + index / 5 % 5, 96 + index / 25);
     }
 
-    private static State state(ServerWorld world) {
+    static State state(ServerWorld world) {
         return world.getPersistentStateManager().getOrCreate(TYPE, "drmd_archon_reactor");
     }
 
     public static Phase phase(ServerWorld world) { return state(world).phase(); }
 
     public static boolean isFailed(ServerWorld world) { return phase(world) == Phase.DEFEATED; }
+
+    /** Immutable projection of the single saved core breach. A late observer or restored save gets
+     * the same event as a witness at the core, without re-emitting any terrain effects. */
+    public record Failure(java.util.UUID eventId,long tick,BlockPos core) {}
+
+    public static Failure failure(ServerWorld world) {
+        if(!ContinuumAltitudeProfile.hasCubicMoon(world))return null;
+        return state(world).failure(world.getSeed(),PlanetScale.of(world));
+    }
 
     /** Called by the actual unstable reactor block for mining, projectiles, explosions and other replacements. */
     public static boolean isNode(ServerWorld world, BlockPos pos) {
@@ -99,6 +108,13 @@ public final class ArchonReactor {
 
     public static void register() {
         ServerTickEvents.END_WORLD_TICK.register(ArchonReactor::tick);
+        com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerEntityEvents.ENTITY_LOAD.register((entity,world)->{
+            if (entity instanceof com.terminaldetector.drmd.world.contraption.BlockBodyEntity body
+                    && !body.getCommandTags().isEmpty()) LunarDebrisBelt.loaded(world,body);
+        });
+        com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerWorldEvents.UNLOAD.register((server,world)->{
+            if (PlanetScale.of(world)!=null) LunarDistricts.clearLab();
+        });
     }
 
     private static void tick(ServerWorld world) {
@@ -109,6 +125,7 @@ public final class ArchonReactor {
         if (now % 20 == 0) {
             var access = WorldAccess.of(world);
             var scale = PlanetScale.of(world);
+            if (scale!=null) LunarDistricts.of(scale).updateLab(world,access);
             for (int i = 0; i < NODES.length; i++) {
                 if (state.severed(i)) continue;
                 var cell = access.readIfLoaded(node(scale,i));
@@ -127,7 +144,10 @@ public final class ArchonReactor {
             }
         }
         if (state.phase() == Phase.CRITICAL || state.phase() == Phase.DEFEATED) openHatch(world, state);
-        if (state.phase() == Phase.DEFEATED) ArchonShellFragments.tick(world, state, now);
+        if (state.phase() == Phase.DEFEATED) {
+            ArchonShellFragments.tick(world,state,now);
+            LunarDebrisBelt.tick(world,state,now);
+        }
     }
 
     /** Only consume cells authored as frangible lining. A changed block or a player's repair survives. */
@@ -186,6 +206,24 @@ public final class ArchonReactor {
 
     static final class State extends PersistentState {
         int seen, broken, hatch, shellMask;
+        long beltMask;
+        boolean beltWarning;
+
+        /** A set bit belongs to the persistent entity, even if it later splits,
+         * is captured, unloaded or destroyed. Only a failed publication rolls back. */
+        boolean reserveDebris(int index) {
+            if (!writable() || !failed || index<0 || index>=LunarDebrisBelt.COUNT
+                    || (beltMask & (1L<<index))!=0) return false;
+            beltMask|=1L<<index;
+            markDirty();
+            return true;
+        }
+
+        void releaseDebris(int index) {
+            if (!writable() || index<0 || index>=LunarDebrisBelt.COUNT) return;
+            beltMask &= ~(1L<<index);
+            markDirty();
+        }
         long breachTime = -1;
         boolean failed;
         private NbtCompound opaque;
@@ -214,6 +252,14 @@ public final class ArchonReactor {
             if (failed) return Phase.DEFEATED;
             if (breachTime >= 0) return Phase.CRITICAL;
             return (broken & RELAYS) == RELAYS ? Phase.EXPOSED : Phase.SHIELDED;
+        }
+
+        Failure failure(long seed,PlanetScale scale) {
+            if (!failed || !writable())return null;
+            var core=node(scale,CORE);
+            var key="drmd:lunar_megareactor/"+seed+"/"+breachTime+"/"+core.toShortString();
+            var id=java.util.UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return new Failure(id,breachTime+ESCAPE_TICKS,core);
         }
 
         int remaining(long time) {
@@ -251,13 +297,18 @@ public final class ArchonReactor {
             long breach = n.getLong("breach");
             boolean failed = n.getBoolean("failed"), coreGone = (broken & (1 << CORE)) != 0;
             int shellMask = n.getInt("shellMask");
+            long belt=n.getLong("lunarBeltMask");
             if (n.contains("shellMask") && !n.contains("shellMask", NbtElement.INT_TYPE)
+                    || n.contains("lunarBeltMask") && !n.contains("lunarBeltMask",NbtElement.LONG_TYPE)
+                    || belt!=0 && !failed
                     || (shellMask & ~ArchonShellFragments.ALL) != 0 || shellMask != 0 && !failed
-                    || (seen & ~15) != 0 || (broken & ~seen) != 0 || breach < -1 || coreGone != (breach >= 0)
+                    || (seen & ~15) != 0 || (broken & ~seen) != 0 || breach < -1
+                    || breach > Long.MAX_VALUE-ESCAPE_TICKS || coreGone != (breach >= 0)
                     || (failed || hatch > 0) && !coreGone || hatch < 0 || hatch > HATCH_CELLS) {
                 state.opaque = n.copy();
                 return state;
             }
+            state.beltMask=belt;
             state.seen = seen; state.broken = broken; state.breachTime = breach; state.failed = failed; state.hatch = hatch; state.shellMask = shellMask;
             return state;
         }
@@ -267,6 +318,7 @@ public final class ArchonReactor {
             n.putInt("schema", 1); n.putInt("seen", seen); n.putInt("broken", broken);
             n.putLong("breach", breachTime); n.putInt("hatch", hatch); n.putBoolean("failed", failed);
             if (shellMask != 0) n.putInt("shellMask", shellMask);
+            if (beltMask != 0) n.putLong("lunarBeltMask",beltMask);
             return n;
         }
     }

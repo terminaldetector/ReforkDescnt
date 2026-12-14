@@ -46,15 +46,21 @@ public record WorldGenerationProfile(Preset preset, long seed, CubicAvailability
 
     public Mode mode() { return preset.mode(); }
 
-    private static Preset presetOf(ServerWorld world) {
+    private static final Preset[] PRESETS=Preset.values();
+
+    static Preset presetOf(net.minecraft.world.World world) {
         if (PlanetScale.of(world) != null) return Preset.UNGRAVITY_CONTINUUM;
-        for (Preset preset : Preset.values()) {
+        for (Preset preset : PRESETS) {
             if (world.getDimensionEntry().matchesKey(preset.dimensionType())) return preset;
         }
         return null;
     }
 
     public static boolean usesUngravityContent(ServerWorld world) {
+        return usesUngravityContent((net.minecraft.world.World) world);
+    }
+
+    public static boolean usesUngravityContent(net.minecraft.world.World world) {
         Preset preset = presetOf(world);
         return preset != null && preset.mode() == Mode.UNGRAVITY;
     }

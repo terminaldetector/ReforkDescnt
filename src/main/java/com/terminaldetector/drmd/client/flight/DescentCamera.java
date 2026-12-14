@@ -21,14 +21,15 @@ public final class DescentCamera {
 	/** Source CamLag pullback scaled for MC blocks (intent: afterburner “mass”). */
 	private static final double LAG_MAX = 0.38;
 	private static final double DASH_KICK = 0.55;
-	private static final double MICRO_MAX = 0.07;
-	private static final double VIB_BASE = 0.012;
-	private static final double VIB_AR = 0.028;
+	private static final double MICRO_MAX = 0.012;
+	private static final double VIB_BASE = 0.002;
+	private static final double VIB_AR = 0.005;
 	/** Third person: GMod Forward*-100 + Up*22 → feel-matched MC distances. */
 	private static final double TP_BACK = 5.5;
 	private static final double TP_UP = 1.25;
 
-	private static Vec3d camLag = Vec3d.ZERO;
+	private static Vec3d camLag = Vec3d.ZERO, previousLag = Vec3d.ZERO;
+    private static double previousSpeed, speed;
 	private static Vec3d dashKick = Vec3d.ZERO;
 	private static float hudRoll;
 	private static boolean leveling;
@@ -56,7 +57,8 @@ public final class DescentCamera {
 	private DescentCamera() {}
 
 	public static void clear() {
-		camLag = Vec3d.ZERO;
+		camLag = previousLag = Vec3d.ZERO;
+        previousSpeed = speed = 0;
 		dashKick = Vec3d.ZERO;
 		hudRoll = 0;
 		leveling = false;
@@ -65,7 +67,7 @@ public final class DescentCamera {
 
 	/** Pulse opposite-dash camera kick (client dash front-edge). */
 	public static void pulseDash(Vec3d worldDir) {
-		if (worldDir == null || worldDir.lengthSquared() < 1e-8) return;
+		if (!com.terminaldetector.drmd.client.config.DescentConfig.cameraShake || worldDir == null || worldDir.lengthSquared() < 1e-8) return;
 		long now = System.currentTimeMillis();
 		if (now - lastDashPulseMs < 200) return;
 		lastDashPulseMs = now;
@@ -113,6 +115,9 @@ public final class DescentCamera {
 		ShipAttitude att = ShipAttitudeClient.get();
 		Vec3d forward = att.forward();
 		Vec3d vel = player.getVelocity();
+        previousLag = camLag;
+        previousSpeed = speed;
+        speed = vel.length() * 20.0;
 
 		Vec3d lagTarget = Vec3d.ZERO;
 		if (DescentClientState.alwaysRun && com.terminaldetector.drmd.client.config.DescentConfig.cameraShake) {
@@ -161,26 +166,21 @@ public final class DescentCamera {
 		}
 
 		Vec3d eye = player.getLerpedPos(tickDelta).add(0, player.getStandingEyeHeight(), 0);
-		double t = (player.getWorld().getTime() + tickDelta) + player.getId() * 0.37;
-
-		Vec3d origin = eye.add(camLag);
-
-		double spd = com.terminaldetector.drmd.client.config.DescentConfig.cameraShake ? player.getVelocity().length() * 20.0 : 0.0;
-		double mmAmp = MathHelper.clamp(spd / 22.0, 0.0, 1.0) * MICRO_MAX;
-		if (mmAmp > 0.004) {
-			origin = origin
-					.add(right.multiply(Math.sin(t * 8.3) * mmAmp))
-					.add(up.multiply(Math.sin(t * 11.7) * mmAmp * 0.55));
-		}
-
-		boolean ar = DescentClientState.alwaysRun;
-		double vibAmp = (ar ? VIB_AR : VIB_BASE) * MathHelper.clamp(spd / 14.0, 0.0, 1.0);
-		if (vibAmp > 0.001) {
-			origin = origin.add(
-					right.multiply(Math.sin(t * 61) * vibAmp)
-							.add(up.multiply(Math.sin(t * 67) * vibAmp))
-							.add(forward.multiply(Math.sin(t * 53) * vibAmp)));
-		}
+        Vec3d origin = eye;
+        if (com.terminaldetector.drmd.client.config.DescentConfig.cameraShake) {
+            // Local time in seconds. World clock updates and /time commands must
+            // never jump the lens. Keep the fastest motion below 6 Hz.
+            double t = (player.age + (double)tickDelta) * .05;
+            double spd = MathHelper.lerp(tickDelta, previousSpeed, speed);
+            double micro = MathHelper.clamp(spd / 22, 0, 1) * MICRO_MAX;
+            double vib = (DescentClientState.alwaysRun ? VIB_AR : VIB_BASE) * MathHelper.clamp(spd / 14, 0, 1);
+            origin = eye.add(previousLag.lerp(camLag, tickDelta));
+            if (spd > .05) {
+                origin = origin.add(right.multiply(Math.sin(t*8.3)*micro + Math.sin(t*31)*vib))
+                        .add(up.multiply(Math.sin(t*11.7)*micro*.55 + Math.sin(t*35)*vib))
+                        .add(forward.multiply(Math.sin(t*26)*vib));
+            }
+        }
 
 		if (thirdPerson || inverseView) {
 			// F5 front view sits ahead of the nose instead of behind the thruster.

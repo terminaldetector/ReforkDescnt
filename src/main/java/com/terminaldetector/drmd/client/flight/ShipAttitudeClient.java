@@ -26,10 +26,8 @@ public final class ShipAttitudeClient {
     private static boolean owns(ClientPlayerEntity player){return player!=null&&owner.get()==player&&ownerWorld.get()==player.getWorld();}
     private static void bindOwner(ClientPlayerEntity player){owner=new java.lang.ref.WeakReference<>(player);ownerWorld=new java.lang.ref.WeakReference<>((net.minecraft.client.world.ClientWorld)player.getWorld());}
 	public static int portalEpoch;
-	private static float turnPitch;
-	private static float turnYaw;
-	private static float angPitch;
-	private static float angYaw;
+    private static final FlightLens PITCH = new FlightLens();
+    private static final FlightLens YAW = new FlightLens();
 	private static float rollVel;
 	/** Q/E stick, sampled on the client tick; consumed on render frames. */
 	private static float rollInput;
@@ -54,7 +52,8 @@ public final class ShipAttitudeClient {
         bindOwner(player);
 		ATT.fromLook(player.getRotationVec(1f));
 		primed = true;
-		turnPitch = turnYaw = angPitch = angYaw = 0;
+		PITCH.clear();
+		YAW.clear();
 		rollVel = 0;
 		rollInput = 0;
 		lastIntegrateNs = 0;
@@ -66,6 +65,11 @@ public final class ShipAttitudeClient {
 			net.minecraft.util.math.Vec3d up) {
         bindOwner(player);
 		ATT.setForwardUp(forward, up);
+        // Do not replay pre-crossing steering or time spent in the old view.
+        PITCH.clear();
+        YAW.clear();
+        rollVel = 0;
+        lastIntegrateNs = 0;
 		primed = true;
 		DescentCamera.clear();
 		applyToPlayer(player);
@@ -74,7 +78,8 @@ public final class ShipAttitudeClient {
 	public static void clear() {
         owner.clear();ownerWorld.clear();
 		primed = false;
-		turnPitch = turnYaw = angPitch = angYaw = 0;
+		PITCH.clear();
+		YAW.clear();
 		rollVel = 0;
 		rollInput = 0;
 		lastIntegrateNs = 0;
@@ -86,30 +91,13 @@ public final class ShipAttitudeClient {
 		rollInput = MathHelper.clamp(input, -1f, 1f);
 	}
 
-	/**
-	 * Mouse deltas once per render frame (Mouse.updateMouse → changeLookDirection).
-	 * FrameTime-scaled Lerp rates match GMod CreateMove.
-	 */
-	public static void applyMouse(ClientPlayerEntity player, double cursorDeltaX, double cursorDeltaY) {
-		if (!primed||!owns(player)) resetFromPlayer(player);
-		float dt = frameDt();
-		double gain = 0.15 * com.terminaldetector.drmd.client.config.DescentConfig.lookGain;
-		float targetYaw = (float) (-cursorDeltaX * gain);
-		float targetPitch = (float) (-cursorDeltaY * gain);
-
-		float turnK = MathHelper.clamp(8f * dt, 0f, 1f);
-		turnYaw = MathHelper.lerp(turnK, turnYaw, targetYaw);
-		turnPitch = MathHelper.lerp(turnK, turnPitch, targetPitch);
-
-		float angDamp = DescentClientState.flightAssist ? 5f : 2f;
-		float angK = MathHelper.clamp(angDamp * dt, 0f, 1f);
-		angYaw = MathHelper.lerp(angK, angYaw, turnYaw);
-		angPitch = MathHelper.lerp(angK, angPitch, turnPitch);
-
-		// Local-axis yaw then pitch: no world-up reference anywhere in the input path, so the nose
-		// crosses straight up / straight down without gimbal lock, exactly like Descent.
-		ATT.yawLocal(angYaw);
-		ATT.pitchLocal(angPitch);
+    /** Integrate physical angles on the mouse clock, independent of simulation ticks. */
+    public static void applyMouse(ClientPlayerEntity player, double cursorDeltaX, double cursorDeltaY,
+                                  double seconds) {
+        if (!primed || !owns(player)) resetFromPlayer(player);
+        double gain = -.15 * com.terminaldetector.drmd.client.config.DescentConfig.lookGain;
+        ATT.yawLocal(YAW.angle(cursorDeltaX * gain, seconds, DescentClientState.flightAssist));
+        ATT.pitchLocal(PITCH.angle(cursorDeltaY * gain, seconds, DescentClientState.flightAssist));
 		applyToPlayer(player);
 	}
 
@@ -131,6 +119,7 @@ public final class ShipAttitudeClient {
 			dt = (now - lastIntegrateNs) * 1e-9f;
 		}
 		lastIntegrateNs = now;
+        if (MinecraftClient.getInstance().isPaused()) return;
 		dt = MathHelper.clamp(dt, 0f, 0.1f);
 		if (dt < 1e-5f) return;
 
@@ -138,14 +127,14 @@ public final class ShipAttitudeClient {
 				? com.terminaldetector.drmd.client.config.DescentConfig.rollRate
 				: ROLL_SPEED;
 		float target = rollInput * rate;
-		rollVel = MathHelper.lerp(MathHelper.clamp(5f * dt, 0f, 1f), rollVel, target);
-		if (Math.abs(rollVel) > 0.01f) {
-			ATT.rollLocal(rollVel * dt);
-		}
+        double blend = FlightLens.rollBlend(dt);
+        double angle = FlightLens.rollAngle(rollVel, target, dt, blend);
+        rollVel += (float)((target - rollVel) * blend);
+        if (Math.abs(angle) > 1e-7) ATT.rollLocal(angle);
 
 		if (DescentCamera.isLeveling()) {
-			ATT.rollLocal(-ATT.bankDegrees() * MathHelper.clamp(12f * dt, 0f, 1f));
-			decayRollVel(MathHelper.clamp(12f * dt, 0f, 1f));
+			ATT.rollLocal(-ATT.bankDegrees() * (float)-Math.expm1(-12 * dt));
+			decayRollVel((float)-Math.expm1(-12 * dt));
 			if (Math.abs(ATT.bankDegrees()) < 0.35f) {
 				ATT.levelRoll();
 				zeroRollVel();

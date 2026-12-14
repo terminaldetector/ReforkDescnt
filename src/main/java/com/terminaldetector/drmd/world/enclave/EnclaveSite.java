@@ -86,7 +86,18 @@ public final class EnclaveSite {
 				base.hostility, "enclave.drmd." + prefer.id + "." + rng.nextInt(4));
 	}
 
-	public NbtCompound save() {
+	private static final String WORKSHOP = "enclave.drmd.babel.workshop";
+
+    /** All three linked contacts use the market cell, including hand-built replica maps. */
+    static EnclaveSite workshop(long seed,BlockPos market) {
+        var district=generate(seed,market);
+        return new EnclaveSite(district.seed,market,EnclaveOrigin.ENGINEERS,MachineAttitude.USE,
+                3,3,1,WORKSHOP);
+    }
+
+    boolean isWorkshop(){return WORKSHOP.equals(nameKey);}
+
+    public NbtCompound save() {
 		NbtCompound tag = new NbtCompound();
 		tag.putLong("seed", seed);
 		tag.putInt("x", anchor.getX());

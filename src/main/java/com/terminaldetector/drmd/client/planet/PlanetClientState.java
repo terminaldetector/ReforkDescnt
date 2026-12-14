@@ -50,6 +50,12 @@ public final class PlanetClientState {
 	private volatile PlanetSurfaceMesh mesh;
 	/** The data under the field changed, so rebuild even if the geometry still fits the eye. */
 	private volatile boolean dirty;
+    // Guarded by this. Empty generations never retain a reference to previous meshes.
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet changedTiles =
+            new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+    private boolean fullRefresh = true;
+
+    int session() { return worldEpoch.get(); }
 	/**
 	 * Bumped whenever the data changes. A build carries the value it started with and publishes only
 	 * if it still matches — otherwise it finished describing a world that has moved on, and
@@ -138,6 +144,8 @@ public final class PlanetClientState {
 	 * next frame ask for a new one.
 	 */
 	private void invalidate() {
+        fullRefresh = true;
+        changedTiles.clear();
 		dirty = true;
 		generation.incrementAndGet();
 	}
@@ -152,10 +160,40 @@ public final class PlanetClientState {
 		// copy survived eviction. Keep packet order aligned without a redundant build.
 		observed.put(key, section);
 		if (unchanged) return;
-		recent.received(key, section);
-		if (EarthSurfaceWindow.contains(key)) earthRevision++;
-		invalidate();
+		long evicted = recent.received(key, section);
+        if (EarthSurfaceWindow.contains(key)) earthRevision++;
+        if (!fullRefresh) {
+            // External consumers (maps, Earth) still see this revision. If no build
+            // is in flight the current mesh tells us exactly which pitches matter.
+            if (!building.get() && mesh != null && !touchesMesh(key)
+                    && (evicted == Long.MIN_VALUE || !touchesMesh(evicted))) {
+                generation.incrementAndGet();
+                return;
+            }
+            changedTiles.add(key);
+            // Expiry of a local projection reveals its authoritative parent again.
+            if (evicted != Long.MIN_VALUE) changedTiles.add(evicted);
+            if (changedTiles.size() > 192) {
+                invalidate();
+                return;
+            }
+        }
+        dirty = true;
+        generation.incrementAndGet();
 	}
+
+    private boolean touchesMesh(long key) {
+        for (var patch : mesh.patches) if (patch.affected(key)) return true;
+        // Landmark bases also consult L0, even if their enclosing ring is coarse.
+        if (SectionKey.level(key) == 0 && !landmarks.isEmpty()) {
+            int sx = SectionKey.sectionX(key), sz = SectionKey.sectionZ(key);
+            for (var mark : landmarks) {
+                if (SectionKey.sectionOf(mark.x(),0) == sx && SectionKey.sectionOf(mark.z(),0) == sz)
+                    return true;
+            }
+        }
+        return false;
+    }
 
 	/**
 	 * Observed height at a position, or {@link SurfaceSection#NO_HEIGHT} where nothing was ever
@@ -254,7 +292,10 @@ public final class PlanetClientState {
 								   boolean observedOnly) {
 		PlanetSurfaceMesh current = mesh;
 		if (current != null && current.observedOnly != observedOnly) current = null;
-		if (current == null || dirty || current.stale(camX, eyeY, camZ, inner, reach)) {
+		// Apply backpressure until the frame finishes accepting this field. Otherwise
+        // packets arriving during a slow upload would restart it from page zero forever.
+        if (current != null && HorizonVertexBuffer.uploading(current)) return current;
+        if (current == null || dirty || current.stale(camX, eyeY, camZ, inner, reach)) {
 			requestBuild(camX, eyeY, camZ, inner, reach, observedOnly);
 		}
 		return current;
@@ -275,23 +316,32 @@ public final class PlanetClientState {
 		int startedGeneration = generation.get();
         int startedWorld = worldEpoch.get();
 		long seedNow = seed;
+        var last = mesh;
+        var base = !fullRefresh && last != null && last.observedOnly == observedOnly &&
+                !last.stale(camX, eyeY, camZ, inner, reach) ? last : null;
+        long[] edits = base == null ? null : changedTiles.toLongArray();
+        double bx = base == null ? camX : base.originX;
+        double by = base == null ? eyeY : base.originY;
+        double bz = base == null ? camZ : base.originZ;
 		// Snapshot rather than share: both are read on the worker while the network thread may be
 		// writing them. scars is a concurrent set, so copyOf sees a consistent-enough view; landmarks
 		// is already immutable and only ever replaced wholesale.
 		Set<Long> scarsNow = Set.copyOf(scars);
-		List<HorizonLandmark> marksNow = nearestLandmarks(camX, eyeY, camZ);
+		List<HorizonLandmark> marksNow = nearestLandmarks(bx, by, bz);
 
 		BUILDER.execute(() -> {
 			try {
 				long startedNanos = System.nanoTime();
 				PlanetSurfaceMesh built = PlanetSurfaceMesh.build(
-						seedNow, camX, eyeY, camZ, inner, reach, scarsNow, marksNow, observedOnly);
+						seedNow, bx, by, bz, inner, reach, scarsNow, marksNow, observedOnly, base, edits);
 				recordBuild(built, (System.nanoTime() - startedNanos) / 1_000_000L, camX, eyeY, camZ);
 
 				synchronized(PlanetClientState.this) {
                     if(worldEpoch.get()==startedWorld && hasSeed) {
                         if (generation.get() == startedGeneration) {
                             mesh = built;
+                            changedTiles.clear();
+                            fullRefresh = false;
                             dirty = false;
                         }
                     }

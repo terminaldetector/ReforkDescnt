@@ -42,6 +42,38 @@ class StationTraceTest {
         assertThrows(IllegalArgumentException.class,()->new StationPose(dimension,Optional.empty(),parts,16));
     }
 
+    @Test void ruinsAndMajorFragmentsReuseAnalyticMeshesWithoutClashingWithTheDock() {
+        var parts=new ArrayList<StationTrace>();
+        var sector=OrbitalBeltSector.LASER_DOCK;
+        var frame=new BeltStationFrame(6,sector.poseAt(1,6));
+        var slots=new java.util.HashSet<Integer>();
+        for(int member=-1;member<=sector.maxMember();member++)
+            if (member<=0 || member>BeltArcMember.COUNT)
+                parts.add(new StationTrace(new UUID(0,member),member,frame,-1));
+        for(var node:OrbitalBeltSector.values()) {
+            if(node==sector)continue;
+            var receipt=new StationTrace(new UUID(1,node.ordinal()),StationTrace.ruinMember(node,0),frame,-1);
+            assertEquals(node.ordinal(),receipt.ruinMesh());
+            assertTrue(slots.add(receipt.ruinMesh()));
+            parts.add(receipt);
+        }
+        for(var fragment:CitadelFragment.ALL){
+            var receipt=new StationTrace(new UUID(2,fragment.ordinal()),
+                    StationTrace.ruinMember(fragment.sector,fragment.member),frame,-1);
+            assertEquals(fragment.mesh(),receipt.ruinMesh());
+            assertTrue(slots.add(receipt.ruinMesh()));
+            parts.add(receipt);
+        }
+        assertEquals(StationTrace.LIMIT,parts.size());
+        var packet=new StationPose(Identifier.ofVanilla("overworld"),Optional.of(frame),parts,0);
+        var buf=new RegistryByteBuf(Unpooled.buffer(),DynamicRegistryManager.EMPTY);
+        try {
+            StationPose.CODEC.encode(buf,packet);
+            assertEquals(packet,StationPose.CODEC.decode(buf));
+            assertFalse(buf.isReadable());
+        } finally {buf.release();}
+    }
+
     @Test void unloadedBodyKeepsItsLastMaterialOriginAndStopsDrifting() {
         var frame=new BeltStationFrame(600,OrbitalBeltSector.LASER_DOCK.poseAt(728,600));
         var tag=new NbtCompound();

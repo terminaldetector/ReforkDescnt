@@ -38,7 +38,7 @@ public final class BombardVillageGoal extends Goal {
 
 	@Override
 	public boolean canStart() {
-		if(!currentFrame())return false;
+		if(!currentFrame()||!drone.canOperate())return false;
 		if (!drone.getRole().villageBomber) return false;
 		if (bombCooldown > 0) {
 			bombCooldown--;
@@ -58,7 +58,7 @@ public final class BombardVillageGoal extends Goal {
 
 	@Override
 	public boolean shouldContinue() {
-		return currentFrame()&&drone.getRole().villageBomber && villageAim != null && bombCooldown <= 0;
+		return currentFrame()&&drone.canOperate()&&drone.getRole().villageBomber && villageAim != null && bombCooldown <= 0;
 	}
 
 	@Override
@@ -68,7 +68,7 @@ public final class BombardVillageGoal extends Goal {
 
 	@Override
 	public void tick() {
-		if(!currentFrame())return;
+		if(!currentFrame()||!drone.canOperate())return;
 		if (villageAim == null) return;
 		if (--repathTicks <= 0) {
 			repathTicks = 40;
@@ -86,7 +86,7 @@ public final class BombardVillageGoal extends Goal {
 		desire = desire.add(DroneSwarmAi.compute(drone, drone.getTarget()).multiply(0.55));
 		if (desire.lengthSquared() > 1e-6) desire = desire.normalize();
 
-		double maxSpd = DescentMod.su(drone.getRole().speed) * 0.85;
+		double maxSpd = DescentMod.su(drone.getRole().speed) * 0.85 * drone.thrustFactor();
 		drone.setVelocity(desire.multiply(maxSpd / 20.0));
 		drone.velocityModified = true;
 		FlightAttitude.steer(drone, drone.getVelocity(), 7f, 1f / 20f);

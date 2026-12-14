@@ -244,6 +244,7 @@ public final class HybridMesh {
     }
     /** Nonlinear cross-sections need their shared cell bounds, rather than one corner-only box. */
     public boolean axisAware(){return axisAware;}
+    long occupancy() { return self.mask; }
 
     /** Both sides of a block seam use the same incident cells and union field. Untouched engineered anchors remain sharp. */
     private Point thermalVertex(Point p,int x,int y,int z){
@@ -262,7 +263,6 @@ public final class HybridMesh {
     private Point cavityOffset(int x,int y,int z) {
         int solid=0;boolean damaged=false;
         double smoothing = 0;
-        int occupiedCells = 0;
         for(int dy=0;dy<2;dy++)for(int dz=0;dz<2;dz++)for(int dx=0;dx<2;dx++) {
             int qx=x+dx-1,qy=y+dy-1,qz=z+dz-1;
             var block=neighbours.at(Math.floorDiv(qx,4),Math.floorDiv(qy,4),Math.floorDiv(qz,4));
@@ -272,21 +272,13 @@ public final class HybridMesh {
             if (MicroGrid.get(block.mask, qx&3, qy&3, qz&3)) {
                 solid |= 1 << index;
                 smoothing += block.relief.smoothing();
-                occupiedCells++;
             }
         }
-        if(!damaged || occupiedCells == 0)return ZERO;
-        int a=0, b=0, c=0, count=0;
-        for(int dy=0;dy<2;dy++)for(int dz=0;dz<2;dz++)for(int dx=0;dx<2;dx++) {
-            int i=(dy*2+dz)*2+dx;
-            int bit=(solid>>i)&1;
-            if(dx==0 && bit!=((solid>>(i+1))&1)){b+=2*dy-1;c+=2*dz-1;count++;}
-            if(dy==0 && bit!=((solid>>(i+4))&1)){a+=2*dx-1;c+=2*dz-1;count++;}
-            if(dz==0 && bit!=((solid>>(i+2))&1)){a+=2*dx-1;b+=2*dy-1;count++;}
-        }
-        if (count==0 || (a|b|c)==0) return ZERO;
-        double scale=.1875 * MicroGrid.CELL_SIZE * smoothing / (occupiedCells * count);
-        return new Point(a*scale,b*scale,c*scale);
+        if(!damaged || solid == 0)return ZERO;
+        Corner corner = CORNERS[solid];
+        if (corner.divisor == 0 || (corner.x | corner.y | corner.z) == 0) return ZERO;
+        double scale=.1875 * MicroGrid.CELL_SIZE * smoothing / corner.divisor;
+        return new Point(corner.x*scale,corner.y*scale,corner.z*scale);
     }
 
     // Topology is independent of material. Compute the edge crossings and

@@ -2,6 +2,9 @@ package com.terminaldetector.drmd.world.contraption;
 
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.nbt.NbtList;
+import java.util.function.Predicate;
 import java.util.BitSet;
 import java.util.LinkedHashMap;
 
@@ -19,6 +22,61 @@ final class SupportOverflow {
     }
 
     boolean isEmpty() { return sections.isEmpty(); }
+
+    boolean contains(BlockPos p) {
+        if (sections.isEmpty()) return false;
+        var bits = sections.get(cube(p));
+        return bits != null && bits.get(index(p));
+    }
+
+    void removeAll(SupportOverflow visited) {
+        if (sections.isEmpty()) return;
+        visited.sections.forEach((key, drop) -> {
+            var bits = sections.get(key);
+            if (bits != null) {
+                bits.andNot(drop);
+                if (bits.isEmpty()) sections.remove(key);
+            }
+        });
+    }
+
+    boolean allLoaded(Predicate<D6ChunkPos> loaded) {
+        for (var key : sections.keySet()) if (!loaded.test(key)) return false;
+        return true;
+    }
+
+    /** Save independent explicit XYZ sections. Neither HUGE nor vanilla packing can
+     * truncate a height here. The pending coordinates confer no right to remove cells. */
+    NbtList snapshot() {
+        var list = new NbtList();
+        sections.forEach((key, bits) -> {
+            var tag = new NbtCompound();
+            tag.putInt("x", key.x());
+            tag.putInt("y", key.y());
+            tag.putInt("z", key.z());
+            tag.putLongArray("pending", bits.toLongArray());
+            list.add(tag);
+        });
+        return list;
+    }
+
+    void restore(NbtList entries) {
+        for (int i=0; i<entries.size(); i++) {
+            var t = entries.getCompound(i);
+            if (!coordinate(t,"x") || !coordinate(t,"y") || !coordinate(t,"z")) continue;
+            var words = t.getLongArray("pending");
+            if (words.length == 0 || words.length > 64) continue;
+            var bits = BitSet.valueOf(words);
+            if (bits.isEmpty()) continue;
+            var key = new D6ChunkPos(t.getInt("x"), t.getInt("y"), t.getInt("z"));
+            sections.computeIfAbsent(key, ignored -> new BitSet()).or(bits);
+        }
+    }
+
+    private static boolean coordinate(NbtCompound t, String key) {
+        return t.contains(key, net.minecraft.nbt.NbtElement.INT_TYPE)
+                && t.getInt(key) >= (Integer.MIN_VALUE >> 4) && t.getInt(key) <= (Integer.MAX_VALUE >> 4);
+    }
 
     void add(BlockPos p) {
         sections.computeIfAbsent(cube(p), ignored -> new BitSet()).set(index(p));

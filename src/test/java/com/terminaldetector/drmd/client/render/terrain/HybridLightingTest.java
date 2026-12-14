@@ -18,7 +18,7 @@ class HybridLightingTest {
 
     @Test void quarterPatchesOnAllOneStepLedgesKeepBothTriangleNormals() {
         var earth=new HybridMesh.Block(-1,true,false,true);
-        int packed=0, split=0;
+        int packed=0, split=0, smooth=0;
         for (int mask=0;mask<256;mask++) {
             var blocks=new ArrayList<HybridMesh.Block>(27);
             int bit=1;
@@ -40,10 +40,19 @@ class HybridLightingTest {
                     assertEquals(first.x(),second.x(),0);
                     assertEquals(first.y(),second.y(),0);
                     assertEquals(first.z(),second.z(),0);
+                } else if (HybridLighting.sharesSmoothDiagonal(face)) {
+                    smooth++;
+                    for (var v : java.util.List.of(0,2,3)) {
+                        var n=face.vertices().get(v).normal();
+                        for (var a:java.util.List.of(area(face,1,2),area(face,2,3))) {
+                            assertTrue(a.x()*n.x()+a.y()*n.y()+a.z()*n.z() >
+                                    .15*Math.sqrt(a.x()*a.x()+a.y()*a.y()+a.z()*a.z()));
+                        }
+                    }
                 } else split++;
             }
         }
-        assertTrue(packed>0 && split>0);
+        assertTrue(packed>0 && smooth>0 && split>0);
     }
 
     @Test void diagonalReusesOnlyPositionTextureAndLightAtEveryStride() {

@@ -112,12 +112,28 @@ final class EnclaveContact {
         var owner=player.getUuid();
         var rep=memory.getRep(owner,site.origin);
         var npc=speaker(world,player,pos,site);
+        boolean workshop=site.isWorkshop();
+        if(workshop && !pos.equals(site.anchor)) {
+            // The maintenance console accepts field repairs even from an unwelcome visitor.
+            if(!WorkshopContact.inspect(world,player,pos,memory,npc.role(),npc.id()))return;
+            rep=memory.getRep(owner,site.origin);
+        }
         if(!canShare(rep,site.hostility)){
             say(player,npc,text("refusal"));return;
         }
         int points=service(site.resourcePressure,site.techLevel,npc.role()==Role.SMITH);
         var tool=player.getOffHandStack();
         var payment=player.getMainHandStack();
+        if(workshop) {
+            if(pos.equals(site.anchor))WorkshopContact.inspect(world,player,pos,memory,npc.role(),npc.id());
+            if(!memory.workshop.operating()) points=0;
+            else if(!memory.workshop.local()) points/=2;
+            if(payment.isOf(Items.EMERALD) && tool.isEmpty()){
+                WorkshopContact.buy(world,player,site,memory);
+                stock(player,memory,site);
+                return;
+            }
+        }
         boolean repairs=tool.getCount()==1 && tool.isDamaged() && tool.isDamageable();
         if(payment.isOf(Items.RAW_IRON) && tool.isEmpty()){
             if(points==0){say(player,npc,text("no_stock"));return;}

@@ -16,7 +16,7 @@ import net.minecraft.util.Identifier;
 
 public class DroneRenderer extends MobEntityRenderer<DroneEntity, DescentDroneModel<DroneEntity>> {
 	public static final EntityModelLayer LAYER = new EntityModelLayer(Identifier.of(DescentMod.MOD_ID, "drone"), "main");
-	private static final Identifier TEXTURE = Identifier.of(DescentMod.MOD_ID, "textures/entity/drone.png");
+	private static final Identifier TEXTURE = DronePanels.SKIN;
 	private final DescentDroneModel<DroneEntity> nativeModel,coarseModel;
 
 	public DroneRenderer(EntityRendererFactory.Context ctx) {
@@ -32,13 +32,25 @@ public class DroneRenderer extends MobEntityRenderer<DroneEntity, DescentDroneMo
 		var previous=model;
 		try {
 			model=com.terminaldetector.drmd.client.presentation.Ps1WorldAssets.coarse()?coarseModel:nativeModel;
-			matrices.scale(1.2f, 1.2f, 1.2f);
+			model.detail(model==nativeModel && com.terminaldetector.drmd.ai.DroneFlightDetail
+                    .showSmallHullDetails(dispatcher.getSquaredDistanceToCamera(entity)));
 			super.render(entity, yaw, tickDelta, matrices, consumers, light);
 		} finally {model=previous;matrices.pop();}
 	}
 
-	@Override
-	protected RenderLayer getRenderLayer(DroneEntity entity, boolean showBody, boolean translucent, boolean outline) {
+    @Override protected void setupTransforms(DroneEntity drone,MatrixStack stack,float age,float yaw,float delta,float scale){
+        // The vanilla renderer already applies the entity scale before setupTransforms.
+        stack.translate(0,.45,0);
+        super.setupTransforms(drone,stack,age,yaw,delta,scale);
+    }
+    @Override protected void scale(DroneEntity drone,MatrixStack stack,float delta){
+        // Convert vanilla standing coordinates after the common bank/pitch mixin.
+        stack.scale(1,-1,-1);
+        stack.translate(0,1.501f,0);
+    }
+
+    @Override
+    protected RenderLayer getRenderLayer(DroneEntity entity, boolean showBody, boolean translucent, boolean outline) {
 		return Ps1BodyGeometryLayer.selectMob(super.getRenderLayer(entity, showBody, translucent, outline), TEXTURE);
 	}
 

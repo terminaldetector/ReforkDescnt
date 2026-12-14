@@ -11,7 +11,12 @@ import com.terminaldetector.drmd.physics.collision.OrientedBox;
 import com.terminaldetector.drmd.physics.PhysicsProfileState;
 import com.terminaldetector.drmd.world.DrmdServerConfig;
 import com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem;
-import com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingBlock;
+import net.minecraft.block.enums.BlockFace;
+import net.minecraft.block.enums.SlabType;
+import net.minecraft.block.enums.StairShape;
+import net.minecraft.state.property.Properties;
+import net.minecraft.util.BlockRotation;
+import net.minecraft.util.math.Direction;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlAARotation;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
@@ -56,13 +61,72 @@ final class BodyLanding {
         }
 
         private Destination destination(BlockBodyEntity.Cell cell) {
-            var material = cell.state();
-            if (material.getBlock() instanceof MechanicalBearingBlock) {
-                var facing = MechanicalBearingBlock.FACING;
-                material = material.with(facing, turn.transformDirection(material.get(facing)));
-            }
+            var material = landingState(cell.state(), turn);
             return new Destination(at(cell.pos()), material, cell.cut() == null ? null : rotate(cell.cut(), turn));
         }
+    }
+
+    /** The block palette and occupancy must undergo the same proper rotation.
+     * Reject placements the vanilla palette cannot express before the first write. */
+    static BlockState landingState(BlockState state, ImmPtlAARotation turn) {
+        if (turn == ImmPtlAARotation.IDENTITY) return state;
+        if (state.contains(Properties.FACING))
+            return state.with(Properties.FACING,turn.transformDirection(state.get(Properties.FACING)));
+        if (state.contains(Properties.AXIS)) {
+            var axis = switch (state.get(Properties.AXIS)) {
+                case X -> turn.transformedX;
+                case Y -> turn.transformedY;
+                case Z -> turn.transformedZ;
+            };
+            return state.with(Properties.AXIS, axis.getAxis());
+        }
+        if (state.isOf(Blocks.LEVER)) {
+            var tangent = turn.transformDirection(state.get(Properties.HORIZONTAL_FACING));
+            var normal = switch (state.get(Properties.BLOCK_FACE)) {
+                case FLOOR -> turn.transformedY;
+                case CEILING -> turn.transformedY.getOpposite();
+                case WALL -> tangent;
+            };
+            var face = normal==Direction.UP ? BlockFace.FLOOR : normal==Direction.DOWN ? BlockFace.CEILING : BlockFace.WALL;
+            return state.with(Properties.BLOCK_FACE,face).with(Properties.HORIZONTAL_FACING,
+                    face==BlockFace.WALL ? normal : tangent.getAxis().isHorizontal() ? tangent : turn.transformedY);
+        }
+        if (turn.transformedY==Direction.UP) {
+            // Vanilla handles connective masks (fences, walls and panes) and the
+            // facing of horizontal mechanisms. East goes to south clockwise.
+            return state.rotate(switch (turn.transformedX) {
+                case SOUTH -> BlockRotation.CLOCKWISE_90;
+                case WEST -> BlockRotation.CLOCKWISE_180;
+                case NORTH -> BlockRotation.COUNTERCLOCKWISE_90;
+                default -> BlockRotation.NONE;
+            });
+        }
+        if (state.contains(Properties.SLAB_TYPE)) {
+            if (state.get(Properties.SLAB_TYPE)==SlabType.DOUBLE) return state;
+            if (turn.transformedY!=Direction.DOWN) throw new IllegalArgumentException("Vertical slab has no world state");
+            return state.with(Properties.SLAB_TYPE,state.get(Properties.SLAB_TYPE)==SlabType.TOP?SlabType.BOTTOM:SlabType.TOP);
+        }
+        boolean door=BodyLocalDoors.supports(state), hatch=BodyLocalHatches.supports(state);
+        boolean stairs=state.getBlock() instanceof net.minecraft.block.StairsBlock;
+        if (door || hatch || stairs) {
+            if (turn.transformedY!=Direction.DOWN)
+                throw new IllegalArgumentException("Align the local up axis before landing this mechanism");
+            var next=state.with(Properties.HORIZONTAL_FACING,turn.transformDirection(state.get(Properties.HORIZONTAL_FACING)));
+            // Turning local up over also reverses left and right in the floor plane.
+            if (door) return next.cycle(Properties.DOUBLE_BLOCK_HALF).cycle(Properties.DOOR_HINGE);
+            next=next.cycle(Properties.BLOCK_HALF);
+            if (!stairs) return next;
+            return next.with(Properties.STAIR_SHAPE, switch (state.get(Properties.STAIR_SHAPE)) {
+                case INNER_LEFT -> StairShape.INNER_RIGHT;
+                case INNER_RIGHT -> StairShape.INNER_LEFT;
+                case OUTER_LEFT -> StairShape.OUTER_RIGHT;
+                case OUTER_RIGHT -> StairShape.OUTER_LEFT;
+                case STRAIGHT -> StairShape.STRAIGHT;
+            });
+        }
+        if (state.contains(Properties.HORIZONTAL_FACING) || StructuralMaterials.authoredPartial(state))
+            throw new IllegalArgumentException("This block requires an upright landing");
+        return state;
     }
 
     // A signed permutation maps each quarter-cell centre to another centre exactly.
@@ -110,18 +174,54 @@ final class BodyLanding {
 
     /** Extra rules for an empty-hand placement. Ordinary release always keeps the moving actor. */
     static boolean maySetDown(ServerPlayerEntity player, BlockBodyEntity body) {
-        if (body.cells().size() != 1 || body.cells().getFirst().cut() == null) return false;
-        var target = Grid.nearest(body).destination(body.cells().getFirst());
+        if (!FragmentCarry.candidate(body)) return false;
+        var grid = Grid.nearest(body);
         var world = player.getServerWorld();
-        var pos = target.pos();
         double reach = Math.min(6, player.getBlockInteractionRange());
-        if (player.getEyePos().squaredDistanceTo(Vec3d.ofCenter(pos)) > reach*reach
-                || !WorldEditSafety.mayChange(world, pos, player)
-                || !world.getBlockState(pos).isAir()
-                || !BodySpatialIndex.otherEntities(world, body, new Box(pos).contract(1e-6),
-                        entity -> entity.isAlive() && !entity.isSpectator()).isEmpty()) return false;
-
-        return supportAt(world, target);
+        var placements = new ArrayList<Destination>();
+        for (var cell : body.cells()) {
+            if (body.materialDamage(cell.pos())!=0) return false;
+            // A whole rigid block may be stacked just like a carved one. Never
+            // replace a plant, fluid, active machine or moving joint with a cube.
+            if (cell.cut()==null && (StructuralMaterials.stemFamily(cell.state())!=null
+                    || BlastStructuralCollapse.partialMaterial(cell.state())
+                    || !cell.state().isFullCube(net.minecraft.world.EmptyBlockView.INSTANCE,BlockPos.ORIGIN)))
+                return false;
+            Destination target;
+            try { target = grid.destination(cell); }
+            catch (IllegalArgumentException cannotTurn) { return false; }
+            var pos = target.pos();
+            if (player.getEyePos().squaredDistanceTo(Vec3d.ofCenter(pos)) > reach*reach
+                    || !WorldEditSafety.mayChange(world, pos, player)
+                    || !world.getBlockState(pos).isAir()
+                    || !BodySpatialIndex.otherEntities(world, body, new Box(pos).contract(1e-6),
+                            entity -> entity.isAlive() && !entity.isSpectator()).isEmpty()) return false;
+            // Two islands sharing a grid cell cannot carry each other across a void.
+            for (var island : BodyCutTopology.islands(target.cut()))
+                placements.add(island==target.cut() ? target : new Destination(pos,target.material(),island));
+        }
+        // Require a real path from every snapped piece to a supported cell.
+        // Check the rotated masks, not the old body envelope.
+        var connected = new java.util.ArrayDeque<Destination>();
+        placements.removeIf(target -> {
+            if (!supportAt(world,target)) return false;
+            connected.add(target);
+            return true;
+        });
+        var contacts = new BlastStructuralCollapse.Contacts();
+        while (!connected.isEmpty() && !placements.isEmpty()) {
+            var a = connected.removeFirst();
+            for (var it=placements.iterator(); it.hasNext();) {
+                var b=it.next();
+                var offset=b.pos().subtract(a.pos());
+                if (Math.abs(offset.getX())+Math.abs(offset.getY())+Math.abs(offset.getZ())!=1
+                        || !contacts.touching(a.material(),a.cut(),b.material(),b.cut(),
+                                offset.getX(),offset.getY(),offset.getZ())) continue;
+                connected.add(b);
+                it.remove();
+            }
+        }
+        return placements.isEmpty();
     }
 
     private static boolean supportAt(ServerWorld world, Destination target) {
@@ -130,13 +230,14 @@ final class BodyLanding {
         // Both pieces must meet at the same part of the horizontal boundary.
         var below = pos.down();
         if (world.isOutOfHeightLimit(below) || !WorldEditSafety.neighbourhoodLoaded(world, below)) return false;
+        long mask = target.cut()==null ? MicroGrid.FULL : target.cut().mask();
         var substrate = world.getBlockState(below);
         if (substrate.isAir()) return false;
         if (substrate.getBlock() instanceof CarvedBlock) {
             if (!(world.getBlockEntity(below) instanceof CarvedBlockEntity piece)
                     || piece.getCachedState() != substrate || piece.isRemoved() || piece.thermalReadOnly()) return false;
             if (BlockBodyEntity.supportsCarved(piece)) {
-                return MasonryContact.bonded(target.cut().mask(), piece.mask(), 0, -1, 0,
+                return MasonryContact.bonded(mask, piece.mask(), 0, -1, 0,
                         CarvedBlock.materialProfile(target.material()), target.material().isOf(piece.source().getBlock()));
             }
         }
@@ -149,7 +250,7 @@ final class BodyLanding {
                     target.cut(), substrate, null, 0, -1, 0);
         }
         var support = substrate.getCollisionShape(world, below);
-        return supported(target.cut().mask(), support.getBoundingBoxes(),
+        return supported(mask, support.getBoundingBoxes(),
                 CarvedBlock.materialProfile(target.material()),
                 target.material().isOf(OrganicMaterials.materialSource(substrate).getBlock()));
     }
@@ -315,6 +416,9 @@ final class BodyLanding {
             if (world.isOutOfHeightLimit(p) || !world.getWorldBorder().contains(p)
                     || access.readIfLoaded(p).filter(BlockState::isAir).isEmpty())
                 throw new IllegalArgumentException("Landing obstructed at " + p);
+            if ((BodyLocalDoors.supports(target.material()) || target.material().isOf(Blocks.LEVER))
+                    && !WorldEditSafety.neighbourhoodLoaded(world, p))
+                throw new IllegalArgumentException("Missing mechanism support at " + p);
             targets.add(target);
         }
 
@@ -336,9 +440,16 @@ final class BodyLanding {
                     throw new IllegalStateException("Rubble owner changed at " + p);
             }
             if (body.isRemoved()) throw new IllegalStateException("Body removed during landing");
-            for (var target : targets)
+            for (var target : targets) {
                 if (!target.matches(world, access))
                     throw new IllegalStateException("Landing changed before publication at " + target.pos());
+                // Both halves and every real mounting face now exist, with neighbour
+                // notifications still suppressed. A refused landing rolls back all cells.
+                var state=target.material();
+                if ((BodyLocalDoors.supports(state) || state.isOf(Blocks.LEVER))
+                        && !state.canPlaceAt(world,target.pos()))
+                    throw new IllegalArgumentException("Unsupported landing mechanism at " + target.pos());
+            }
         } catch (RuntimeException failure) {
             // Never clear a replacement placed by a machine during a landing callback.
             for (int i=attempted-1; i>=0; i--) {

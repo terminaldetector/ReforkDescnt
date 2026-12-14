@@ -1,6 +1,10 @@
 package com.terminaldetector.drmd.world.subspace;
 
 import com.terminaldetector.drmd.DescentPlayerData;
+import net.minecraft.command.argument.EntityArgumentType;
+import net.minecraft.command.argument.IdentifierArgumentType;
+import net.minecraft.server.command.ServerCommandSource;
+import net.minecraft.util.Identifier;
 import com.terminaldetector.drmd.entity.ModBlocks;
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.entity.mob.SubspaceFormEntity;
@@ -12,6 +16,8 @@ import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlockEntity;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
+import com.terminaldetector.drmd.world.level.ArchonReactor;
+import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import net.minecraft.block.Block;
 import net.minecraft.util.math.Box;
 import net.minecraft.command.argument.BlockPosArgumentType;
@@ -47,6 +53,36 @@ public final class SubspaceSystem extends PersistentState {
     private int variant=-1;
     // Keep the material of interrupted Sol 24 builds, including walls already half built.
     private boolean cubeWalls;
+    // Existing worlds are free-play unless an operator explicitly selects the lunar scenario.
+    private boolean campaign;
+    final CampaignFinale finale=new CampaignFinale();
+    boolean campaign(){return campaign && unsupported==null;}
+
+    public static boolean activeCampaign(ServerWorld world) {
+        return World.OVERWORLD.equals(world.getRegistryKey()) && get(world).campaign();
+    }
+
+    public static boolean lostEarth(ServerWorld world){
+        if(!World.OVERWORLD.equals(world.getRegistryKey()))return false;
+        var s=get(world);
+        return s.campaign() && s.finale.lost();
+    }
+
+    public static boolean liberated(ServerWorld world){
+        if(!World.OVERWORLD.equals(world.getRegistryKey()))return false;
+        var s=get(world);
+        return s.campaign() && s.finale.finished() && !s.finale.lost();
+    }
+
+    public static boolean pushOutcome(ServerPlayerEntity player){
+        var world=player.getServerWorld();
+        if(!activeCampaign(world))return false;
+        var s=get(world);
+        s.finale.send(player);
+        return true;
+    }
+    private UUID lunarIncident;
+    private transient ArchonReactor.Failure failure;
     private boolean shortcutInstalled;
 
     private List<Cell> plan(){return variant<0?legacyCells():cells();}
@@ -99,7 +135,7 @@ public final class SubspaceSystem extends PersistentState {
     private NbtCompound unsupported;
     private long retryAt;
 
-    private static SubspaceSystem get(ServerWorld world) {
+    static SubspaceSystem get(ServerWorld world) {
         return world.getPersistentStateManager().getOrCreate(TYPE,"drmd_subspace");
     }
 
@@ -117,6 +153,9 @@ public final class SubspaceSystem extends PersistentState {
             if((schema<1 || schema>3) || !tag.contains("members",NbtElement.COMPOUND_TYPE))
                 throw new IllegalArgumentException("schema");
             s.stage=Stage.valueOf(tag.getString("stage"));
+            s.campaign=tag.getBoolean("campaign");
+            if(s.campaign)s.finale.read(tag.getCompound("finale"));
+            if(tag.containsUuid("lunarIncident"))s.lunarIncident=tag.getUuid("lunarIncident");
             if(schema>=2) {
                 s.cubeWalls=schema==3;
                 if(!tag.contains("variant",NbtElement.INT_TYPE))throw new IllegalArgumentException("variant");
@@ -173,6 +212,9 @@ public final class SubspaceSystem extends PersistentState {
             tag.putBoolean("shortcut",shortcutInstalled);
         }
         tag.putString("stage",stage.name());
+        tag.putBoolean("campaign",campaign);
+        if(campaign)tag.put("finale",finale.write());else tag.remove("finale");
+        if(lunarIncident!=null)tag.putUuid("lunarIncident",lunarIncident);
         if(stage!=Stage.EMPTY){
             tag.putIntArray("entry",xyz(entry));
             tag.putIntArray("exit",xyz(exit));
@@ -193,7 +235,24 @@ public final class SubspaceSystem extends PersistentState {
     static Text placementStatus(ServerWorld world){
         var s=get(world);
         if(s.unsupported!=null)return Text.translatable("message.drmd.subspace.rejected");
+        if(s.finale.finished())return s.finale.status();
+        if(s.stage==Stage.EMPTY && s.awaitLunar(world))return Text.translatable("message.drmd.subspace.await_lunar");
         return s.stage==Stage.EMPTY?null:s.status();
+    }
+
+    private boolean awaitLunar(ServerWorld world) {
+        return campaign && (!ContinuumAltitudeProfile.hasCubicMoon(world) || !ArchonReactor.isFailed(world));
+    }
+
+    private void climate(ServerWorld world) {
+        if (failure==null)failure=ArchonReactor.failure(world);
+        if(failure==null)return;
+        if(!failure.eventId().equals(lunarIncident)){
+            lunarIncident=failure.eventId();
+            markDirty();
+            for(var player:world.getPlayers())hint(player,"lunar_outage");
+        }
+        com.terminaldetector.drmd.world.atmosphere.LunarWinter.tick(world,failure.tick());
     }
 
     private Text status(){
@@ -203,8 +262,32 @@ public final class SubspaceSystem extends PersistentState {
         return message;
     }
 
+    private static int nominate(ServerCommandSource source,ServerPlayerEntity pilot,Identifier item){
+        var world=source.getWorld();
+        var s=get(world);
+        if(!activeCampaign(world) || pilot.getServerWorld()!=world || !s.finale.authorize(pilot.getUuid(),item)){
+            source.sendError(CampaignFinale.text("nominate"));
+            return 0;
+        }
+        s.markDirty();
+        pilot.sendMessage(s.finale.status(),false);
+        source.sendFeedback(s.finale::status,true);
+        return 1;
+    }
+
+    private static int choose(ServerCommandSource source,CampaignFinale.Route route) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        if(!activeCampaign(source.getWorld())) {
+            source.sendError(CampaignFinale.text("pilot"));
+            return 0;
+        }
+        var p=source.getPlayerOrThrow();
+        p.sendMessage(get(p.getServerWorld()).finale.choose(p,route),false);
+        return 1;
+    }
+
     public static void register(){
         SubspaceSync.register();
+        CampaignFinale.register();
         ServerTickEvents.END_WORLD_TICK.register(SubspaceSystem::tick);
         CommandRegistrationCallback.EVENT.register((dispatcher,access,environment)->
             dispatcher.register(CommandManager.literal("ugsubspace")
@@ -212,8 +295,43 @@ public final class SubspaceSystem extends PersistentState {
                     var source=ctx.getSource();
                     var s=get(source.getWorld());
                     source.sendFeedback(s::status,false);
+                    if(s.campaign) {
+                        source.sendFeedback(s.finale::status,false);
+                        var incident=ArchonReactor.failure(source.getWorld());
+                        if(incident==null)source.sendFeedback(()->Text.translatable("message.drmd.subspace.await_lunar"),false);
+                        else source.sendFeedback(()->Text.translatable("message.drmd.subspace.lunar_trace",
+                                incident.tick()/24000+1,incident.eventId().toString()),false);
+                    }
                     return 1;
                 })
+                .then(CommandManager.literal("pilot").requires(src->src.hasPermissionLevel(2))
+                    .then(CommandManager.argument("pilot",EntityArgumentType.player())
+                        .executes(ctx->nominate(ctx.getSource(),EntityArgumentType.getPlayer(ctx,"pilot"),null))
+                        .then(CommandManager.argument("item",IdentifierArgumentType.identifier())
+                            .executes(ctx->nominate(ctx.getSource(),EntityArgumentType.getPlayer(ctx,"pilot"),
+                                    IdentifierArgumentType.getIdentifier(ctx,"item"))))))
+                .then(CommandManager.literal("choose")
+                    .then(CommandManager.literal("direct").executes(ctx->choose(ctx.getSource(),CampaignFinale.Route.DIRECT)))
+                    .then(CommandManager.literal("liberation").executes(ctx->choose(ctx.getSource(),CampaignFinale.Route.LIBERATION)))
+                    .then(CommandManager.literal("return").executes(ctx->choose(ctx.getSource(),CampaignFinale.Route.RETURN))))
+                .then(CommandManager.literal("campaign").requires(src->src.hasPermissionLevel(2))
+                    .then(CommandManager.argument("enabled",com.mojang.brigadier.arguments.BoolArgumentType.bool())
+                        .executes(ctx->{
+                            var source=ctx.getSource();
+                            var world=source.getWorld();
+                            var s=get(world);
+                            boolean enabled=com.mojang.brigadier.arguments.BoolArgumentType.getBool(ctx,"enabled");
+                            if(!World.OVERWORLD.equals(world.getRegistryKey()) || s.unsupported!=null ||
+                                    s.finale.finished() || s.stage!=Stage.EMPTY || enabled && !ContinuumAltitudeProfile.hasCubicMoon(world)){
+                                source.sendError(Text.translatable("message.drmd.subspace.campaign_locked"));
+                                return 0;
+                            }
+                            if(!enabled)s.finale.authorize(null,null);
+                            s.campaign=enabled;
+                            s.markDirty();
+                            source.sendFeedback(()->Text.translatable("message.drmd.subspace.campaign_"+(enabled?"on":"off")),true);
+                            return 1;
+                        })))
                 .then(CommandManager.literal("wireframe").requires(src->src.hasPermissionLevel(2))
                     .executes(ctx->{
                         var source=ctx.getSource();
@@ -255,7 +373,7 @@ public final class SubspaceSystem extends PersistentState {
     public static boolean start(ServerWorld world,BlockPos entry,BlockPos exit){
         if(!world.getServer().isOnThread() || !World.OVERWORLD.equals(world.getRegistryKey()))return false;
         var s=get(world);
-        if(s.unsupported!=null || s.stage!=Stage.EMPTY || !SubspaceScene.separate(entry,exit)
+        if(s.unsupported!=null || s.stage!=Stage.EMPTY || s.finale.finished() || s.awaitLunar(world) || !SubspaceScene.separate(entry,exit)
                 || !SubspaceGate.ready(world,entry,exit) || !SubspaceScene.loaded(world,exit))return false;
         s.entry=entry.toImmutable();
         s.exit=exit.toImmutable();
@@ -340,6 +458,7 @@ public final class SubspaceSystem extends PersistentState {
     private static void tick(ServerWorld world){
         if(!world.getRegistryKey().equals(World.OVERWORLD))return;
         var s=get(world);
+        if(s.campaign && !s.finale.lost() && world.getTime()%20==0)s.climate(world);
         if(s.stage!=Stage.EMPTY && s.stage!=Stage.OPEN)s.assemble(world);
         if(s.stage==Stage.OPEN && s.variant<0 && s.coating>=0 && s.coating<s.plan().size() && world.getTime()>=s.retryAt){
             if(SubspaceScene.loaded(world,s.exit)){

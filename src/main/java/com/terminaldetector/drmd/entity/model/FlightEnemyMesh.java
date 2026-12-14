@@ -68,7 +68,7 @@ public final class FlightEnemyMesh {
     private static Face twoSidedFace(int rgb,boolean emissive,Vertex... vertices){
         var f=face(rgb,emissive,vertices);return new Face(f.vertices(),f.normal(),f.rgb(),f.emissive(),false);
     }
-    private static Face plated(Panel panel, int rgb, Vertex... vertices) {
+    static Face plated(Panel panel, int rgb, Vertex... vertices) {
         boolean luminous = panel==Panel.EYE || panel==Panel.OPTIC || panel==Panel.DRIVE;
         var f=face(rgb,luminous,vertices);
         return new Face(f.vertices(),f.normal(),rgb,luminous,!luminous,panel);
@@ -152,16 +152,46 @@ public final class FlightEnemyMesh {
         if(kind==FlightEnemyKind.ORB) {
             orb(f,body,dark);
         }else if(kind==FlightEnemyKind.ROCKET) {
-            var a=v(-.20,-.20,-.60);var b=v(.20,-.20,-.60);var c=v(.20,.20,-.60);var d=v(-.20,.20,-.60);
-            var e=v(-.20,-.20,.40);var g=v(.20,-.20,.40);var h=v(.20,.20,.40);var j=v(-.20,.20,.40);var nose=v(0,0,.85);
-            f.add(face(dark,false,a,b,g,e));f.add(face(body,false,d,j,h,c));f.add(face(body,false,a,e,j,d));f.add(face(dark,false,b,c,h,g));
-            f.add(face(body,false,e,g,nose));f.add(face(body,false,g,h,nose));f.add(face(body,false,h,j,nose));f.add(face(body,false,j,e,nose));
-            f.add(face(dark,false,a,d,c,b));
-            for(int sign:new int[]{-1,1}) {
-                f.add(twoSidedFace(body,false,v(sign*.18,0,-.55),v(sign*.75,0,-.40),v(sign*.18,0,.10)));
-                f.add(twoSidedFace(body,false,v(0,sign*.18,-.55),v(0,sign*.70,-.40),v(0,sign*.18,.10)));
+            // Two bays flank a sensor strip. Keep 9..12 as the four articulated
+            // fins, matching every existing saved rocket rig. The doors cover
+            // actual recessed tips, their guides are bounded by the core cage.
+            var rear=frame(.166,.156,-.70);
+            var waist=frame(.21,.211,.22);
+            var muzzle=frame(.19,.162,.691);
+            for(int i=0;i<4;i++){
+                int next=(i+1)&3;
+                f.add(plated(i==2?Panel.SPINE:Panel.LOUVRE,i==0?dark:body,
+                    rear[i],rear[next],waist[next],waist[i]));
             }
-            f.add(face(0xffc78e,true,v(-.14,-.14,-.612),v(-.14,.14,-.612),v(.14,.14,-.612),v(.14,-.14,-.612)));
+            for(int i=0;i<4;i++){
+                int next=(i+1)&3;
+                f.add(plated(i==2?Panel.BROW:Panel.MANEUVER,i==0?dark:body,
+                    waist[i],waist[next],muzzle[next],muzzle[i]));
+            }
+            f.add(plated(Panel.RIM,dark,frame(-.166,.156,-.70)));
+            for(int sign:new int[]{-1,1}){
+                var lateral=twoSidedFace(body,false,v(sign*.18,0,-.55),v(sign*.75,0,-.4),
+                    v(sign*.55,0,-.168),v(sign*.18,0,.10));
+                var dorsal=twoSidedFace(body,false,v(0,sign*.18,-.55),v(0,sign*.70,-.40),
+                    v(0,sign*.401,-.091),v(0,sign*.18,.10));
+                f.add(new Face(lateral.vertices,lateral.normal,body,false,false,sign<0?Panel.LEFT:Panel.RIGHT));
+                f.add(new Face(dorsal.vertices,dorsal.normal,body,false,false,Panel.TRAILING));
+            }
+            f.add(plated(Panel.RIM,0x4c3935,muzzle));
+            f.add(plated(Panel.DRIVE,0xffc78e,frame(-.129,.122,-.701)));
+            f.add(plated(Panel.OPTIC,0xff6350,frame(.024,.098,.7)));
+            for(int sign:new int[]{-1,1}){
+                double x=sign*.105;
+                for(int row:new int[]{-1,1}){
+                    double y=row*.065;
+                    f.add(plated(Panel.RIM,0xf4debc,
+                        v(x-.045,y-.045,.702),v(x+.045,y-.045,.702),
+                        v(x+.045,y+.045,.702),v(x-.045,y+.045,.702)));
+                }
+                f.add(plated(sign<0?Panel.LEFT:Panel.RIGHT,0xcc8944,
+                    v(x-.061,-.121,.716),v(x+.061,-.121,.716),
+                    v(x+.061,.121,.716),v(x-.061,.121,.716)));
+            }
         }else if(kind==FlightEnemyKind.JET) {
             jet(f,body,dark);
         }

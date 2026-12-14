@@ -34,7 +34,7 @@ import java.util.*;
 public final class NativeMobGeometryCheck {
     public static final boolean ENABLED=Boolean.getBoolean("drmd.gate.mobGeometry");
     private static final Vec3d START=new Vec3d(8.5,2159,8.5);
-    private static final Identifier[] SKINS={Identifier.of("drmd","textures/entity/drone.png"),Identifier.of("drmd","textures/entity/spider_turret.png")};
+    private static final Identifier[] SKINS={Identifier.of("drmd","textures/entity/flight_panels.png"),Identifier.of("drmd","textures/entity/spider_turret.png")};
     private static final Entity[] ACCEPTED=new Entity[2];private static final UUID[] UUIDS=new UUID[2];private static final int[] IDS={-1,-1};
     private record Actor(int id,UUID uuid,int age,List<Double> position){}
     private record View(int tick,List<Actor> actors){}
@@ -114,6 +114,8 @@ public final class NativeMobGeometryCheck {
         if(!ENABLED||!active||finished||captured||OffscreenWorldView.busy())return;
         for(int i=0;i<2;i++)if(actor.getId()==IDS[i]&&actor.getUuid().equals(UUIDS[i]))try{
             var field=model.getClass().getDeclaredField("root");field.setAccessible(true);var root=(ModelPart)field.get(model);int[] count={0};root.forEachCuboid(new MatrixStack(),(m,path,index,cuboid)->count[0]++);
+            if(i==0)require(model instanceof com.terminaldetector.drmd.entity.model.DescentDroneModel<?> scout
+                &&scout.emittedPanels()>0,"actual role-bound drone panels emitted");
             MODELS[i]++;CUBES[i]=count[0];MODEL_FRAME[i]=true;
         }catch(ReflectiveOperationException error){renderFailure=error.toString();}
     }

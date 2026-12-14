@@ -44,9 +44,11 @@ final class GravitySupport {
             if (i!=axis && (component(gravity,i)!=0 || component(body.linearVelocity(),i)!=0)) return false;
         }
         // Only world-aligned box faces have the same footprint as their bounds.
-        var q=body.rotation();
-        return cardinal(q.rotate(new Vec3(1,0,0))) && cardinal(q.rotate(new Vec3(0,1,0)))
-                && component(body.linearVelocity(),axis)*component(gravity,axis)>0;
+        return aligned(body.rotation()) && component(body.linearVelocity(),axis)*component(gravity,axis)>0;
+    }
+
+    static boolean aligned(Quat q) {
+        return cardinal(q.rotate(new Vec3(1,0,0))) && cardinal(q.rotate(new Vec3(0,1,0)));
     }
 
     private static boolean cardinal(Vec3 basis) {
@@ -73,12 +75,25 @@ final class GravitySupport {
         double u0=Math.max(min(piece,u),min(obstacle,u)),u1=Math.min(max(piece,u),max(obstacle,u));
         double v0=Math.max(min(piece,v),min(obstacle,v)),v1=Math.min(max(piece,v),max(obstacle,v));
         if (u1-u0<=2*EPS || v1-v0<=2*EPS) return;
-        double a=(u0+u1)*.5,b=(v0+v1)*.5;
+        // A single real patch can span the mass centre in one or both directions.
+        // Sample *inside* each occupied quadrant, never on a touching edge.
+        double cu=component(centre,u),cv=component(centre,v);
+        double face=sign>0?max(obstacle,axis):min(obstacle,axis);
+        for (int quadrant=0;quadrant<4;quadrant++) {
+            double left=(quadrant&1)==0?u0:Math.max(u0,cu);
+            double right=(quadrant&1)==0?Math.min(u1,cu):u1;
+            double low=(quadrant&2)==0?v0:Math.max(v0,cv);
+            double high=(quadrant&2)==0?Math.min(v1,cv):v1;
+            if (right-left>2*EPS && high-low>2*EPS)
+                sample((left+right)*.5,(low+high)*.5,face);
+        }
+    }
+
+    private void sample(double a,double b,double face) {
         double du=a-component(centre,u),dv=b-component(centre,v);
         int quadrant=(du>0?1:0)|(dv>0?2:0);
         double score=Math.min(Math.abs(du),Math.abs(dv));
         if (score<=Math.max(EPS,scores[quadrant])) return;
-        double face=sign>0?max(obstacle,axis):min(obstacle,axis);
         points[quadrant]=axis==0?new Vec3(face,a,b):axis==1?new Vec3(b,face,a):new Vec3(a,b,face);
         scores[quadrant]=score;
     }

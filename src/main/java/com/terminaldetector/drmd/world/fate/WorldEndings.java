@@ -40,6 +40,7 @@ public final class WorldEndings {
 
 	/** Ending 1 — giga-reactor destroyed. */
 	public static void applySilence(MinecraftServer server, BlockPos at) {
+        if (com.terminaldetector.drmd.world.subspace.SubspaceSystem.activeCampaign(server.getOverworld())) return;
 		WorldFateState s = state(server);
 		if (s == null || s.isVoid()) return;
 		if (s.fate() == WorldFate.SILENCE) return;
@@ -69,6 +70,7 @@ public final class WorldEndings {
 
 	/** Ending 2 — dark-energy bomb at the planetary core. */
 	public static void applyVoid(MinecraftServer server, ServerPlayerEntity trigger, BlockPos core) {
+        if (com.terminaldetector.drmd.world.subspace.SubspaceSystem.activeCampaign(server.getOverworld())) return;
 		WorldFateState s = state(server);
 		if (s == null) return;
 		s.setFate(WorldFate.VOID, server.getOverworld().getTime());
@@ -153,6 +155,7 @@ public final class WorldEndings {
 	}
 
 	public static void pushTo(ServerPlayerEntity player) {
+        if (com.terminaldetector.drmd.world.subspace.SubspaceSystem.pushOutcome(player)) return;
 		MinecraftServer server = player.getServer();
 		if (server == null) return;
 		WorldFateState s = state(server);

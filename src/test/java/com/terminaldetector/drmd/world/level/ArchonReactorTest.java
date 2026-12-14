@@ -45,6 +45,9 @@ class ArchonReactorTest {
         var finalState = ArchonReactor.State.read(restored.writeNbt(new NbtCompound(), null), null);
         assertEquals(Phase.DEFEATED, finalState.phase());
         assertEquals(0, finalState.field(RELAY_A));
+        assertNull(state.failure(42,PlanetScale.LIGHT));
+        assertEquals(1100,finalState.failure(42,PlanetScale.LIGHT).tick());
+        assertEquals(restored.failure(42,PlanetScale.LIGHT), finalState.failure(42,PlanetScale.LIGHT));
     }
 
     @Test

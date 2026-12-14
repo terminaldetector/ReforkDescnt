@@ -6,11 +6,13 @@ import com.terminaldetector.drmd.network.BeltCatalogueSync;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import com.terminaldetector.drmd.world.level.ArchonMoon;
+import com.terminaldetector.drmd.world.level.LunarDebrisBelt;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.orbit.AsteroidOrbitRecord;
 import com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem.BeltContact;
 import com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem.BeltStationFrame;
 import com.terminaldetector.drmd.world.orbit.BeltArcMember;
+import com.terminaldetector.drmd.world.orbit.CitadelFragment;
 import com.terminaldetector.drmd.world.orbit.OrbitalBeltSector;
 import com.terminaldetector.drmd.world.orbit.StationTrace;
 import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientEntityEvents;
@@ -44,7 +46,10 @@ import java.util.concurrent.Executors;
 /** Analytic tracks and remote physical sections. A tracked local body always owns its silhouette. */
 public final class BeltCatalogueRenderer {
     private static final int SECTORS = OrbitalBeltSector.values().length;
-    private static final BeltBodyMesh.Model[] MODELS = new BeltBodyMesh.Model[SECTORS + OrbitalBeltSector.LASER_DOCK.maxMember()+2];
+    private static final int STATION_SLOTS = SECTORS + OrbitalBeltSector.LASER_DOCK.maxMember()+CitadelFragment.MODEL_COUNT+2;
+    private static final int LUNAR_VARIANTS = LunarDebrisBelt.VARIANTS;
+    private static final LunarDebrisView LUNAR = new LunarDebrisView();
+    private static final BeltBodyMesh.Model[] MODELS = new BeltBodyMesh.Model[STATION_SLOTS + LUNAR_VARIANTS];
     private static final java.util.concurrent.Executor WORKER = Executors.newSingleThreadExecutor(job -> {
         var thread = new Thread(job, "drmd-belt-mesh");
         thread.setDaemon(true);
@@ -63,7 +68,16 @@ public final class BeltCatalogueRenderer {
     private static ShaderProgram shader;
     private static boolean failed;
     private static final ArrayList<Draw> visible = new ArrayList<>();
-    private record Draw(int mesh, BeltContact track, StationTrace part, AsteroidOrbitRecord.Pose pose, double distanceSquared, float clipW) {}
+    private record Draw(int mesh, BeltContact track, StationTrace part, AsteroidOrbitRecord.Pose pose, double distanceSquared, float clipW) {
+        List<BlockBodyEntity.Cell> design() {
+            if (mesh >= STATION_SLOTS) return LunarDebrisBelt.design(mesh - STATION_SLOTS);
+            return part == null ? track.sector().orbitalGeometry(track.member()) : part.design();
+        }
+    }
+
+    private static void lunarFragment(int index, AsteroidOrbitRecord.Pose pose, double distanceSquared, float clipW) {
+        visible.add(new Draw(STATION_SLOTS + index % LUNAR_VARIANTS, null, null, pose, distanceSquared, clipW));
+    }
 
     private BeltCatalogueRenderer() {}
 
@@ -74,6 +88,13 @@ public final class BeltCatalogueRenderer {
                     releaseModels();
                     failed = false;
                 }));
+        ClientPlayNetworking.registerGlobalReceiver(BeltCatalogueSync.LunarDebris.ID, (snapshot, ctx) -> {
+            var world = ctx.client().world;
+            if (world == null || !world.getRegistryKey().getValue().equals(snapshot.world())) return;
+            if (world != source) clear();
+            source = world;
+            LUNAR.accept(world, snapshot);
+        });
         ClientPlayNetworking.registerGlobalReceiver(BeltCatalogueSync.Snapshot.ID, (snapshot, ctx) -> {
             var world = ctx.client().world;
             if (world == null || !world.getRegistryKey().getValue().equals(snapshot.world())) return;
@@ -97,6 +118,7 @@ public final class BeltCatalogueRenderer {
             if (source != null && ctx.client().world == source && source.getRegistryKey().getValue().equals(event.world())) strike = event;
         });
         ClientEntityEvents.ENTITY_LOAD.register((entity, world) -> {
+            if (world == source && entity instanceof BlockBodyEntity) LUNAR.physical(entity.getUuid());
             if (world == source && entity instanceof BlockBodyEntity &&
                     tracks.stream().anyMatch(track -> track.id().equals(entity.getUuid()))) HANDED_OFF.add(entity.getUuid());
         });
@@ -109,6 +131,8 @@ public final class BeltCatalogueRenderer {
 
     private static int meshSlot(BeltContact track) {
         if (track.member() == 0) return track.sector().ordinal();
+        var fragment=CitadelFragment.find(track.sector(),track.member());
+        if (fragment!=null)return fragment.mesh();
         if (track.member() <= BeltArcMember.COUNT) return SECTORS + BeltArcMember.geometryVariant(track.sector(), track.member());
         // Repeated decks share a design, while each of the four districts has a distinct grid.
         return SECTORS + track.sector().geometryPrototype(track.member()) - 1;
@@ -121,6 +145,7 @@ public final class BeltCatalogueRenderer {
 
     private static void clear() {
         source = null;
+        LUNAR.clear();
         tracks = List.of();
         station = Optional.empty();
         parts = List.of();
@@ -134,6 +159,7 @@ public final class BeltCatalogueRenderer {
     private static void releaseModels() {
         pending = null;
         BeltStrikeRenderer.release();
+        LUNAR.release();
         for (int i = 0; i < MODELS.length; i++) {
             if (MODELS[i] != null) MODELS[i].close();
             MODELS[i] = null;
@@ -144,7 +170,7 @@ public final class BeltCatalogueRenderer {
     public static void draw(Matrix4f view, Matrix4f projection, float delta, Camera camera, float exposure) {
         var client = MinecraftClient.getInstance();
         var world = client.world;
-        if (world == null || world != source || (tracks.isEmpty() && parts.isEmpty() && strike == null) || shader == null || failed || !(exposure > 0)) return;
+        if (world == null || world != source || (tracks.isEmpty() && parts.isEmpty() && strike == null && !LUNAR.active()) || shader == null || failed || !(exposure > 0)) return;
         Vec3d eye = camera.getPos();
         Box lunarBox = LunarCelestialRenderer.scaledMoon(world);
         boolean scaled = lunarBox != null;
@@ -172,6 +198,7 @@ public final class BeltCatalogueRenderer {
         double marginScale = 1 + Math.max(Math.abs(projection.m00()), Math.abs(projection.m11()));
         double focalPixels = .5 * client.getWindow().getFramebufferHeight() * Math.abs(projection.m11());
         visible.clear();
+        LUNAR.collect(world, tick, eye, vp, marginScale, focalPixels, BeltCatalogueRenderer::lunarFragment);
         for(int i=0;i<tracks.size()+parts.size();i++){
             var part=i<tracks.size()?null:parts.get(i-tracks.size());
             var track=part==null?tracks.get(i):null;
@@ -179,14 +206,14 @@ public final class BeltCatalogueRenderer {
                 if(HANDED_OFF.contains(track.id()))continue;
                 // Snapshot and pose arrive as separate payloads. Give the physical
                 // receipt priority during their one-packet overlap.
-                if(track.sector()==OrbitalBeltSector.LASER_DOCK && physical(track.id()))continue;
+                if(physical(track.id()))continue;
             }else if(BodySpatialIndex.find(world,part.id()).isPresent())continue;
             var pose=part==null?track.poseAt(tick,station):part.frame().sample(tick);
             var offset = pose.centre().subtract(eye);
             // The wing's grid origin sits at its weld, not in the middle of its hull.
             // Use the rotated envelope of the actual design. Pending meshes get a conservative
             // prefetch radius. Only test lateral planes as the belt extends beyond vanilla depth.
-            int mesh=part==null?meshSlot(track):part.member()<=0?MODELS.length-2-part.member():
+            int mesh=part==null?meshSlot(track):part.ruinMesh()>=0?part.ruinMesh():part.member()<=0?STATION_SLOTS-2-part.member():
                     SECTORS+OrbitalBeltSector.LASER_DOCK.geometryPrototype(part.member())-1;
             var model = MODELS[mesh];
             if (model != null) {
@@ -198,7 +225,7 @@ public final class BeltCatalogueRenderer {
             if (Math.abs(clip.x) > clip.w + margin || Math.abs(clip.y) > clip.w + margin) continue;
             visible.add(new Draw(mesh, track, part, pose, offset.lengthSquared(), clip.w));
         }
-        if (visible.isEmpty() && beamLight <= 0) return;
+        if (visible.isEmpty() && !LUNAR.hasGlints() && beamLight <= 0) return;
         visible.sort(Comparator.comparingDouble(Draw::distanceSquared).reversed());
         try (var state = new LunarCelestialRenderer.DrawState()) {
             RenderSystem.enableCull();
@@ -217,6 +244,7 @@ public final class BeltCatalogueRenderer {
                 shader.getUniform("MoonGap").set((float)(horizonGap * (2 * (ArchonMoon.RADIUS + height) - horizonGap)));
             }
             shader.getUniform("Exposure").set(exposure);
+            LUNAR.drawGlints(view, projection, shader);
             double nearRange = client.options.getClampedViewDistance() * 16;
             if (pending != null && pending.data().isDone()) {
                 MODELS[pending.slot()] = pending.data().join().upload();
@@ -227,9 +255,8 @@ public final class BeltCatalogueRenderer {
                 for (int i = visible.size() - 1; i >= 0; i--) {
                     var item = visible.get(i);
                     if (MODELS[item.mesh()] != null) continue;
-                    var track = item.track();
                     pending = new PendingModel(item.mesh(), CompletableFuture.supplyAsync(
-                            () -> BeltBodyMesh.prepare(item.part()==null?track.sector().orbitalGeometry(track.member()):item.part().design()), WORKER));
+                            () -> BeltBodyMesh.prepare(item.design()), WORKER));
                     break;
                 }
             }
@@ -243,7 +270,7 @@ public final class BeltCatalogueRenderer {
                 var transform = new Matrix4f().translation((float)(p.x - eye.x), (float)(p.y - eye.y), (float)(p.z - eye.z))
                         .rotate(new Quaternionf((float)q.x(), (float)q.y(), (float)q.z(), (float)q.w()));
                 shader.getUniform("BodyTransform").set(transform);
-                int member=item.part()==null?item.track().member():item.part().member();
+                int member = item.mesh() >= STATION_SLOTS ? 0 : item.part()==null ? item.track().member() : item.part().member();
                 int wing=member-OrbitalBeltSector.LASER_DOCK.maxMember()+3;
                 boolean offline=OrbitalBeltSector.isWing(member) && (unpowered&(1<<wing))!=0;
                 shader.getUniform("Exposure").set(offline ? .26f*exposure : exposure);

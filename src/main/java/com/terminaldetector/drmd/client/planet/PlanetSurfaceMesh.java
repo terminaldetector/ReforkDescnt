@@ -56,10 +56,12 @@ public final class PlanetSurfaceMesh {
 	public final double innerRadius;
 	public final double reach;
 	final boolean observedOnly;
+    final List<HorizonPatch> patches;
 
 	private PlanetSurfaceMesh(float[] positions, int[] colours, int quads, double originX,
 							  double originY, double originZ, double innerRadius, double reach,
-                              int[] orbitalMasks,List<HorizonOrbitalHandoff.Key> orbitalKeys, boolean observedOnly) {
+                              int[] orbitalMasks,List<HorizonOrbitalHandoff.Key> orbitalKeys, boolean observedOnly, List<HorizonPatch> patches) {
+        this.patches = List.copyOf(patches);
 		this.positions = positions;
         this.orbitalMasks=orbitalMasks;this.orbitalKeys=List.copyOf(orbitalKeys);
         this.orbitalTiers=this.orbitalKeys.stream().map(HorizonOrbitalHandoff.Key::mark).distinct()
@@ -105,6 +107,18 @@ public final class PlanetSurfaceMesh {
 	static PlanetSurfaceMesh build(long seed, double camX, double camY, double camZ,
 								   double innerRadius, double reach, Set<Long> scarCells,
 								   List<HorizonLandmark> landmarks, boolean observedOnly) {
+        return build(seed, camX, camY, camZ, innerRadius, reach, scarCells, landmarks, observedOnly, null, null);
+    }
+
+    static PlanetSurfaceMesh build(long seed, double camX, double camY, double camZ,
+                                   double innerRadius, double reach, Set<Long> scarCells,
+                                   List<HorizonLandmark> landmarks, boolean observedOnly,
+                                   PlanetSurfaceMesh previous, long[] changed) {
+        // Reuse only in the original local coordinate system. The viewing transform
+        // remains camera-current on every frame, including frames during upload.
+        if (previous != null && (changed == null || previous.observedOnly != observedOnly
+                || previous.originX != camX || previous.originY != camY || previous.originZ != camZ))
+            previous = null;
 		// Keep source coverage beneath the old eye as well: the current camera's near exclusion
         // is evaluated in the shader, so movement cannot expose an old inner hole.
         // Plan coverage rings before emitting. The shader fades the outer edge around the current
@@ -128,20 +142,34 @@ public final class PlanetSurfaceMesh {
 			terrainQuads += bounds.cellsAtPitch(cell);
 			if (ring > 0) terrainQuads -= rings[ring - 1].cellsAtPitch(cell);
 		}
-		int initialBudget = observedOnly ? 4096 : MAX_QUADS;
-		Builder b = new Builder(seed, camX, camY, camZ, scarCells, Math.min(initialBudget, terrainQuads), observedOnly, observations);
+        int initial = previous != null ? previous.quads :
+                Math.min(observedOnly ? 4096 : MAX_QUADS, terrainQuads);
+        Builder b = new Builder(seed, camX, camY, camZ, scarCells, initial, observedOnly, observations);
 
 		// A detailed patch replaces one quad with nine. Reserve all original
 		// coverage first, including the outer ring and space for landmarks.
 		b.detailBudget = Math.max(0, Math.min(2048, (MAX_QUADS - terrainQuads - 4096) / 8));
 
+		var patches = new ArrayList<HorizonPatch>(rings.length);
 		HorizonGrid.Bounds inner = null;
 		for (int ring = 0; ring < rings.length; ring++) {
 			var bounds = rings[ring];
 			boolean last = ring == rings.length - 1;
 			int cell = plan.cells()[ring];
 			int outsidePitch = last ? cell : plan.cells()[ring + 1];
-			b.emitRing(bounds, inner, cell, outsidePitch, last);
+			int first = b.quads, budget = b.detailBudget;
+            var old = previous != null && ring < previous.patches.size() ? previous.patches.get(ring) : null;
+            Object stamp;
+            if (old != null && old.reusable(bounds, inner, cell, outsidePitch, budget, changed)
+                    && b.quads + old.end() - old.first() < MAX_QUADS - 8) {
+                b.copyRing(previous, old);
+                stamp = old.stamp();
+            } else {
+                b.emitRing(bounds, inner, cell, outsidePitch, last);
+                stamp = new Object();
+            }
+            patches.add(new HorizonPatch(bounds, inner, cell, outsidePitch, first, b.quads,
+                    budget - b.detailBudget, b.detailBudget, stamp));
 			inner = bounds;
 			if (b.full()) break;
 		}
@@ -149,9 +177,11 @@ public final class PlanetSurfaceMesh {
 		b.emitLandmarks(landmarks);
 
 		return new PlanetSurfaceMesh(
-				Arrays.copyOf(b.positions, b.quads * 12), Arrays.copyOf(b.colours, b.quads), b.quads,
-				camX, camY, camZ, innerRadius, reach, Arrays.copyOf(b.orbitalMasks,b.quads),
-				List.copyOf(b.orbitalKeys.keySet()), observedOnly);
+				b.positions.length == b.quads * 12 ? b.positions : Arrays.copyOf(b.positions, b.quads * 12),
+                b.colours.length == b.quads ? b.colours : Arrays.copyOf(b.colours, b.quads), b.quads,
+                camX, camY, camZ, innerRadius, reach,
+                b.orbitalMasks.length == b.quads ? b.orbitalMasks : Arrays.copyOf(b.orbitalMasks,b.quads),
+				List.copyOf(b.orbitalKeys.keySet()), observedOnly, patches);
 	}
 
 	/** Holds the build's shared state so the emit methods stay readable. */
@@ -171,6 +201,7 @@ public final class PlanetSurfaceMesh {
 		private final Long2DoubleOpenHashMap heights;
 		private final MeshSurfaceReader observations;
 		private final PendingImpactMap impacts;
+        private HorizonSeedHeights noise;
 		private int detailBudget;
 		private final double[] patch = new double[16];
 		private static final double[] STEPS = {0, .25, .75, 1};
@@ -188,7 +219,7 @@ public final class PlanetSurfaceMesh {
 			this.positions = new float[terrainQuads * 12];
 			this.colours = new int[terrainQuads];
 			this.orbitalMasks = new int[terrainQuads];
-			this.heights = new Long2DoubleOpenHashMap(terrainQuads);
+            this.heights = new Long2DoubleOpenHashMap(observedOnly ? 0 : terrainQuads);
 			this.heights.defaultReturnValue(Double.NaN);
 		}
 
@@ -196,7 +227,25 @@ public final class PlanetSurfaceMesh {
 			return quads >= MAX_QUADS - 8;
 		}
 
-		void emitRing(HorizonGrid.Bounds bounds, HorizonGrid.Bounds inner, int cell, int outsidePitch,
+		void copyRing(PlanetSurfaceMesh prior, HorizonPatch patch) {
+            int count = patch.end() - patch.first();
+            reserve(quads + count);
+            System.arraycopy(prior.positions, patch.first() * 12, positions, quads * 12, count * 12);
+            System.arraycopy(prior.colours, patch.first(), colours, quads, count);
+            Arrays.fill(orbitalMasks, quads, quads + count, -1);
+            detailBudget -= patch.detailUsed();
+            quads += count;
+        }
+
+        private void reserve(int wanted) {
+            if (wanted <= colours.length) return;
+            int capacity = Math.min(MAX_QUADS, Math.max(wanted, quads + Math.max(256, quads / 8)));
+            positions = Arrays.copyOf(positions, capacity * 12);
+            colours = Arrays.copyOf(colours, capacity);
+            orbitalMasks = Arrays.copyOf(orbitalMasks, capacity);
+        }
+
+        void emitRing(HorizonGrid.Bounds bounds, HorizonGrid.Bounds inner, int cell, int outsidePitch,
 					  boolean last) {
 			int level = PlanetClientState.levelForCell(cell);
 			double coverage = HorizonProjection.MAX_TRUE_RADIUS + ORIGIN_SLACK;
@@ -217,7 +266,7 @@ public final class PlanetSurfaceMesh {
 					} else if (scarred(centreX, centreZ)) {
 						rgb = PlanetMap.scarTint();
 					} else {
-						rgb = PlanetMap.tint(seed, centreX, centreZ, PlanetMap.height(seed, centreX, centreZ));
+						rgb = PlanetMap.tint(seed, centreX, centreZ, seedHeight(centreX, centreZ));
 					}
 					rgb = impacts.tint(x0, z0, level, rgb);
 					int x1 = x0 + cell;
@@ -448,13 +497,18 @@ public final class PlanetSurfaceMesh {
 			quad(x1, y0, z0, x1, y0, z1, x1, y1, z1, x1, y1, z0, dark);
 		}
 
-		private double surfaceHeight(int x, int z) {
+		private float seedHeight(double x, double z) {
+            if (noise == null) noise = HorizonSeedHeights.forSeed(seed);
+            return noise.at(x,z);
+        }
+
+        private double surfaceHeight(int x, int z) {
 			long key = ((long) x << 32) ^ (z & 0xffffffffL);
 			double value = heights.get(key);
 			if (Double.isNaN(value)) {
 				// Only an unsurveyed procedural ocean has a synthetic sea-level floor.
 				value = SurfaceInterpolation.groundHeight(x, z, HorizonGrid.MIN_CELL,
-						observations::height, (sx, sz) -> Math.max(PlanetMap.SEA_LEVEL, PlanetMap.height(seed, sx, sz)));
+						observations::height, (sx, sz) -> Math.max(PlanetMap.SEA_LEVEL, seedHeight(sx, sz)));
 				heights.put(key, value);
 			}
 			return value;
@@ -472,14 +526,7 @@ public final class PlanetSurfaceMesh {
 						  double x2, double y2, double z2, double x3, double y3, double z3,
 						  int argb) {
 			if (full()) return;
-			if (quads == colours.length) {
-				// Dense landmark catalogues can exceed the ground estimate. Keep the original
-				// hard limit and favour a single small increase in the usual case.
-				int capacity = Math.min(MAX_QUADS, quads + Math.max(256, quads / 8));
-				positions = Arrays.copyOf(positions, capacity * 12);
-				colours = Arrays.copyOf(colours, capacity);
-				orbitalMasks = Arrays.copyOf(orbitalMasks, capacity);
-			}
+			reserve(quads + 1);
 			int i = quads * 12;
 			project(i, x0, y0, z0);
 			project(i + 3, x1, y1, z1);

@@ -38,7 +38,8 @@ public final class BodyLocalHatches {
         var mode = player.interactionManager.getGameMode();
         if (!(mode == GameMode.CREATIVE || mode == GameMode.SURVIVAL)) return false;
         var state = body.getLocalBlock(cell);
-        if (!supports(state)) return false;
+        boolean gate = BodyLocalGates.supports(state);
+        if (!supports(state) && !gate) return false;
         var hit = BodyBlockInteraction.target(player, player.getEyePos(), BodyBlockInteraction.viewDirection(player),
                 Math.min(16, player.getBlockInteractionRange()));
         if (hit.isEmpty() || hit.get().body() != body || !hit.get().hit().localBlock().equals(cell)
@@ -47,7 +48,10 @@ public final class BodyLocalHatches {
         if (!player.getServerWorld().canPlayerModifyAt(player, BlockPos.ofFloored(point.x(), point.y(), point.z()))) return false;
         var next = state.cycle(Properties.OPEN);
         // Refuse a closing hatch through a head, item, other hull or unloaded/solid terrain.
-        if (!new BlockBodyWorldAccess(body).canOccupyLocalBounds(collisionBounds(cell, next))) return false;
+        var access = new BlockBodyWorldAccess(body);
+        if (gate) {
+            if (!access.canOccupyLocalShape(cell, next)) return false;
+        } else if (!access.canOccupyLocalBounds(collisionBounds(cell, next))) return false;
         return body.setLocalBlock(cell, next); // Existing atomic state/mass/geometry/patch transaction.
     }
 }

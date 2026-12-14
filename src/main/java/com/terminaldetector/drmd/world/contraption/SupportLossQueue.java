@@ -5,6 +5,10 @@ import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import net.minecraft.block.BlockState;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.nbt.NbtElement;
+import net.minecraft.registry.RegistryWrapper;
+import net.minecraft.world.PersistentState;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
@@ -14,8 +18,8 @@ import java.util.*;
 import static com.terminaldetector.drmd.world.contraption.BlastStructuralCollapse.*;
 
 /** Server-thread support graph for committed edits. A pending frontier never holds a world or chunk ticket. */
-public final class SupportLossQueue {
-    private static final int MAX_SEEDS = 16384, MAX_SEARCH = 2 * BlockBodyEntity.MAX_BLOCKS, VISITS = 384, TRANSFERS = 2;
+public final class SupportLossQueue extends PersistentState {
+    private static final int MAX_SEEDS = 16384, MAX_GEOLOGY = 2 * BlockBodyEntity.MAX_BLOCKS, VISITS = 384, TRANSFERS = 2;
     private static final Direction[] FACES = {Direction.UP, Direction.NORTH, Direction.SOUTH,
             Direction.EAST, Direction.WEST, Direction.DOWN};
     private static final Map<ServerWorld,SupportLossQueue> STATES = new WeakHashMap<>();
@@ -25,15 +29,67 @@ public final class SupportLossQueue {
     private Search active;
     private Set<BlockPos> transferring = Set.of();
 
+    private static final Type<SupportLossQueue> TYPE = new Type<>(SupportLossQueue::new, SupportLossQueue::read, null);
     private SupportLossQueue() {}
+
+    private static SupportLossQueue get(ServerWorld world) {
+        return STATES.computeIfAbsent(world, w ->
+                w.getPersistentStateManager().getOrCreate(TYPE, "drmd_support_loss"));
+    }
+
+    static SupportLossQueue read(NbtCompound tag, RegistryWrapper.WrapperLookup registries) {
+        var queue = new SupportLossQueue();
+        queue.overflow.restore(tag.getList("pending", NbtElement.COMPOUND_TYPE));
+        return queue;
+    }
+
+    /** Re-run proofs from the initial coordinates after reload. Never restore stale
+     * evidence of a missing neighbour, cached cuts, actor IDs or transfer permissions. */
+    @Override public NbtCompound writeNbt(NbtCompound tag, RegistryWrapper.WrapperLookup registries) {
+        var ready = new SupportOverflow();
+        if (active != null) ready.add(active.seed);
+        seeds.forEach(ready::add);
+        later.keySet().forEach(ready::add);
+        var pending = ready.snapshot();
+        pending.addAll(overflow.snapshot());
+        tag.put("pending", pending);
+        return tag;
+    }
 
     public static void changed(ServerWorld world, BlockPos pos) {
         var queue = STATES.get(world);
         if (queue != null && queue.active != null
-                && (queue.active.seed.equals(pos) || queue.active.observed.containsKey(pos))) {
+                && (queue.active.seed.equals(pos) || queue.active.observed.containsKey(pos) || queue.active.watched.contains(pos))) {
             queue.enqueue(queue.active.seed);
             queue.active = null;
         }
+    }
+
+    /** An opening hatch or a narrower replacement can remove a bearing patch
+     * without leaving an air cell. Redstone-only and additive changes do not. */
+    public static void replaced(ServerWorld world, BlockPos pos, BlockState before, BlockState after) {
+        changed(world,pos);
+        if (world.restoringBlockSnapshots || before.isAir() || before.isReplaceable()
+                || after.isAir() || after.isReplaceable() || !changingSupport(after)) return;
+        if (!partialMaterial(after) || !inert(after) || !inert(before)) return;
+        var old = partialMaterial(before) ? StructuralMaterials.shape(before)
+                : net.minecraft.util.shape.VoxelShapes.fullCube();
+        var next = StructuralMaterials.shape(after);
+        if (old == next || !net.minecraft.util.shape.VoxelShapes.matchesAnywhere(old, next,
+                net.minecraft.util.function.BooleanBiFunction.ONLY_FIRST)) return;
+        if (!PhysicsProfileState.expanded(world)) return;
+        var queue = get(world);
+        if (queue.transferring.contains(pos)) return;
+        queue.enqueue(pos.toImmutable());
+        for (var face : FACES) queue.enqueue(pos.offset(face));
+    }
+
+    private static boolean changingSupport(BlockState state) {
+        var block = state.getBlock();
+        return block instanceof net.minecraft.block.DoorBlock || block instanceof net.minecraft.block.TrapdoorBlock
+                || block instanceof net.minecraft.block.FenceGateBlock || block instanceof net.minecraft.block.SlabBlock
+                || block instanceof net.minecraft.block.StairsBlock || block instanceof net.minecraft.block.FenceBlock
+                || block instanceof net.minecraft.block.WallBlock || block instanceof net.minecraft.block.PaneBlock;
     }
 
     /** Same palette state can lose a bearing face without invoking the ordinary removal hook.
@@ -43,13 +99,14 @@ public final class SupportLossQueue {
         changed(world, pos);
         if (world.restoringBlockSnapshots || !PhysicsProfileState.expanded(world)
                 || !Contacts.transferable(world, pos)) return;
-        var queue = STATES.computeIfAbsent(world, ignored -> new SupportLossQueue());
+        var queue = get(world);
         if (queue.transferring.contains(pos)) return;
         queue.enqueue(pos.toImmutable());
         for (var face : FACES) queue.enqueue(pos.offset(face));
     }
 
     private void enqueue(BlockPos pos) {
+        markDirty();
         later.remove(pos);
         if (seeds.size() < MAX_SEEDS && overflow.isEmpty()) seeds.add(pos);
         else if (!seeds.contains(pos)) overflow.add(pos);
@@ -66,16 +123,25 @@ public final class SupportLossQueue {
         if (existing != null && existing.transferring.contains(pos)) return;
         changed(world, pos);
         if (empty(previous) || !PhysicsProfileState.expanded(world)) return;
-        var queue = STATES.computeIfAbsent(world, ignored -> new SupportLossQueue());
+        var queue = get(world);
         for (var face : FACES) queue.enqueue(pos.offset(face));
     }
 
     public static void tick(ServerWorld world) {
-        var queue = STATES.get(world);
-        if (queue == null) return;
-        boolean enabled = PhysicsProfileState.expanded(world);
-        if (enabled) queue.drain(world);
-        if (!enabled || queue.active == null && queue.seeds.isEmpty() && queue.later.isEmpty() && queue.overflow.isEmpty()) STATES.remove(world);
+        var queue = get(world);
+        if (queue.active == null && queue.seeds.isEmpty() && queue.overflow.isEmpty()
+                && (queue.later.isEmpty() || queue.later.firstEntry().getValue() > world.getTime())) return;
+        if (!PhysicsProfileState.expanded(world)) {
+            // A profile switch pauses the work, but subsequent edits can invalidate
+            // even the already explored part of an incomplete component.
+            if (queue.active != null) {
+                queue.enqueue(queue.active.seed);
+                queue.active = null;
+            }
+            return;
+        }
+        queue.markDirty();
+        queue.drain(world);
     }
 
     private enum Result { PENDING, ATTACHED, UNKNOWN, LIMIT, FREE }
@@ -92,9 +158,15 @@ public final class SupportLossQueue {
         final LinkedHashMap<BlockPos,BlockState> material = new LinkedHashMap<>();
         final Contacts contacts = new Contacts();
         final SupportSection extent = new SupportSection();
+        // Once the first encodable section closes, do not retain another map of
+        // BlockPos -> BlockState for the entire building. Keep two bits per ordinary
+        // cell in 16³ pages: surface changes to watch and reached load-bearing cells.
+        // Masks for individual cut islands still live in selected.
+        final SupportOverflow watched = new SupportOverflow();
+        final SupportOverflow suffix = new SupportOverflow();
+        int geologicalCells;
         // Only oversize searches need a frozen selection. A different island at
         // the same position can still join the suffix through a distant bridge.
-        LinkedHashMap<BlockPos,BlockState> prefix;
         Map<BlockPos,Long> prefixCuts;
         final Set<BlockPos> seam = new LinkedHashSet<>();
         int y0;
@@ -106,33 +178,37 @@ public final class SupportLossQueue {
             frontier.add(new Node(seed, null));
         }
 
-        Map<BlockPos,BlockState> section() { return prefix == null ? material : prefix; }
-        Map<BlockPos,Long> sectionCuts() { return prefix == null ? selected : prefixCuts; }
+        Map<BlockPos,Long> sectionCuts() { return prefixCuts == null ? selected : prefixCuts; }
 
         boolean inPrefix(BlockPos pos, CellSnapshot part) {
-            return prefix == null || (part == null ? prefix.containsKey(pos)
+            return prefixCuts == null || (part == null ? material.containsKey(pos)
                     : (prefixCuts.getOrDefault(pos, 0L) & part.mask()) != 0);
         }
 
+        boolean reached(BlockPos pos) {
+            return material.containsKey(pos) || suffix.contains(pos);
+        }
+
         boolean add(BlockPos pos, BlockState state, CellSnapshot part) {
-            if (!material.containsKey(pos)) {
-                if (material.size() >= MAX_SEARCH) return false;
+            if (!reached(pos)) {
+                // The cap bounds exploration of continuous planetary rock, not
+                // engineered buildings. Never treat exhaustion as a free face.
+                if (naturalFoundation(state) && ++geologicalCells > MAX_GEOLOGY) return false;
                 BlockPos mate = null;
                 if (BodyLocalDoors.supports(state)) {
                     mate = state.get(net.minecraft.state.property.Properties.DOUBLE_BLOCK_HALF)
                             == net.minecraft.block.enums.DoubleBlockHalf.LOWER ? pos.up() : pos.down();
                 }
                 if (!extent.admit(pos, mate)) {
-                    if (prefix == null) {
-                        prefix = new LinkedHashMap<>(material);
+                    if (prefixCuts == null) {
                         prefixCuts = new HashMap<>(selected);
                     }
-                } else if (prefix != null) {
+                    suffix.add(pos);
+                } else {
                     // The other half of an already reserved door.
-                    prefix.put(pos, state);
+                    material.put(pos, state);
                 }
                 y0 = Math.min(y0,pos.getY());
-                material.put(pos, state);
                 timberOnly &= state.isIn(BlockTags.LOGS);
             }
             if (part != null) selected.merge(pos, part.mask(), (a,b) -> a | b);
@@ -147,7 +223,10 @@ public final class SupportLossQueue {
             var state = access.readIfLoaded(pos).orElse(null);
             if (state != null) {
                 if (!contacts.observe(world, pos, state)) return null;
-                observed.put(pos, state);
+                // Keep the identity of cut owners and their exact initial masks.
+                if (prefixCuts == null || state.getBlock() instanceof com.terminaldetector.drmd.world.micro.CarvedBlock)
+                    observed.put(pos, state);
+                else watched.add(pos);
             }
             return state;
         }
@@ -172,7 +251,7 @@ public final class SupportLossQueue {
             var source = contacts.material(from, state);
             for (var dir : FACES) {
                 var to = from.offset(dir);
-                if (material.containsKey(to) && !selected.containsKey(to)) continue;
+                if (reached(to) && !selected.containsKey(to)) continue;
                 var other = sample(world, access, to);
                 if (other == null) return Result.UNKNOWN;
                 if (empty(other)) continue;
@@ -181,9 +260,10 @@ public final class SupportLossQueue {
                     if (island != null && (selected.getOrDefault(to, 0L) & island.mask()) != 0) continue;
                     if (!contacts.touching(source, part, neighbour, island,
                             dir.getOffsetX(), dir.getOffsetY(), dir.getOffsetZ())) continue;
-                    if (supported.contains(to) || !contacts.movable(to, other)) return Result.ATTACHED;
+                    if (supported.contains(to) || !contacts.movable(to, other)
+                            || !WorldEditSafety.permitsNaturalDebris(world, to)) return Result.ATTACHED;
                     if (!add(to, other, island)) return Result.LIMIT;
-                    if (prefix != null && inPrefix(from, part) && !inPrefix(to, island)) seam.add(to);
+                    if (prefixCuts != null && inPrefix(from, part) && !inPrefix(to, island)) seam.add(to);
                     var next = new Node(to, island);
                     if ((dir == Direction.DOWN || dir == Direction.WEST) && naturalFoundation(other))
                         frontier.addFirst(next);
@@ -225,8 +305,17 @@ public final class SupportLossQueue {
                 later.remove(p);
                 overflow.remove(p);
             }
+            if (!job.suffix.isEmpty()) {
+                // A different island in a visited suffix cell might require a separate traversal.
+                for (var pos : job.selected.keySet())
+                    if (job.contacts.parts(pos).length > 1) job.suffix.remove(pos);
+                seeds.removeIf(job.suffix::contains);
+                later.keySet().removeIf(job.suffix::contains);
+                overflow.removeAll(job.suffix);
+            }
             // A multi-tick search may span a cube unload/reload with a new owner at the same XYZ.
-            if (result == Result.UNKNOWN || result == Result.FREE && !job.contacts.current(world)) {
+            if (result == Result.UNKNOWN || result == Result.FREE && (!job.contacts.current(world)
+                    || !job.watched.allLoaded(access::isVolumeAvailable))) {
                 defer(job.seed, now);
                 continue;
             }
@@ -247,10 +336,10 @@ public final class SupportLossQueue {
                 defer(first, now);
                 continue;
             }
-            if (job.prefix == null && job.timberOnly && job.material.size() <= 384)
+            if (job.prefixCuts == null && job.timberOnly && job.material.size() <= 384)
                 StructureCollapse.addCanopy(world, new BlockPos(first.getX(), job.y0 - 1, first.getZ()), job.material);
-            if (job.material.keySet().stream().anyMatch(p -> !WorldEditSafety.permitsNaturalDebris(world,p))) continue;
-            var section = job.section();
+            var section = job.material;
+            if (section.keySet().stream().anyMatch(p -> !WorldEditSafety.permitsNaturalDebris(world,p))) continue;
             if (section.keySet().stream().anyMatch(p -> !WorldEditSafety.mayChange(world,p,null))) {
                 defer(first, now);
                 continue;

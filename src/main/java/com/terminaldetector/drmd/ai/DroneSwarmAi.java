@@ -178,7 +178,7 @@ public final class DroneSwarmAi {
 		for (BoundedSpatialIndex.Hit<DroneSample> hit : query.hits()) {
 			Entity entity = world.getEntity(hit.value().id());
 			if (!(entity instanceof DroneEntity ally) || !validSupportAlly(drone,ally,radius)) continue;
-			float ratio = ally.getHealth() / Math.max(1f, ally.getMaxHealth());
+			float ratio = ally.serviceCondition(drone);
 			if (ratio < worstRatio) {
 				worstRatio = ratio;
 				worst = ally;

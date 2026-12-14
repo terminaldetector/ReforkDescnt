@@ -27,6 +27,8 @@ public class FactionMemory extends PersistentState {
 	// Only the latest account per route. Destruction of a messenger cannot erase a player's knowledge.
 	private final Map<UUID, EnumMap<EnclaveReport.Topic,EnclaveReport>> reports = new HashMap<>();
 	final OrbitalSurvey survey = new OrbitalSurvey();
+    final EnclaveArchive archive = new EnclaveArchive();
+    WorkshopLog workshop = new WorkshopLog();
 	private final EnclaveSupply supply = new EnclaveSupply();
 	private EnclaveMissionLedger missions = new EnclaveMissionLedger();
 
@@ -71,7 +73,9 @@ public class FactionMemory extends PersistentState {
 				} catch(IllegalArgumentException invalid){ /* isolate a malformed note from mission state */ }
 			}
 		}
-		s.supply.read(nbt);
+		if(nbt.contains("workshop"))s.workshop=WorkshopLog.read(nbt.getCompound("workshop"));
+        s.archive.read(nbt.getCompound("archive"));
+        s.supply.read(nbt);
 		s.survey.read(nbt);
 		s.missions = EnclaveMissionLedger.read(nbt.get("missions"));
 		return s;
@@ -108,7 +112,9 @@ public class FactionMemory extends PersistentState {
 			});
 			nbt.put("reports",accounts);
 		} else nbt.remove("reports");
-		supply.write(nbt);
+		nbt.put("workshop",workshop.write());
+        nbt.put("archive",archive.write());
+        supply.write(nbt);
 		survey.write(nbt);
 		var missionTag = missions.write();
 		if (missionTag == null) nbt.remove("missions"); else nbt.put("missions", missionTag);
@@ -151,10 +157,14 @@ public class FactionMemory extends PersistentState {
         return true;
     }
 
-    int stock(EnclaveSite site) { return supply.stock(site); }
+    private EnclaveSupply supply(EnclaveSite site) {
+        return site.isWorkshop() ? workshop.stock : supply;
+    }
+
+    int stock(EnclaveSite site) { return supply(site).stock(site); }
 
 	boolean exchangeKit(EnclaveSite site, UUID owner, int tick, boolean restock) {
-		if (!supply.exchange(site, owner, tick, restock)) return false;
+		if (!supply(site).exchange(site, owner, tick, restock)) return false;
 		markDirty();
 		return true;
 	}

@@ -1,14 +1,20 @@
 package com.terminaldetector.drmd.world.orbit;
 
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
+import com.terminaldetector.drmd.world.contraption.BodyLocalDoors;
+import com.terminaldetector.drmd.world.contraption.BlockBodyWorldAccess;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.enums.BlockFace;
+import net.minecraft.block.enums.DoubleBlockHalf;
+import net.minecraft.block.enums.DoorHinge;
+import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.state.property.Properties;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +38,7 @@ public final class CitadelWing {
     /** The switch rests on the equipment bus at the outboard end of the main hall. */
     public static BlockPos switchPos(int wing) {
         Objects.checkIndex(wing, COUNT);
-        return new BlockPos(75, 2, 0);
+        return CONSOLE;
     }
 
     /** Central cell at foot level in the five-wide security bay beyond the bridge. */
@@ -41,13 +47,76 @@ public final class CitadelWing {
         return new BlockPos(55, 1, 0);
     }
 
+    private static final BlockPos CONSOLE = new BlockPos(75,2,0);
+    private static final BlockPos[] MARKERS = {new BlockPos(75,2,-2),new BlockPos(75,2,2),
+            new BlockPos(90,1,-6),new BlockPos(90,1,6)};
+
+    /** Redundant cable runs feed the centre panel. One severed conduit leaves
+     * the other supply in service. A torn or replaced panel cannot hold a claim. */
+    static boolean panel(BlockBodyEntity body, int wing) {
+        var state = body.getLocalBlock(CONSOLE);
+        return state.isOf(Blocks.LEVER) && state.get(Properties.BLOCK_FACE)==BlockFace.FLOOR
+                && body.getLocalBlock(CONSOLE.down()).isOf(accent(wing)) && body.localCut(CONSOLE.down())==null;
+    }
+
+    static boolean fed(BlockBodyEntity body, int wing) {
+        if (body.getLocalBlock(BlockPos.ORIGIN).isAir() || !panel(body,wing)
+                || !body.getLocalBlock(CONSOLE).get(Properties.POWERED)) return false;
+        return cable(body,wing,-3) || cable(body,wing,3);
+    }
+
+    private static boolean cable(BlockBodyEntity body,int wing,int z) {
+        var cell = new BlockPos.Mutable();
+        var plating = accent(wing);
+        for (int x=5;x<=43;x++) {
+            cell.set(x,0,z);
+            if (!body.getLocalBlock(cell).isOf(plating) || body.localCut(cell)!=null) return false;
+        }
+        return true;
+    }
+
+    /** Change only intact navigation lamps. Never regenerate missing or carved hull cells. */
+    static void indicate(BlockBodyEntity body,boolean powered) {
+        var next = Blocks.REDSTONE_LAMP.getDefaultState().with(Properties.LIT,powered);
+        Map<BlockPos,BlockState> positions = null;
+        for (var marker : MARKERS) if (body.getLocalBlock(marker).isOf(Blocks.REDSTONE_LAMP)
+                && !body.getLocalBlock(marker).equals(next) && body.localCut(marker)==null) {
+            if (positions==null) positions=new HashMap<>();
+            positions.put(marker,next);
+        }
+        if (positions!=null) body.setLocalBlocks(positions);
+    }
+
+    /** The archive operator can remotely release both service lanes on this very body.
+     * Ordinary door interaction is independent and also works without power. */
+    static boolean openBypass(ServerPlayerEntity player,BlockBodyEntity body) {
+        var edits = new HashMap<BlockPos,BlockState>();
+        var access = new BlockBodyWorldAccess(body);
+        for(int z : new int[]{-7,7}) {
+            var lower = new BlockPos(70,-7,z);
+            var pair = BodyLocalDoors.pair(body,lower).orElse(null);
+            if (pair==null || !pair.lower().equals(lower) || !pair.lowerState().isOf(Blocks.WARPED_DOOR)
+                    || pair.lowerState().get(Properties.OPEN)) continue;
+            for (var cell : List.of(lower,lower.up())) {
+                var open = body.getLocalBlock(cell).with(Properties.OPEN,true);
+                if (!access.canOccupyLocalBounds(BodyLocalDoors.collisionBounds(cell,open))) return false;
+                edits.put(cell,open);
+            }
+        }
+        return edits.isEmpty() || BodyLocalDoors.canModify(player,body,edits.keySet()) && body.setLocalBlocks(edits);
+    }
+
     private final Map<BlockPos,BlockState> grid = new LinkedHashMap<>();
     private final int wing;
     private final Block accent;
 
     private CitadelWing(int wing) {
         this.wing = wing;
-        accent = switch (wing) {
+        accent = accent(wing);
+    }
+
+    static Block accent(int wing) {
+        return switch (wing) {
             case POWER -> Blocks.GOLD_BLOCK;
             case PRODUCTION -> Blocks.OXIDIZED_COPPER;
             case ARCHIVE -> Blocks.PRISMARINE_BRICKS;
@@ -65,17 +134,19 @@ public final class CitadelWing {
             case ARCHIVE -> vaults();
             case COMMAND -> observatory();
         }
+        serviceLocks();
         var console = switchPos(wing);
         box(75,1,-2,75,1,2,Blocks.DARK_PRISMARINE);
         grid.put(console.down(), accent.getDefaultState());
         grid.put(console, Blocks.LEVER.getDefaultState().with(Properties.BLOCK_FACE, BlockFace.FLOOR)
                 .with(Properties.HORIZONTAL_FACING, Direction.WEST).with(Properties.POWERED, true));
         for (int s : new int[]{-1, 1}) {
-            put(75,2,s*2,Blocks.SEA_LANTERN);
             // Operable hatches connect the main gallery to the lower maintenance loop.
             grid.put(new BlockPos(77,0,s*7), Blocks.WARPED_TRAPDOOR.getDefaultState()
                     .with(Properties.HORIZONTAL_FACING, Direction.WEST));
         }
+        for (var marker : MARKERS)
+            grid.put(marker,Blocks.REDSTONE_LAMP.getDefaultState().with(Properties.LIT,true));
         return grid.entrySet().stream().map(e -> new BlockBodyEntity.Cell(e.getKey(),e.getValue())).toList();
     }
 
@@ -148,7 +219,6 @@ public final class CitadelWing {
             }
             box(61,-8,Math.min(s*17,s*22),67,-8,Math.max(s*17,s*22),Blocks.IRON_BLOCK);
             box(85,1,s*6,90,1,s*6,accent);
-            put(90,1,s*6,Blocks.SEA_LANTERN);
             box(84,1,s*7,84,8,s*7,Blocks.IRON_BLOCK);
             box(48,9,Math.min(s*14,s*17),80,9,Math.max(s*14,s*17),Blocks.IRON_BLOCK);
             box(49,-8,Math.min(s*5,s*9),79,-8,Math.max(s*5,s*9),Blocks.DARK_PRISMARINE);
@@ -165,6 +235,32 @@ public final class CitadelWing {
         box(54,-8,-5,54,-8,5,Blocks.DARK_PRISMARINE);
         // Illuminated district count above both openings.
         for (int n=0;n<=wing;n++) for (int x : new int[]{44,84}) put(x,10,2*n-wing,Blocks.SEA_LANTERN);
+    }
+
+    private void serviceLocks() {
+        for (int s : new int[]{-1,1}) {
+            // Bulkhead with a walk-through door between the side landing and
+            // the maintenance hatch. Two light strips orient a rolled pilot.
+            for (int n=5;n<=9;n++) for (int y=-7;y<0;y++) {
+                int z=s*n;
+                if(n==7 && y<=-6) {
+                    grid.put(new BlockPos(70,y,z),Blocks.WARPED_DOOR.getDefaultState()
+                            .with(Properties.HORIZONTAL_FACING,Direction.EAST)
+                            .with(Properties.DOOR_HINGE,s<0?DoorHinge.LEFT:DoorHinge.RIGHT)
+                            .with(Properties.DOUBLE_BLOCK_HALF,y==-7?DoubleBlockHalf.LOWER:DoubleBlockHalf.UPPER));
+                } else {
+                    put(70,y,z,n==7 && y==-5 ? Blocks.SEA_LANTERN : y==-2 ? Blocks.CYAN_STAINED_GLASS
+                            : n==6 || n==8 ? accent : Blocks.IRON_BLOCK);
+                }
+            }
+            for (int x=67;x<=79;x+=3) put(x,-8,s*7,Blocks.SEA_LANTERN);
+            // Cargo rails are outside the six-block-wide path between the hall and apron.
+            for (int x=78;x<=89;x++) put(x,0,s*4,x%4==0?Blocks.SEA_LANTERN:accent);
+            for(int x=80;x<=88;x+=4) {
+                box(x,1,s*5,x,3,s*5,Blocks.IRON_BLOCK);
+                put(x,4,s*5,Blocks.CYAN_STAINED_GLASS);
+            }
+        }
     }
 
     private void generators() {

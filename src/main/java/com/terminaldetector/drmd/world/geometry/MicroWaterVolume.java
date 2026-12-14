@@ -1,10 +1,13 @@
 package com.terminaldetector.drmd.world.geometry;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
+import com.google.common.cache.CacheBuilder;
+import com.google.common.cache.CacheLoader;
+import com.google.common.cache.LoadingCache;
 /** A bounded waterlogged volume complements the SAME conservative collider, never the retained solid. */
 public final class MicroWaterVolume {
     public static final int SIZE=16;
-    private static final Map<HybridMesh.Neighbourhood,MicroWaterVolume> CACHE=new ConcurrentHashMap<>();
+    private static final LoadingCache<HybridMesh.Neighbourhood, MicroWaterVolume> CACHE =
+            CacheBuilder.newBuilder().maximumSize(512).build(CacheLoader.from(MicroWaterVolume::build));
     private final BitSet empty;
     private final boolean fillable;
     public record Quad(int direction,List<HybridMesh.Point> points){public Quad{points=List.copyOf(points);}}
@@ -15,10 +18,12 @@ public final class MicroWaterVolume {
     }
     public static MicroWaterVolume fromOccupied(BitSet occupied){return new MicroWaterVolume(occupied);}
     public static MicroWaterVolume of(HybridMesh.Neighbourhood key){
-        var cached=CACHE.get(key);if(cached!=null)return cached;
-        var solid=HybridCellRaster.raster(new HybridMesh(key).collisionCells());var unit=new BitSet(4096);
+        return CACHE.getUnchecked(key);
+    }
+    private static MicroWaterVolume build(HybridMesh.Neighbourhood key) {
+        var solid=HybridCellRaster.raster(new HybridMesh(key));var unit=new BitSet(4096);
         for(int y=0;y<SIZE;y++)for(int z=0;z<SIZE;z++)for(int x=0;x<SIZE;x++)if(solid.get(HybridCellRaster.index(x+8,y+8,z+8)))unit.set(index(x,y,z));
-        var volume=new MicroWaterVolume(unit);if(CACHE.size()<512)CACHE.putIfAbsent(key,volume);return volume;
+        return new MicroWaterVolume(unit);
     }
     private static int index(int x,int y,int z){return (y*SIZE+z)*SIZE+x;}
     public boolean empty(int x,int y,int z){return x>=0&&y>=0&&z>=0&&x<SIZE&&y<SIZE&&z<SIZE&&empty.get(index(x,y,z));}

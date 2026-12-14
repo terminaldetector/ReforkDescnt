@@ -60,6 +60,13 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
 
     private final Map<BlockPos,CellSnapshot> cuts = new HashMap<>();
     private final Map<BlockPos,List<BodyBounds>> cutParts = new HashMap<>();
+    // Shared by the section BVH, local ray ownership and terrain support queries.
+    // An empty list is an actual aperture (e.g. an open fence gate).
+    private final Map<BlockPos,List<BodyBounds>> multipart = new HashMap<>();
+    List<BodyBounds> localParts(BlockPos pos) {
+        var cut = cutParts.get(pos);
+        return cut != null ? cut : multipart.get(pos);
+    }
     public CellSnapshot localCut(BlockPos pos) { return cuts.get(pos); }
     private HybridTerrain.Data cutGeometry(BlockPos pos) {
         var cut=localCut(pos);
@@ -230,7 +237,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     /** Full interior plus the next two physical ticks; loading does not use a material-only
      * sparse index or the client prediction margin. The plan adds its own two-block halo. */
     public BodyBounds loadingBounds() {
-        var local=passengerGravity.lengthSquared()>0?passengerField(passengerGravity).localVolume():collider.bounds().orElseThrow();
+        var local=passengerGravity.lengthSquared()>0?passengerField(passengerGravity).localVolume()
+                :collider.bounds().orElseGet(() -> cellBounds.values().stream().reduce(BodyBounds::union).orElseThrow());
         var current=loadingEnvelope(local,massPosition(),rotation());
         var predicted=new D6PhysicsBody().withLimits(MAX_LINEAR_SPEED,MAX_ANGULAR_SPEED).withMass(body.mass()).withInertia(body.inertia())
             .withPosition(massPosition()).withRotation(rotation()).withLinearVelocity(body.linearVelocity()).withAngularMomentum(body.angularMomentum());
@@ -409,30 +417,38 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         var perCell=new HashMap<BlockPos,BodyBounds>(cellBounds);
         for(var old:cellBounds.keySet())if(!occupied.contains(old))blockIndex.remove(old);
         perCell.keySet().removeIf(p->!occupied.contains(p));
+        multipart.keySet().removeIf(p->!occupied.contains(p));
         var dirtySections=new HashSet<Long>();
         if(dirty!=null)for(var p:dirty)dirtySections.add(D6ChunkPos.ofBlock(p.getX(),p.getY(),p.getZ()).asLong());
         for(Cell cell:cells) {
             if(dirty!=null&&!dirty.contains(cell.pos()))continue;
             BodyBounds bounds;
-            if(cell.cut()!=null) {
-                bounds=null;
-                for(var part:cutParts.get(cell.pos()))bounds=bounds==null?part:bounds.union(part);
-            } else if(BodyLocalHatches.supports(cell.state()))bounds=BodyLocalHatches.collisionBounds(cell.pos(),cell.state());
-            else if(BodyLocalDoors.supports(cell.state()))bounds=BodyLocalDoors.collisionBounds(cell.pos(),cell.state());
-            else if(cell.state().isOf(Blocks.LEVER))bounds=bounds(cell.state().getOutlineShape(net.minecraft.world.EmptyBlockView.INSTANCE,BlockPos.ORIGIN).getBoundingBox().offset(cell.pos()));
-            else if(BlastStructuralCollapse.partialMaterial(cell.state())) {
-                var shape=StructuralMaterials.shape(cell.state());
-                bounds=shape.isEmpty()?new BodyBounds(new Vec3(cell.pos().getX(),cell.pos().getY(),cell.pos().getZ()),
-                    new Vec3(cell.pos().getX()+1,cell.pos().getY()+1,cell.pos().getZ()+1)):bounds(shape.getBoundingBox().offset(cell.pos()));
+            multipart.remove(cell.pos());
+            var mesh = surface(cell);
+            if (cell.cut()==null && mesh!=null && mesh.axisAware()) {
+                var parts = new ArrayList<BodyBounds>();
+                for (var shape : mesh.collisionBounds()) {
+                    var pos = cell.pos();
+                    parts.add(new BodyBounds(new Vec3(pos.getX()+shape.minX(),pos.getY()+shape.minY(),pos.getZ()+shape.minZ()),
+                            new Vec3(pos.getX()+shape.maxX(),pos.getY()+shape.maxY(),pos.getZ()+shape.maxZ())));
+                }
+                multipart.put(cell.pos(), List.copyOf(parts));
+            } else if (cell.cut()==null && BlastStructuralCollapse.partialMaterial(cell.state())) {
+                var parts = new ArrayList<BodyBounds>();
+                for (var box : StructuralMaterials.shape(cell.state()).getBoundingBoxes())
+                    parts.add(bounds(box.offset(cell.pos())));
+                multipart.put(cell.pos(), List.copyOf(parts));
             }
-            else if(surface(cell)==null)bounds=new BodyBounds(new Vec3(cell.pos().getX(),cell.pos().getY(),cell.pos().getZ()),
+            var parts = localParts(cell.pos());
+            if (parts != null && !parts.isEmpty()) {
+                bounds = parts.getFirst();
+                for (int i=1; i<parts.size(); i++) bounds=bounds.union(parts.get(i));
+            } else if(cell.state().isOf(Blocks.LEVER))bounds=bounds(cell.state().getOutlineShape(net.minecraft.world.EmptyBlockView.INSTANCE,BlockPos.ORIGIN).getBoundingBox().offset(cell.pos()));
+            else if(mesh==null)bounds=new BodyBounds(new Vec3(cell.pos().getX(),cell.pos().getY(),cell.pos().getZ()),
                 new Vec3(cell.pos().getX()+1,cell.pos().getY()+1,cell.pos().getZ()+1));
             else {
                 double x0=Double.POSITIVE_INFINITY,y0=x0,z0=x0,x1=-x0,y1=-x0,z1=-x0;
-                if(surface(cell).axisAware())for(var shape:surface(cell).collisionBounds()) {
-                    x0=Math.min(x0,cell.pos().getX()+shape.minX());y0=Math.min(y0,cell.pos().getY()+shape.minY());z0=Math.min(z0,cell.pos().getZ()+shape.minZ());
-                    x1=Math.max(x1,cell.pos().getX()+shape.maxX());y1=Math.max(y1,cell.pos().getY()+shape.maxY());z1=Math.max(z1,cell.pos().getZ()+shape.maxZ());
-                } else for(Vec3 v:surfaceCorners(cell,new Vec3(0,0,0),Quat.IDENTITY)) {
+                for(Vec3 v:surfaceCorners(cell,new Vec3(0,0,0),Quat.IDENTITY)) {
                     v=v.plus(centre);x0=Math.min(x0,v.x());y0=Math.min(y0,v.y());z0=Math.min(z0,v.z());
                     x1=Math.max(x1,v.x());y1=Math.max(y1,v.y());z1=Math.max(z1,v.z());
                 }
@@ -441,7 +457,6 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             perCell.put(cell.pos(),bounds);blockIndex.update(cell.pos(),bounds);
         }
         cellBounds=Collections.unmodifiableMap(perCell);
-        gravityHull=perCell.size()<256?null:perCell.values().stream().reduce(BodyBounds::union).orElse(null);
         orbitalHull = null; // Material edits change the silhouette and can shift the mass centre.
         localAim=cellBounds.values().stream().min(Comparator.comparingDouble(b->b.centre().minus(centre).lengthSquared())).map(BodyBounds::centre).orElse(centre);
         var sections=dirty==null?new HashMap<Long,CompoundCollider>():new HashMap<>(colliderSections);
@@ -458,20 +473,14 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                 var pos=new BlockPos(section.minBlockX()+x,section.minBlockY()+y,section.minBlockZ()+z);
                 var surface=surfaces.get(pos);
                 var mesh=surface == null ? null : surface.mesh();
-                var cut=localCut(pos);
-                if(cut!=null)shaped.addAll(cutParts.get(pos));
-                else if(mesh!=null&&mesh.axisAware())for(var shape:mesh.collisionBounds())
-                    shaped.add(new BodyBounds(new Vec3(pos.getX()+shape.minX(),pos.getY()+shape.minY(),pos.getZ()+shape.minZ()),
-                        new Vec3(pos.getX()+shape.maxX(),pos.getY()+shape.maxY(),pos.getZ()+shape.maxZ())));
-                else if(BlastStructuralCollapse.partialMaterial(state)) {
-                    var shape=StructuralMaterials.shape(state);
-                    for(var box:shape.getBoundingBoxes())shaped.add(bounds(box.offset(pos)));
-                }
-                else if(mesh!=null||state.isOf(Blocks.LEVER)||BodyLocalHatches.supports(state)||BodyLocalDoors.supports(state))shaped.add(cellBounds.get(pos));
+                var parts=localParts(pos);
+                if(parts!=null)shaped.addAll(parts);
+                else if(mesh!=null||state.isOf(Blocks.LEVER))shaped.add(cellBounds.get(pos));
                 else solid.add(new CompoundCollider.Cell(pos.getX(),pos.getY(),pos.getZ()));
             }
             shaped.addAll(CompoundCollider.mergedCells(solid));
             // A 16³ section of perforated stone can contain more boxes than a single BVH leaf budget.
+            if (shaped.isEmpty()) { sections.remove(key); continue; }
             if (shaped.size()<=CompoundCollider.MAX_CELLS) sections.put(key,new CompoundCollider(shaped));
             else {
                 var batches=new ArrayList<CompoundCollider>();
@@ -482,6 +491,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         }
         colliderSections=Map.copyOf(sections);
         collider=CompoundCollider.sections(new TreeMap<>(sections).values());
+        // A lone loose shard still needs the normal contact tick to become a rubble pile.
+        gravityHull = cells.size()==1 && cells.getFirst().cut()!=null ? null : collider.bounds().orElse(null);
 
         int minX=Integer.MAX_VALUE,minY=Integer.MAX_VALUE,minZ=Integer.MAX_VALUE;
         int maxX=Integer.MIN_VALUE,maxY=Integer.MIN_VALUE,maxZ=Integer.MIN_VALUE;
@@ -667,16 +678,18 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     }
     /** Owner modules observe committed material edits, after the rollback boundary. */
     protected void onLocalMaterialChanged(List<BlockBodyEntity> fragments) {}
-    public boolean canUseLocalBlock(BlockPos local){return BodyControlCore.isCore(getLocalBlock(local))||getLocalBlock(local).isOf(Blocks.LEVER)||BodyLocalHatches.supports(getLocalBlock(local))||BodyLocalDoors.supports(getLocalBlock(local))||com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingSystem.usable(getLocalBlock(local));}
+    public boolean canUseLocalBlock(BlockPos local){return BodyControlCore.isCore(getLocalBlock(local))||getLocalBlock(local).isOf(Blocks.LEVER)||BodyLocalHatches.supports(getLocalBlock(local))||BodyLocalGates.supports(getLocalBlock(local))||BodyLocalDoors.supports(getLocalBlock(local))||com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingSystem.usable(getLocalBlock(local));}
     /** Client routing hint only. Ordinary gun placement/empty-hand behavior is
      * unchanged; the server repeats the real wrench/ownership/material checks. */
     public boolean canUseLocalBlock(BlockPos local,net.minecraft.item.ItemStack held){return canUseLocalBlock(local)
         ||getLocalBlock(local).isOf(ModWorldBlocks.SHIP_LASER)&&held.isOf(ModWorldBlocks.MECHANISM_WRENCH);}
     public boolean useLocalBlock(net.minecraft.server.network.ServerPlayerEntity player,BlockPos local){
-        if(BodyLocalHatches.supports(getLocalBlock(local)))return BodyLocalHatches.use(player,this,local);
+        if(BodyLocalHatches.supports(getLocalBlock(local)) || BodyLocalGates.supports(getLocalBlock(local)))return BodyLocalHatches.use(player,this,local);
         if(BodyLocalDoors.supports(getLocalBlock(local)))return BodyLocalDoors.use(player,this,local);
         if(getLocalBlock(local).isOf(ModWorldBlocks.SHIP_LASER))return mountedWeapons.defenseClaims().toggle(player,this,local);
         if(BodyControlCore.isCore(getLocalBlock(local)))return com.terminaldetector.drmd.world.mega.UfoControlSystem.claimCore(player,this,local);
+        if(getLocalBlock(local).isOf(Blocks.LEVER)
+                && com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem.useTerminal(player,this,local))return true;
         return getLocalBlock(local).isOf(Blocks.LEVER)?com.terminaldetector.drmd.world.contraption.mechanism.BodyMountedWeapons.useLever(player,this,local):com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingSystem.use(player,this,local);
     }
     private record PreparedEdit(List<LocalEdit> edits,List<BlockBodyEntity> fragments){}
@@ -720,7 +733,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         for(var edit:edits)if(edit.state().isAir()){removed.add(topology(edit.pos()));next.remove(edit.pos());}else next.put(edit.pos(),new Cell(edit.pos(),edit.state()));
         var after=new HashSet<BodyTopology.Cell>();for(var pos:next.keySet())after.add(topology(pos));
         BodyTopology.Result topology;
-        if (cuts.isEmpty()) {
+        if (cuts.isEmpty() && multipart.isEmpty()) {
             topology=BodyTopology.afterRemoval(before,after,removed);
         } else {
             var contacts = new BlastStructuralCollapse.Contacts();
@@ -846,7 +859,9 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         var dirty=new HashSet<BlockPos>();
         for(var edit:changes) {
             var pos=edit.pos();var before=getLocalBlock(pos);var point=new Vec3(pos.getX()+.5,pos.getY()+.5,pos.getZ()+.5);
-            double damage = edit.cut()==null ? 0 : retainedDamage(pos,edit.cut());
+            // Operating a hinge or changing the orientation does not repair the material.
+            double damage = edit.cut()!=null ? retainedDamage(pos,edit.cut())
+                    : before.isOf(edit.state().getBlock()) ? materialDamage(pos) : 0;
             var removedCut=cuts.remove(pos);
             if(removedCut!=null) {
                 cutParts.remove(pos);
@@ -1278,7 +1293,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         var world = (ServerWorld) getWorld();
         var impactActor = orbitalImpactActor == null ? null : world.getServer().getPlayerManager().getPlayer(orbitalImpactActor);
         OrbitalImpact terrainImpact = null;
-        if (com.terminaldetector.drmd.physics.PhysicsProfileState.expanded(world)) {
+        boolean expanded = com.terminaldetector.drmd.physics.PhysicsProfileState.expanded(world);
+        if (expanded) {
             if (impactActor != null && impactActor.getWorld() == world) terrainImpact = new OrbitalImpact(impactActor);
             else if (orbitalImpactActor == null && naturalOrbitalDebris
                     && world.getGameRules().getBoolean(net.minecraft.world.GameRules.DO_MOB_GRIEFING)) {
@@ -1296,6 +1312,16 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             Vec3 before = body.position(); Quat rotation = body.rotation();
             Vec3 velocityBefore=body.linearVelocity(),momentumBefore=body.angularMomentum();
             Vec3 gravityAcceleration = gravityAcceleration(before);
+            if (step==0 && expanded && balanceAllowed && orbitalImpactActor==null && !naturalOrbitalDebris
+                    && body.mass()>=4 && velocityBefore.lengthSquared()>7.5*7.5
+                    && gravityAcceleration.lengthSquared()>1e-9
+                    && velocityBefore.dot(gravityAcceleration)>7.5*gravityAcceleration.length()
+                    && !hasPassengers() && !hasVehicle()
+                    && world.getGameRules().getBoolean(net.minecraft.world.GameRules.DO_MOB_GRIEFING)
+                    && !FragmentCarry.held(getUuid()) && !com.terminaldetector.drmd.physics.GravyPhysics.held(getUuid())
+                    && !BodyJointRegistry.get(world).containsBody(getUuid())) {
+                terrainImpact = new OrbitalImpact(this,gravityAcceleration.normalized());
+            }
             if (gravityAcceleration != NO_GRAVITY) body.applyForce(gravityAcceleration.scaled(body.mass()));
             accumulateOrbitalDrag(seconds);
             controlCore.accumulateForces(this);
@@ -1534,7 +1560,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     // Use the highest possible contact plane in the signed world support direction.
     // Sparse volumes or unloaded corners retain the per-cell path without loading chunks.
     private double supportPlane(int axis,double sign) {
-        if(gravityHull==null)return Double.POSITIVE_INFINITY;
+        if(gravityHull==null || cells.size()<256)return Double.POSITIVE_INFINITY;
         Box broad=minecraft(OrientedBox.local(gravityHull,body.position(),centre,body.rotation()).bounds()).expand(1e-6);
         double volume=broad.getLengthX()*broad.getLengthY()*broad.getLengthZ();
         if(volume>Math.min(65536,8*cells.size())||!collisionRegionAvailable(broad))return Double.POSITIVE_INFINITY;
@@ -1554,31 +1580,51 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         Vec3 up = acceleration.scaled(-1 / gravityMagnitude);
         int axis=dominantAxis(up);double sign=component(up,axis)>=0?1:-1;
         Vec3 normal=axisVector(axis,sign);
-        record FloorContact(Vec3 point, RigidMaterial material) {}
+        record FloorContact(Vec3 point, Vec3 normal, RigidMaterial material) {}
         List<FloorContact> contacts=new ArrayList<>();double lift=0;
         double plane=supportPlane(axis,sign);
         if(plane==Double.NEGATIVE_INFINITY)return false;
         boolean bounded=Double.isFinite(plane);
-        GravitySupport support=balanceAllowed && bounded && GravitySupport.normalLanding(body,acceleration,axis)
+        boolean aligned = GravitySupport.aligned(body.rotation());
+        GravitySupport support=balanceAllowed && (bounded || cells.size()<256) && GravitySupport.normalLanding(body,acceleration,axis)
                 ? new GravitySupport(body.position(),body.rotation(),shapeRevision,acceleration,axis,sign) : null;
+        // Balanced axial landings need four witnesses, not four solver points per
+        // patch. Only a failed balance proof requires the full constraint pass.
+        boolean proveBalance=support!=null && cells.size()>=256;
         Vec3 localNormal=body.rotation().inverse().rotate(normal);
         double localPlane=plane-normal.dot(body.position())+localNormal.dot(centre)+1e-6;
         Vec3 oldNormal=previous.inverse().rotate(normal);
         double oldOrigin=normal.dot(before)-oldNormal.dot(centre);
         // Resolve the same convex pieces as SAT. A block envelope alone can bridge a cut-out.
         for(var cell:cells) {
-            var parts=cell.cut()==null?null:cutParts.get(cell.pos());
+            var parts=localParts(cell.pos());
             int count=parts==null?1:parts.size();
             for(int i=0;i<count;i++) {
                 var local=parts==null?cellBounds.get(cell.pos()):parts.get(i);
                 if(bounded&&local.nearestProjection(localNormal)>localPlane)continue;
-                Box bounds=minecraft(OrientedBox.local(local,body.position(),centre,body.rotation()).bounds());
+                var oriented=OrientedBox.local(local,body.position(),centre,body.rotation());
+                Box bounds=minecraft(oriented.bounds());
                 if(!bounded&&!collisionRegionAvailable(bounds))return false;
                 double previousNear=sign*(oldOrigin+local.nearestProjection(oldNormal));
-                List<Vec3> currentCorners=null;
                 for(var shape:getWorld().getBlockCollisions(this,bounds.contract(1e-6))) for(var obstacle:shape.getBoundingBoxes()) {
                     if(!bounds.intersects(obstacle))continue;
-                    if(currentCorners==null)currentCorners=corners(local,body.position(),body.rotation());
+                    if (!aligned) {
+                        // A corner of an enclosing box can lie on a stair while the
+                        // rotated fragment is wholly outside it. Clip the actual
+                        // common face/edge and project the correction onto local up.
+                        var fixed=OrientedBox.axisAligned(bounds(obstacle));
+                        var patch=BoxContactManifold.contacts(oriented,fixed,0);
+                        if (patch.isEmpty()) continue;
+                        double alignment=patch.getFirst().normal().dot(normal);
+                        if (alignment<.5) return false;
+                        for (var hit:patch) {
+                            double distance=hit.penetration()/alignment;
+                            if (distance>.2) return false;
+                            lift=Math.max(lift,distance);
+                            contacts.add(new FloorContact(hit.point(),hit.normal(),CarvedBlock.materialProfile(cell.state())));
+                        }
+                        continue;
+                    }
                     double surface=sign>0?boxMax(obstacle,axis):boxMin(obstacle,axis);
                     double currentNear=sign>0?boxMin(bounds,axis):boxMax(bounds,axis);
                     double penetration=sign>0?surface-currentNear:currentNear-surface;
@@ -1591,30 +1637,38 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                         if(Math.abs(component(body.linearVelocity(),axis))>1
                                 && CarvedBlock.materialProfile(cell.state()).restitutionAgainst(RigidMaterial.DEFAULT)>0)
                             support=null;
-                        else if(cell.cut()!=null || (surface(cell)==null && !BlastStructuralCollapse.partialMaterial(cell.state())
-                                && !cell.state().isOf(Blocks.LEVER)))
+                        else if(!cell.state().isOf(Blocks.LEVER))
                             support.contact(bounds,obstacle,penetration);
                     }
+                    if (proveBalance) continue;
                     // A small flat chip on a matching crest can cycle between opposite
                     // corners forever. Start with the zero-torque reaction through its COM
                     // when the actual lower face spans the centre. No support over holes.
                     if (cells.size()==1 && cell.cut()!=null && count==1 && contacts.isEmpty()
                             && insideTangents(body.position(),obstacle,axis)
                             && Math.abs(component(localNormal,dominantAxis(localNormal))) >= 1-1e-12) {
-                        contacts.add(new FloorContact(withComponent(body.position(),axis,surface),
+                        contacts.add(new FloorContact(withComponent(body.position(),axis,surface),normal,
                                 CarvedBlock.materialProfile(cell.state())));
                     }
-                    for(Vec3 corner:currentCorners) {
-                        double near=component(corner,axis);
-                        if((sign>0?near<=surface+.001:near>=surface-.001) && insideTangents(corner,obstacle,axis))
-                            contacts.add(new FloorContact(withComponent(corner,axis,surface), CarvedBlock.materialProfile(cell.state())));
+                    // Clip the supporting rectangle even when a narrow post lies
+                    // entirely inside a wide slab and no slab corner touches it.
+                    int u=(axis+1)%3,v=(axis+2)%3;
+                    double u0=Math.max(boxMin(bounds,u),boxMin(obstacle,u)),u1=Math.min(boxMax(bounds,u),boxMax(obstacle,u));
+                    double v0=Math.max(boxMin(bounds,v),boxMin(obstacle,v)),v1=Math.min(boxMax(bounds,v),boxMax(obstacle,v));
+                    var material=CarvedBlock.materialProfile(cell.state());
+                    for (int corner=0;corner<4;corner++) {
+                        double a=(corner&1)==0?u0:u1,b=(corner&2)==0?v0:v1;
+                        var point=axis==0?new Vec3(surface,a,b):axis==1?new Vec3(b,surface,a):new Vec3(a,b,surface);
+                        contacts.add(new FloorContact(point, normal, material));
                     }
                 }
             }
         }
-        if(contacts.isEmpty() || lift>.2)return false;
+        boolean balanced=support!=null && support.balanced(lift);
+        if(proveBalance && !balanced)return gravityContacts(before,previous,acceleration,false);
+        if((contacts.isEmpty() && !balanced) || lift>.2)return false;
         body.withPosition(body.position().plus(normal.scaled(Math.max(0,lift)+1e-6)));
-        if(support!=null && support.balanced(lift)) {
+        if(balanced) {
             // Pure axial inelastic impact, with a positive normal reaction available on
             // all sides of the COM. The total impulse through the COM has zero torque.
             if(blocked())return false;
@@ -1629,7 +1683,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         var terrain=new D6PhysicsBody();
         // The collider already identifies the moving block. Reuse that material instead
         // of guessing from the hull centre or reading live neighbours under a corner.
-        var constraints=contacts.stream().map(c -> new BodyContactConstraint(body,terrain,c.point(),normal,
+        var constraints=contacts.stream().map(c -> new BodyContactConstraint(body,terrain,c.point(),c.normal(),
                 c.material().frictionAgainst(RigidMaterial.DEFAULT),
                 c.material().restitutionAgainst(RigidMaterial.DEFAULT))).toList();
         for(int pass=0;pass<4;pass++)for(var contact:constraints)contact.solve();

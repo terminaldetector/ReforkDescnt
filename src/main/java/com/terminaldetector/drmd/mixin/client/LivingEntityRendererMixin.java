@@ -41,7 +41,9 @@ public class LivingEntityRendererMixin {
 		MinecraftClient mc = MinecraftClient.getInstance();
 		if(ActorPhysicsProfile.bankedModel(entity)) {
 			Vec3d forward=entity.getRotationVec(tickDelta);
-			ModelOrientation.applyBasis(matrices,bodyYaw,forward,FlightAttitude.upOf(forward,ActorPhysicsProfile.roll(entity)));
+			float bank=entity instanceof com.terminaldetector.drmd.entity.DroneEntity drone
+                ?drone.displayedFlightRoll(tickDelta):ActorPhysicsProfile.roll(entity);
+            ModelOrientation.applyBasis(matrices,bodyYaw,forward,FlightAttitude.upOf(forward,bank));
 			return;
 		}
 		if(ActorFrames.active(entity)) {

@@ -68,12 +68,15 @@ public final class FlightBodyClient {
         return new DynamicBodyAttachment.State(BoardingSystem.pure(p.getPos()),velocity,false,-1);
     }
     private static List<BodyMotion> motions(PlayerEntity p,DynamicBodyAttachment.State state,int lead) {
-        var result=new ArrayList<BodyMotion>();var offset=BoardingSystem.mc(state.feet()).subtract(p.getPos());
+        var offset=BoardingSystem.mc(state.feet()).subtract(p.getPos());
         var area=p.getBoundingBox().offset(offset).stretch(BoardingSystem.mc(state.velocity().scaled(.05))).expand(4+512*.05);
-        for(var body:BodySpatialIndex.query(p.getWorld(),area)) {
+        var candidates = BodySpatialIndex.query(p.getWorld(), area);
+        if (candidates.isEmpty()) return List.of();
+        var result = new ArrayList<BodyMotion>(candidates.size());
+        for(var body:candidates) {
             if(body.cells().isEmpty())continue;
             var pos=body.massPosition();double r=body.radius();
-            if(!new net.minecraft.util.math.Box(pos.x()-r,pos.y()-r,pos.z()-r,pos.x()+r,pos.y()+r,pos.z()+r).intersects(area))continue;
+            if (!area.intersects(pos.x()-r,pos.y()-r,pos.z()-r,pos.x()+r,pos.y()+r,pos.z()+r)) continue;
             var dynamics=new D6PhysicsBody().withLimits(512,2).withMass(body.physicsMass()).withInertia(body.physics().inertia())
                 .withPosition(pos).withRotation(body.rotation()).withLinearVelocity(body.physics().linearVelocity()).withAngularMomentum(body.physics().angularMomentum());
             boolean paused=body.boardingMotionPaused();if(!paused)for(int i=0;i<Math.min(16,lead);i++)dynamics.step(.05);

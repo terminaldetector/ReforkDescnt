@@ -8,6 +8,13 @@ import net.minecraft.util.Identifier;
 /** Camera-current radial projection of world-anchored source vertices; GPU geometry stays cached. */
 public final class HorizonShader {
     private static ShaderProgram program;
+    private static final String[] OPACITY = names("OrbitalOpacity", HorizonOrbitalHandoff.UNIFORM_VECTORS);
+    private static final String[] SHIFTS = names("OrbitalPixelShift", HorizonOrbitalPixelSnap.COMPONENTS / 4);
+    private static String[] names(String field, int count) {
+        String[] result = new String[count];
+        for (int i = 0; i < count; i++) result[i] = field + "[" + i + "]";
+        return result;
+    }
     private HorizonShader() {}
     public static void register() {
         CoreShaderRegistrationCallback.EVENT.register(context->context.register(
@@ -27,7 +34,7 @@ public final class HorizonShader {
     public static void orbitalMask(ShaderProgram shader,float[] values) {
         if(values.length!=HorizonOrbitalHandoff.MAX_MASKS)throw new IllegalArgumentException("orbital shader mask length");
         for(int i=0;i<HorizonOrbitalHandoff.UNIFORM_VECTORS;i++) {
-            var uniform=shader.getUniform("OrbitalOpacity["+i+"]");
+            var uniform=shader.getUniform(OPACITY[i]);
             if(uniform==null)throw new IllegalStateException("missing orbital shader uniform "+i);
             int at=i*4;uniform.set(values[at],values[at+1],values[at+2],values[at+3]);
         }
@@ -37,7 +44,7 @@ public final class HorizonShader {
     public static void orbitalPixelShift(ShaderProgram shader,float[] shifts) {
         if(shifts.length!=HorizonOrbitalPixelSnap.COMPONENTS)throw new IllegalArgumentException("orbital pixel shift length");
         for(int i=0;i<8;i++) {
-            var uniform=shader.getUniform("OrbitalPixelShift["+i+"]");
+            var uniform=shader.getUniform(SHIFTS[i]);
             if(uniform==null)throw new IllegalStateException("missing orbital pixel shift uniform "+i);
             int at=i*4;uniform.set(shifts[at],shifts[at+1],shifts[at+2],shifts[at+3]);
         }

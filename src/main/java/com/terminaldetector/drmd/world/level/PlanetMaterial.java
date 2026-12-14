@@ -85,6 +85,11 @@ final class PlanetMaterial extends MaterialRules implements MaterialRules.Materi
             case COOLANT -> Blocks.DARK_PRISMARINE.getDefaultState();
             case WORKBENCH -> Blocks.CRAFTING_TABLE.getDefaultState();
             case SERVICE -> Blocks.SMITHING_TABLE.getDefaultState();
+            case HERALD -> ModWorldBlocks.ENCLAVE_HERALD.getDefaultState();
+            case COVER -> Blocks.CRACKED_DEEPSLATE_TILES.getDefaultState();
+            case WORKSHOP_CONTROL -> Blocks.CHISELED_POLISHED_BLACKSTONE.getDefaultState();
+            case WORKSHOP_FEED -> Blocks.REDSTONE_BLOCK.getDefaultState();
+            case FORGE -> Blocks.BLAST_FURNACE.getDefaultState();
             case TERMINAL -> ModBlocks.BABEL_TERMINAL.getDefaultState();
             case RELAY -> ModBlocks.BABEL_RELAY.getDefaultState();
             case LIFT -> ModBlocks.BABEL_LIFT.getDefaultState();
@@ -122,6 +127,12 @@ final class PlanetMaterial extends MaterialRules implements MaterialRules.Materi
             int legacyY = y - scale.moonCenterY() + ArchonMoon.CENTER_Y;
             if (ArchonReactor.hatchCell(x,legacyY,z)) return Blocks.CRACKED_DEEPSLATE_TILES.getDefaultState();
             if (ArchonReactor.nodeAt(scale,x,y,z)>=0) return ModWorldBlocks.UNSTABLE_REACTOR.getDefaultState();
+        }
+        if (LunarDistricts.nearby(x,y,z,scale.moonCenterY())) {
+            var district=LunarDistricts.of(scale).material(x,y,z,scale.moonCenterY());
+            if (district!=null) return district;
+        }
+        if (Math.abs(dx)<=112 && Math.abs(dz)<=112) {
             double wall = ArchonMoon.routeWall(x,y,z,scale.moonCenterY());
             if (wall>=-4 && wall<=5) {
                 int tier = Math.floorMod(y-ContinuumAltitudeProfile.MOON_BASE_Y,128);

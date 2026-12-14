@@ -21,6 +21,8 @@ import org.lwjgl.opengl.GL14;
  * Legacy worlds retain the procedural backdrop and its altitude transition.
  */
 public final class PlanetFloorRenderer {
+    private static final float[] NO_MASK = new float[HorizonOrbitalHandoff.MAX_MASKS];
+    private static final float[] NO_SHIFT = new float[HorizonOrbitalPixelSnap.COMPONENTS];
     private static final GroundHorizonCoverage GROUND_COVERAGE = new GroundHorizonCoverage();
 	/** In the End there is no shared vertical, so the planet is placed at a chosen depth. */
 	private static final double END_VIRTUAL_DROP = 900.0;
@@ -29,6 +31,7 @@ public final class PlanetFloorRenderer {
 
 	public static void register() {
 		HorizonShader.register();
+        HorizonVertexBuffer.register();
         VoxyCoverage.register();
         com.terminaldetector.drmd.client.cloud.AltitudeCloudRenderer.register();
         WorldRenderEvents.BEFORE_ENTITIES.register(PlanetFloorRenderer::render);
@@ -82,22 +85,26 @@ public final class PlanetFloorRenderer {
 		// Null for the first frames of a world: the field is built on drmd-horizon now, and this asks
 		// for it rather than waiting. Drawing nothing for a frame or two is what buys never spending
 		// 26ms of one — see PlanetClientState.mesh.
-		if (mesh == null || mesh.quads == 0) return;
-        float[] orbitalMask=HorizonOrbitalView.sample(mc,mesh,cam);
+		if (mesh == null || HorizonShader.program() == null) return;
+        mesh = HorizonVertexBuffer.select(mesh, PlanetClientState.INSTANCE.session(),
+                com.terminaldetector.drmd.client.DescentClientState.lostEarth());
+        if (mesh == null || mesh.quads == 0) return;
+        float[] orbitalMask = mesh.orbitalKeys.isEmpty() ? NO_MASK : HorizonOrbitalView.sample(mc,mesh,cam);
 
 		// In 1.21 the object stack is local; positionMatrix is the terrain view, including camera rotation.
 		Matrix4f mat = new Matrix4f(ctx.positionMatrix());
         // The shader receives source-space parallax and compresses around this frame's eye.
         // Translating already-compressed vertices was not the same projection and made the
         // terrain swing/crawl between rebuilds, especially during fast lateral flight.
-        if(HorizonShader.program()==null) return;
-        var orbitalShift=HorizonOrbitalPixelSnap.shifts(mesh.orbitalKeys,cam.x,cam.y,cam.z,mat,
+        var orbitalShift = mesh.orbitalKeys.isEmpty() ? NO_SHIFT : HorizonOrbitalPixelSnap.shifts(mesh.orbitalKeys,cam.x,cam.y,cam.z,mat,
                 RenderSystem.getProjectionMatrix(),mc.getFramebuffer().textureWidth,mc.getFramebuffer().textureHeight,
                 (float)inner,(float)reach,com.terminaldetector.drmd.client.presentation.ScenePresentation.inLowResolutionWorld());
         HorizonShader.orbitalMask(HorizonShader.program(),orbitalMask);
         HorizonShader.orbitalPixelShift(HorizonShader.program(),orbitalShift);
-        HorizonShader.position((float)(mesh.originX-cam.x),endDim?0f:(float)(mesh.originY-cam.y),
-                (float)(mesh.originZ-cam.z),(float)inner,(float)reach);
+        float dx = (float)(mesh.originX-cam.x), dy = endDim ? 0f : (float)(mesh.originY-cam.y);
+        float dz = (float)(mesh.originZ-cam.z);
+        HorizonVertexBuffer.cull(mat, dx, dy, dz, (float)inner, (float)reach);
+        HorizonShader.position(dx, dy, dz, (float)inner, (float)reach);
         HorizonShader.atmosphere(cam.y, mc.world.getSkyAngle(ctx.tickCounter().getTickDelta(false)),
                 observedOnly && com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile.applies(mc.world));
 
@@ -115,12 +122,10 @@ public final class PlanetFloorRenderer {
 			RenderSystem.enableDepthTest();
 			RenderSystem.setShader(HorizonShader::program);
 			RenderSystem.setShaderColor(1f, 1f, 1f, opacity);
-			if (HorizonVertexBuffer.prepare(mesh)) {
-				HorizonVertexBuffer.draw(mat);
-				com.terminaldetector.drmd.client.cloud.AltitudeCloudRenderer.captureFar(mesh, mat,
-						(float) (mesh.originX - cam.x), endDim ? 0f : (float) (mesh.originY - cam.y),
-						(float) (mesh.originZ - cam.z), (float) inner, (float) reach, orbitalMask, orbitalShift);
-			}
+			if (!HorizonVertexBuffer.prepare(mesh)) return;
+			HorizonVertexBuffer.draw(mat);
+			com.terminaldetector.drmd.client.cloud.AltitudeCloudRenderer.captureFar(mesh, mat,
+						dx, dy, dz, (float) inner, (float) reach, orbitalMask, orbitalShift);
 		} finally {
 			RenderSystem.setShaderColor(color[0], color[1], color[2], color[3]);
 			RenderSystem.blendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha);

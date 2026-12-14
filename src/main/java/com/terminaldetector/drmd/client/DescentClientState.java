@@ -38,7 +38,11 @@ public final class DescentClientState {
 	public static String worldFate = "CONTINUING";
 	public static int fateDecayTicks;
 
-	public static boolean isVoidEnding() {
+	public static boolean lostEarth() {
+        return "CAMPAIGN_DIRECT".equals(worldFate) || "CAMPAIGN_RETURN".equals(worldFate);
+    }
+
+    public static boolean isVoidEnding() {
 		return "VOID".equals(worldFate);
 	}
 

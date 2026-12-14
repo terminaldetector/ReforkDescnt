@@ -24,7 +24,9 @@ class IntelSyncTest {
     }
 
     private void deliver(IntelSync.Note babel, IntelSync.Note expedition, IntelSync.Note orbital) {
-        var packet = new IntelSync.Snapshot(new IntelSync.View(babel, expedition, orbital));
+        var workshop=new IntelSync.Note("line_feed",herald.up(),herald,"engineers","herald",512);
+        var archive = new IntelSync.Note("live_dock",new BlockPos(5,410221,16),herald,"archive","archive",788);
+        var packet = new IntelSync.Snapshot(new IntelSync.View(babel, expedition, orbital, workshop, java.util.List.of(archive)));
         var b = new RegistryByteBuf(Unpooled.buffer(),DynamicRegistryManager.EMPTY);
         try {
             IntelSync.Snapshot.CODEC.encode(b,packet);

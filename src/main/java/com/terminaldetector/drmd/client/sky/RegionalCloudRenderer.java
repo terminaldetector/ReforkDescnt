@@ -93,7 +93,7 @@ public final class RegionalCloudRenderer {
 
     private static void draw(WorldRenderContext ctx) {
         var world = ctx.world();
-        if (!active(world) || source != world || DescentClientState.isVoidEnding()
+        if (!active(world) || source != world || DescentClientState.lostEarth() || DescentClientState.isVoidEnding()
                 || SkyEnvelopeShader.program() == null || Ps1SkyBackground.protectedView(ctx.camera(), false)) return;
         var scale = PlanetScale.of(world);
         var eye = ctx.camera().getPos();

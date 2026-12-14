@@ -14,6 +14,8 @@ import com.terminaldetector.drmd.physics.ragdoll.RagdollDebrisGroups;
 import com.terminaldetector.drmd.physics.ragdoll.RagdollPortalTransfer;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.entity.model.FlightWreckRig;
+import com.terminaldetector.drmd.entity.model.DroneModuleRig;
+import com.terminaldetector.drmd.ai.AiRole;
 import com.terminaldetector.drmd.entity.model.TripodWreckRig;
 import com.terminaldetector.drmd.entity.model.ShapesWreckRig;
 import com.terminaldetector.drmd.entity.mob.ShapesInfantryEntity;
@@ -62,6 +64,33 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 
 	private RagdollRig rig = RagdollRig.scoutDrone();
     private FlightEnemyKind flightHull;
+    private AiRole airframe;
+    private int airframeWear;
+    // A recoverable strip is a finite part of the donor inventory. Wrecks created
+    // by commands, old saves and non-machine rigs never mint supplies.
+    private static final TrackedData<Byte> CLAMPS=DataTracker.registerData(RagdollEntity.class,TrackedDataHandlerRegistry.BYTE);
+    private int serviceStock;
+    private void syncStock(){
+        dataTracker.set(CLAMPS,(byte)((serviceStock+DroneEntity.STRIP-1)/DroneEntity.STRIP));
+    }
+    public int loadedClamps(){return dataTracker.get(CLAMPS);}
+    public boolean serviceAccessible(ServerWorld world){
+        return serviceStock>0&&getWorld()==world&&world.getServer().isOnThread()&&!isRemoved()&&isAlive()
+            &&world.getEntity(getUuid())==this && rigVersionSupported() && physicalLifeTicks()>12
+            && (airframe!=null||flightHull!=null)&&world.shouldTickEntity(getBlockPos())
+            &&physicsVelocity().lengthSquared()<4
+            &&!com.terminaldetector.drmd.world.contraption.PartGrip.held(getUuid())
+            &&!com.terminaldetector.drmd.physics.GravyPhysics.held(getUuid());
+    }
+    int removeServiceStock(int limit){
+        if(limit<=0||!(getWorld() instanceof ServerWorld world)||!serviceAccessible(world))return 0;
+        int moved=Math.min(limit,serviceStock);
+        serviceStock-=moved;
+        syncStock();
+        return moved;
+    }
+    public AiRole airframe(){return airframe;}
+    public int airframeWear(){return airframeWear;}
     private float hullScale=1;
     private int rigVersion=FlightWreckRig.LEGACY_VERSION;
     /** One owned optional metadata bundle; unsupported physics stays opaque and has no authority. */
@@ -131,6 +160,7 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 	@Override
 	protected void initDataTracker(DataTracker.Builder builder) {
 		builder.add(POSE, new NbtCompound());
+        builder.add(CLAMPS,(byte)0);
 	}
 
 	/** Spawn the current five-part scout wreck at a world-space centre. */
@@ -148,9 +178,14 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 
     private static RagdollEntity spawnRig(ServerWorld world,Vec3d origin,Vec3d velocityPerTick,Quat rotation,
                                            FlightEnemyKind kind,float scale,int version) {
-		RagdollEntity ragdoll = ModEntities.RAGDOLL.create(world);
+        return spawnRig(world,origin,velocityPerTick,rotation,kind,scale,version,null,0);
+    }
+
+    private static RagdollEntity spawnRig(ServerWorld world,Vec3d origin,Vec3d velocityPerTick,Quat rotation,
+                                           FlightEnemyKind kind,float scale,int version,AiRole role,int wear) {
+        RagdollEntity ragdoll = ModEntities.RAGDOLL.create(world);
 		if (ragdoll == null) return null;
-        ragdoll.configureHull(kind,scale,version);
+        ragdoll.configureHull(kind,scale,version,role,wear);
 		Vec3 originD6 = pure(origin);
 		Vec3 velocityD6 = pure(velocityPerTick).scaled(20);
 		ragdoll.simulation = new RagdollSimulation(ragdoll.rig, originD6, rotation, velocityD6);
@@ -206,8 +241,14 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 		if (!(drone.getWorld() instanceof ServerWorld world) || !com.terminaldetector.drmd.physics.PhysicsProfileState.expanded(world)) return null;
 		Vec3d origin = drone.getPos().add(0, drone.getHeight() * .5, 0);
 		var rotation=com.terminaldetector.drmd.entity.model.FlightHullPose.physicalRotation(drone.getYaw(),drone.getPitch(),drone.getFlightRoll());
-		RagdollEntity ragdoll = spawnHull(world, origin, drone.getVelocity(),rotation,drone instanceof FlightEnemyEntity typed?typed.kind():null,drone.getScale());
+		var kind=drone instanceof FlightEnemyEntity typed?typed.kind():null;
+        RagdollEntity ragdoll = spawnRig(world,origin,drone.getVelocity(),rotation,kind,drone.getScale(),
+            kind==null?DroneModuleRig.VERSION:FlightWreckRig.currentVersion(kind),
+            kind==null?drone.getRole():null,drone.moduleState());
 		if (ragdoll == null) return null;
+        // Only a successful spawn can take ownership. A repeated callback has no second reserve.
+        ragdoll.serviceStock=drone.handOffStock();
+        ragdoll.syncStock();
 
 		Entity cause = source.getSource();
 		Vec3d direction = cause == null ? drone.getVelocity() : origin.subtract(cause.getPos());
@@ -568,33 +609,46 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
     public int rigVersion(){return rigVersion;}
     public boolean rigVersionSupported(){return opaqueRigData==null;}
     private boolean configureHull(FlightEnemyKind kind,float scale,int version){
-        if(flightHull==kind&&Float.compare(hullScale,scale)==0&&rigVersion==version)return false;
+        return configureHull(kind,scale,version,null,0);
+    }
+    private boolean configureHull(FlightEnemyKind kind,float scale,int version,AiRole role,int wear){
+        if(flightHull==kind&&Float.compare(hullScale,scale)==0&&rigVersion==version&&airframe==role&&airframeWear==wear)return false;
+        airframe=role;airframeWear=wear;
         flightHull=kind;hullScale=scale;rigVersion=version;
         // Unsupported metadata may use recognizable geometry for display, never v1 physics.
-        rig=shapesHull()?ShapesWreckRig.create(scale):tripodHull()?TripodWreckRig.create(scale):FlightWreckRig.create(kind,scale,FlightWreckRig.supportedVersion(version)?version:FlightWreckRig.LEGACY_VERSION);
+        rig=role!=null?DroneModuleRig.get(role,null,wear).wreck(scale):shapesHull()?ShapesWreckRig.create(scale):tripodHull()?TripodWreckRig.create(scale):FlightWreckRig.create(kind,scale,FlightWreckRig.supportedVersion(version)?version:FlightWreckRig.LEGACY_VERSION);
         previousRenderParts=restRenderParts();currentRenderParts=previousRenderParts;return true;
     }
     private void writeHullIdentity(NbtCompound tag){
-        if(opaqueRigData!=null){copyKeys(opaqueRigData,tag,List.of("hullVersion","flightHull","hullScale","rigVersion"));return;}
-        tag.putInt("hullVersion",1);tag.putString("flightHull",shapesHull()?ShapesWreckRig.ID:tripodHull()?TripodWreckRig.ID:flightHull==null?"":flightHull.id);tag.putFloat("hullScale",hullScale);tag.putInt("rigVersion",rigVersion);
+        if(opaqueRigData!=null){copyKeys(opaqueRigData,tag,List.of("hullVersion","flightHull","hullScale","rigVersion","airframeRole","airframeWear"));return;}
+        if(airframe!=null)tag.putString("airframeRole",airframe.id);
+        if(airframeWear!=0)tag.putInt("airframeWear",airframeWear);
+        tag.putInt("hullVersion",1);tag.putString("flightHull",airframe!=null?DroneModuleRig.ID:shapesHull()?ShapesWreckRig.ID:tripodHull()?TripodWreckRig.ID:flightHull==null?"":flightHull.id);tag.putFloat("hullScale",hullScale);tag.putInt("rigVersion",rigVersion);
     }
     private boolean readHullIdentity(NbtCompound tag){
         int version=tag.contains("rigVersion")?tag.getInt("rigVersion"):FlightWreckRig.LEGACY_VERSION;
         boolean tripod=TripodWreckRig.ID.equals(tag.getString("flightHull"));
         boolean shapes=ShapesWreckRig.ID.equals(tag.getString("flightHull"));
-        boolean supported=tripod||shapes
+        boolean drone=DroneModuleRig.ID.equals(tag.getString("flightHull"));
+        AiRole role=drone?AiRole.fromId(tag.getString("airframeRole")):null;
+        if(role!=null&&!role.id.equals(tag.getString("airframeRole")))role=null;
+        boolean supported=drone
+            ? tag.getInt("hullVersion")==1&&tag.contains("rigVersion",NbtElement.INT_TYPE)
+                &&version==DroneModuleRig.VERSION&&role!=null
+            :tripod||shapes
             ? tag.getInt("hullVersion")==1 && tag.contains("rigVersion",NbtElement.INT_TYPE)
                 && version==(shapes?ShapesWreckRig.VERSION:TripodWreckRig.VERSION)
             : !tag.contains("rigVersion") || tag.contains("rigVersion",NbtElement.INT_TYPE) && FlightWreckRig.supportedVersion(version);
         opaqueRigData=null;
         if(!supported){
             opaqueRigData=new NbtCompound();
-            copyKeys(tag,opaqueRigData,List.of("hullVersion","flightHull","hullScale","rigVersion","ragdoll","life"));
+            copyKeys(tag,opaqueRigData,List.of("hullVersion","flightHull","hullScale","rigVersion","airframeRole","airframeWear","ragdoll","life"));
             version=0; // explicit refused state, not legacy authority
         }
         FlightEnemyKind kind=null;float scale=1;
         if(tag.getInt("hullVersion")==1){for(var value:FlightEnemyKind.values())if(value.id.equals(tag.getString("flightHull"))){kind=value;break;}scale=tag.contains("hullScale",NbtElement.NUMBER_TYPE)?tag.getFloat("hullScale"):1;if(!FlightWreckRig.validScale(scale))scale=1;}
-        return configureHull(kind,scale,version);
+        return configureHull(kind,scale,version,supported?role:null,
+            supported&&(drone||kind!=null)?DroneModuleRig.valid(tag.getInt("airframeWear")):0);
     }
 
     private static void copyKeys(NbtCompound source,NbtCompound target,List<String> keys){
@@ -818,6 +872,9 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 			opaqueDebrisData=new NbtCompound();copyKeys(nbt,opaqueDebrisData,List.of("debrisVersion","debrisGroup","debrisCause","debrisBorn"));
 		}else if(nbt.containsUuid("debrisGroup")){debrisGroup=nbt.getUuid("debrisGroup");debrisCause=nbt.getString("debrisCause");debrisBorn=Math.max(0,nbt.getLong("debrisBorn"));}
         readHullIdentity(nbt);
+        serviceStock=rigVersionSupported()&&(airframe!=null||flightHull!=null)?
+            Math.clamp(nbt.getInt("serviceStock"),0,DroneEntity.STOCK_LIMIT):0;
+        syncStock();
         if(!rigVersionSupported()&&!getWorld().isClient)
             com.terminaldetector.drmd.DescentMod.LOGGER.warn("Ragdoll {} refuses unsupported rigVersion {}; preserving optional physics metadata without simulation",getUuid(),nbt.get("rigVersion"));
 		lifeTicks = Math.max(0, nbt.getInt("life"));
@@ -835,6 +892,8 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 		else if(debrisGroup!=null){nbt.putInt("debrisVersion",1);nbt.putUuid("debrisGroup",debrisGroup);nbt.putString("debrisCause",debrisCause);nbt.putLong("debrisBorn",debrisBorn);}
         if(opaqueRigData!=null){copyKeys(opaqueRigData,nbt,List.copyOf(opaqueRigData.getKeys()));return;}
         writeHullIdentity(nbt);
+        if(serviceStock>0)nbt.putInt("serviceStock",serviceStock);
+        else nbt.remove("serviceStock");
 		nbt.putInt("life", lifeTicks);
 		nbt.put("ragdoll", persistentState());
 	}

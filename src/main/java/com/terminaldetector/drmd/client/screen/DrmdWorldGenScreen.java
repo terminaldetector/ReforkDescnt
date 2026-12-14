@@ -23,6 +23,10 @@ import net.minecraft.util.Identifier;
 import net.minecraft.world.dimension.DimensionOptions;
 import net.minecraft.world.dimension.DimensionType;
 import net.minecraft.world.gen.WorldPreset;
+import net.minecraft.world.gen.GeneratorOptions;
+import net.minecraft.world.gen.chunk.NoiseChunkGenerator;
+import net.minecraft.world.gen.noise.NoiseConfig;
+import com.terminaldetector.drmd.world.level.PlanetCoast;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -49,7 +53,7 @@ public final class DrmdWorldGenScreen extends Screen {
     private CyclingButtonWidget<Boolean> chestButton;
     private TextFieldWidget seedField;
     private ButtonWidget apply;
-    private ButtonWidget cancel;
+    private ButtonWidget cancel, preview;
     private int top;
     private List<OrderedText> status;
     private Text earth, moon;
@@ -141,6 +145,8 @@ public final class DrmdWorldGenScreen extends Screen {
         addDrawableChild(seedField);
         chestButton = addDrawableChild(CyclingButtonWidget.onOffBuilder(bonusChest).build(left, top, width, 20,
                 Text.translatable("selectWorld.bonusItems"), (button, value) -> bonusChest = value));
+        preview = addDrawableChild(ButtonWidget.builder(PlanetSurveyScreen.label("open"), b->preview())
+                .dimensions(left+width/2+3,top,width/2-3,20).build());
         apply = addDrawableChild(ButtonWidget.builder(Text.translatable("gui.done"), button -> apply())
                 .dimensions(left, top, width / 2 - 3, 20).build());
         cancel = addDrawableChild(ButtonWidget.builder(Text.translatable("gui.cancel"), button -> close())
@@ -163,10 +169,14 @@ public final class DrmdWorldGenScreen extends Screen {
         if (scaleButton.visible) seedY += 24;
         if (dimensions) seedY += 24;
         seedField.setY(seedY);
+        preview.visible = dimensions;
+        preview.setY(seedY+24);
+        chestButton.setWidth(dimensions ? preview.getWidth() : seedField.getWidth());
         chestButton.setY(seedY + 24);
         apply.setY(seedY + 52);
         cancel.setY(seedY + 52);
         apply.active = keepParentType() || selected().isPresent();
+        preview.active = apply.active;
         String key;
         if (!apply.active) key = "unavailable";
         else if (mode == Mode.UNGRAVITY) key = "native_bounds";
@@ -211,6 +221,29 @@ public final class DrmdWorldGenScreen extends Screen {
                     && overworld.dimensionTypeEntry().matchesKey(dimension)
                     && overworld.dimensionTypeEntry().isIn(NATIVE_CUBIC);
         });
+    }
+
+    private void preview() {
+        var entry=selected();
+        if (entry.isEmpty() || scale.isEmpty()) return;
+        var overworld=entry.get().value().createDimensionsRegistryHolder().dimensions().get(DimensionOptions.OVERWORLD);
+        if (overworld==null || !(overworld.chunkGenerator() instanceof NoiseChunkGenerator generator)) {
+            status = textRenderer.wrapLines(PlanetSurveyScreen.label("unsupported"), width-16);
+            return;
+        }
+        long actual=GeneratorOptions.parseSeed(seed).orElseGet(GeneratorOptions::getRandomSeed);
+        // A blank seed is sampled only once. Cancelling still leaves the parent session untouched.
+        if (seed.isBlank()) seedField.setText(Long.toString(actual));
+        try {
+            var registry=creator.getGeneratorOptionsHolder().getCombinedRegistryManager();
+            var config=NoiseConfig.create(generator.getSettings().value(),
+                    registry.get(RegistryKeys.NOISE_PARAMETERS).getReadOnlyWrapper(),actual);
+            client.setScreen(new PlanetSurveyScreen(this,scale.get(),actual,PlanetCoast.seed(config),
+                    bonusChest,creator.shouldGenerateStructures()));
+        } catch (RuntimeException failure) {
+            com.terminaldetector.drmd.DescentMod.LOGGER.warn("Planet survey unavailable",failure);
+            status = textRenderer.wrapLines(PlanetSurveyScreen.label("unsupported"),width-16);
+        }
     }
 
     private void apply() {

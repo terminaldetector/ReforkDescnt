@@ -169,7 +169,7 @@ public final class FragmentCarry {
         return ImmPtlQuaternions.hamiltonProduct(target,ImmPtlQuaternions.rotationByDegrees(axis,15)).normalized();
     }
 
-    /** A deliberate crouch-release may attach one carved piece to the grid.
+    /** A deliberate crouch-release may attach a supported rigid cluster to the grid.
      * A failed attempt only drops the grip. It never zeroes velocity or creates a copy. */
     static boolean setDown(ServerPlayerEntity player, BodyBlockInteraction.Edit edit) {
         var grip = GRIPS.get(player.getUuid());

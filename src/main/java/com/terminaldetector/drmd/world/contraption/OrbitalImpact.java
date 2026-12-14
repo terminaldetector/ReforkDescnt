@@ -9,6 +9,8 @@ import com.terminaldetector.drmd.world.event.TerrainImpactRecord;
 import com.terminaldetector.drmd.world.event.WorldEventState;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.terminaldetector.drmd.world.micro.BlockDamage;
+import com.terminaldetector.drmd.world.micro.CarvedBlock;
+import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import net.minecraft.entity.Entity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.hit.HitResult;
@@ -32,6 +34,7 @@ final class OrbitalImpact {
 
     final BlockPos.Mutable candidate = new BlockPos.Mutable();
     private final Entity actor;
+    private final Vec3 structuralDown;
     private Contact contact;
 
     private record Contact(BlockPos block, Vec3d point, Vec3d normal, Vec3d tangent, double closingSpeed) {}
@@ -42,7 +45,12 @@ final class OrbitalImpact {
     }
 
     OrbitalImpact(Entity actor) {
+        this(actor, null);
+    }
+
+    OrbitalImpact(Entity actor, Vec3 structuralDown) {
         this.actor = actor;
+        this.structuralDown = structuralDown;
     }
 
     boolean pending() {
@@ -50,6 +58,7 @@ final class OrbitalImpact {
     }
 
     void capture(Vec3 point, Vec3 normal, Vec3 pointVelocity) {
+        if (structuralDown!=null && normal.dot(structuralDown)>-.5) return;
         double closingSpeed = -pointVelocity.dot(normal);
         if (Double.isFinite(closingSpeed) && closingSpeed >= MIN_CLOSING_SPEED) {
             var tangent = pointVelocity.plus(normal.scaled(closingSpeed));
@@ -67,12 +76,16 @@ final class OrbitalImpact {
         }
         if (budget.edits >= EDITS_PER_WORLD_TICK) return;
 
+        boolean structural = structuralDown!=null;
         var hit = contact;
         var start = hit.point();
         var tangent = hit.tangent();
-        double length = Math.min(MAX_SCUFF_LENGTH, tangent.length() * .05);
+        // Falling structures stress just the resolved support. They share the world
+        // edit budget with orbital debris and cannot plough a trench while sliding.
+        double length = structural ? 0 : Math.min(MAX_SCUFF_LENGTH, tangent.length() * .05);
         var end = start.add(tangent.normalize().multiply(length));
-        float damage = (float) Math.min(24, hit.closingSpeed() * 1.2);
+        double scale = structural ? Math.sqrt(body.physics().mass()) * .35 : 1.2;
+        float damage = (float) Math.min(24, hit.closingSpeed() * scale);
         // Every touched block clips the same capsule against the current material. A solver retry
         // or a longer diagonal traversal never applies a second bite to the first block.
         budget.edits++;
@@ -82,9 +95,11 @@ final class OrbitalImpact {
         changed.add(hit.block());
         if (length >= 1e-6) extend(world, budget, hit, end, damage, changed);
 
-        WorldEventState.get(world).recordImpact(world.getTime(), body.getUuid(), body.orbitalConstructionId(),
-                body.shapeRevision(), changed, TerrainImpactRecord.Kind.DEBRIS);
-        TerrainImpactSync.changed(world);
+        if (!structural) {
+            WorldEventState.get(world).recordImpact(world.getTime(), body.getUuid(), body.orbitalConstructionId(),
+                    body.shapeRevision(), changed, TerrainImpactRecord.Kind.DEBRIS);
+            TerrainImpactSync.changed(world);
+        }
         var cubes = new HashSet<D6ChunkPos>();
         for (var pos : changed) {
             var cube = D6ChunkPos.ofBlock(pos.getX(), pos.getY(), pos.getZ());
@@ -94,7 +109,14 @@ final class OrbitalImpact {
 
     private boolean mayChange(ServerWorld world, BlockPos pos) {
         if (!WorldEditSafety.mayChange(world, pos, actor) || !actor.canModifyAt(world, pos)) return false;
-        return !(actor instanceof BlockBodyEntity) || WorldEditSafety.permitsNaturalDebris(world, pos);
+        if (actor instanceof BlockBodyEntity && !WorldEditSafety.permitsNaturalDebris(world, pos)) return false;
+        if (structuralDown==null) return true;
+        var state = world.getBlockState(pos);
+        if (StructuralMaterials.wet(state)) return false;
+        if (state.getBlock() instanceof CarvedBlock)
+            return world.getBlockEntity(pos) instanceof CarvedBlockEntity cut && cut.transferableRigid();
+        return !state.hasBlockEntity() && !CreateAssembly.protectedComponent(state)
+                && CarvedBlock.constructionMaterial(state);
     }
 
     private void extend(ServerWorld world, Budget budget, Contact hit, Vec3d end, float damage, List<BlockPos> changed) {

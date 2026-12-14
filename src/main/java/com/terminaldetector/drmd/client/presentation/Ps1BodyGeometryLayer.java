@@ -15,7 +15,7 @@ public final class Ps1BodyGeometryLayer extends RenderLayer {
                         float snapPixels, float affineAmount) {}
     private static net.minecraft.client.gl.ShaderProgram program;
     private static Ps1BodyGeometryLayer wrapped;
-    private static final Identifier DRONE = Identifier.of("drmd", "textures/entity/drone.png");
+    private static final Identifier DRONE = Identifier.of("drmd", "textures/entity/flight_panels.png");
     private static final Identifier SPIDER = Identifier.of("drmd", "textures/entity/spider_turret.png");
     // Only these two material variants are cached. A queued wrapper always owns its immutable native phase.
     private static Ps1BodyGeometryLayer drone, spider;

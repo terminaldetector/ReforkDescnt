@@ -15,6 +15,9 @@ public record StormFront(long id, Vec3d centre, Vec3d heading, Vec3d across,
     // A 3D lattice intersected with the shell gives a common neighbourhood even at the poles.
     static final int STEP = 4096;
     static final int PERIOD = 7200;
+    // Twelve eight-day lunar cycles. Use the shared simulation clock, so a
+    // local time-of-day override cannot desynchronise sky and weather.
+    private static final long YEAR = 12L * 8 * 24_000;
     private static final double CORE = .35;
 
     static long mix(long value) {
@@ -26,6 +29,13 @@ public record StormFront(long id, Vec3d centre, Vec3d heading, Vec3d across,
     static double smooth(double a, double b, double value) {
         double t = Math.clamp((value - a) / (b - a), 0, 1);
         return t * t * (3 - 2 * t);
+    }
+
+    public static double moistureAt(double latitudeSin,long tick) {
+        double migration = .12 * Math.sin(Math.floorMod(tick,YEAR) * (2*Math.PI/YEAR));
+        double latitude = Math.abs(latitudeSin - migration);
+        double aridity = (latitude - .45) * 6;
+        return 1 - .7 * Math.exp(-aridity*aridity);
     }
 
     /** Evaluate directly at a server tick, including after sleeping or reloading a world. */
@@ -55,9 +65,9 @@ public record StormFront(long id, Vec3d centre, Vec3d heading, Vec3d across,
         double sin = Math.sin(angle), cos = Math.cos(angle);
         var centre = up.multiply(radius*cos).add(tangent.multiply(radius*sin));
         var heading = tangent.multiply(cos).subtract(up.multiply(sin));
-        // Slowly varying climate belts, not biome lookups into the unloaded terrain.
-        double latitude = Math.abs(centre.z / radius);
-        double moisture = 1 - .7 * Math.exp(-Math.pow((latitude - .45) * 6, 2));
+        // PlanetCoast uses the planet-local Y axis for its polar seas and
+        // glaciers. Migrate the dry belts north and south over one year.
+        double moisture = moistureAt(centre.y / radius,tick);
         boolean electrical = (id & 7) < 2;
         double length = STEP * (.6 + ((id >>> 8) & 255) * .0005);
         double width = STEP * (.34 + ((id >>> 16) & 255) * .0006);

@@ -33,6 +33,7 @@ public final class DroneAi {
 		private final DroneEntity drone;
         private final DroneNavigation navigation;
         private UUID supportPatient;
+        private DroneRecovery recovery;
         private long supportScanAt,supportPortalFrame;
         private net.minecraft.world.World supportWorld;
 
@@ -49,6 +50,7 @@ public final class DroneAi {
             navigation.stop();
             supportPatient = null;
             supportScanAt = 0;
+            if(recovery!=null)recovery.reset(drone.getWorld().getTime());
             lastSteeringTarget = null;
             super.stop();
         }
@@ -68,24 +70,30 @@ public final class DroneAi {
                 || t != null && t.isAlive() && HostileEnvironment.isHostileTarget(drone, t) || quietSupportAvailable();
 		}
 
-        private boolean quietSupportAvailable(){return drone.getRole()==AiRole.SUPPORT
-            &&drone.getHealth()/Math.max(1f,drone.getMaxHealth())>=FLEE_HEALTH_FRACTION&&supportPatient()!=null;}
+        private boolean quietSupportAvailable(){
+            if(drone.getRole()!=AiRole.SUPPORT||drone.getHealth()/Math.max(1f,drone.getMaxHealth())<FLEE_HEALTH_FRACTION)return false;
+            if(supportPatient()!=null)return true;
+            if(recovery==null)recovery=new DroneRecovery();
+            return recovery.available(drone);
+        }
         /** One UUID and a five-tick rescan on the existing bounded swarm index; never an enemy lock. */
         private DroneEntity supportPatient(){
-            if(drone.getRole()!=AiRole.SUPPORT||drone.isAiDisabled()||!(drone.getWorld() instanceof net.minecraft.server.world.ServerWorld world)
+            if(drone.getRole()!=AiRole.SUPPORT||!drone.canOperate()||drone.isAiDisabled()||!(drone.getWorld() instanceof net.minecraft.server.world.ServerWorld world)
                 ||!world.getServer().isOnThread()||world.getEntity(drone.getUuid())!=drone||!drone.isAlive()||drone.isRemoved())return null;
             long now=world.getTime();
-            if(supportWorld!=world||supportPortalFrame!=drone.portalFrameRevision()||now<supportScanAt-5){supportWorld=world;supportPortalFrame=drone.portalFrameRevision();supportPatient=null;supportScanAt=now;}
+            if(supportWorld!=world||supportPortalFrame!=drone.portalFrameRevision()||now<supportScanAt-5){
+                if(recovery!=null)recovery.reset(now);
+                supportWorld=world;supportPortalFrame=drone.portalFrameRevision();supportPatient=null;supportScanAt=now;}
             var entity=supportPatient==null?null:world.getEntity(supportPatient);
             var escort=drone.ufoEscort();
             double range=DescentMod.su(500);
             DroneEntity patient=entity instanceof DroneEntity ally&&DroneSwarmAi.validSupportAlly(drone,ally,range)
-                &&(escort==null||escort.isWingman(ally)&&!ally.ufoEscort().withdrawing())
-                &&ally.getHealth()/Math.max(1f,ally.getMaxHealth())<.85f?ally:null;
+                &&(escort==null||escort.mayService(ally))
+                &&ally.serviceCondition(drone)<.85f?ally:null;
             if(patient==null)supportPatient=null;
             if(now<supportScanAt)return patient;
             supportScanAt=now+5;patient=escort==null?DroneSwarmAi.mostDamagedAlly(drone,range):escort.injuredWingman(drone,range);
-            if(patient==null||patient.getHealth()/Math.max(1f,patient.getMaxHealth())>=.85f){supportPatient=null;return null;}
+            if(patient==null||patient.serviceCondition(drone)>=.85f){supportPatient=null;return null;}
             supportPatient=patient.getUuid();return patient;
         }
 
@@ -167,7 +175,7 @@ public final class DroneAi {
             boolean seekSight=!withdrawing && navigation.occluded(tpos);
             if(seekSight&&toTarget.lengthSquared()>1e-6)desire=toTarget.normalize();
 
-			double maxSpd = DescentMod.su(drone.getRole().speed);
+			double maxSpd = DescentMod.su(drone.getRole().speed)*drone.thrustFactor();
 			if ("standoff".equals(style)) maxSpd *= 0.9;
 			if ("anchor".equals(style)) maxSpd *= 0.75;
             if (drone.lunarHolding(now)) maxSpd *= .15;
@@ -177,7 +185,7 @@ public final class DroneAi {
 			alignAttitude(drone, vel, desire, dt);
 
 			if (dist < fireRange) {
-				DroneSquadCoordinator.attack(drone, target);
+				if(!drone.useMaterial(target))DroneSquadCoordinator.attack(drone, target);
 			}
 		}
 
@@ -185,7 +193,7 @@ public final class DroneAi {
 			var delta = station.subtract(drone.getPos());
 			var velocity = Vec3d.ZERO;
 			if (delta.lengthSquared() > .25) {
-				double speed = DescentMod.su(drone.getRole().speed) / 20;
+				double speed = DescentMod.su(drone.getRole().speed)*drone.thrustFactor() / 20;
 				var desired = delta.normalize().multiply(Math.min(speed, delta.length() * .25));
 				velocity = navigation.quietSupport(drone.steerFlightVelocity(desired), station);
 				alignAttitude(drone, velocity, desired, 1f / 20);
@@ -254,7 +262,7 @@ public final class DroneAi {
 		private void tickSupport(Vec3d pos, Vec3d tpos, Vec3d toTarget, double dist,
 								 LivingEntity target, float dt) {
 			DroneEntity ally = supportPatient();
-			float worst = ally == null ? 1f : ally.getHealth() / Math.max(1f, ally.getMaxHealth());
+			float worst = ally == null ? 1f : ally.serviceCondition(drone);
 			Vec3d desire;
 			if (ally != null && worst < 0.85f) {
 				desire = ally.getPos().subtract(pos);
@@ -262,10 +270,14 @@ public final class DroneAi {
 				if (pos.distanceTo(ally.getPos()) < 6
                     &&DroneSwarmAi.validSupportAlly(drone,ally,DescentMod.su(500))
                     &&FlightRouteSpace.clearSight(drone,drone.getEyePos(),ally.getBoundingBox().getCenter(),16)) {
-					ally.heal(4f / 20f);
+					drone.service(ally);
 				}
 			} else {
-                if(target==null){navigation.stop();return;}
+                if(target==null){
+                    if(recovery!=null&&recovery.available(drone))tickEscortStation(recovery.destination(drone));
+                    else navigation.stop();
+                    return;
+                }
 				// Keep clear of the threat, orbit the flock.
 				desire = pos.subtract(tpos);
 				if (desire.lengthSquared() < 1e-4) desire = new Vec3d(0, 1, 0);
@@ -273,7 +285,7 @@ public final class DroneAi {
                 desire = desire.normalize().add(DroneSwarmAi.compute(drone, null));
 				if (desire.lengthSquared() > 1e-6) desire = desire.normalize();
 			}
-			double maxSpd = DescentMod.su(drone.getRole().speed);
+			double maxSpd = DescentMod.su(drone.getRole().speed)*drone.thrustFactor();
 			var requested=drone.steerFlightVelocity(desire.multiply(maxSpd/20.0));
             var aim=ally!=null&&worst<.85f?ally.getBoundingBox().getCenter():pos.add(desire.multiply(16));
             drone.setVelocity(target==null?navigation.quietSupport(requested,aim):navigation.steer(requested,aim));

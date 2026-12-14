@@ -1,110 +1,227 @@
 package com.terminaldetector.drmd.client.planet;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientLifecycleEvents;
+import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayConnectionEvents;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gl.ShaderProgram;
 import net.minecraft.client.gl.VertexBuffer;
-import net.minecraft.client.render.BufferBuilder;
-import net.minecraft.client.render.BuiltBuffer;
 import net.minecraft.client.render.Tessellator;
 import net.minecraft.client.render.VertexFormat;
 import net.minecraft.client.render.VertexFormats;
 import org.joml.Matrix4f;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Keeps the horizon field on the GPU between rebuilds instead of re-sending it every frame.
- *
- * <p><b>Why.</b> The field is a rigid body between rebuilds — {@link PlanetSurfaceMesh} is cached and
- * only rebuilt when the ship wanders off it — but the renderer was walking all of it into a
- * {@code BufferBuilder} on every single frame, transforming four vertices per quad by the model matrix
- * on the CPU and uploading the lot. At the current budget that is 144,000 vertices a frame for geometry
- * that did not change, and it is the ceiling on how fine the grid can be: cell count grows as the
- * square of the refinement, so every step toward a VOXY-like field multiplies work that was already
- * being repeated for nothing.
- *
- * <p>Uploaded once per mesh. The horizon shader rebases true source offsets to the current eye
- * before compression; camera movement does not require another vertex upload.
- *
- * <p><b>The fade is a uniform, not a rebuild.</b> The map fades in across the climb, so its alpha
- * changes every frame — baking it into vertex colours would defeat the whole point. Each quad's own
- * alpha is baked; the climb's is applied with {@code RenderSystem.setShaderColor}, which vanilla's
- * {@code position_color} shader multiplies in as {@code ColorModulator}.
- *
- * <p>Everything here runs on the render thread, called from inside the world-render callback, which is
- * what makes plain statics safe. The buffer outlives a world change deliberately: it is re-uploaded
- * from the first mesh built in the new world, and a GL buffer is not worth tearing down and recreating
- * for that.
+ * Two bounded sets of pages, one complete and one under construction. Both colour
+ * and cloud depth consume the same accepted pages, origin and orbital mask slots.
+ * Each page holds at most 384 KiB (4096 quads x 4 vertices x 24 bytes).
+ * All allocation, retirement and upload below runs on the render thread.
  */
 public final class HorizonVertexBuffer {
-	private HorizonVertexBuffer() {}
+    private HorizonVertexBuffer() {}
 
-	private static VertexBuffer buffer;
-	/** Identity of the mesh currently on the GPU — the cache key, since a rebuild makes a new object. */
-	private static PlanetSurfaceMesh uploaded;
-	private static boolean hasGeometry;
+    private static final int PAGE = 4096;
+    private static final int QUADS_PER_FRAME = 2 * PAGE;
+    private static final long UPLOAD_NANOS = 2_000_000L;
+    private static int session;
+    private static Field visible, staging;
+    // Published together, also sampled by the native orbital handoff probe.
+    private static PlanetSurfaceMesh uploaded;
+    private static VertexBuffer buffer;
 
-	/**
-	 * Make sure {@code mesh} is the one on the GPU, uploading it if it is not.
-	 *
-	 * @return false when there is nothing to draw — every quad was fully transparent, or the mesh is
-	 *         empty. The caller should skip the draw entirely rather than bind an empty buffer.
-	 */
-	public static boolean prepare(PlanetSurfaceMesh mesh) {
-		if (mesh == uploaded && buffer != null && !buffer.isClosed()) return hasGeometry;
+    static void register() {
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> release());
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(HorizonVertexBuffer::release));
+    }
 
-		if (buffer == null || buffer.isClosed()) {
-			buffer = new VertexBuffer(VertexBuffer.Usage.STATIC);
-		}
+    private static void release() {
+        if (staging != null) staging.retireExcept(visible);
+        if (visible != null) visible.retireExcept(null);
+        visible = staging = null;
+        uploaded = null;
+        buffer = null;
+    }
 
-		Tessellator tessellator = Tessellator.getInstance();
-		BufferBuilder builder = tessellator.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_TEXTURE_COLOR);
-		float[] positions = mesh.positions;
-		int[] colours = mesh.colours;
-        int[] objectSlots=HorizonOrbitalPixelSnap.slots(mesh.orbitalKeys);
-		for (int q = 0; q < mesh.quads; q++) {
-			int argb = colours[q];
-			float a = ((argb >>> 24) & 0xFF) / 255f;
-			// The quad's own alpha only. The climb's fade is a uniform, so a quad invisible now but
-			// visible later is still not worth storing: this one is transparent at every altitude.
-			if (a <= 0.01f) continue;
-			float r = ((argb >> 16) & 0xFF) / 255f;
-			float g = ((argb >> 8) & 0xFF) / 255f;
-			float b = (argb & 0xFF) / 255f;
-			int i = q * 12;
-            int mask=mesh.orbitalMasks[q];
-            int object=mask<0?-1:objectSlots[mask];
-			// Source offsets stay in mesh space; FieldOriginDelta carries current camera parallax.
-			builder.vertex(positions[i], positions[i + 1], positions[i + 2]).texture(mask,object).color(r, g, b, a);
-			builder.vertex(positions[i + 3], positions[i + 4], positions[i + 5]).texture(mask,object).color(r, g, b, a);
-			builder.vertex(positions[i + 6], positions[i + 7], positions[i + 8]).texture(mask,object).color(r, g, b, a);
-			builder.vertex(positions[i + 9], positions[i + 10], positions[i + 11]).texture(mask,object).color(r, g, b, a);
-		}
+    private static final class Page {
+        final Object stamp;
+        final int first, count, localOffset;
+        HorizonPageBounds bounds;
+        boolean visibleInView = true;
+        VertexBuffer buffer;
 
-		BuiltBuffer built = builder.endNullable();
-		uploaded = mesh;
-		hasGeometry = built != null;
-		if (!hasGeometry) return false;
+        Page(Object stamp, int first, int count, int localOffset) {
+            this.stamp = stamp;
+            this.first = first;
+            this.count = count;
+            this.localOffset = localOffset;
+        }
 
-		buffer.bind();
-		buffer.upload(built); // takes ownership of built, including closing it
-		return true;
-	}
+        void upload(PlanetSurfaceMesh source, int[] slots) {
+            var builder = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_TEXTURE_COLOR);
+            float[] p = source.positions;
+            for (int q = first; q < first + count; q++) {
+                int mask = source.orbitalMasks[q], object = mask < 0 ? -1 : slots[mask];
+                int colour = source.colours[q];
+                for (int i = q * 12; i < q * 12 + 12; i += 3) {
+                    builder.vertex(p[i], p[i + 1], p[i + 2]).texture(mask, object).color(colour);
+                }
+            }
+            var built = builder.end();
+            var target = new VertexBuffer(VertexBuffer.Usage.STATIC);
+            try {
+                target.bind();
+                target.upload(built);
+                buffer = target;
+            } finally {
+                VertexBuffer.unbind();
+                if (buffer == null) target.close();
+            }
+        }
+    }
 
-	/**
-	 * Draw what {@link #prepare} put on the GPU.
-	 *
-	 * @param modelView world render orientation; the shader owns camera-relative rebasing
-	 */
-	public static void draw(Matrix4f modelView) {
-		buffer.bind();
-		buffer.draw(modelView, RenderSystem.getProjectionMatrix(), RenderSystem.getShader());
-		// Through the instance rather than the type on purpose: this is static in vanilla, and calling
-		// a static method through a reference is legal, so this compiles either way. Naming the type
-		// would not, if it ever stops being static.
-		buffer.unbind();
-	}
+    private static final class Field {
+        final PlanetSurfaceMesh source;
+        final boolean earthLost;
+        final List<Page> pages = new ArrayList<>();
+        final int[] slots;
+        final int terrainEnd;
+        int cursor;
 
-    /** Separate semantic pass over the exact already-uploaded source, without changing its cache. */
-    public static void drawSemantic(Matrix4f modelView,Matrix4f projection,net.minecraft.client.gl.ShaderProgram program){
-        if(buffer==null||buffer.isClosed()||!hasGeometry)throw new IllegalStateException("No accepted Horizon VBO for cloud occlusion");
-        buffer.bind();try{buffer.draw(modelView,projection,program);}finally{buffer.unbind();}
+        Field(PlanetSurfaceMesh source, boolean earthLost) {
+            this.source = source;
+            this.earthLost = earthLost;
+            slots = HorizonOrbitalPixelSnap.slots(source.orbitalKeys);
+            int end = 0;
+            for (var ring : source.patches) {
+                if (!earthLost) append(ring.stamp(), ring.first(), ring.end());
+                end = ring.end();
+            }
+            terrainEnd = pages.size();
+            // The catalogue has its own mask ordering, never inherit slots from another field.
+            if (!earthLost) append(new Object(), end, source.quads);
+            else {
+                // A lost planet takes its surface and terrestrial landmarks with it.
+                // Authored orbital solids keep their server-provided slot indices.
+                while (end < source.quads) {
+                    while (end < source.quads && source.orbitalMasks[end] < 0) end++;
+                    int first = end;
+                    while (end < source.quads && source.orbitalMasks[end] >= 0) end++;
+                    append(new Object(), first, end);
+                }
+            }
+        }
+
+        private void append(Object stamp, int first, int end) {
+            for (int q = first; q < end; q += PAGE) {
+                var page = new Page(stamp, q, Math.min(PAGE, end - q), q - first);
+                if (visible != null) for (var old : visible.pages) {
+                    if (old.stamp == stamp && old.localOffset == page.localOffset && old.count == page.count) {
+                        page.buffer = old.buffer;
+                        page.bounds = old.bounds;
+                        break;
+                    }
+                }
+                pages.add(page);
+            }
+        }
+
+        boolean advance() {
+            long start = System.nanoTime();
+            int written = 0;
+            while (cursor < pages.size()) {
+                var page = pages.get(cursor);
+                if (page.buffer == null) {
+                    if (written != 0 && (written + page.count > QUADS_PER_FRAME ||
+                            System.nanoTime() - start >= UPLOAD_NANOS)) return false;
+                    if (cursor < terrainEnd) page.bounds = HorizonPageBounds.of(source.positions, page.first, page.count);
+                    page.upload(source, slots);
+                    written += page.count;
+                }
+                cursor++;
+            }
+            return true;
+        }
+
+        void retireExcept(Field kept) {
+            outer: for (var page : pages) {
+                if (page.buffer == null) continue;
+                if (kept != null) for (var retained : kept.pages)
+                    if (retained.buffer == page.buffer) continue outer;
+                page.buffer.close();
+            }
+        }
+    }
+
+    static boolean uploading(PlanetSurfaceMesh mesh) {
+        return staging != null && staging.source == mesh;
+    }
+
+    /** Choose a complete GPU mesh before setting any camera-dependent uniforms. */
+    static PlanetSurfaceMesh select(PlanetSurfaceMesh mesh, int worldSession, boolean earthLost) {
+        if ((visible != null && visible.earthLost != earthLost) ||
+                (staging != null && staging.earthLost != earthLost)) release();
+        if (session != worldSession || (visible != null && visible.source.observedOnly != mesh.observedOnly)) {
+            release();
+            session = worldSession;
+        }
+        if (staging != null && staging.source != mesh) {
+            staging.retireExcept(visible);
+            staging = null;
+        }
+        if (visible == null || visible.source != mesh) {
+            if (staging == null) staging = new Field(mesh, earthLost);
+            if (staging.advance()) {
+                if (visible != null) visible.retireExcept(staging);
+                visible = staging;
+                uploaded = visible.source;
+                buffer = visible.pages.isEmpty() ? null : visible.pages.getFirst().buffer;
+                staging = null;
+            }
+        }
+        return visible == null || visible.pages.isEmpty() ? null : visible.source;
+    }
+
+    /** Check that this view is using the complete set selected before uniform setup. */
+    public static boolean prepare(PlanetSurfaceMesh mesh) {
+        return uploaded == mesh && buffer != null && !buffer.isClosed();
+    }
+
+    static void cull(Matrix4f view, float x, float y, float z, float inner, float reach) {
+        Matrix4f m = new Matrix4f(RenderSystem.getProjectionMatrix()).mul(view);
+        for (int i = 0; i < visible.terrainEnd; i++) {
+            var page = visible.pages.get(i);
+            page.visibleInView = page.bounds.visible(m, x, y, z, inner, reach);
+        }
+    }
+
+    public static void draw(Matrix4f view) {
+        drawPages(view, RenderSystem.getProjectionMatrix(), RenderSystem.getShader());
+    }
+
+    public static void drawSemantic(Matrix4f view, Matrix4f projection, ShaderProgram program) {
+        drawPages(view, projection, program);
+    }
+
+    /** Mirror VertexBuffer.drawInternal once per pass, instead of rebinding 108 mask uniforms per page. */
+    private static void drawPages(Matrix4f view, Matrix4f projection, ShaderProgram program) {
+        if (visible == null || visible.pages.isEmpty()) throw new IllegalStateException("No accepted Horizon VBO");
+        program.initializeUniforms(VertexFormat.DrawMode.QUADS, view, projection, MinecraftClient.getInstance().getWindow());
+        program.bind();
+        try {
+            // Native depth is read-only here. Submit the outer terrain before
+            // the nearer ridges, then the catalogue in its original slot order.
+            for (int i = 0; i < visible.pages.size(); i++) {
+                var page = visible.pages.get(i < visible.terrainEnd ? visible.terrainEnd - i - 1 : i);
+                if (!page.visibleInView) continue;
+                page.buffer.bind();
+                page.buffer.draw();
+            }
+        } finally {
+            VertexBuffer.unbind();
+            program.unbind();
+        }
     }
 }

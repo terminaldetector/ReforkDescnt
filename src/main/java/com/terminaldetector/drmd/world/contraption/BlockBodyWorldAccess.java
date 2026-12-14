@@ -43,7 +43,16 @@ public final class BlockBodyWorldAccess {
     // when the collider hit a different block behind it. Trace each candidate's cut.
     private Optional<CompoundCollider.RayHit> raycastCell(BlockPos pos, Vec3 start, Vec3 end) {
         var cut = body.localCut(pos);
-        if (cut == null) return CompoundCollider.raycastBox(body.localBlockBounds().get(pos), start, end);
+        if (cut == null) {
+            var parts = body.localParts(pos);
+            if (parts == null) return CompoundCollider.raycastBox(body.localBlockBounds().get(pos), start, end);
+            CompoundCollider.RayHit nearest = null;
+            for (var part : parts) {
+                var hit = CompoundCollider.raycastBox(part, start, end).orElse(null);
+                if (hit != null && (nearest == null || hit.fraction() < nearest.fraction())) nearest = hit;
+            }
+            return Optional.ofNullable(nearest);
+        }
         var hit = CarvedBlock.rigidProxy(cut.mask()).raycast(
                 start.x() - pos.getX(), start.y() - pos.getY(), start.z() - pos.getZ(),
                 end.x() - pos.getX(), end.y() - pos.getY(), end.z() - pos.getZ());
@@ -62,10 +71,22 @@ public final class BlockBodyWorldAccess {
         if(BodyLocalDoors.supports(state))return BodyLocalDoors.place(body,pos,state);
         if(!getLocalBlock(pos).isAir()||state.isAir()||!BlockBodyEntity.supports(state)||state.hasBlockEntity())return false;
         if(!BlockBodyEntity.validLocal(pos))return false;
+        if (BlastStructuralCollapse.partialMaterial(state))
+            return canOccupyLocalShape(pos,state) && setLocalBlock(pos,state);
         var bounds=new BodyBounds(new Vec3(pos.getX(),pos.getY(),pos.getZ()),new Vec3(pos.getX()+1,pos.getY()+1,pos.getZ()+1));
         // Full placement cube is conservative for smoothed blocks, and never permits an occupied head.
         if(!canOccupyLocalBounds(bounds))return false;
         return setLocalBlock(pos,state);
+    }
+    boolean canOccupyLocalShape(BlockPos pos, BlockState state) {
+        var shape = StructuralMaterials.shape(state);
+        if (shape.isEmpty()) return false;
+        for (var part : shape.getBoundingBoxes()) {
+            var box = part.offset(pos);
+            if (!canOccupyLocalBounds(new BodyBounds(new Vec3(box.minX,box.minY,box.minZ),
+                    new Vec3(box.maxX,box.maxY,box.maxZ)))) return false;
+        }
+        return true;
     }
     /** Existing placement exclusion, also used before an in-place local mechanism changes shape. */
     public boolean canOccupyLocalBounds(BodyBounds bounds) {

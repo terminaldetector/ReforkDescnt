@@ -7,6 +7,11 @@ import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.WorldChisel;
 import com.terminaldetector.drmd.world.mega.UfoControlSystem;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.SlabBlock;
+import net.minecraft.block.StairsBlock;
+import net.minecraft.block.enums.BlockHalf;
+import net.minecraft.block.enums.SlabType;
+import net.minecraft.state.property.Properties;
 import net.minecraft.util.hit.BlockHitResult;
 import com.terminaldetector.drmd.world.geometry.OrganicMaterials;
 import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
@@ -320,6 +325,25 @@ public final class BodyBlockInteraction {
             var face=t.hit().localFace();
             state=state.with(net.minecraft.state.property.Properties.BLOCK_FACE,face==net.minecraft.util.math.Direction.UP?net.minecraft.block.enums.BlockFace.FLOOR:face==net.minecraft.util.math.Direction.DOWN?net.minecraft.block.enums.BlockFace.CEILING:net.minecraft.block.enums.BlockFace.WALL);
             if(face.getAxis().isHorizontal())state=state.with(net.minecraft.state.property.Properties.HORIZONTAL_FACING,face);
+        }
+        if (BodyLocalHatches.supports(state) || BodyLocalGates.supports(state)
+                || state.getBlock() instanceof StairsBlock || state.getBlock() instanceof SlabBlock) {
+            var face=t.hit().localFace();
+            var look=t.body().rotation().inverse().rotate(
+                    com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem.pure(viewDirection(p)));
+            var facing=look.x()*look.x()+look.z()*look.z()>1e-8
+                    ? Direction.getFacing(look.x(),0,look.z()) : Direction.NORTH;
+            // A hit on a lateral face chooses the half in local Y, even after a roll.
+            boolean top=face==Direction.DOWN || face.getAxis().isHorizontal()
+                    && t.hit().localPoint().y()-t.hit().localBlock().getY()>.5;
+            if (state.getBlock() instanceof SlabBlock)
+                state=state.with(Properties.SLAB_TYPE,top?SlabType.TOP:SlabType.BOTTOM);
+            else {
+                if (BodyLocalHatches.supports(state)) facing=face.getAxis().isHorizontal()?face:facing.getOpposite();
+                state=state.with(Properties.HORIZONTAL_FACING,facing);
+                if (state.contains(Properties.BLOCK_HALF))
+                    state=state.with(Properties.BLOCK_HALF,top?BlockHalf.TOP:BlockHalf.BOTTOM);
+            }
         }
         var position=t.hit().localBlock().offset(t.hit().localFace());
         if(BodyLocalDoors.supports(state)){

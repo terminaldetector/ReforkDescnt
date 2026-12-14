@@ -30,7 +30,8 @@ public final class BeltArcMember {
     /** The grid origin follows the same tilted plane at a fixed angular separation from its sector's dock. */
     public static AsteroidOrbitRecord.Pose pose(OrbitalBeltSector sector, AsteroidOrbitRecord.Pose nodePose, int member) {
         int design = geometryVariant(sector, member);
-        double offset = ANGLES[member - 1] + .013 * (design - 2);
+        var fragment=CitadelFragment.find(sector,member);
+        double offset = fragment!=null ? fragment.phase : ANGLES[member - 1] + .013 * (design - 2);
         double cos = Math.cos(offset), sin = Math.sin(offset);
         double rate = OrbitalBeltSector.RATE;
         var centre = new Vec3d(0, OrbitalBeltSector.BASE_Y, 0);
@@ -46,7 +47,7 @@ public final class BeltArcMember {
 
     public static Box occupiedBounds(OrbitalBeltSector sector, int member, AsteroidOrbitRecord.Pose pose) {
         int variant = geometryVariant(sector, member);
-        var local = new BodyBounds(new Vec3(-6, 0, START_Z), new Vec3(7, 11, START_Z + LENGTHS[variant]));
+        var local = CitadelFragment.find(sector,member)!=null ? CitadelFragment.BOUNDS : new BodyBounds(new Vec3(-6, 0, START_Z), new Vec3(7, 11, START_Z + LENGTHS[variant]));
         Vec3d p = pose.centre();
         var box = OrientedBox.local(local, new Vec3(p.x, p.y, p.z), new Vec3(0, 0, 0), pose.rotation()).bounds();
         // Swept motion over an orbital tick is under half a block.
@@ -55,6 +56,8 @@ public final class BeltArcMember {
 
     public static List<BlockBodyEntity.Cell> geometry(OrbitalBeltSector sector, int member) {
         int variant = geometryVariant(sector, member);
+        var fragment=CitadelFragment.find(sector,member);
+        if(fragment!=null)return fragment.cells();
         int length = LENGTHS[variant];
         var cells = new ArrayList<BlockBodyEntity.Cell>();
         for (int step = 0; step < length; step++) {

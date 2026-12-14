@@ -147,6 +147,9 @@ def adapt(path, source):
             bus.addListener((net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent event) ->
                 event.enqueueWork(com.terminaldetector.drmd.forge.compat.CreateIntegration::install));
         }''')
+    elif path.endswith('/GravMaterial.java'):
+        source = source.replace('ForgeEventFactory', 'EventHooks').replace('getMobGriefingEvent', 'canEntityGrief')
+        source = source.replace('IForgeBlockState', 'IBlockStateExtension')
     elif path.endswith('/ServerEvents.java'):
         source = source.replace('event.TickEvent;', 'event.tick.ServerTickEvent;\nimport net.neoforged.neoforge.event.tick.LevelTickEvent;')
         source = source.replace('TickEvent.ServerTickEvent.', 'ServerTickEvent.').replace(

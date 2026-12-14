@@ -146,6 +146,7 @@ public final class LunarCelestialRenderer {
 
     private static void drawEarth(ClientWorld world, Matrix4f view, Matrix4f projection, ShaderProgram shader,
                                   float tickDelta, Vec3d eye, double height, float exposure) {
+        if (com.terminaldetector.drmd.client.DescentClientState.lostEarth()) return;
         CubismPlanetView.draw(world, view, projection, tickDelta, eye, exposure);
         EarthSurfaceProxy.draw(world, view, projection, shader, tickDelta, eye, height, exposure);
     }

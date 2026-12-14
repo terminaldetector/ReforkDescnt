@@ -151,6 +151,9 @@ public final class SkyUfoEscorts {
         private final List<UUID> wingmen;
         private int ownerMissing, egressTicks;
         private Vec3d egressDirection;
+        private boolean lostCarrier;
+        private Vec3d rally, flank, normal;
+        public boolean regrouped(){return rally!=null;}
 
         private Assignment(UUID carrierId, Slot slot) {
             this.carrierId = carrierId;
@@ -193,10 +196,16 @@ public final class SkyUfoEscorts {
             } else {
                 ownerMissing = 0;
                 if (carrier.isCrashing()) beginEgress(drone, carrier);
+                else if(withdrawing()&&!lostCarrier){
+                    // A temporarily unloaded pivot can rejoin its surviving formation.
+                    egressDirection=rally=flank=normal=null;
+                    egressTicks=0;
+                }
             }
             if (withdrawing()) {
                 drone.setTarget(null);
-                if (++egressTicks >= EGRESS_TICKS) drone.discard();
+                if (egressTicks<EGRESS_TICKS)egressTicks++;
+                if(egressTicks>=EGRESS_TICKS&&!regrouped())regroup(drone);
                 return;
             }
             if (engages(drone, drone.getTarget(), carrier)) return;
@@ -209,21 +218,55 @@ public final class SkyUfoEscorts {
         }
 
         private void beginEgress(DroneEntity drone, SkyUfoEntity carrier) {
+            if(carrier!=null)lostCarrier=true;
             if (withdrawing()) return;
             var outward = carrier == null ? drone.getRotationVector() : drone.getPos().subtract(carrier.physicsCentre()).normalize();
-            egressDirection = outward.add(0, .55, 0).normalize();
+            var up=com.terminaldetector.drmd.ai.FlightAttitude.upOf(drone.getRotationVector(),drone.getFlightRoll());
+            egressDirection = outward.add(up.multiply(.55)).normalize();
             if (egressDirection.lengthSquared() < .5) egressDirection = new Vec3d(0, 1, 0);
             drone.setTarget(null);
         }
 
+        private void frame(Vec3d centre){
+            rally=centre;
+            var reference=Math.abs(egressDirection.y)<.85?new Vec3d(0,1,0):new Vec3d(1,0,0);
+            flank=reference.crossProduct(egressDirection).normalize();
+            normal=egressDirection.crossProduct(flank);
+        }
+        private void regroup(DroneEntity drone){
+            Vec3d centre=drone.getPos();
+            // Three known UUIDs only. Do not load a missing wingman or consult the
+            // carrier position once its last sector is gone.
+            if(drone.getWorld() instanceof ServerWorld world)for(var id:wingmen){
+                if(!(world.getEntity(id) instanceof DroneEntity other)||!other.isAlive()||!isWingman(other))continue;
+                var link=other.ufoEscort();
+                if(link.regrouped()&&centre.squaredDistanceTo(link.rally)<48*48){
+                    centre=link.rally;
+                    egressDirection=link.egressDirection;
+                    break;
+                }
+            }
+            frame(centre);
+        }
+
         public Vec3d flightStation(DroneEntity drone) {
+            if(regrouped()){
+                // Patrol a local perimeter while the service craft stays in reach.
+                double phase=((drone.getWorld().getTime()/40+slot.ordinal()*2)&7)*Math.PI/4;
+                double radius=slot==Slot.SUPPORT?1:4.6;
+                return rally.add(flank.multiply(Math.cos(phase)*radius)).add(normal.multiply(Math.sin(phase)*radius))
+                    .add(egressDirection.multiply(Math.cos(phase*2)*1.35));
+            }
             if (withdrawing()) return drone.getPos().add(egressDirection.multiply(14));
             var carrier = carrier(drone);
             if (carrier == null) return drone.getPos();
             return carrier.localToWorld(slot.side.multiply(15).add(0, slot == Slot.SUPPORT ? 5 : -6, 0));
         }
 
-        public boolean canSupport(DroneEntity drone) { return active(carrier(drone)); }
+        public boolean canSupport(DroneEntity drone) { return regrouped()||active(carrier(drone)); }
+        public boolean mayService(DroneEntity other){
+            return isWingman(other)&&(regrouped()?other.ufoEscort().regrouped():!other.ufoEscort().withdrawing());
+        }
 
         public boolean isWingman(DroneEntity ally) {
             return wingmen.contains(ally.getUuid()) && ally.ufoEscort() != null && carrierId.equals(ally.ufoEscort().carrierId);
@@ -234,9 +277,8 @@ public final class SkyUfoEscorts {
             DroneEntity best = null;
             double lowest = .85;
             for (var id : wingmen) {
-                if (!(world.getEntity(id) instanceof DroneEntity ally) || !ally.isAlive() || !isWingman(ally)
-                        || ally.ufoEscort().withdrawing() || drone.squaredDistanceTo(ally) > range * range) continue;
-                double health = ally.getHealth() / Math.max(1f, ally.getMaxHealth());
+                if (!(world.getEntity(id) instanceof DroneEntity ally) || !ally.isAlive() || !mayService(ally) || drone.squaredDistanceTo(ally) > range * range) continue;
+                double health = ally.serviceCondition(drone);
                 if (health < lowest) { best = ally; lowest = health; }
             }
             return best;
@@ -272,6 +314,12 @@ public final class SkyUfoEscorts {
             data.putInt("ownerMissing", ownerMissing);
             if (withdrawing()) {
                 data.putInt("egressTicks", egressTicks);
+                data.putBoolean("lostCarrier",lostCarrier);
+                if(regrouped()){
+                    data.putDouble("rallyX",rally.x);
+                    data.putDouble("rallyY",rally.y);
+                    data.putDouble("rallyZ",rally.z);
+                }
                 data.putDouble("egressX", egressDirection.x);
                 data.putDouble("egressY", egressDirection.y);
                 data.putDouble("egressZ", egressDirection.z);
@@ -292,6 +340,12 @@ public final class SkyUfoEscorts {
                 result.egressDirection = Double.isFinite(direction.lengthSquared()) && direction.lengthSquared() > .5
                     ? direction.normalize() : new Vec3d(0, 1, 0);
                 result.egressTicks = Math.clamp(data.getInt("egressTicks"), 0, EGRESS_TICKS);
+                result.lostCarrier=data.getBoolean("lostCarrier");
+                if(result.egressTicks==EGRESS_TICKS&&data.contains("rallyX",NbtElement.DOUBLE_TYPE)
+                        &&data.contains("rallyY",NbtElement.DOUBLE_TYPE)&&data.contains("rallyZ",NbtElement.DOUBLE_TYPE)){
+                    var centre=new Vec3d(data.getDouble("rallyX"),data.getDouble("rallyY"),data.getDouble("rallyZ"));
+                    if(Double.isFinite(centre.lengthSquared()))result.frame(centre);
+                }
             }
             return result;
         }

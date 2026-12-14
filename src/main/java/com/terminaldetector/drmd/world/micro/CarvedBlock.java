@@ -161,7 +161,10 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 
 	private static Map<Block, RigidMaterial> materialTable() {
 		var table = new IdentityHashMap<Block, RigidMaterial>();
-		for (var block : List.of(Blocks.STONE, Blocks.BRICKS, Blocks.STONE_BRICKS,
+		for (var block : List.of(Blocks.STONE, Blocks.GRANITE, Blocks.DIORITE, Blocks.ANDESITE,
+                Blocks.TUFF, Blocks.CALCITE, Blocks.NETHERRACK, Blocks.END_STONE, Blocks.TERRACOTTA,
+                Blocks.WHITE_TERRACOTTA, Blocks.ORANGE_TERRACOTTA, Blocks.YELLOW_TERRACOTTA, Blocks.RED_TERRACOTTA, Blocks.BROWN_TERRACOTTA, Blocks.LIGHT_GRAY_TERRACOTTA,
+                Blocks.BRICKS, Blocks.STONE_BRICKS,
 				Blocks.COBBLESTONE, Blocks.MOSSY_COBBLESTONE, Blocks.MOSSY_STONE_BRICKS,
 				Blocks.CRACKED_STONE_BRICKS, Blocks.DEEPSLATE_BRICKS, Blocks.CRACKED_DEEPSLATE_BRICKS,
 				Blocks.DEEPSLATE_TILES, Blocks.CRACKED_DEEPSLATE_TILES,
@@ -189,14 +192,14 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 	}
 
 	/** Unwrapped materials whose flat lattice can pass between the world and a moving body.
-	 * For stone the caller must also check the authored flag: terrain stone is normally smooth. */
+	 * Terrain materials require the authored flag, even when they share the same sprite. */
 	public static boolean rigidMaterial(BlockState source) {
 		return materialProfile(source) != RigidMaterial.DEFAULT;
 	}
 
 	/** These vanilla blocks are construction even without a second authored palette state. */
 	public static boolean constructionMaterial(BlockState source) {
-		return rigidMaterial(source) && !source.isOf(Blocks.STONE);
+		return rigidMaterial(source) && !NaturalGeometry.applies(source);
 	}
 
 	/** What it drops is what the block it used to be drops. */

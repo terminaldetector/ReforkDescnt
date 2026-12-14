@@ -48,4 +48,14 @@ class SmokeBatchTest {
         assertEquals(0, batch.drawCount());
         assertEquals(.5f, batch.obscurity(new Vec3d(1, 80070, 0), 1));
     }
+
+    @Test void disabledSpritesSkipDecorationsButRetainSensorConcealment() {
+        var batch = new SmokeBatch();
+        batch.replace(List.of(sample(1, 1, false), sample(2, 1, true)), 1, false);
+        assertEquals(1, batch.size());
+        assertEquals(2, batch.get(0).id);
+        assertEquals(.5f, batch.obscurity(new Vec3d(1, 80070, 0), 1));
+        batch.replace(List.of(sample(1, 1, false)), 1, false);
+        assertEquals(0, batch.size());
+    }
 }

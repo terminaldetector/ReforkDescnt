@@ -2,12 +2,17 @@ package com.terminaldetector.drmd.world.orbit;
 
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
+import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.physics.collision.OrientedBox;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
+import com.terminaldetector.drmd.world.contraption.boarding.BoardingPose;
+import com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem;
+import com.terminaldetector.drmd.world.contraption.boarding.PassengerFrame;
+import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.planet.OrbitalObjectGeometry;
 import com.terminaldetector.drmd.forge.command.v2.CommandRegistrationCallback;
@@ -20,6 +25,10 @@ import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.server.network.ServerPlayerEntity;
+import com.terminaldetector.drmd.entity.ModWorldBlocks;
+import com.terminaldetector.drmd.world.contraption.BodyBlockInteraction;
+import net.minecraft.world.GameMode;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
@@ -107,18 +116,19 @@ public final class AsteroidOrbitSystem {
 
         boolean isStation() { return member == 0 && sector == OrbitalBeltSector.LASER_DOCK; }
 
+        boolean isRuin() {return member==0 ? !isStation() : CitadelFragment.find(sector,member)!=null;}
+
         boolean belongsToStation() {return isStation() || OrbitalStationPage.isPage(member) || OrbitalBeltSector.isWing(member);}
 
         Box bounds(AsteroidOrbitRecord.Pose pose) {
             if (OrbitalBeltSector.isWing(member)) return CitadelMount.bounds(pose);
             if (OrbitalStationPage.isPage(member)) return OrbitalStationPage.bounds(pose, OrbitalStationPage.number(member));
             if (member != 0) return BeltArcMember.occupiedBounds(sector, member, pose);
-            var centre = pose.centre();
             if (isStation()) {
                 // Both local grids must fit existing FULL cubes before either body is spawned.
                 return OrbitalStationEngineering.spawnBounds(pose);
             }
-            return new Box(centre, centre).expand(OrbitalBeltSector.ADMISSION_REACH);
+            return CitadelRuin.bounds(sector,pose);
         }
     }
 
@@ -179,9 +189,9 @@ public final class AsteroidOrbitSystem {
         var parts=new ArrayList<StationTrace>();
         for(var e:c.entries){
             var contact=e.contact;
-            if(!contact.belongsToStation())continue;
+            if(!contact.belongsToStation() && !(contact.isRuin() && e.saved.ruinDesign))continue;
             if(e.saved.record.phase()==AsteroidOrbitRecord.Phase.PHYSICAL && e.saved.part!=null)
-                parts.add(new StationTrace(contact.id,contact.member,e.saved.part,e.saved.hull.occupied));
+                parts.add(new StationTrace(contact.id,contact.isRuin()?StationTrace.ruinMember(contact.sector,contact.member):contact.member,e.saved.part,e.saved.hull.occupied));
             if(contact.isStation() && e.saved.engineering!=null)
                 parts.add(new StationTrace(c.engineeringId,StationTrace.ENGINEERING,e.saved.engineering,e.saved.galleryHull.occupied));
         }
@@ -192,6 +202,41 @@ public final class AsteroidOrbitSystem {
         if(!world.getServer().isOnThread()||!eligible(world))return 0;
         var c=catalogue(world);
         return c.byId.get(c.stationId).station.powerLoss();
+    }
+
+    /** Read-only transit report. A physical ship never falls back to a
+     * scheduled orbit, including while its containing cubic section is unloaded. */
+    public static Text babelPass(ServerWorld world) {
+        if(!world.getServer().isOnThread() || !eligible(world)
+                || com.terminaldetector.drmd.world.level.PlanetScale.of(world)==null)
+            return Text.translatable("citadel.drmd.pass.unavailable");
+        var site=com.terminaldetector.drmd.world.babel.BabelSystem.site(world);
+        var c=catalogue(world);
+        var dock=c.byId.get(c.stationId);
+        var now=world.getTime();
+        if(dock.record.phase()==AsteroidOrbitRecord.Phase.DESTROYED)
+            return Text.translatable("citadel.drmd.pass.destroyed");
+        if(dock.record.phase()==AsteroidOrbitRecord.Phase.PHYSICAL) {
+            var body=BodySpatialIndex.find(world,c.stationId).orElse(null);
+            if(body!=null)return BabelPass.actual(site,body.localToWorld(Vec3d.ZERO),body.boardingMotionPaused());
+            return BabelPass.actual(site,dock.part==null?dock.lastSeen:dock.part.pose().centre(),true);
+        }
+        var frame=dock.station.frame;
+        if(frame!=null)return BabelPass.actual(site,frame.sample(now).centre(),
+                frame.worldTick()==Long.MIN_VALUE || now-frame.worldTick()>5);
+        int offset=Math.floorMod(dock.record.shapeSeed(),OrbitalBeltSector.CYCLE_TICKS);
+        return BabelPass.estimate(site,offset,now);
+    }
+
+    /** Only the analytic track can trigger a timed announcement. */
+    public static Text babelSignal(ServerWorld world,com.terminaldetector.drmd.world.level.BabelComplex.Site site) {
+        if(!world.getServer().isOnThread() || !eligible(world)
+                || com.terminaldetector.drmd.world.level.PlanetScale.of(world)==null)return null;
+        var c=catalogue(world);
+        var dock=c.byId.get(c.stationId);
+        if(dock.record.phase()!=AsteroidOrbitRecord.Phase.ORBITING || dock.station.frame!=null)return null;
+        int offset=Math.floorMod(dock.record.shapeSeed(),OrbitalBeltSector.CYCLE_TICKS);
+        return BabelPass.signal(site,offset,world.getTime());
     }
 
     /** Last known material state of the dock. No tickets, spawns or edits, even on a cold read. */
@@ -210,10 +255,64 @@ public final class AsteroidOrbitSystem {
         return reading.resolve(phase, dock.station.gridOnline(), welded);
     }
 
+    /** This hook runs only for the existing lever interaction. Ordinary switches
+     * outside the four authored physical assemblies retain vanilla handling. */
+    public static boolean useTerminal(ServerPlayerEntity player, BlockBodyEntity body, BlockPos local) {
+        if (!local.equals(CitadelWing.switchPos(0)) || !player.getMainHandStack().isOf(ModWorldBlocks.MECHANISM_WRENCH))
+            return false;
+        var world=player.getServerWorld();
+        if (!world.getServer().isOnThread() || body.getWorld()!=world || !eligible(world)) return false;
+        var c=catalogue(world);
+        int wing=c.stationPages.indexOf(body.getUuid())-OrbitalStationPage.COUNT-1;
+        if (wing<0 || wing>=4) return false;
+        var mode=player.interactionManager.getGameMode();
+        if (!player.isAlive() || player.hasVehicle() || body.isRemoved() || player.isRemoved()
+                || mode!=GameMode.CREATIVE && mode!=GameMode.SURVIVAL
+                || BodySpatialIndex.find(world,body.getUuid()).orElse(null)!=body) return true;
+        var hit=BodyBlockInteraction.target(player,player.getEyePos(),BodyBlockInteraction.viewDirection(player),
+                Math.min(16,player.getBlockInteractionRange())).orElse(null);
+        if(hit==null || hit.body()!=body || !hit.hit().localBlock().equals(local)
+                || hit.hit().revision()!=body.shapeRevision())return true;
+        var actual=hit.hit().worldPoint();
+        if(!world.canPlayerModifyAt(player,BlockPos.ofFloored(actual.x(),actual.y(),actual.z())))return true;
+        var dock=c.byId.get(c.stationId);
+        if (!dock.station.started || c.byId.get(body.getUuid()).record.phase()!=AsteroidOrbitRecord.Phase.PHYSICAL)
+            return true;
+        dock.station.access(player,body,wing,()->readArchive(world,c,player,
+                BlockPos.ofFloored(body.localToWorld(Vec3d.ofCenter(local)))));
+        dock.markDirty();
+        return true;
+    }
+
+    /** Read the same tracks as the map, never load or restart an absent physical body. */
+    private static void readArchive(ServerWorld world, BeltCatalogue c, ServerPlayerEntity player, BlockPos panel) {
+        var sites = new java.util.EnumMap<OrbitalBeltSector,BlockPos>(OrbitalBeltSector.class);
+        var frame=Optional.ofNullable(c.byId.get(c.stationId).station.frame);
+        for(var e:c.entries) {
+            if(e.contact.member!=0)continue;
+            var source=Text.translatable("citadel.drmd.site."+e.contact.sector.key);
+            var point=switch(e.saved.record.phase()) {
+                case ORBITING -> e.contact.poseAt(world.getTime(),frame).centre();
+                case PHYSICAL -> BodySpatialIndex.find(world,e.contact.id).map(body->body.localToWorld(Vec3d.ZERO))
+                        .orElseGet(()->e.saved.part!=null?e.saved.part.pose().centre():e.saved.lastSeen);
+                case DESTROYED -> null;
+            };
+            if(point!=null)sites.put(e.contact.sector,BlockPos.ofFloored(point));
+            var location=point!=null?Text.literal(coords(point)):Text.translatable(
+                    e.saved.record.phase()==AsteroidOrbitRecord.Phase.DESTROYED?"citadel.drmd.state.destroyed":"citadel.drmd.unknown");
+            player.sendMessage(Text.translatable("citadel.drmd.track",source,location),false);
+        }
+        com.terminaldetector.drmd.world.enclave.EnclaveArchive.inspect(player,panel,
+                sites.get(OrbitalBeltSector.BROKEN_SPINDLE),sites.get(OrbitalBeltSector.SHEARED_GALLERY),
+                sites.get(OrbitalBeltSector.RELAY_SHELTER),sites.get(OrbitalBeltSector.LASER_DOCK));
+    }
+
     private static void sampleStation(ServerWorld world,BeltCatalogue c){
         for(var e:c.entries){
-            if(!e.contact.belongsToStation()||e.saved.record.phase()!=AsteroidOrbitRecord.Phase.PHYSICAL)continue;
+            if((!e.contact.belongsToStation() && !(e.contact.isRuin() && e.saved.ruinDesign))||e.saved.record.phase()!=AsteroidOrbitRecord.Phase.PHYSICAL)continue;
             var body=BodySpatialIndex.find(world,e.contact.id).orElse(null);
+            if (body!=null && e.contact.member==0 && e.contact.sector==OrbitalBeltSector.RELAY_SHELTER)
+                CitadelRuin.relayGravity(body);
             if (e.contact.isStation() && body != null) e.saved.remember(StationSignal.dock(body), StationSignal.UNKNOWN);
             if(body!=null&&e.saved.hull.update(body,OrbitalBeltSector.isWing(e.contact.member)))e.saved.markDirty();
             e.saved.trace(false,body==null?StationTrace.freeze(e.saved.part):StationTrace.sample(body,world.getTime()));
@@ -291,8 +390,7 @@ public final class AsteroidOrbitSystem {
             if (entry.saved.record.phase() != AsteroidOrbitRecord.Phase.ORBITING) continue;
             var target = entry.contact;
             var pose = target.poseAt(world.getTime(), Optional.ofNullable(station.station.frame));
-            if(!nearby(world,pose.centre()) && !(OrbitalBeltSector.isWing(target.member)
-                    && nearby(world,OrbitalStationPage.atOffset(pose,new BlockPos(65,0,0)).centre())))continue;
+            if(!inRange(world,target,pose))continue;
             if(!orbiting(world,entry.saved))continue;
             if (approach(world, entry.saved, pose, GRID_ORIGIN, target.bounds(pose),
                     () -> target.member == 0 ? target.sector.boardingModule() : target.sector.orbitalGeometry(target.member),
@@ -332,8 +430,10 @@ public final class AsteroidOrbitSystem {
                 var gallery=OrbitalStationEngineering.attach(world,body);
                 saved.trace(true,StationTrace.sample(gallery,world.getTime()));
             }
-            if(contact!=null && contact.belongsToStation())
+            if(contact!=null && (contact.belongsToStation() || contact.isRuin())) {
+                saved.ruinDesign=contact.isRuin();
                 saved.trace(false,StationTrace.sample(body,world.getTime()));
+            }
         } catch (IllegalStateException | IllegalArgumentException failure) {
             if (body != null) {
                 body.discard();
@@ -347,9 +447,28 @@ public final class AsteroidOrbitSystem {
         return true;
     }
 
+    private static boolean inRange(ServerWorld world, BeltContact target, AsteroidOrbitRecord.Pose pose) {
+        if (target!=null && target.isRuin()) {
+            int range = ACTIVATION_DISTANCE + OrbitalBeltSector.ADMISSION_REACH;
+            return world.getPlayers().stream().anyMatch(p -> p.isAlive() && !p.isSpectator()
+                    && p.squaredDistanceTo(pose.centre()) <= range*range);
+        }
+        return nearby(world,pose.centre()) || target!=null && OrbitalBeltSector.isWing(target.member)
+                && nearby(world,OrbitalStationPage.atOffset(pose,new BlockPos(65,0,0)).centre());
+    }
+
     private static boolean nearby(ServerWorld world, Vec3d origin) {
         return world.getPlayers().stream().anyMatch(player -> player.isAlive() && !player.isSpectator()
                 && player.getPos().squaredDistanceTo(origin) <= ACTIVATION_DISTANCE * ACTIVATION_DISTANCE);
+    }
+
+    /** Lunar debris shares the orbital admission gate. No terrain samples
+     * until all cubes including the one-block neighbour halo are FULL. */
+    public static boolean debrisVolumeReady(ServerWorld world, AsteroidOrbitRecord.Pose pose, double reach) {
+        if (!world.getServer().isOnThread() || !Double.isFinite(reach) || reach<=0 || reach>32) return false;
+        var bounds=new Box(pose.centre(),pose.centre()).expand(reach);
+        return bounds.minY>=world.getBottomY() && bounds.maxY<world.getTopY()
+                && regionAdmission(world,bounds,pose,null)==Admission.READY;
     }
 
     private static Admission regionAdmission(ServerWorld world, Box bounds, AsteroidOrbitRecord.Pose pose, BeltContact target) {
@@ -366,6 +485,14 @@ public final class AsteroidOrbitSystem {
         }
         List<BlockBodyEntity.Cell> grid = null;
         for (var other : BodySpatialIndex.otherEntities(world, null, bounds, entity -> !entity.isSpectator())) {
+            if (other instanceof ServerPlayerEntity player && target!=null
+                    && (target.belongsToStation() || target.isRuin())) {
+                // A dock can be entered before the last cube becomes available.
+                // The padded envelope is not a wall around an empty service bay.
+                if (grid==null) grid=target.sector.orbitalGeometry(target.member);
+                if (obstructsBoarding(pose,grid,player)) return Admission.INTERSECTION;
+                continue;
+            }
             if (!(other instanceof BlockBodyEntity body) || target == null || !target.belongsToStation()) {
                 return Admission.INTERSECTION;
             }
@@ -379,13 +506,49 @@ public final class AsteroidOrbitSystem {
         return Admission.READY;
     }
 
+    /** Transform the rider once instead of transforming thousands of hull cells.
+     * Include the relative displacement over handoff and the next physical tick. */
+    static boolean obstructsBoarding(AsteroidOrbitRecord.Pose pose, List<BlockBodyEntity.Cell> cells, ServerPlayerEntity player) {
+        var inverse=pose.rotation().inverse();
+        var localFeet=inverse.rotate(BoardingSystem.pure(player.getPos().subtract(pose.centre())));
+        var frame=ImmPtlQuaternions.hamiltonProduct(inverse,BoardingPose.frame(player)).normalized();
+        var actor=PassengerFrame.box(localFeet,player.getWidth(),player.getHeight(),frame);
+        var velocity=pose.velocity().add(pose.angularVelocity().crossProduct(player.getPos().subtract(pose.centre())));
+        var travel=inverse.rotate(BoardingSystem.pure(player.getVelocity().subtract(velocity.multiply(.05))));
+        var envelope=actor.bounds();
+        var min=envelope.min();
+        var max=envelope.max();
+        double x0=min.x()+Math.min(0,travel.x()), x1=max.x()+Math.max(0,travel.x());
+        double y0=min.y()+Math.min(0,travel.y()), y1=max.y()+Math.max(0,travel.y());
+        double z0=min.z()+Math.min(0,travel.z()), z1=max.z()+Math.max(0,travel.z());
+        var half=new Vec3(.5,.5,.5);
+        for (var cell:cells) {
+            var pos=cell.pos();
+            int x=pos.getX(),y=pos.getY(),z=pos.getZ();
+            if (x+1<x0 || x>x1 || y+1<y0 || y>y1 || z+1<z0 || z>z1) continue;
+            var block=new OrientedBox(new Vec3(x+.5,y+.5,z+.5),half,Quat.IDENTITY);
+            if (actor.sweepInterior(block,travel,GRID_ORIGIN).isPresent()) return true;
+        }
+        return false;
+    }
+
     static boolean stationIntersects(AsteroidOrbitRecord.Pose pose, List<BlockBodyEntity.Cell> grid, BlockBodyEntity other) {
         var centre = pose.centre();
         var origin = new Vec3(centre.x, centre.y, centre.z);
         var half = new Vec3(.5, .5, .5);
+        var shape = other.collider().bounds().orElse(null);
+        if (shape==null) return false;
+        // Bring the existing assembly into the unopened district's grid once.
+        // At a normal seam this leaves a handful of mount cells to test instead
+        // of querying the other collision tree for every cell in a 12k wing.
+        var inverse = pose.rotation().inverse();
+        var bounds = OrientedBox.local(shape,inverse.rotate(other.massPosition().minus(origin)),
+                other.localCentre(),ImmPtlQuaternions.hamiltonProduct(inverse,other.rotation())).bounds();
         var collision = other.collisionQuery();
         for (var cell : grid) {
             var p = cell.pos();
+            int x=p.getX(), y=p.getY(), z=p.getZ();
+            if (!bounds.intersects(x-1e-6,y-1e-6,z-1e-6,x+1.000001,y+1.000001,z+1.000001)) continue;
             var point = origin.plus(pose.rotation().rotate(new Vec3(p.getX()+.5, p.getY()+.5, p.getZ()+.5)));
             var voxel = new OrientedBox(point, half, pose.rotation());
             if (collision.contacts(voxel, 0).stream().anyMatch(hit -> hit.penetration() > 1e-6)) return true;
@@ -418,12 +581,16 @@ public final class AsteroidOrbitSystem {
             boolean engineering=body.getUuid().equals(c.engineeringId);
             var owner=c.byId.get(engineering?c.stationId:body.getUuid());
             int page=c.stationPages.indexOf(body.getUuid());
-            if(owner!=null && (engineering||page>=0)){
+            if(owner!=null && (engineering||page>=0 || owner.ruinDesign)){
                 if (engineering) owner.remember(StationSignal.UNKNOWN, why != null && why.shouldDestroy()
                         ? StationSignal.OFFLINE : StationSignal.gallery(body));
                 else if (page == 0) owner.remember(StationSignal.dock(body), StationSignal.UNKNOWN);
                 if((engineering?owner.galleryHull:owner.hull).update(body,page>OrbitalStationPage.COUNT))owner.markDirty();
                 owner.trace(engineering,why!=null && why.shouldDestroy()?null:StationTrace.sample(body,Long.MIN_VALUE));
+            }
+            if (page>OrbitalStationPage.COUNT) {
+                var dock=c.byId.get(c.stationId);
+                if (dock.station.rememberPanel(page-OrbitalStationPage.COUNT-1,body)) dock.markDirty();
             }
             if(engineering)return;
         }
@@ -504,7 +671,7 @@ public final class AsteroidOrbitSystem {
 
     private static String describe(ServerWorld world, Saved saved, AsteroidOrbitRecord.Pose analytic, Supplier<Box> bounds, BeltContact target) {
         return switch (saved.record.phase()) {
-            case ORBITING -> (saved.spawnRejected ? "SPAWN_REJECTED" : nearby(world, analytic.centre())
+            case ORBITING -> (saved.spawnRejected ? "SPAWN_REJECTED" : inRange(world,target,analytic)
                     ? regionAdmission(world, bounds.get(), analytic, target).name() : Admission.WAITING_FOR_PLAYER.name())
                     + " at " + coords(analytic.centre());
             case DESTROYED -> "DESTROYED";
@@ -534,6 +701,9 @@ public final class AsteroidOrbitSystem {
     private static final class Saved extends PersistentState {
         private AsteroidOrbitRecord record;
         private boolean spawnRejected;
+        // A legacy physical dock or gallery was built from a different grid.
+        // Do not project a new hull or run a new relay over a player's old save.
+        private boolean ruinDesign;
         private Vec3d lastSeen;
         private BeltStationFrame part,engineering;
         private final StationTrace.Hull hull=new StationTrace.Hull(), galleryHull=new StationTrace.Hull();
@@ -564,6 +734,7 @@ public final class AsteroidOrbitSystem {
             }
             if(tag.contains("HullSlices"))state.hull.occupied=tag.getInt("HullSlices");
             if(tag.contains("GallerySlices"))state.galleryHull.occupied=tag.getInt("GallerySlices");
+            state.ruinDesign=tag.getBoolean("RuinDesign");
             state.part=StationTrace.read(tag,"PhysicalFrame");
             state.engineering=StationTrace.read(tag,"GalleryFrame");
             state.reading = StationSignal.Reading.read(tag);
@@ -583,6 +754,7 @@ public final class AsteroidOrbitSystem {
                 tag.putDouble("LastY", lastSeen.y);
                 tag.putDouble("LastZ", lastSeen.z);
             }
+            if(ruinDesign)tag.putBoolean("RuinDesign",true);
             if(part!=null)tag.putInt("HullSlices",hull.occupied);
             if(engineering!=null)tag.putInt("GallerySlices",galleryHull.occupied);
             StationTrace.write(tag,"PhysicalFrame",part);

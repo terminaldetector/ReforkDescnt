@@ -79,6 +79,31 @@ final class HybridLighting {
                 && ux*vy-uy*vx == vx*wy-vy*wx;
     }
 
+    /** A bent quad still produces triangles 012 and 023. A single quad is lossless
+     * if 0,2 and 3 all use the same smooth attribute in both normal tests. Point 1
+     * always uses 012. Preserve a split on any fold, crease or degenerate face. */
+    static boolean sharesSmoothDiagonal(Face face) {
+        return smooth(face, 1, 2) && smooth(face, 2, 3);
+    }
+
+    private static boolean smooth(Face face, int i, int j) {
+        var v=face.vertices();
+        var a=v.get(0).position();
+        var b=v.get(i).position();
+        var c=v.get(j).position();
+        double ux=b.x()-a.x(), uy=b.y()-a.y(), uz=b.z()-a.z();
+        double vx=c.x()-a.x(), vy=c.y()-a.y(), vz=c.z()-a.z();
+        double x=uy*vz-uz*vy, y=uz*vx-ux*vz, z=ux*vy-uy*vx;
+        double length=Math.sqrt(x*x+y*y+z*z);
+        if (length < 1e-10) return false;
+        for (int k=0;k<4;k++) {
+            if (k==1) continue;
+            var n=v.get(k).normal();
+            if (n.x()*x+n.y()*y+n.z()*z <= length*.15) return false;
+        }
+        return true;
+    }
+
     static void copyDiagonal(int[] first, int[] second, int vertex, int stride) {
         int to = vertex * stride;
         int from = to * 2;

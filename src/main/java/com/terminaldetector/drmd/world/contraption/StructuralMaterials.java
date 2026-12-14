@@ -42,6 +42,7 @@ final class StructuralMaterials {
     private static final VoxelShape VINE = Block.createCuboidShape(6,0,6,10,16,10);
 
     static VoxelShape shape(BlockState state) {
+        if (BodyLocalGates.supports(state) && state.get(Properties.OPEN)) return BodyLocalGates.openShape(state);
         if (state.isOf(Blocks.BAMBOO)) return state.get(BambooBlock.AGE) == 0 ? YOUNG_BAMBOO : BAMBOO;
         if (state.isOf(Blocks.SUGAR_CANE)) return CANE;
         if (state.isOf(Blocks.CACTUS)) return CACTUS;

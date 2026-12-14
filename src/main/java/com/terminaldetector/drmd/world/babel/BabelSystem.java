@@ -10,6 +10,7 @@ import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.terminaldetector.drmd.world.level.BabelComplex;
 import com.terminaldetector.drmd.world.level.PlanetCoast;
 import com.terminaldetector.drmd.world.level.PlanetScale;
+import com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem;
 import net.minecraft.block.Block;
 import net.minecraft.command.argument.BlockPosArgumentType;
 import net.minecraft.item.ItemStack;
@@ -59,6 +60,12 @@ public final class BabelSystem extends PersistentState {
         ServerTickEvents.END_WORLD_TICK.register(BabelSystem::tick);
         CommandRegistrationCallback.EVENT.register((dispatcher,access,environment) ->
             dispatcher.register(CommandManager.literal("drmdbabel")
+                .then(CommandManager.literal("pass").executes(ctx->{
+                    var source=ctx.getSource();
+                    var report=AsteroidOrbitSystem.babelPass(source.getWorld());
+                    source.sendFeedback(()->report,false);
+                    return 1;
+                }))
                 .then(CommandManager.literal("bind").requires(src->src.hasPermissionLevel(2))
                 .then(CommandManager.argument("relay",BlockPosArgumentType.blockPos()).executes(ctx->{
                     var source=ctx.getSource();
@@ -210,6 +217,11 @@ public final class BabelSystem extends PersistentState {
             }
         }
         player.sendMessage(Text.translatable("message.drmd.babel."+message),false);
+        if (ledger.powered() && PlanetScale.of(world)!=null)
+            player.sendMessage(AsteroidOrbitSystem.babelPass(world),false);
+        var market=at(site,com.terminaldetector.drmd.world.level.HiddenWorkshop.MARKET);
+        if(present(world,market,com.terminaldetector.drmd.entity.ModWorldBlocks.ENCLAVE_HERALD))
+            player.sendMessage(Text.translatable("dialogue.drmd.contact.line_market",market.toShortString()),false);
         BabelSync.send(player,view(player));
     }
 
@@ -265,7 +277,18 @@ public final class BabelSystem extends PersistentState {
             state.checkTerminal(world,a,1);
             state.checkTerminal(world,b,2);
             var relay=at(site,RELAY);
+            boolean watch=state.ledger.powered() && world.getTime()%20==0;
+            boolean sampled=false;
+            Text cue=null;
             for (var player:world.getPlayers()) {
+                if(watch && player.isAlive() && !player.isSpectator()
+                        && site.receivesTransit(player.getX(),player.getY(),player.getZ())) {
+                    if(!sampled) {
+                        cue=AsteroidOrbitSystem.babelSignal(world,site);
+                        sampled=true;
+                    }
+                    if(cue!=null)player.sendMessage(cue,true);
+                }
                 if (player.isSpectator() || !player.isAlive() || state.ledger.seen(player.getUuid())) continue;
                 var point=player.getPos();
                 if (a.getSquaredDistance(point)<=576 && present(world,a,ModBlocks.BABEL_TERMINAL)

@@ -20,14 +20,15 @@ public final class BabelComplex {
     public static final Point LIFT_TOP = new Point(5,1,480);
     public static final Point LIFT_BOTTOM = new Point(5,-127,480);
 
-    private static final int ORBIT_NODE = 3840;
+    public static final int ORBIT_NODE = 3840;
     private static final int TERRACE = 608, OUTER = 736;
     private static final int CROWN = 2304;
     private static final Site[][] SITES = sites();
 
     enum Cell {
         AIR, ROCK, ICE, FRAME, SHELL, DECK, PANEL, GLASS, RIB, POWER, INDICATOR,
-        LIGHT, GUIDE, HAZARD, COOLANT, WORKBENCH, SERVICE, TERMINAL, RELAY, LIFT, STAIR_NORTH, STAIR_SOUTH
+        LIGHT, GUIDE, HAZARD, COOLANT, WORKBENCH, SERVICE, TERMINAL, RELAY, LIFT, STAIR_NORTH, STAIR_SOUTH,
+        HERALD, COVER, WORKSHOP_CONTROL, WORKSHOP_FEED, FORGE
     }
 
     private static Site[][] sites() {
@@ -64,12 +65,19 @@ public final class BabelComplex {
         public int topY() { return y + HEIGHT; }
         public int bottomY() { return y - DEPTH; }
 
+        /** The tower's public transit channel covers its terminals, quay and lower complex. */
+        public boolean receivesTransit(double wx,double wy,double wz) {
+            if(wy<bottomY() || wy>topY()+64 || Math.abs(wx-x)>OUTER || Math.abs(wz-z)>OUTER)return false;
+            return octagon((int)Math.abs(wx-x),(int)Math.abs(wz-z))<=OUTER;
+        }
+
         /** The density router interpolates a 4 x 8 x 4 lattice. Reserve the
          * corners touching built material so one-block decks survive interpolation.
          * PlanetMaterial refines the hull, rooms and air in the same SURFACE pass. */
         boolean reserve(int wx, int wy, int wz) {
             int a=Math.abs(wx-x), b=Math.abs(wz-z), h=wy-y;
             if (h < -DEPTH-8 || h > HEIGHT+8) return false;
+            if (BabelHarbour.reserve(a,h,z-wz)) return true;
             int r=octagon(a,b);
             // Leave broad flight routes empty during NOISE as well as SURFACE.
             if (r<=24 && h>=-DEPTH+16) return false;
@@ -86,12 +94,17 @@ public final class BabelComplex {
         Cell cell(int wx, int wy, int wz) {
             int u=wx-x, v=wz-z, h=wy-y, a=Math.abs(u), b=Math.abs(v), r=octagon(a,b);
             if (h < -DEPTH || r>OUTER+24 || h>HEIGHT+24) return null;
+            if (BabelHarbour.owns(a,h,-v)) return BabelHarbour.cell(a,h,-v);
             if (r>TERRACE) {
                 if (r>OUTER || h < -192 || h>TERRACE-r) return null;
                 if (h==TERRACE-r) return Math.min(a,b)<16 ? Cell.DECK : Cell.ICE;
                 return h>TERRACE-r-5 ? Cell.PANEL : Cell.ROCK;
             }
             if (h > HEIGHT) return Cell.AIR;
+            if (v>=408 && v<=438 && u>=17 && u<=68) {
+                var workshop=HiddenWorkshop.cell(u,h,v);
+                if (workshop!=null) return workshop;
+            }
             if (v>=256 && v<=492 && a<=16 && h>=-128 && h<=4) {
                 var access=southAccess(u,h,v);
                 if (access!=null) return access;

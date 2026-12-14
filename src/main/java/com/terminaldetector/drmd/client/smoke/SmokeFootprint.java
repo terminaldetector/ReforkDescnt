@@ -9,6 +9,7 @@ import java.util.function.IntBinaryOperator;
 /** Per-view billboard support against the actual projection, including off-axis portal views. */
 final class SmokeFootprint {
     private final Matrix4f clip = new Matrix4f();
+    private final Vector4f rightClip = new Vector4f(), upClip = new Vector4f(), center = new Vector4f();
     private final Vector4f[] planes = new Vector4f[6];
     private final float[] spans = new float[6];
 
@@ -18,6 +19,8 @@ final class SmokeFootprint {
 
     void begin(Matrix4f projection, Matrix4f view, Vector3f right, Vector3f up) {
         projection.mul(view, clip);
+        clip.transform(rightClip.set(right.x, right.y, right.z, 0));
+        clip.transform(upClip.set(up.x, up.y, up.z, 0));
         for (int i = 0; i < planes.length; i++) {
             var p = clip.frustumPlane(i, planes[i]);
             // The most positive of the four corner projections, relative to the centre.
@@ -32,6 +35,27 @@ final class SmokeFootprint {
             if (p.x * x + p.y * y + p.z * z + p.w + size * spans[i] < -.001f) return false;
         }
         return true;
+    }
+
+    // Conservative viewport fraction after cropping. Angular size alone cannot
+    // bound translucent fill when zoomed in or looking through an off-axis portal.
+    float coverage(float x, float y, float z, float radius, Bounds bounds) {
+        clip.transform(center.set(x, y, z, 1));
+        float left = 1, right = -1, bottom = 1, top = -1;
+        for (int i = 0; i < 4; i++) {
+            float dx = radius * (2 * ((i & 1) == 0 ? bounds.left : bounds.right) - 1);
+            float dy = radius * (1 - 2 * (i < 2 ? bounds.top : bounds.bottom));
+            float w = center.w + rightClip.w * dx + upClip.w * dy;
+            if (!(w > 0)) return 1; // crosses the eye plane
+            float u = (center.x + rightClip.x * dx + upClip.x * dy) / w;
+            float v = (center.y + rightClip.y * dx + upClip.y * dy) / w;
+            left = Math.min(left, u);
+            right = Math.max(right, u);
+            bottom = Math.min(bottom, v);
+            top = Math.max(top, v);
+        }
+        return .25f * (Math.min(1, right) - Math.max(-1, left))
+                * (Math.min(1, top) - Math.max(-1, bottom));
     }
 
     /** All distances in texture coordinates. Both corners on a row share a cut,
@@ -52,7 +76,13 @@ final class SmokeFootprint {
     // Support includes a full texel on each side for bilinear sampling. If a pack
     // paints near a wrapping edge, keep the whole sprite, including its corners.
     static Bounds bounds(int width, int height, IntBinaryOperator rgba) {
-        if (width != height || width > 512 || width < 5) return Bounds.FULL;
+        if (width != height || width > 512) return Bounds.FULL;
+        if (width < 5) {
+            // Resource packs commonly disable an effect with a transparent 1x1 sprite.
+            for (int y = 0; y < height; y++) for (int x = 0; x < width; x++)
+                if ((rgba.applyAsInt(x, y) >>> 24) != 0) return Bounds.FULL;
+            return Bounds.EMPTY;
+        }
         int side = width, top = width, bottom = width, topDiagonal = width, bottomDiagonal = width;
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {

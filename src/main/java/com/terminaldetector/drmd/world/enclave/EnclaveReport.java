@@ -38,7 +38,7 @@ record EnclaveReport(Topic topic, String clue, BlockPos target, BlockPos herald,
         return new EnclaveReport(topic,clue,target,herald,origin,role,speaker,tick,eventId,eventTick,true);
     }
 
-    enum Topic { BABEL, EXPEDITION, ORBITAL }
+    enum Topic { BABEL, EXPEDITION, ORBITAL, WORKSHOP }
     enum Role { HERALD, CARTOGRAPHER, SMITH, LIBRARIAN }
 
     EnclaveReport {
@@ -65,7 +65,8 @@ record EnclaveReport(Topic topic, String clue, BlockPos target, BlockPos herald,
 
     static IntelSync.View view(FactionMemory memory, UUID player) {
         return new IntelSync.View(display(memory.report(player, Topic.BABEL)),
-                display(memory.report(player, Topic.EXPEDITION)),display(memory.report(player, Topic.ORBITAL)));
+                display(memory.report(player, Topic.EXPEDITION)),display(memory.report(player, Topic.ORBITAL)),
+                display(memory.report(player, Topic.WORKSHOP)), memory.archive.notes(player));
     }
 
     NbtCompound write() {

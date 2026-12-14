@@ -37,12 +37,18 @@ public final class IntelSync {
         }
     }
 
-    public record View(Note babel, Note expedition, Note orbital) {
-        public View(Note babel, Note expedition) { this(babel, expedition, null); }
+    public record View(Note babel, Note expedition, Note orbital, Note workshop, java.util.List<Note> archive) {
+        public View(Note babel,Note expedition,Note orbital,Note workshop) {
+            this(babel,expedition,orbital,workshop,java.util.List.of());
+        }
+        public View(Note babel, Note expedition) { this(babel, expedition, null, null); }
+        public View(Note babel, Note expedition, Note orbital) { this(babel, expedition, orbital, null); }
         public View {
+            archive=java.util.List.copyOf(archive);
+            if(archive.size()>4)throw new IllegalArgumentException("Archive count");
             if (orbital != null && orbital.eventId <= 0) throw new IllegalArgumentException("Invalid event ID");
         }
-        boolean contains(Note n) { return n != null && (n.equals(babel) || n.equals(expedition) || n.equals(orbital)); }
+        boolean contains(Note n) { return n != null && (n.equals(babel) || n.equals(expedition) || n.equals(orbital) || n.equals(workshop) || archive.contains(n)); }
     }
 
     private static final Identifier OVERWORLD = Identifier.of("minecraft", "overworld");
@@ -89,12 +95,25 @@ public final class IntelSync {
     }
 
     public record Snapshot(View view) implements CustomPayload {
-        public static final Id<Snapshot> ID = new Id<>(Identifier.of("drmd", "enclave_notes_v3"));
+        public static final Id<Snapshot> ID = new Id<>(Identifier.of("drmd", "enclave_notes_v4"));
         public static final PacketCodec<RegistryByteBuf, Snapshot> CODEC = PacketCodec.of((s, b) -> {
             writeNote(b, s.view.babel, false);
             writeNote(b, s.view.expedition, false);
             writeNote(b, s.view.orbital, true);
-        }, b -> new Snapshot(new View(readNote(b,false), readNote(b,false), readNote(b,true))));
+            writeNote(b, s.view.workshop, false);
+            b.writeVarInt(s.view.archive.size());
+            for(var n:s.view.archive)writeNote(b,n,false);
+        }, b -> {
+            var babel=readNote(b,false);
+            var expedition=readNote(b,false);
+            var orbital=readNote(b,true);
+            var workshop=readNote(b,false);
+            int size=b.readVarInt();
+            if(size<0||size>4)throw new IllegalArgumentException("Archive count");
+            var archive=new java.util.ArrayList<Note>(size);
+            for(int i=0;i<size;i++)archive.add(readNote(b,false));
+            return new Snapshot(new View(babel,expedition,orbital,workshop,archive));
+        });
         @Override public Id<? extends CustomPayload> getId() { return ID; }
     }
 

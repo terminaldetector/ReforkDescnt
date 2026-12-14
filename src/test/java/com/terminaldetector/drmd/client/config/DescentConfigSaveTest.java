@@ -51,17 +51,23 @@ class DescentConfigSaveTest {
         Path previous = folder.resolve("previous.properties");
         DescentConfig.save(previous);
         try {
-            Files.writeString(config, "microDebrisBudget=-1\nmicroDebrisRange=512\n");
+            Files.writeString(config, "microDebrisBudget=-1\nmicroDebrisRange=512\nsmokeBudget=-2\nsmokeRange=500\n");
             DescentConfig.reload(config);
             assertEquals(0, DescentConfig.microDebrisBudget);
             assertEquals(32, DescentConfig.microDebrisRange);
+            assertEquals(0, DescentConfig.smokeBudget);
+            assertEquals(384, DescentConfig.smokeRange);
             DescentConfig.save(config);
             DescentConfig.reload(folder.resolve("missing.properties"));
             assertEquals(48, DescentConfig.microDebrisBudget);
             assertEquals(16, DescentConfig.microDebrisRange);
+            assertEquals(16, DescentConfig.smokeBudget);
+            assertEquals(256, DescentConfig.smokeRange);
             DescentConfig.reload(config);
             assertEquals(0, DescentConfig.microDebrisBudget);
             assertEquals(32, DescentConfig.microDebrisRange);
+            assertEquals(0, DescentConfig.smokeBudget);
+            assertEquals(384, DescentConfig.smokeRange);
         } finally {
             DescentConfig.reload(previous);
         }

@@ -88,6 +88,20 @@ public final class CreateWorkpieceGameTests {
                         "exactly one owner after landing and base remains");
                 world.setBlockState(p,Blocks.AIR.getDefaultState(),2);
                 world.setBlockState(p.east(),Blocks.AIR.getDefaultState(),2);
+                player.setSneaking(false);
+                var slab = Blocks.OAK_SLAB.getDefaultState();
+                world.setBlockState(p,bearing(Direction.WEST),2);
+                world.setBlockState(p.east(),slab,2);
+                c.assertTrue(MechanicalBearingSystem.useWorld(player,p)
+                        && MechanicalBearingSystem.useWorld(player,p.east()),"intact dry fitting is selectable");
+                var intactLink = joints.forBody(base.getUuid()).getFirst();
+                rotor = BodySpatialIndex.find(world,intactLink.b().body()).orElseThrow();
+                player.setSneaking(true);
+                c.assertTrue(rotor.useLocalBlock(player,BlockPos.ORIGIN) && rotor.isRemoved()
+                        && world.getBlockState(p.east()).equals(slab) && joints.find(intactLink.id()).isEmpty(),
+                        "intact slab mounts and returns without becoming a full block");
+                world.setBlockState(p,Blocks.AIR.getDefaultState(),2);
+                world.setBlockState(p.east(),Blocks.AIR.getDefaultState(),2);
                 base.discard();
                 var turn = ImmPtlAARotation.EAST_ROT0;
                 var inverted = drive.with(Properties.INVERTED,true);

@@ -31,29 +31,52 @@ import org.joml.Matrix4fc;
 final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity> {
     private final CellView view = new CellView();
     private static volatile boolean enabled;
+    private static boolean registered;
+    private static int direct, fallback;
     private static boolean atlasFailed, fallbackReported, directFrame;
 
     private DirectCellRenderer(BlockEntityRendererFactory.Context context) {}
 
     static void register() {
         var mods = PlatformLoader.getInstance();
-        if (!DescentConfig.voxelDirect || mods.isModLoaded("iris") || mods.isModLoaded("oculus")) return;
+        if (registered || mods.isModLoaded("iris") || mods.isModLoaded("oculus")) return;
+        registered = true;
         ForgeClient.onModEvent(EntityRenderersEvent.RegisterRenderers.class,
                 event -> event.registerBlockEntityRenderer(ModBlockEntities.CARVED, DirectCellRenderer::new));
         CellLayer.register();
         WorldRenderEvents.START.register(ctx -> {
             if (OffscreenWorldView.busy()) return;
-            directFrame = !atlasFailed && CellLayer.ready() && DescentConfig.hybridRender
+            direct = fallback = 0;
+            directFrame = enabled && !atlasFailed && CellLayer.ready() && DescentConfig.hybridRender
                     && DescentConfig.presentationProfile == PresentationProfile.HYBRID_NATIVE
                     && !OptiFineBridge.mode().ownsTargets();
             if (directFrame) CellLayer.ATLAS.beginFrame(DescentConfig.voxelCachePages, DescentConfig.voxelPageBudget);
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(DirectCellRenderer::reset));
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> reset());
-        enabled = true;
+        enabled = DescentConfig.voxelDirect;
+    }
+
+    /** Ownership changes only on the client thread at a settings boundary.
+     * Reload discards the old compiled sections (including their BER lists).
+     * Range and atlas budgets never invalidate the chunk mesh. */
+    static void applyPreference(MinecraftClient client) {
+        if (!registered || enabled == DescentConfig.voxelDirect) return;
+        enabled = DescentConfig.voxelDirect;
+        reset();
+        if (client != null && client.world != null) client.worldRenderer.reload();
+    }
+
+    static net.minecraft.text.Text status() {
+        if (!registered) return net.minecraft.text.Text.translatable("options.drmd.voxel_direct.external");
+        if (!enabled) return net.minecraft.text.Text.translatable("options.drmd.voxel_direct.mesh");
+        return net.minecraft.text.Text.translatable("options.drmd.voxel_direct.stats",
+                direct, fallback, CellLayer.ATLAS.size(), DescentConfig.voxelCachePages,
+                CellLayer.ATLAS.uploads(), DescentConfig.voxelPageBudget);
     }
 
     private static void reset() {
+        direct = fallback = 0;
         CellLayer.ATLAS.close();
         directFrame = atlasFailed = fallbackReported = false;
     }
@@ -103,6 +126,7 @@ final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity>
         int faces = ordinary ? view.faces(RenderSystem.getProjectionMatrix(), RenderSystem.getModelViewMatrix(),
                 pose, bounds, slot >= 0) : CellView.ALL;
         if (slot < 0) {
+            if (!OffscreenWorldView.busy()) fallback++;
             RigidFallback.draw(data.mask(), matrices, consumers, light, overlay, sprite, faces);
             if (!fallbackReported) {
                 DescentMod.LOGGER.info("HyRender rigid mesh fallback at {}, direct frame={}, simple pose={}",
@@ -111,6 +135,7 @@ final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity>
             }
             return;
         }
+        direct++;
         var buffer = consumers.getBuffer(CellLayer.INSTANCE);
         int width = sprite.getContents().getWidth(), height = sprite.getContents().getHeight();
         // Rasterize only the occupied extent of thin remnants. The local coordinates

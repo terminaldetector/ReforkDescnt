@@ -1,4 +1,5 @@
 package com.terminaldetector.drmd.client.screen;
+import com.terminaldetector.drmd.client.render.terrain.HybridTerrainModel;
 
 import com.terminaldetector.drmd.client.compat.OptiFineBridge;
 
@@ -46,7 +47,8 @@ public class DescentSettingsScreen extends Screen {
 	private final Screen parent;
 	private final List<Heading> headings = new ArrayList<>();
 	private int scroll;
-    private ButtonWidget physicsButton;
+    private ButtonWidget physicsButton, direct;
+    private int nextVoxelStatus;
     private ButtonWidget flightButton;
     private ButtonWidget giveShip, giveKit;
     private Boolean shownFlight;
@@ -67,6 +69,7 @@ public class DescentSettingsScreen extends Screen {
 	@Override
 	protected void init() {
 		DescentConfig.reload();
+        HybridTerrainModel.applyVoxelPreference(client);
 		this.clearChildren();
 		headings.clear();
         settings.clear();
@@ -127,11 +130,13 @@ public class DescentSettingsScreen extends Screen {
             refreshCubismButton();
             if (client!=null && client.world!=null) client.worldRenderer.reload();
         }),physicsButton);
-        var direct = toggle(left, y, "options.drmd.voxel_direct", DescentConfig.voxelDirect, enabled -> {
+        direct = toggle(left, y, "options.drmd.voxel_direct", DescentConfig.voxelDirect, enabled -> {
             DescentConfig.voxelDirect = enabled;
+            HybridTerrainModel.applyVoxelPreference(client);
             DescentConfig.save();
+            refreshDirect();
         });
-        direct.setTooltip(Tooltip.of(Text.translatable("options.drmd.voxel_direct.tip")));
+        refreshDirect();
         y = addRow(y, direct,
                 voxelLimit("options.drmd.voxel_range", () -> DescentConfig.voxelDirectRange,
                         value -> DescentConfig.voxelDirectRange = value, 8, 16, 24, 32, 48, 64, 80, 96));
@@ -140,6 +145,11 @@ public class DescentSettingsScreen extends Screen {
                         value -> DescentConfig.voxelPageBudget = value, 1, 4, 8, 16, 32, 64, 128, 256),
                 voxelLimit("options.drmd.voxel_cache", () -> DescentConfig.voxelCachePages,
                         value -> DescentConfig.voxelCachePages = value, 64, 128, 256, 512, 1024, 2048, 4096));
+        y = addRow(y,
+                voxelLimit("options.drmd.smoke_budget", () -> DescentConfig.smokeBudget,
+                        value -> DescentConfig.smokeBudget = value, 0, 4, 8, 12, 16, 24),
+                voxelLimit("options.drmd.smoke_range", () -> DescentConfig.smokeRange,
+                        value -> DescentConfig.smokeRange = value, 32, 64, 96, 128, 192, 256, 384));
         y = addRow(y,
                 voxelLimit("options.drmd.micro_debris", () -> DescentConfig.microDebrisBudget,
                         value -> DescentConfig.microDebrisBudget = value, 0, 8, 16, 32, 48, 64, 96, 128),
@@ -393,8 +403,15 @@ public class DescentSettingsScreen extends Screen {
         physicsButton.setTooltip(net.minecraft.client.gui.tooltip.Tooltip.of(Text.translatable(
             DescentClientState.physicsCanChange?"options.drmd.physics.tip":"options.drmd.physics.locked")));
     }
-	@Override
-	public void tick() {
+    private void refreshDirect() {
+        direct.setTooltip(Tooltip.of(Text.translatable("options.drmd.voxel_direct.tip")
+                .append("\n").append(HybridTerrainModel.voxelStatus())));
+        nextVoxelStatus = 10;
+    }
+
+    @Override
+    public void tick() {
+        if (direct != null && direct.isHovered() && --nextVoxelStatus <= 0) refreshDirect();
 		super.tick();
         refreshGameplayButtons();
 		refreshPhysicsButton();

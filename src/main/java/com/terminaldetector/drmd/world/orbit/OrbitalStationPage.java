@@ -57,8 +57,14 @@ final class OrbitalStationPage {
         return page == COUNT || page == CitadelMount.PAGE ? page : 1 + (page - 1) % 3;
     }
 
+    private static final java.util.concurrent.ConcurrentMap<Integer,List<BlockBodyEntity.Cell>> MODULES =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     static List<BlockBodyEntity.Cell> cells(int page) {
-        page = geometryPage(page);
+        return MODULES.computeIfAbsent(geometryPage(page),OrbitalStationPage::build);
+    }
+
+    private static List<BlockBodyEntity.Cell> build(int page) {
         var grid = new LinkedHashMap<BlockPos, BlockState>();
         int last = height(page) - 1;
         int width = page % 3 == 2 ? 6 : 4;
@@ -70,11 +76,15 @@ final class OrbitalStationPage {
             if (y != 0 && y != last && y != 21) continue;
             for (int x = -width; x <= width; x++) {
                 for (int z = -3; z <= 3; z++) {
-                    if (x >= 1 && x <= 2 && z >= 0 && z <= 1) continue;
+                    // Most of the spine has a continuous freight lane. The
+                    // interchange keeps its crosswalk and the crown its cap.
+                    boolean landing = page==CitadelMount.PAGE && y==21 || page==COUNT && y==last;
+                    if (landing ? x>=1 && x<=2 && z>=0 && z<=1 : Math.abs(x)<=2 && z>=-1 && z<=2) continue;
                     grid.put(new BlockPos(x, y, z), Blocks.OXIDIZED_COPPER.getDefaultState());
                 }
             }
         }
+        shaft(grid,page,width,last);
         // Open loading galleries alternate with shielded observation bridges and enclosed service bays.
         for (int x = -width; x <= width; x++) {
             for (int z = -3; z <= 3; z++) {
@@ -97,6 +107,67 @@ final class OrbitalStationPage {
                     .with(Properties.HORIZONTAL_FACING, Direction.NORTH));
         }
         return grid.entrySet().stream().map(e -> new BlockBodyEntity.Cell(e.getKey(), e.getValue())).toList();
+    }
+
+    /** Exposed trusses mark freight bays, striped glazing marks observation
+     * decks and solid storm shutters flank service alcoves. The horizontal
+     * transept on the interchange stays open at all four physical welds. */
+    private static void shaft(LinkedHashMap<BlockPos,BlockState> grid,int page,int width,int last) {
+        var steel=Blocks.IRON_BLOCK.getDefaultState();
+        var glass=Blocks.CYAN_STAINED_GLASS.getDefaultState();
+        var tile=Blocks.DARK_PRISMARINE.getDefaultState();
+        var beacon=Blocks.SEA_LANTERN.getDefaultState();
+        for(int y=1;y<last;y++) {
+            if (y==21) continue;
+            boolean collar=y==9||y==19||y==31||y==41;
+            for(int sign : new int[]{-1,1}) {
+                int x=sign*width;
+                if(collar) {
+                    for(int z=-3;z<=3;z++) grid.put(new BlockPos(x,y,z),steel);
+                    for(int i=0;i<=width;i++) {
+                        grid.put(new BlockPos(sign*i,y,-3),tile);
+                        grid.put(new BlockPos(sign*i,y,3),tile);
+                    }
+                    grid.put(new BlockPos(x,y+1,2),beacon);
+                    continue;
+                }
+                // A pair of longitudinal edge rails braces every transverse ring.
+                grid.put(new BlockPos(x,y,3),steel);
+                if(y>=20&&y<29) continue;
+                if(page%3==2) {
+                    // Diagonal braces alternate the cut-out direction.
+                    int z=Math.abs(y%12-6)-3;
+                    grid.put(new BlockPos(x,y,z),steel);
+                    if(z<3)grid.put(new BlockPos(x,y,z+1),tile);
+                } else {
+                    for(int z=-3;z<=2;z++){
+                        if(page%3==0 && y%10<6 && Math.abs(z)<=1) continue;
+                        grid.put(new BlockPos(x,y,z),z==-3||y%5==0 ? tile : glass);
+                    }
+                }
+            }
+            if(y>=20&&y<29)continue;
+            for(int x=-2;x<=2;x++) {
+                if(page%3==2 && Math.abs(x)<2)continue;
+                grid.put(new BlockPos(x,y,-3),x==0 && y%7==0?beacon:x==0?steel:tile);
+            }
+        }
+        // Suspended apron. Never intrude on the 5 by 4 vertical cargo lane.
+        for(int x=-width;x<=width;x++) for(int z=-3;z<=3;z++) {
+            if(Math.abs(x)<=2&&z>=-1&&z<=2)continue;
+            grid.put(new BlockPos(x,31,z),Math.abs(x)==3&&z==0?beacon:tile);
+        }
+        // District colours match both conductors on the connected bridge.
+        if(page==CitadelMount.PAGE) {
+            for(var mount:CitadelMount.ALL) {
+                var socket=mount.socket;
+                grid.put(socket,CitadelWing.accent(mount.ordinal()).getDefaultState());
+                for(int side:new int[]{-1,1}) {
+                    var guide=socket.add(socket.getX()==0?side:0,0,socket.getZ()==0?side:0);
+                    grid.put(guide,beacon);
+                }
+            }
+        }
     }
 
     static boolean dockingFacesMeet(BlockBodyEntity lower, BlockPos socket, BlockBodyEntity upper) {

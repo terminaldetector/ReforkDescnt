@@ -1080,7 +1080,8 @@ public final class DescentHud {
 		int breachSec = sync.nearestBreachSeconds(
 				mc.player.getX(), mc.player.getY(), mc.player.getZ());
 		int falls = sync.falls().size();
-		boolean fateActive = DescentClientState.isSilenceEnding() || DescentClientState.isVoidEnding();
+		boolean campaign = DescentClientState.worldFate.startsWith("CAMPAIGN_");
+		boolean fateActive = campaign || DescentClientState.isSilenceEnding() || DescentClientState.isVoidEnding();
 		boolean orbital = mc.world.getRegistryKey() == net.minecraft.world.World.END
 				|| mc.world.getRegistryKey() == net.minecraft.world.World.OVERWORLD
 				&& mc.player.getY() >= com.terminaldetector.drmd.world.level.WorldLevels.SKY_TOP;
@@ -1096,7 +1097,11 @@ public final class DescentHud {
 		int sw = mc.getWindow().getScaledWidth();
 		String line;
 		int color;
-		if (DescentClientState.isVoidEnding()) {
+		if (campaign) {
+			line = Text.translatable("message.drmd.campaign." +
+					DescentClientState.worldFate.substring(9).toLowerCase(java.util.Locale.ROOT)).getString();
+			color = AMBER;
+		} else if (DescentClientState.isVoidEnding()) {
 			line = "NOTHING REMAINS";
 			color = 0xFFAA66FF;
 		} else if ("SILENCE".equals(DescentClientState.worldFate)) {
