@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.client.render.terrain;
 
 import com.terminaldetector.drmd.client.config.DescentConfig;
+import com.terminaldetector.drmd.hyrender.core.RigidMaterial;
 import com.terminaldetector.drmd.flight.FlightEnvironment;
 import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayConnectionEvents;
@@ -105,7 +106,7 @@ public final class MicroDebris {
         int radius = DescentConfig.microDebrisRange;
         if (!(distanceSq < radius * radius)) return;
         var source = cell.source();
-        if (!CarvedBlock.rigidMaterial(source) && !source.isIn(BlockTags.BASE_STONE_OVERWORLD)
+        if (CarvedBlock.materialProfile(source)==RigidMaterial.DEFAULT && !source.isIn(BlockTags.BASE_STONE_OVERWORLD)
                 && !source.isIn(BlockTags.BASE_STONE_NETHER) && !source.isIn(BlockTags.DIRT)
                 && !source.isIn(BlockTags.SHOVEL_MINEABLE)) return;
         BURSTS.offer(cell, removed, distanceSq);
@@ -118,12 +119,16 @@ public final class MicroDebris {
         long seed = 31L * (31L * pos.getX() + pos.getY()) + pos.getZ();
         var random = new SplittableRandom(seed ^ removed ^ cell.geometry().revision());
         long remaining = cell.mask();
-        boolean timber = CarvedBlock.timber(cell.source());
+        var kind=CarvedBlock.materialProfile(cell.source()).fracture();
         for (int i = 0; i < count; ++i) {
             int bit = ChipBudget.sample(removed, i, count);
-            boolean dust = (i & 1) != 0;
+            boolean dust=switch(kind) {
+                case SHARD, CLEAVE, DENT -> false;
+                case CRUMBLE -> i%3!=0;
+                default -> (i&1)!=0;
+            };
             boolean contact = BUDGET.allowContact(distanceSq, DescentConfig.microDebrisRange, contacts, dust);
-            var chip = new Chip(client.world, cell, bit, remaining, acceleration, random, dust, contact, timber);
+            var chip = new Chip(client.world, cell, bit, remaining, acceleration, random, dust, contact, kind);
             if (contact) ++contacts;
             LIVE[size++] = chip;
             client.particleManager.addParticle(chip);
@@ -145,16 +150,18 @@ public final class MicroDebris {
         private int ttl;
 
         Chip(ClientWorld world, CarvedBlockEntity cell, int bit, long remaining, Vec3d acceleration,
-             SplittableRandom random, boolean dust, boolean contact, boolean timber) {
+             SplittableRandom random, boolean dust, boolean contact, RigidMaterial.Fracture kind) {
             super(world, cell.getPos().getX() + .125 + (bit & 3) * .25,
                     cell.getPos().getY() + .125 + (bit >> 4) * .25, cell.getPos().getZ() + .125 + (bit >> 2 & 3) * .25,
                     0, 0, 0, cell.source(), cell.getPos());
             this.acceleration = dust ? acceleration.multiply(.1) : acceleration;
             gravityStrength = 0;
+            boolean timber=kind==RigidMaterial.Fracture.SPLINTER;
+            boolean brittle=kind==RigidMaterial.Fracture.SHARD || kind==RigidMaterial.Fracture.CLEAVE;
             velocityMultiplier = dust ? .82f : timber ? .90f : .96f;
-            spin = dust ? 0 : (float) random.nextDouble(-1, 1) * (timber ? .55f : .22f);
+            spin = dust ? 0 : (float) random.nextDouble(-1, 1) * (timber ? .55f : brittle ? .43f : .22f);
             collidesWithWorld = this.contact = contact;
-            scale = dust ? .018f : .038f;
+            scale = dust ? .018f : brittle ? .024f : timber ? .043f : .038f;
             setBoundingBoxSpacing(.04f, .04f);
             setVelocity(ChipBudget.impulse(remaining, bit, 1, random.nextDouble(-.05, .05)),
                     ChipBudget.impulse(remaining, bit, 16, random.nextDouble(-.05, .05)),

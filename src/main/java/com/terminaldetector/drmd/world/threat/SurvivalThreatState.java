@@ -40,6 +40,14 @@ public final class SurvivalThreatState extends PersistentState {
     Actor actor(UUID id){return actors.get(id);}
     boolean matches(UUID id,UUID owner,long expires){return Objects.equals(actors.get(id),new Actor(owner,expires));}
     DistrictLedger.Power power(Zone zone){return districts.power(zone);}
+    public Optional<Boolean> districtOnline(Zone zone){
+        if(!available())return Optional.empty();
+        return switch(power(zone)){
+            case UNKNOWN -> Optional.empty();
+            case ONLINE -> Optional.of(true);
+            case OFFLINE -> Optional.of(false);
+        };
+    }
     void observePower(Zone zone,DistrictLedger.Power power){
         if(available() && districts.observe(zone,power))markDirty();
     }

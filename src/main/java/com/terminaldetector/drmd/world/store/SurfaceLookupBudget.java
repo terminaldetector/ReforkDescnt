@@ -22,6 +22,12 @@ final class SurfaceLookupBudget {
         remaining = MAX_COLD_READS;
     }
 
+    /** Mid-pass revisions are already resident. No extra cold reads while flying. */
+    void revisionsOnly(SurfaceStore current, int tick) {
+        beginPlayer(current, tick);
+        remaining = 0;
+    }
+
     SurfaceSection read(long key) {
         if (store.pending(key)) return null;
         var resident = store.resident(key);

@@ -10,6 +10,7 @@ import net.minecraft.entity.Entity;
 public class DescentDroneModel<T extends Entity> extends EntityModel<T> {
 	private final ModelPart root;
     private com.terminaldetector.drmd.ai.AiRole role;
+    private com.terminaldetector.drmd.world.mega.SkyUfoEscorts.Slot escort;
     private float clock,pulse,thrust;
     private int wear,emitted,clamps;
     private boolean detail=true,powered,chipped;
@@ -59,6 +60,7 @@ public class DescentDroneModel<T extends Entity> extends EntityModel<T> {
         emitted=0;
         if(entity instanceof com.terminaldetector.drmd.entity.DroneEntity drone){
             role=drone.getRole();
+            escort=drone.escortFrame();
             clock=animationProgress+drone.getId();
             wear=drone.moduleState();
             clamps=drone.loadedClamps();
@@ -84,6 +86,6 @@ public class DescentDroneModel<T extends Entity> extends EntityModel<T> {
 		if(role==null){root.render(matrices,vertices,light,overlay,color);return;}
         emitted=0;
         for(int part=0;part<5;part++)emitted+=com.terminaldetector.drmd.client.render.DronePanels.draw(
-            part,role,wear,clamps,detail,powered,chipped,clock,pulse,thrust,matrices.peek(),vertices,light,overlay,color);
+            part,role,escort,wear,clamps,detail,powered,chipped,clock,pulse,thrust,matrices.peek(),vertices,light,overlay,color);
 	}
 }

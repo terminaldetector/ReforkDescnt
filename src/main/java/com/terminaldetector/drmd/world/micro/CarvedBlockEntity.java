@@ -205,13 +205,14 @@ public class CarvedBlockEntity extends BlockEntity {
 
     void init(BlockState source, long mask, boolean organic, boolean authoredRigid) {
         if (geometryReadOnly()) return;
-        boolean changed = source != this.source || organic != this.organic || authoredRigid != this.authoredRigid;
+        boolean materialChanged = source != this.source;
+        boolean changed = materialChanged || organic != this.organic || authoredRigid != this.authoredRigid;
         this.source = source;
         this.organic = organic;
         this.authoredRigid = authoredRigid;
         var next = geometry.replace(mask);
         if (changed && next == geometry) next = geometry.touch();
-        if (next != geometry) commit(next);
+        if (next != geometry) commit(next, materialChanged);
     }
 
     /** Owner-thread bridge for local edits. Full removal belongs to the world's break/drop path. */
@@ -234,6 +235,12 @@ public class CarvedBlockEntity extends BlockEntity {
     }
 
     private void commit(CellSnapshot next) {
+        commit(next, false);
+    }
+
+    // DH encodes the carrier's resolved material and occupancy. A temperature
+    // update can change the near mesh without changing either of these inputs.
+    private void commit(CellSnapshot next, boolean materialChanged) {
         boolean occupancyChanged = geometry.mask() != next.mask();
         rubble = false;
         geometry = next;
@@ -242,7 +249,7 @@ public class CarvedBlockEntity extends BlockEntity {
         if (world instanceof ServerWorld server) {
             if (occupancyChanged) MicroStore.get(server).set(pos, next.mask());
             com.terminaldetector.drmd.world.contraption.SupportLossQueue.carved(server, pos);
-            if (occupancyChanged) SurfaceIngest.onCarvedChanged(server, pos);
+            if (occupancyChanged || materialChanged) SurfaceIngest.onCarvedChanged(server, pos);
             else SurfaceIngest.onGroundChanged(server, pos);
             server.updateListeners(pos, getCachedState(), getCachedState(), 3);
         }
@@ -271,6 +278,8 @@ public class CarvedBlockEntity extends BlockEntity {
 	@Override
 	protected void readNbt(NbtCompound nbt, RegistryWrapper.WrapperLookup registries) {
 		long previousMask = mask();
+        BlockState previousSource = source;
+        boolean previousReadOnly = thermalReadOnly();
 		super.readNbt(nbt, registries);
 		if (nbt.contains("source")) {
 			source = NbtHelper.toBlockState(
@@ -308,8 +317,10 @@ public class CarvedBlockEntity extends BlockEntity {
 		// BE packets change geometry without replacing block state. ClientWorld schedules a one-block halo.
 		if (world != null && world.isClient) {
 			world.updateListeners(pos, getCachedState(), getCachedState(), 3);
-			if (previousMask != mask()) com.terminaldetector.drmd.world.compat.CubicTerrainEdits.changed(world,
-					com.terminaldetector.drmd.d6.D6ChunkPos.ofBlock(pos.getX(), pos.getY(), pos.getZ()));
+            if (previousMask != mask() || previousSource != source || previousReadOnly != thermalReadOnly()) {
+                com.terminaldetector.drmd.world.compat.CubicTerrainEdits.changed(world,
+                        com.terminaldetector.drmd.d6.D6ChunkPos.ofBlock(pos.getX(), pos.getY(), pos.getZ()));
+            }
 		}
 	}
 

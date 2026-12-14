@@ -8,6 +8,7 @@ import net.minecraft.nbt.*;
 import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.world.PersistentState;
+import net.minecraft.util.math.BlockPos;
 import java.util.*;
 
 /** One authoritative joint registry per server world, independent of entity load/save order.
@@ -19,6 +20,74 @@ public final class BodyJointRegistry extends PersistentState {
     private final Map<UUID,BodyBounds> locations=new HashMap<>();
     private final AabbTree<UUID> locationIndex=new AabbTree<>();
     private Map<UUID,Set<UUID>> endpoints=new HashMap<>();
+    private final Map<UUID,WorldBearing> mounted=new LinkedHashMap<>();
+    private final Map<BlockPos,UUID> sockets=new HashMap<>();
+
+    public WorldBearing worldBearing(UUID body) { return mounted.get(body); }
+    public boolean occupiedSocket(BlockPos pos) { return sockets.containsKey(pos); }
+    public WorldBearing worldBearingAt(BlockPos socket) { return mounted.get(sockets.get(socket)); }
+    public void socketRemoved(BlockPos pos) {
+        var owner=sockets.get(pos);
+        if (owner!=null) unmount(owner);
+    }
+    BodyBounds loadingBounds(BlockBodyEntity body) {
+        var mount=mounted.get(body.getUuid());
+        var bounds=body.loadingBounds();
+        return mount==null ? bounds : mount.withSocket(bounds);
+    }
+
+    private boolean reserved(BodyJointLink.Endpoint endpoint) {
+        var mount=mounted.get(endpoint.body());
+        return mount!=null && mount.cell().equals(endpoint.cell());
+    }
+
+    private boolean reserve(WorldBearing mount) {
+        if (mounted.containsKey(mount.owner()) || sockets.containsKey(mount.socket())
+                || mounted.size()+links.size()>=MAX_JOINTS) return false;
+        var connected=forBody(mount.owner());
+        if (connected.size()>=MAX_PER_BODY) return false;
+        for (var link : connected) {
+            var endpoint=link.a().body().equals(mount.owner()) ? link.a() : link.b();
+            if (mount.cell().equals(endpoint.cell())) return false;
+        }
+        mounted.put(mount.owner(),mount);
+        sockets.put(mount.socket(),mount.owner());
+        return true;
+    }
+
+    boolean mount(BlockBodyEntity body,WorldBearing mount) {
+        if (!body.getUuid().equals(mount.owner()) || !mount.supportedBy(body) || !reserve(mount)) return false;
+        rememberLocation(body);
+        markDirty();
+        return true;
+    }
+
+    public boolean unmount(UUID owner) {
+        var old=mounted.remove(owner);
+        if (old==null) return false;
+        sockets.remove(old.socket(),owner);
+        if (!endpoints.containsKey(owner)) {
+            locations.remove(owner);
+            locationIndex.remove(owner);
+        }
+        markDirty();
+        return true;
+    }
+
+    private void migrateMount(BlockBodyEntity original,List<BlockBodyEntity> fragments) {
+        var mount=mounted.get(original.getUuid());
+        if (mount==null) return;
+        if (mount.supportedBy(original)) {
+            rememberLocation(original);
+            return;
+        }
+        unmount(original.getUuid());
+        for (var fragment : fragments) if (mount.supportedBy(fragment)) {
+            mount(fragment,mount.migrate(fragment.getUuid()));
+            break;
+        }
+    }
+
     public static BodyJointRegistry get(ServerWorld world){return world.getPersistentStateManager().getOrCreate(new Type<>(BodyJointRegistry::new,BodyJointRegistry::fromNbt,null),"drmd_body_joints");}
     // UUID strings sort by the unsigned halves. Keep the historical solver order
     // without allocating strings or sorting unchanged endpoint sets each tick.
@@ -44,7 +113,7 @@ public final class BodyJointRegistry extends PersistentState {
     public List<UUID> locationsNear(BodyBounds area){return locationIndex.query(area).values().stream().sorted(Comparator.comparing(UUID::toString)).toList();}
     void rememberLocation(BlockBodyEntity body) {
         if(!containsBody(body.getUuid())||body.isRemoved()||body.cells().isEmpty()||BodySpatialIndex.find(body.getWorld(),body.getId()).orElse(null)!=body)return;
-        var bounds=body.loadingBounds();if(!bounds.equals(locations.put(body.getUuid(),bounds))){locationIndex.update(body.getUuid(),bounds);markDirty();}
+        var bounds=loadingBounds(body);if(!bounds.equals(locations.put(body.getUuid(),bounds))){locationIndex.update(body.getUuid(),bounds);markDirty();}
     }
     /** Refresh numeric loading metadata after an already accepted same-world rigid portal transaction. */
     public void portalMoved(Collection<BlockBodyEntity> bodies) {
@@ -53,9 +122,9 @@ public final class BodyJointRegistry extends PersistentState {
     }
     /** A bearing may suppress contact only with its directly connected partner. */
     public boolean collisionAllowed(UUID a,UUID b){for(var id:endpoints.getOrDefault(a,Set.of())){var l=links.get(id);if(!l.collideConnected()&&(l.a().body().equals(b)||l.b().body().equals(b)))return false;}return true;}
-    public boolean containsBody(UUID body){return endpoints.containsKey(body);}
+    public boolean containsBody(UUID body){return mounted.containsKey(body)||endpoints.containsKey(body);}
     public boolean active(UUID id,long tick){return links.containsKey(id)&&tick>=starts.getOrDefault(id,Long.MIN_VALUE);}
-    public boolean activeBody(UUID body,long tick){return endpoints.getOrDefault(body,Set.of()).stream().anyMatch(id->active(id,tick));}
+    public boolean activeBody(UUID body,long tick){return mounted.containsKey(body)||endpoints.getOrDefault(body,Set.of()).stream().anyMatch(id->active(id,tick));}
     public Optional<BodyJointLink> find(UUID id){return Optional.ofNullable(links.get(id));}
     public void add(ServerWorld world,BlockBodyEntity a,BlockBodyEntity b,BodyJointLink link) {
         if(!world.getServer().isOnThread()||a.getWorld()!=world||b.getWorld()!=world||a==b||a.isRemoved()||b.isRemoved()
@@ -64,7 +133,9 @@ public final class BodyJointRegistry extends PersistentState {
         if (BodySpatialIndex.find(world, a.getUuid()).orElse(null) != a
                 || BodySpatialIndex.find(world, b.getUuid()).orElse(null) != b)
             throw new IllegalArgumentException("unspawned NBT clones cannot own live joints");
-        if(links.containsKey(link.id())||links.size()>=MAX_JOINTS||forBody(a.getUuid()).size()>=MAX_PER_BODY||forBody(b.getUuid()).size()>=MAX_PER_BODY)throw new IllegalArgumentException("joint admission exceeded");
+        if (reserved(link.a()) || reserved(link.b()) || links.containsKey(link.id()) || links.size()+mounted.size()>=MAX_JOINTS
+                || forBody(a.getUuid()).size()+(mounted.containsKey(a.getUuid()) ? 1 : 0)>=MAX_PER_BODY
+                || forBody(b.getUuid()).size()+(mounted.containsKey(b.getUuid()) ? 1 : 0)>=MAX_PER_BODY)throw new IllegalArgumentException("joint admission exceeded");
         var next=new LinkedHashMap<>(links);next.put(link.id(),link);replace(next,Map.of(link.id(),world.getTime()+1));rememberLocation(a);rememberLocation(b);
     }
     public boolean configure(UUID id,double speed,double motorForce,double breakForce,double breakTorque) {
@@ -73,7 +144,7 @@ public final class BodyJointRegistry extends PersistentState {
         if(updated.equals(old))return true;var next=new LinkedHashMap<>(links);next.put(id,updated);replace(next);return true;
     }
     public boolean remove(UUID id){if(!links.containsKey(id))return false;var next=new LinkedHashMap<>(links);next.remove(id);replace(next);return true;}
-    public void removeBody(UUID body){if(!containsBody(body))return;var next=new LinkedHashMap<>(links);for(var link:forBody(body))next.remove(link.id());replace(next);}
+    public void removeBody(UUID body){unmount(body);if(!containsBody(body))return;var next=new LinkedHashMap<>(links);for(var link:forBody(body))next.remove(link.id());replace(next);}
     /** Capture the old velocity field before rebasing or removing the final mass. */
     record Motion(Vec3 centre, Vec3 velocity, Vec3 spin) {
         static Motion of(BlockBodyEntity owner) {
@@ -85,6 +156,7 @@ public final class BodyJointRegistry extends PersistentState {
 
     /** Called only after a successful atomic local edit. Anchors follow their actual cells. */
     void materialChanged(BlockBodyEntity original, List<BlockBodyEntity> fragments, Motion before) {
+        migrateMount(original,fragments);
         var affected=forBody(original.getUuid());if(affected.isEmpty())return;
         var next=new LinkedHashMap<>(links);boolean changed=false;
         var releases = new LinkedHashMap<UUID, Motion>();
@@ -136,10 +208,10 @@ public final class BodyJointRegistry extends PersistentState {
         for(var link:next.values())for(var body:List.of(link.a().body(),link.b().body()))index.computeIfAbsent(body,k->new HashSet<>()).add(link.id());
         ordered = null;
         incident.clear();
-        links=next;endpoints=index;starts=times;for(var id:List.copyOf(locations.keySet()))if(!index.containsKey(id)){locations.remove(id);locationIndex.remove(id);}markDirty();
+        links=next;endpoints=index;starts=times;for(var id:List.copyOf(locations.keySet()))if(!containsBody(id)){locations.remove(id);locationIndex.remove(id);}markDirty();
     }
     public static BodyJointRegistry fromNbt(NbtCompound n,RegistryWrapper.WrapperLookup lookup) {
-        if(n.getInt("schema")>2)throw new IllegalArgumentException("unsupported joint registry schema");
+        if(n.getInt("schema")>3)throw new IllegalArgumentException("unsupported joint registry schema");
         var state=new BodyJointRegistry();var list=n.getList("joints",NbtElement.COMPOUND_TYPE);var records=new LinkedHashMap<UUID,BodyJointLink>();var times=new HashMap<UUID,Long>();
         if(list.size()>MAX_JOINTS)throw new IllegalArgumentException("saved joint admission exceeded");
         for(int i=0;i<list.size();i++) {
@@ -147,6 +219,12 @@ public final class BodyJointRegistry extends PersistentState {
             catch(IllegalArgumentException invalid){throw new IllegalArgumentException("invalid saved joint at index"+i,invalid);}
         }
         state.replace(records,times);
+        var mounts=n.getList("worldBearings",NbtElement.COMPOUND_TYPE);
+        if (mounts.size()>MAX_JOINTS-records.size()) throw new IllegalArgumentException("too many world bearings");
+        for (int i=0; i<mounts.size(); i++) {
+            if (!state.reserve(WorldBearing.read(mounts.getCompound(i))))
+                throw new IllegalArgumentException("duplicate or occupied stationary bearing");
+        }
         var locations=n.getList("locations",NbtElement.COMPOUND_TYPE);
         if(locations.size()>MAX_JOINTS*2)throw new IllegalArgumentException("saved body location admission exceeded");
         for(int i=0;i<locations.size();i++) {
@@ -161,7 +239,11 @@ public final class BodyJointRegistry extends PersistentState {
         return state;
     }
     @Override public NbtCompound writeNbt(NbtCompound n,RegistryWrapper.WrapperLookup lookup) {
-        n.putInt("schema",2);var list=new NbtList();for(var link:links()){var entry=link.write();entry.putLong("activateAt",starts.getOrDefault(link.id(),Long.MIN_VALUE));list.add(entry);}n.put("joints",list);
+        n.putInt("schema",mounted.isEmpty()?2:3);
+        var mounts=new NbtList();
+        for (var mount : mounted.values()) mounts.add(mount.write());
+        n.put("worldBearings",mounts);
+        var list=new NbtList();for(var link:links()){var entry=link.write();entry.putLong("activateAt",starts.getOrDefault(link.id(),Long.MIN_VALUE));list.add(entry);}n.put("joints",list);
         var positions=new NbtList();for(var id:locations.keySet().stream().sorted(Comparator.comparing(UUID::toString)).toList()) {
             var entry=new NbtCompound();entry.putUuid("body",id);var bounds=locations.get(id);writePoint(entry,"min",bounds.min());writePoint(entry,"max",bounds.max());positions.add(entry);
         }

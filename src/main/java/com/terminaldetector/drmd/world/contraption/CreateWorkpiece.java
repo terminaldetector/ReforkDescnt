@@ -68,7 +68,10 @@ public final class CreateWorkpiece {
             if (state != null && (state.support() == body.getId() || state.gravityOwner() == body.getId()))
                 return Result.BUSY;
         }
-        var links = BodyJointRegistry.get(world).forBody(body.getUuid());
+        var registry = BodyJointRegistry.get(world);
+        var mount = registry.worldBearing(body.getUuid());
+        var links = registry.forBody(body.getUuid());
+        if (mount!=null && (!links.isEmpty() || !mount.mayLand(player,body,bearing))) return Result.BUSY;
         if (links.size() > 1) return Result.BUSY;
         for (var link : links) {
             boolean first = link.a().body().equals(body.getUuid());

@@ -50,4 +50,20 @@ class SurfaceLookupBudgetTest {
         lookup.beginPlayer(new SurfaceStore(disk), 1);
         assertNotNull(lookup.read(3));
     }
+
+    @Test void midPassEditsNeverSpendAnotherColdReadOrPublishPendingAncestors() {
+        var lookup = new SurfaceLookupBudget();
+        var disk = new Disk();
+        var store = new SurfaceStore(disk);
+        long leaf = SectionKey.of(0, 0, 0);
+        long parent = SectionKey.parent(leaf);
+        store.section(parent);
+        store.set(0, 0, 72, 0x50412a);
+        int reads = disk.reads;
+        lookup.revisionsOnly(store, 25);
+        assertNotNull(lookup.read(leaf));
+        assertNull(lookup.read(parent));
+        assertNull(lookup.read(SectionKey.of(0, 10, 15)));
+        assertEquals(reads, disk.reads);
+    }
 }

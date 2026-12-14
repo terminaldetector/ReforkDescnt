@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.client.sky;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.planet.PlanetClientState;
+import com.terminaldetector.drmd.client.planet.DhTerrainCoverage;
 import com.terminaldetector.drmd.client.planet.HorizonProjection;
 import com.terminaldetector.drmd.world.store.EarthSurfaceWindow;
 import com.terminaldetector.drmd.diag.DiagProblems;
@@ -70,9 +71,10 @@ final class EarthSurfaceProxy {
         if (!Float.isFinite(alpha) || alpha < 1 / 255f || eye.y < ContinuumAltitudeProfile.EARTH_REFERENCE_Y) return;
         if (Math.abs(eye.x) > 65_536 || Math.abs(eye.z) > 65_536) return;
 
-        // Without DH the local horizon already owns this footprint, but only up to its
-        // horizontal limit. Beyond that limit a lunar observer still needs the surveyed patch.
-        if (DistantHorizonsCompat.coverage(world) == DistantHorizonsCompat.Coverage.NONE) {
+        // The measured horizon can also fill the unrendered part of a cubic DH frame.
+        // Beyond its horizontal limit a lunar observer still needs the surveyed patch.
+        if (DistantHorizonsCompat.coverage(world) == DistantHorizonsCompat.Coverage.NONE
+                || DhTerrainCoverage.replacesSkySurvey(world)) {
             double distance = Math.hypot(Math.max(0, Math.abs(eye.x) - RADIUS),
                     Math.max(0, Math.abs(eye.z) - RADIUS));
             double limit = HorizonProjection.MAX_TRUE_RADIUS;

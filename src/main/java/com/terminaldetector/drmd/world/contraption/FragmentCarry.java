@@ -59,6 +59,32 @@ public final class FragmentCarry {
 
     public static boolean held(UUID body) { return HOLDERS.containsKey(body) || PartGrip.held(body); }
 
+    /** Keep the physical grip on the original part. Never infer an owner from proximity. */
+    public static UUID portalHolder(UUID body){
+        var owner=HOLDERS.get(body);
+        return owner!=null?owner:PartGrip.holder(body);
+    }
+    public static UUID portalCargo(ServerPlayerEntity player){
+        var grip=GRIPS.get(player.getUuid());
+        return grip!=null?grip.edit.body():PartGrip.cargo(player);
+    }
+    public static boolean validCargo(ServerPlayerEntity player,net.minecraft.entity.Entity target){
+        if(target==null || !target.isAlive() || !player.getUuid().equals(portalHolder(target.getUuid())))return false;
+        var grip=GRIPS.get(player.getUuid());
+        if(grip==null)return PartGrip.validCargo(player,target);
+        return target instanceof BlockBodyEntity body && body.getId()==grip.entityId && body.shapeRevision()==grip.edit.revision()
+                && grip.world==player.getWorld().getRegistryKey() && player.getServer().getTicks()-grip.lastPulse<=TIMEOUT
+                && !body.boardingMotionPaused() && permitted(player,body)
+                && player.getEyePos().squaredDistanceTo(body.localToWorld(grip.anchor))<=36;
+    }
+    public static void portalMoved(ServerPlayerEntity player,com.terminaldetector.drmd.d6.D6PortalTransform transform){
+        var grip=GRIPS.get(player.getUuid());
+        if(grip==null){PartGrip.moved(player,transform);return;}
+        // The world-space gap between gates must not enter the hand velocity finite difference.
+        grip.previousEye=player.getEyePos();
+        grip.attitude=transform.transformOrientation(grip.attitude);
+    }
+
     /** Same cheap selection filter on both sides. Server-only links and permissions follow separately. */
     public static boolean candidate(BlockBodyEntity body) {
         return body.physicsGravity() && candidate(body,MAX_CELLS,MAX_CELLS,1.01);

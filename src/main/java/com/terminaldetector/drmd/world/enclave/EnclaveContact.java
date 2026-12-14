@@ -124,6 +124,16 @@ final class EnclaveContact {
         int points=service(site.resourcePressure,site.techLevel,npc.role()==Role.SMITH);
         var tool=player.getOffHandStack();
         var payment=player.getMainHandStack();
+        if(site.districtSlot>=0){
+            var mode=DistrictService.inspect(world,player,site);
+            if(mode==DistrictService.Mode.OFF)points=0;
+            if(mode==DistrictService.Mode.RESERVE)points/=2;
+            if(payment.isOf(Items.EMERALD) && tool.isEmpty()){
+                if(mode==DistrictService.Mode.ONLINE)DistrictService.buy(world,player,site,memory);
+                stock(player,memory,site);
+                return;
+            }
+        }
         if(workshop) {
             if(pos.equals(site.anchor))WorkshopContact.inspect(world,player,pos,memory,npc.role(),npc.id());
             if(!memory.workshop.operating()) points=0;

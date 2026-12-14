@@ -18,7 +18,6 @@ final class TripodMantle {
     private record Panel(Vector3f a, Vector3f b, Vector3f c, Vector3f d, Vector3f normal,
                          int u, int v, boolean luminous) {
         void draw(MatrixStack.Entry entry, VertexConsumer out, int light, int overlay, int color) {
-            if (luminous) light=0xf000f0;
             vertex(entry,out,light,overlay,color,a,u,v);
             vertex(entry,out,light,overlay,color,b,u+5,v);
             vertex(entry,out,light,overlay,color,c,u+5,v+3);
@@ -55,7 +54,24 @@ final class TripodMantle {
         panels=quads.toArray(Panel[]::new);
     }
     void render(MatrixStack matrices, VertexConsumer out, int light, int overlay, int color) {
+        render(matrices,out,light,overlay,color,false,0,0,0);
+    }
+    void render(MatrixStack matrices, VertexConsumer out,int light,int overlay,int color,
+                boolean powered,float port,float starboard,float optics) {
         var entry=matrices.peek();
-        for (Panel p:panels) p.draw(entry,out,light,overlay,color);
+        for(Panel p:panels){
+            float wear=p.a.x+p.b.x<0?port:starboard;
+            if(p.luminous&&p.a.z+p.b.z<-.12f)wear=Math.max(wear,optics);
+            boolean lit=p.luminous&&powered&&wear<1;
+            int tint=color;
+            if(p.luminous&&!lit)tint=(color&0xff000000)|0x312d2b;
+            else if(wear>0){
+                int red=(int)(((color>>16)&255)*(1-.24f*wear));
+                int green=(int)(((color>>8)&255)*(1-.64f*wear));
+                int blue=(int)((color&255)*(1-.79f*wear));
+                tint=(color&0xff000000)|(red<<16)|(green<<8)|blue;
+            }
+            p.draw(entry,out,lit?0xf000f0:light,overlay,tint);
+        }
     }
 }

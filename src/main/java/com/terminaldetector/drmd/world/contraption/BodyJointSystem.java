@@ -35,6 +35,57 @@ public final class BodyJointSystem {
         if(source==null||source.tick!=w.getTime()||source.body.get()!=original)return;
         for(var fragment:fragments)frames.putIfAbsent(fragment.getUuid(),new Frame(new WeakReference<>(fragment),new Vec3(0,0,0),w.getTime()));
     }
+    /** A stationary endpoint is a boundary condition, never another island
+     * member or a synthetic UUID. Read the real upstream network once per frame.
+     * A missing socket volume pauses the whole connected island. */
+    private static List<WorldBearing.Binding> mounts(ServerWorld world,BodyJointRegistry registry,
+                                                    Collection<BlockBodyEntity> bodies,boolean powered) {
+        List<WorldBearing.Binding> bindings=null;
+        for (var body : bodies) {
+            var mount=registry.worldBearing(body.getUuid());
+            if (mount==null) continue;
+            if (powered) {
+                var status=mount.status(world,body);
+                if (status==WorldBearing.Status.PENDING) return null;
+                if (status==WorldBearing.Status.RELEASE) {
+                    registry.unmount(body.getUuid());
+                    continue;
+                }
+            }
+            if (bindings==null) bindings=new ArrayList<>();
+            bindings.add(mount.bind(world,body,powered));
+        }
+        return bindings==null ? List.of() : bindings;
+    }
+
+    private static Map<UUID,BodyJointConstraint> stationary(BodyJointRegistry registry,
+                            List<WorldBearing.Binding> mounts,double step,boolean powered) {
+        if (mounts.isEmpty()) return Map.of();
+        var constraints=new LinkedHashMap<UUID,BodyJointConstraint>();
+        for (var mount : mounts) if (registry.worldBearing(mount.owner())!=null)
+            constraints.put(mount.owner(),powered ? mount.active(step) : mount.passive(step));
+        return constraints;
+    }
+
+    static Map<UUID,BodyJointConstraint> passiveMounts(ServerWorld world,BodyJointRegistry registry,
+                                                       Collection<BlockBodyEntity> bodies) {
+        return stationary(registry,mounts(world,registry,bodies,false),0,false);
+    }
+
+    static int releaseBroken(BodyJointRegistry registry,Map<UUID,BodyJointConstraint> stationary) {
+        int count=0;
+        for (var entry : stationary.entrySet())
+            if (entry.getValue().broken() && registry.unmount(entry.getKey())) count++;
+        return count;
+    }
+
+    private static void solveRows(Map<UUID,BodyJointConstraint> constraints,Map<UUID,BodyJointConstraint> stationary) {
+        for (int pass=0;pass<32;pass++) {
+            for (var constraint : constraints.values()) constraint.solve();
+            if (!stationary.isEmpty()) for (var constraint : stationary.values()) constraint.solve();
+        }
+    }
+
     /** Late collision/weapon impulse response through existing loaded constraints. No force
      * integration, motor budget or pose advancement is repeated after the world solve. */
     public static void reconcileImpulse(ServerWorld world,BlockBodyEntity seed) {
@@ -63,7 +114,9 @@ public final class BodyJointSystem {
         }
         var constraints=new LinkedHashMap<UUID,BodyJointConstraint>();
         for(var link:links.values()){var a=bodies.get(link.a().body());var b=bodies.get(link.b().body());constraints.put(link.id(),BodyJointConstraint.velocityOnly(a.physics(),b.physics(),link.bind(a,b),.05));}
-        for(int pass=0;pass<32;pass++)for(var constraint:constraints.values())constraint.solve();
+        var anchors=passiveMounts(world,registry,bodies.values());
+        solveRows(constraints,anchors);
+        releaseBroken(registry,anchors);
         for(var e:constraints.entrySet())if(e.getValue().broken())registry.remove(e.getKey());
         bodies.values().forEach(BlockBodyEntity::publishPhysicsState);
     }
@@ -73,6 +126,7 @@ public final class BodyJointSystem {
     public static boolean advanceContactRemainder(ServerWorld world,Map<UUID,BlockBodyEntity> bodies,Collection<BodyJointLink> links,double remaining) {
         if(!world.getServer().isOnThread()||!Double.isFinite(remaining)||remaining<0||remaining>.05)throw new IllegalArgumentException("bounded server contact remainder required");
         var registry=BodyJointRegistry.get(world);
+        var mounts=mounts(world,registry,bodies.values(),false);
         for(int step=0;step<512&&remaining>1e-10;step++){
             double rate=0;for(var body:bodies.values())rate=Math.max(rate,body.physics().linearVelocity().length()+body.physics().angularVelocity().length()*body.radius());
             if(!Double.isFinite(rate))throw new IllegalStateException("non-finite contact island velocity");
@@ -83,10 +137,12 @@ public final class BodyJointSystem {
                 var a=bodies.get(link.a().body());var b=bodies.get(link.b().body());
                 if(a!=null&&b!=null)constraints.put(link.id(),BodyJointConstraint.passiveContinuation(a.physics(),b.physics(),link.bind(a,b),dt,.05));
             }
-            for(int pass=0;pass<32;pass++)for(var constraint:constraints.values())constraint.solve();
+            var anchors=stationary(registry,mounts,dt,false);
+            solveRows(constraints,anchors);
             boolean available=true;for(var entry:bodies.entrySet())if(!entry.getValue().integrateJointPose(dt,saved.get(entry.getKey())))available=false;
             if(!available){for(var entry:bodies.entrySet())entry.getValue().restoreJointStep(saved.get(entry.getKey()));bodies.values().forEach(BlockBodyEntity::pauseJointMotion);return false;}
             bodies.values().forEach(BlockBodyEntity::publishJointPose);
+            releaseBroken(registry,anchors);
             for(var entry:constraints.entrySet())if(entry.getValue().broken())registry.remove(entry.getKey());
             remaining-=dt;
         }
@@ -114,7 +170,8 @@ public final class BodyJointSystem {
                 var frame=pending.get(id);var body=frame==null?null:frame.body.get();
                 if(body==null||body.isRemoved()||body.getWorld()!=world||frame.tick!=world.getTime()){ready=false;continue;}bodies.put(id,body);
             }
-            if(!ready){bodies.values().forEach(BlockBodyEntity::pauseJointMotion);bodies.values().forEach(registry::rememberLocation);paused++;continue;}
+            var mounts=ready ? mounts(world,registry,bodies.values(),true) : null;
+            if(mounts==null){bodies.values().forEach(BlockBodyEntity::pauseJointMotion);bodies.values().forEach(registry::rememberLocation);paused++;continue;}
             for(var iterator=links.entrySet().iterator();iterator.hasNext();){
                 var entry=iterator.next();var link=entry.getValue();
                 var a = bodies.get(link.a().body());
@@ -133,13 +190,15 @@ public final class BodyJointSystem {
             for(int step=0;step<512&&remaining>1e-10;step++) {
                 double dt=Math.min(remaining,.05/16);var saved=new LinkedHashMap<UUID,D6PhysicsBody.Snapshot>();for(var e:bodies.entrySet())saved.put(e.getKey(),e.getValue().physics().snapshot());
                 var brokenNow=new ArrayList<UUID>();boolean accepted=false;
+                Map<UUID,BodyJointConstraint> anchors=Map.of();
                 for(int attempt=0;attempt<8;attempt++) {
                     for(var e:bodies.entrySet())e.getValue().integrateJointForces(dt,pending.get(e.getKey()).torque);
                     var constraints=new LinkedHashMap<UUID,BodyJointConstraint>();
                     for(var link:links.values())if(registry.find(link.id()).isPresent()) {
                         var a=bodies.get(link.a().body());var b=bodies.get(link.b().body());constraints.put(link.id(),new BodyJointConstraint(a.physics(),b.physics(),link.bind(a,b),dt));
                     }
-                    for(int pass=0;pass<32;pass++)for(var constraint:constraints.values())constraint.solve();
+                    anchors=stationary(registry,mounts,dt,true);
+                    solveRows(constraints,anchors);
                     double rate=0;
                     for(var body:bodies.values())rate=Math.max(rate,body.physics().linearVelocity().length()+body.physics().angularVelocity().length()*body.radius());
                     if(!Double.isFinite(rate))throw new IllegalStateException("non-finite joint island velocity");
@@ -157,6 +216,8 @@ public final class BodyJointSystem {
                     body.recordReentryStep(dt);
                     body.publishJointPose();
                 }
+                // A rejected substep cannot snap a real joint.
+                broken+=releaseBroken(registry,anchors);
                 for(var id:brokenNow)if(registry.remove(id))broken++;
                 remaining-=dt;steps++;
             }

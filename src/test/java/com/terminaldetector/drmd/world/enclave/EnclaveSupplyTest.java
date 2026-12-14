@@ -55,6 +55,19 @@ class EnclaveSupplyTest {
         assertFalse(loaded.writeNbt(saved, null).contains("repairStock"));
     }
 
+    @Test void stackedDistrictsKeepIndependentStockAndResidentReceipts() {
+        var memory=new FactionMemory();
+        var upper=EnclaveSite.settlement(51,new BlockPos(408,-1200,68),2);
+        var lower=EnclaveSite.settlement(51,new BlockPos(408,-120000,68),6);
+        assertTrue(memory.exchangeKit(lower,first,42,false));
+        memory.recordArrival(13);
+        var loaded=FactionMemory.fromNbt(memory.writeNbt(new NbtCompound(),null),null);
+        assertEquals(EnclaveSupply.capacity(upper),loaded.stock(upper));
+        assertEquals(EnclaveSupply.capacity(lower)-1,loaded.stock(EnclaveSite.load(lower.save())));
+        assertTrue(loaded.arrived(13));
+        assertFalse(loaded.arrived(5));
+    }
+
     @Test void delayedDuplicatesDoNotChargeTwiceOrBlockOtherPilotsAcrossTickWrap() {
         var memory = new FactionMemory();
         var camp = site(11, 21, 1, 2);

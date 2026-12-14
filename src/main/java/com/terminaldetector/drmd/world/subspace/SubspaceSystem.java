@@ -14,7 +14,8 @@ import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.network.SubspaceSync;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.access.WorldAccess;
-import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlockEntity;
+import net.minecraft.util.math.Direction;
+import net.minecraft.entity.Entity;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import com.terminaldetector.drmd.world.level.ArchonReactor;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
@@ -48,6 +49,8 @@ public final class SubspaceSystem extends PersistentState {
     private enum Stage { EMPTY, INSPECT, BUILD, LINK, OPEN }
     private Stage stage=Stage.EMPTY;
     private BlockPos entry, exit;
+    // Optional on legacy saves. Never assign provenance to a pre-existing panel.
+    private UUID gateKey,shortcutKey;
     private int cursor;
     // Schema 1 always uses the original skin. Schema 2 records an immutable route variant.
     private int variant=-1;
@@ -121,9 +124,7 @@ public final class SubspaceSystem extends PersistentState {
         if(s.stage!=Stage.OPEN || !s.shortcutInstalled)return List.of();
         var a=anchor(s.exit,s.variant,false);
         var b=anchor(s.exit,s.variant,true);
-        var access=WorldAccess.of(world);
-        if(access.readIfLoaded(a).isEmpty() || access.readIfLoaded(b).isEmpty()
-                || broken(world,a,b) || broken(world,b,a))return List.of();
+        if(SubspaceGate.inspect(world,a,b,s.shortcutKey)!=SubspaceGate.Status.OPEN)return List.of();
         return List.of(a,b);
     }
     private int coating=-1;
@@ -167,6 +168,11 @@ public final class SubspaceSystem extends PersistentState {
             if(s.stage!=Stage.EMPTY) {
                 s.entry=position(tag,"entry");
                 s.exit=position(tag,"exit");
+                if(tag.contains("gateKey") && !tag.containsUuid("gateKey")
+                        || tag.contains("shortcutKey") && !tag.containsUuid("shortcutKey"))
+                    throw new IllegalArgumentException("panel provenance");
+                if(tag.contains("gateKey"))s.gateKey=tag.getUuid("gateKey");
+                if(tag.contains("shortcutKey"))s.shortcutKey=tag.getUuid("shortcutKey");
                 if(!SubspaceScene.separate(s.entry,s.exit))throw new IllegalArgumentException("overlap");
             }
             s.cursor=tag.getInt("cursor");
@@ -219,6 +225,8 @@ public final class SubspaceSystem extends PersistentState {
             tag.putIntArray("entry",xyz(entry));
             tag.putIntArray("exit",xyz(exit));
         }
+        if(gateKey!=null)tag.putUuid("gateKey",gateKey);else tag.remove("gateKey");
+        if(shortcutKey!=null)tag.putUuid("shortcutKey",shortcutKey);else tag.remove("shortcutKey");
         tag.putInt("cursor",cursor);
         tag.putInt("coating",coating);
         if(boss!=null)tag.putUuid("boss",boss);
@@ -375,6 +383,8 @@ public final class SubspaceSystem extends PersistentState {
         var s=get(world);
         if(s.unsupported!=null || s.stage!=Stage.EMPTY || s.finale.finished() || s.awaitLunar(world) || !SubspaceScene.separate(entry,exit)
                 || !SubspaceGate.ready(world,entry,exit) || !SubspaceScene.loaded(world,exit))return false;
+        s.gateKey=UUID.randomUUID();
+        s.shortcutKey=UUID.randomUUID();
         s.entry=entry.toImmutable();
         s.exit=exit.toImmutable();
         s.cursor=0;
@@ -387,6 +397,44 @@ public final class SubspaceSystem extends PersistentState {
         return true;
     }
 
+    /** The original calibrator can service a lost main panel or an optional shortcut.
+     * Do not create a shortcut that never successfully placed even one owned end. */
+    record ServicePair(BlockPos a,BlockPos b,UUID token){
+        double distance(ServerPlayerEntity player){
+            return Math.min(player.squaredDistanceTo(Vec3d.ofCenter(a)),player.squaredDistanceTo(Vec3d.ofCenter(b)));
+        }
+        SubspaceGate.Repair preview(ServerWorld world){return SubspaceGate.preview(world,a,b,token);}
+    }
+
+    static ServicePair repairNearby(ServerPlayerEntity player){
+        var world=player.getServerWorld();
+        var s=get(world);
+        if((s.stage!=Stage.OPEN && s.stage!=Stage.LINK) || s.finale.finished())return null;
+        var primary=new ServicePair(s.entry,s.exit,s.gateKey);
+        if(primary.distance(player)>64 || s.openPair(world))primary=null;
+        if(s.stage==Stage.OPEN && s.variant>=0 && s.shortcutKey!=null && insideOrigin(player)!=null){
+            var local=new ServicePair(anchor(s.exit,s.variant,false),anchor(s.exit,s.variant,true),s.shortcutKey);
+            if(local.distance(player)<=64 && (primary==null || local.distance(player)<primary.distance(player))
+                    && SubspaceGate.inspect(world,local.a,local.b,local.token)!=SubspaceGate.Status.OPEN
+                    && (s.shortcutInstalled || local.preview(world)!=null))return local;
+        }
+        return primary;
+    }
+
+    static boolean restoreGate(ServerPlayerEntity player,SubspaceGate.Repair held){
+        var world=player.getServerWorld();
+        var pair=repairNearby(player);
+        if(pair==null || held==null || !held.equals(pair.preview(world)) || !SubspaceGate.restore(world,held))return false;
+        // Resume a pending LINK in the normal assembly tick, with its original shortcut reservation.
+        var s=get(world);
+        if(s.stage==Stage.LINK)s.retryAt=0;
+        if(pair.token.equals(s.shortcutKey) && !s.shortcutInstalled){
+            s.shortcutInstalled=true;
+            s.markDirty();
+        }
+        return true;
+    }
+
     /** Operator service only. Never replay a build, refill the cache, or touch player progress. */
     public static boolean repair(ServerWorld world){
         if(!world.getServer().isOnThread() || !World.OVERWORLD.equals(world.getRegistryKey()))return false;
@@ -396,9 +444,16 @@ public final class SubspaceSystem extends PersistentState {
         if(access.readIfLoaded(s.entry).isEmpty() || access.readIfLoaded(s.exit).isEmpty()
                 || !repairable(world,s.energy(),ModBlocks.SUBSPACE_ENERGY)
                 || !repairable(world,s.vault(),ModBlocks.SUBSPACE_VAULT))return false;
-        // The native installer refuses either occupied anchor, including an orphan panel.
-        if((broken(world,s.entry,s.exit) || broken(world,s.exit,s.entry))
-                && !SubspaceGate.install(world,s.entry,s.exit))return false;
+        if(!s.openPair(world)){
+            var proposal=SubspaceGate.preview(world,s.entry,s.exit,s.gateKey);
+            if(proposal!=null){
+                if(!SubspaceGate.restore(world,proposal))return false;
+            }else{
+                if(!SubspaceGate.ready(world,s.entry,s.exit))return false;
+                if(s.gateKey==null){s.gateKey=UUID.randomUUID();s.markDirty();}
+                if(!SubspaceGate.resume(world,s.entry,s.exit,s.gateKey))return false;
+            }
+        }
         return restore(world,s.energy(),ModBlocks.SUBSPACE_ENERGY)
                 && restore(world,s.vault(),ModBlocks.SUBSPACE_VAULT);
     }
@@ -426,6 +481,7 @@ public final class SubspaceSystem extends PersistentState {
             if(cursor<0){
                 stage=Stage.EMPTY;
                 entry=exit=null;
+                gateKey=shortcutKey=null;
                 cursor=0;
                 notifyOperators(world,"occupied");
             }else if(cursor==SubspaceScene.VOLUME){
@@ -438,11 +494,17 @@ public final class SubspaceSystem extends PersistentState {
             cursor=next;
             if(cursor==plan().size())stage=Stage.LINK;
         }else if(stage==Stage.LINK){
-            if(!SubspaceGate.install(world,entry,exit)){retryAt=world.getTime()+20;return;}
+            // A pre-token save may be resumed, but do not stamp either unknown survivor.
+            if(gateKey==null && SubspaceGate.ready(world,entry,exit)){gateKey=UUID.randomUUID();markDirty();}
+            if(!SubspaceGate.resume(world,entry,exit,gateKey)){retryAt=world.getTime()+20;return;}
             // The shortcut is optional. Never stall the primary route or touch an
             // occupied end if a player has entered its clearance volume meanwhile.
-            if(variant>=0)shortcutInstalled=SubspaceGate.install(world,
-                    anchor(exit,variant,false),anchor(exit,variant,true));
+            if(variant>=0){
+                var near=anchor(exit,variant,false);
+                var far=anchor(exit,variant,true);
+                if(shortcutKey==null && SubspaceGate.ready(world,near,far))shortcutKey=UUID.randomUUID();
+                shortcutInstalled=SubspaceGate.resume(world,near,far,shortcutKey);
+            }
             stage=Stage.OPEN;
             notifyOperators(world,"opened");
         }
@@ -480,9 +542,7 @@ public final class SubspaceSystem extends PersistentState {
     private int flags(ServerPlayerEntity p){return members.getOrDefault(p.getUuid(),0);}
     /** Only inspect loaded landmarks. A missing end disables the pair, never the whole expedition. */
     private boolean openPair(ServerWorld world) {
-        var access=WorldAccess.of(world);
-        return access.readIfLoaded(entry).isPresent() && access.readIfLoaded(exit).isPresent()
-                && !broken(world,entry,exit) && !broken(world,exit,entry);
+        return SubspaceGate.inspect(world,entry,exit,gateKey)==SubspaceGate.Status.OPEN;
     }
 
     public static SubspaceSync.Chart chart(ServerPlayerEntity player) {
@@ -499,7 +559,7 @@ public final class SubspaceSystem extends PersistentState {
     }
 
     private void sync(ServerPlayerEntity player){
-        boolean inside=stage==Stage.OPEN && (flags(player)&(INSIDE|ENTERED))==(INSIDE|ENTERED);
+        boolean inside=insideOrigin(player)!=null;
         var chart=chart(player);
         // Outside the room only the main link is needed to paint a view through its aperture.
         if (chart==null && stage==Stage.OPEN && player.squaredDistanceTo(Vec3d.ofCenter(entry))<=48*48
@@ -516,34 +576,69 @@ public final class SubspaceSystem extends PersistentState {
         player.sendMessage(Text.translatable("message.drmd.subspace."+message),false);
     }
 
-    /** Restrict expedition aperture rules to the active route, in either direction. */
-    public static boolean isOpenGate(ServerWorld world, BlockPos from, BlockPos to) {
-        if (!World.OVERWORLD.equals(world.getRegistryKey())) return false;
-        var s = get(world);
-        if(s.stage!=Stage.OPEN)return false;
-        if(from.equals(s.entry) && to.equals(s.exit) || from.equals(s.exit) && to.equals(s.entry))return true;
-        if(!s.shortcutInstalled)return false;
-        var a=anchor(s.exit,s.variant,false);
-        var b=anchor(s.exit,s.variant,true);
-        return from.equals(a) && to.equals(b) || from.equals(b) && to.equals(a);
-    }
-
-    /** Only called after PortalTransfer has committed all members of the crossing. */
-    public static void crossed(ServerPlayerEntity player,BlockPos source,BlockPos destination){
-        if(player.isSpectator() || !player.isAlive())return;
+    /** Guide the pilot to the correct side without turning an unloaded partner into a dead end. */
+    public static BlockPos guidedGate(ServerPlayerEntity player,boolean inbound){
         var world=player.getServerWorld();
         var s=get(world);
-        if(s.stage!=Stage.OPEN)return;
-        int flags=s.flags(player);
-        if(source.equals(s.entry) && destination.equals(s.exit)){
-            if(flags==0 && s.members.size()>=32768)return;
-            s.update(player,flags|ENTERED|INSIDE);
-            hint(player,"enter");
-        }else if(source.equals(s.exit) && destination.equals(s.entry) && (flags&INSIDE)!=0){
-            s.update(player,(flags&~INSIDE)|((flags&CLAIMED)!=0?RETURNED:0));
-            hint(player,(flags&CLAIMED)!=0?"complete":"leave");
-        }
+        if(s.stage!=Stage.OPEN || inbound==(insideOrigin(player)!=null))return null;
+        BlockPos at=inbound?s.entry:s.exit;
+        if(inbound && (player.squaredDistanceTo(Vec3d.ofCenter(at))>48*48 || (s.flags(player)&RETURNED)!=0))return null;
+        if(SubspaceGate.inspect(world,at,inbound?s.exit:s.entry,inbound?Direction.NORTH:Direction.SOUTH,s.gateKey)!=SubspaceGate.Status.OPEN
+                || SubspaceGate.inspect(world,s.entry,s.exit,s.gateKey)==SubspaceGate.Status.BROKEN)return null;
+        return at;
     }
+
+    private int route(BlockPos from,BlockPos to){
+        if(stage!=Stage.OPEN)return 0;
+        if(from.equals(entry) && to.equals(exit))return 1;
+        if(from.equals(exit) && to.equals(entry))return -1;
+        if(!shortcutInstalled)return 0;
+        var a=anchor(exit,variant,false);
+        var b=anchor(exit,variant,true);
+        return from.equals(a) && to.equals(b) || from.equals(b) && to.equals(a) ? 2 : 0;
+    }
+
+    public static boolean isOpenGate(ServerWorld world, BlockPos from, BlockPos to) {
+        if(!World.OVERWORLD.equals(world.getRegistryKey()))return false;
+        var s=get(world);
+        return switch(s.route(from,to)){
+            case 1,-1 -> s.openPair(world);
+            case 2 -> !shortcut(world).isEmpty();
+            default -> false;
+        };
+    }
+
+    /** Prepare the entire crew before the physical commit. No notifications can split the manifest. */
+    public static Runnable passage(ServerWorld world,BlockPos from,BlockPos to,List<? extends Entity> group){
+        if(!World.OVERWORLD.equals(world.getRegistryKey()))return NO_CHANGE;
+        var s=get(world);
+        int route=s.route(from,to);
+        if(route==0)return NO_CHANGE;
+        if(!isOpenGate(world,from,to))return null;
+        if(route==2)return NO_CHANGE;
+        var changed=new java.util.LinkedHashMap<ServerPlayerEntity,Integer>();
+        int size=s.members.size();
+        for(var member:group){
+            if(!(member instanceof ServerPlayerEntity pilot) || pilot.isSpectator() || !pilot.isAlive())continue;
+            int flags=s.flags(pilot);
+            if(route==1){
+                if(flags==0 && ++size>32768)return null;
+                changed.put(pilot,flags|ENTERED|INSIDE);
+            }else if((flags&INSIDE)!=0){
+                changed.put(pilot,(flags&~INSIDE)|((flags&CLAIMED)!=0?RETURNED:0));
+            }
+        }
+        if(changed.isEmpty())return NO_CHANGE;
+        return ()->{
+            changed.forEach((pilot,flags)->s.members.put(pilot.getUuid(),flags));
+            s.markDirty();
+            changed.forEach((pilot,flags)->{
+                s.sync(pilot);
+                hint(pilot,route==1?"enter":(flags&CLAIMED)!=0?"complete":"leave");
+            });
+        };
+    }
+    private static final Runnable NO_CHANGE=()->{};
 
     /** An unfinished itinerary alone is insufficient: a respawn or another portal can move the pilot out. */
     public static boolean freeFlightInside(ServerPlayerEntity player){
@@ -558,18 +653,12 @@ public final class SubspaceSystem extends PersistentState {
                 && SubspaceScene.bounds(s.exit).contains(player.getPos());
     }
 
-    private static boolean broken(ServerWorld world,BlockPos at,BlockPos far){
-        if(WorldAccess.of(world).readIfLoaded(at).isEmpty())return false;
-        return !(world.getBlockEntity(at) instanceof PortalPanelBlockEntity panel)
-                || !panel.isLinked() || !far.equals(panel.getLinkPartnerPos());
-    }
-
     public static SubspaceSync.View view(ServerPlayerEntity player){
         var world=player.getServerWorld();
         var s=get(world);
         if(s.stage!=Stage.OPEN)return SubspaceSync.NONE;
         int flags=s.flags(player);
-        boolean entered=(flags&ENTERED)!=0, inside=(flags&INSIDE)!=0, energy=(flags&ENERGY)!=0;
+        boolean entered=(flags&ENTERED)!=0, inside=(flags&INSIDE)!=0 && s.contains(player), energy=(flags&ENERGY)!=0;
         boolean won=entered&&s.defeated, claimed=(flags&CLAIMED)!=0, returned=(flags&RETURNED)!=0;
         int goal=!inside ? (returned?6:1) : !energy?2 : !won?3 : !claimed?4:5;
         BlockPos target=switch(goal){
@@ -579,7 +668,7 @@ public final class SubspaceSystem extends PersistentState {
             case 5 -> s.exit;
             default -> s.entry;
         };
-        if(goal==1 && broken(world,s.entry,s.exit) || goal==5 && broken(world,s.exit,s.entry)
+        if((goal==1 || goal==5) && SubspaceGate.inspect(world,s.entry,s.exit,s.gateKey)==SubspaceGate.Status.BROKEN
                 || goal==2 && WorldAccess.of(world).readIfLoaded(target).filter(b->!b.isOf(ModBlocks.SUBSPACE_ENERGY)).isPresent()
                 || goal==4 && WorldAccess.of(world).readIfLoaded(target).filter(b->!b.isOf(ModBlocks.SUBSPACE_VAULT)).isPresent())goal=7;
         return new SubspaceSync.View(true,entered,energy,won,claimed,returned,target,goal);

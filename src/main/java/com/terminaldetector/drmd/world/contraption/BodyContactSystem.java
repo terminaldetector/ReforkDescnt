@@ -107,7 +107,15 @@ public final class BodyContactSystem {
                 coupled.put(link.a().body(),a.body);coupled.put(link.b().body(),b.body);
                 passive.put(link.id(),BodyJointConstraint.velocityOnly(proxies.get(a),proxies.get(b),link.bind(a.body,b.body),.05));
             }
-            for(int pass=0;pass<32;pass++){for(var constraint:constraints)constraint.solve();for(var constraint:passive.values())constraint.solve();}
+            for (var frame : participants) if (frame.dynamic && joints.worldBearing(frame.body.getUuid())!=null)
+                coupled.put(frame.body.getUuid(),frame.body);
+            var fixed=BodyJointSystem.passiveMounts(world,joints,coupled.values());
+            for(int pass=0;pass<32;pass++){
+                for(var constraint:constraints)constraint.solve();
+                for(var constraint:passive.values())constraint.solve();
+                if (!fixed.isEmpty()) for(var constraint:fixed.values())constraint.solve();
+            }
+            BodyJointSystem.releaseBroken(joints,fixed);
             for(var entry:passive.entrySet())if(entry.getValue().broken())joints.remove(entry.getKey());
             for(var touch:touching){var pair=new Pair(touch.a.id(),touch.b.id());
                 // Curved, torque-free trajectories can immediately close the same resolved

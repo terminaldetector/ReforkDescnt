@@ -8,11 +8,12 @@ import net.minecraft.entity.EntityType;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.nbt.NbtCompound;
 import com.terminaldetector.drmd.entity.RagdollEntity;
+import com.terminaldetector.drmd.entity.model.TripodWreckRig;
+import com.terminaldetector.drmd.physics.GravyPhysics;
 import net.minecraft.entity.LivingEntity;
 import com.terminaldetector.drmd.ai.HostileEnvironment;
 import net.minecraft.entity.ai.goal.Goal;
 import net.minecraft.entity.ai.goal.LookAtEntityGoal;
-import net.minecraft.entity.ai.goal.WanderAroundFarGoal;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.data.DataTracker;
@@ -60,19 +61,56 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
     }
     private static final TrackedData<Integer> CLASS=tracker(), CONTACTS=tracker(), DAMAGE=tracker();
     private static final java.util.List<TrackedData<Integer>> FOOT=java.util.List.of(tracker(),tracker(),tracker());
+    // Tangent-plane coordinates relative to each neutral socket, two signed 8.8 values.
+    private static final java.util.List<TrackedData<Integer>> STRIDE=java.util.List.of(tracker(),tracker(),tracker());
+    private final TripodGait gait=new TripodGait();
+    private final Vec3d[] oldFeet=new Vec3d[3],newFeet=new Vec3d[3];
     private static final TrackedData<Boolean> STOWED=DataTracker.registerData(TripodEntity.class,TrackedDataHandlerRegistry.BOOLEAN);
     private boolean deploying;
     private int unsupportedTicks;
     private static final TrackedData<Integer> ENGINES=tracker();
     private static final TrackedData<Boolean> LIFT=DataTracker.registerData(TripodEntity.class,TrackedDataHandlerRegistry.BOOLEAN);
+    private static final TrackedData<Integer> DETACHED=tracker();
+    // A reservation is deliberately transient. Only a successful entity join
+    // commits DETACHED; a disabled attached pair remains part of the walker.
+    private int separating=-1;
+    private boolean claimed;
     private double hoverY=Double.NaN;
+    private Vec3d hoverAxis;
     public boolean underThrust(){return dataTracker.get(LIFT);}
-    public float engineWear(int side){return ((dataTracker.get(ENGINES) >>> (side<0?0:8))&255)/255f;}
+    /** Each frame has a pair of exposed modules. The upper byte is the common optical mast. */
+    public float moduleWear(int side){return ((dataTracker.get(ENGINES) >>> (side<0?0:side>0?8:16))&255)/255f;}
+    public float engineWear(int side){return tripodClass()==TripodClass.FLYING?moduleWear(side):0;}
+    private void damageModule(int side,float amount,Vec3d point){
+        float before=moduleWear(side);
+        if(before>=1)return;
+        float capacity=side==0?(float)tripodClass().health*.145f:
+            tripodClass()==TripodClass.FLYING?85f:(float)tripodClass().health*.22f;
+        int wear=Math.min(255,Math.max(Math.round(before*255)+1,Math.round(255*(before+amount/capacity))));
+        int shift=side<0?0:side>0?8:16;
+        dataTracker.set(ENGINES,(dataTracker.get(ENGINES)&~(255<<shift))|(wear<<shift));
+        if(side==0){
+            // The backup array only acquires contacts close to the chassis.
+            if(wear==255&&getTarget()!=null&&distanceTo(getTarget())>tripodClass().standoff)setTarget(null);
+        }else if(tripodClass()==TripodClass.MEDIUM){
+            armor=Math.max(0,armor-(wear/255f-before)*armorMax*.35f);
+        }
+        updateMobility();
+        if(wear==255&&getWorld() instanceof ServerWorld sw){
+            sw.spawnParticles(ParticleTypes.ELECTRIC_SPARK,point.x,point.y,point.z,8,.16,.16,.16,.04);
+            sw.playSound(null,point.x,point.y,point.z,SoundEvents.BLOCK_ANVIL_LAND,SoundCategory.HOSTILE,.65f,1.35f);
+        }
+    }
+    @Override public void setTarget(LivingEntity target){
+        if(target!=null&&dataTracker!=null&&moduleWear(0)>=1&&distanceTo(target)>tripodClass().standoff)target=null;
+        super.setTarget(target);
+    }
     private void updateFlight(){
+        if(GravyPhysics.controls(this))return;
         boolean flying=tripodClass()==TripodClass.FLYING;
         boolean left=engineWear(-1)<1,right=engineWear(1)<1;
         boolean lift=flying&&isAlive()&&!isStowed()&&!deploying&&!hasVehicle()&&!isAiDisabled()
-            &&!ActorFrames.active(this)&&!isTouchingWater()&&!isInLava()&&(left&&right||left!=right&&underThrust()&&!isOnGround());
+            &&!isTouchingWater()&&!isInLava()&&(left&&right||left!=right&&underThrust()&&!isOnGround());
         if(lift!=underThrust()){
             dataTracker.set(LIFT,lift);
             setNoGravity(lift);
@@ -80,31 +118,42 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
         }
         if(!lift)return;
         getNavigation().stop();
-        if(!Double.isFinite(hoverY))hoverY=getY()+4;
+        // The hover setpoint is measured along the active gravity normal.
+        // Rebase it on a frame change so wall and ceiling transitions do not
+        // inherit a world-Y altitude or accelerate across the map.
+        Vec3d up=TripodSupport.up(this);
+        double altitude=getPos().dotProduct(up);
+        if(!Double.isFinite(hoverY))hoverY=altitude+4;
+        else if(hoverAxis!=null&&hoverAxis.squaredDistanceTo(up)>1e-10)
+            hoverY=altitude+Math.clamp(hoverY-getPos().dotProduct(hoverAxis),-4,4);
+        hoverAxis=up;
         Vec3d goal=Vec3d.ZERO;
         var enemy=getTarget();
+        double authority=1-.29*(engineWear(-1)+engineWear(1));
         if(left&&right&&enemy!=null&&enemy.isAlive()){
-            Vec3d d=enemy.getPos().subtract(getPos());
-            var flat=new Vec3d(d.x,0,d.z);
+            var flat=ActorFrames.tangent(this,enemy.getPos().subtract(getPos()));
             double distance=flat.length();
-            var along=distance>.001?flat.normalize():new Vec3d(1,0,0);
+            var along=distance>.001?flat.normalize():ActorFrameMath.toWorld(new Vec3d(1,0,0),up);
             double closing=Math.clamp((distance-tripodClass().standoff)*.045,-.32,.42);
             double side=((getId()&1)==0?1:-1)*.18;
-            goal=along.multiply(closing).add(-along.z*side,0,along.x*side);
-            hoverY=enemy.getY()+7;
+            goal=along.multiply(closing).add(along.crossProduct(up).multiply(side)).multiply(authority);
+            hoverY=enemy.getPos().dotProduct(up)+7;
         }
-        if(horizontalCollision)hoverY=Math.max(hoverY,getY()+2);
-        double climb=left&&right?Math.clamp((hoverY-getY())*.12,-.36,.32):-.24;
-        goal=goal.add(0,climb,0);
-        // Keep external impulses, brake gradually. The native living move resolves terrain.
+        if(horizontalCollision&&Math.abs(up.y)>.9)hoverY=Math.max(hoverY,altitude+2);
+        double climb=left&&right?Math.clamp((hoverY-altitude)*.12,-.36,.32)*authority:-.24;
+        goal=goal.add(up.multiply(climb));
         var correction=goal.subtract(getVelocity()).multiply(.32);
+        if(ActorFrames.active(this)){
+            var field=com.terminaldetector.drmd.world.gravity.GravityFields.sample(getWorld(),getPos());
+            if(field!=null)correction=correction.add(up.multiply(Math.min(.08,.06*field.strength())));
+        }
         if(correction.lengthSquared()>.0121)correction=correction.normalize().multiply(.11);
-        if(ActorFrames.canOccupy(this,getPos().add(getVelocity()).add(correction),ActorFrameMath.WORLD_UP)){
+        if(ActorFrames.canOccupy(this,getPos().add(getVelocity()).add(correction),up)){
             addVelocity(correction);
         } else {
-            addVelocity(getVelocity().multiply(-.25,0,-.25));
-            if(left&&right&&climb>=0&&ActorFrames.canOccupy(this,getPos().add(0,.35,0),ActorFrameMath.WORLD_UP))
-                addVelocity(0,.06,0);
+            addVelocity(ActorFrames.tangent(this,getVelocity()).multiply(-.25));
+            if(left&&right&&climb>=0&&ActorFrames.canOccupy(this,getPos().add(up.multiply(.35)),up))
+                addVelocity(up.multiply(.06));
         }
         fallDistance=0;
     }
@@ -113,19 +162,80 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
     public boolean isStowed(){return dataTracker!=null&&dataTracker.get(STOWED);}
     public void setStowed(boolean value){dataTracker.set(STOWED,value);}
     public int supportMask(){return dataTracker.get(CONTACTS);}
-    public float legDamage(int i){return ((dataTracker.get(DAMAGE) >>> (8*i))&255)/255f;}
+    public int detachedLegMask(){return dataTracker.get(DETACHED);}
+    public boolean legDetached(int leg){return (detachedLegMask()&1<<leg)!=0;}
+    public float legDamage(int i){return legDetached(i)?1:((dataTracker.get(DAMAGE) >>> (8*i))&255)/255f;}
+    public boolean separatingLeg(int i){
+        return i>=0&&i<3&&separating==i&&!legDetached(i)&&!isStowed()&&!hasVehicle()&&isAlive()&&!isRemoved();
+    }
+    public boolean claimLegRelease(int i){
+        if(claimed||!separatingLeg(i))return false;
+        claimed=true;
+        return true;
+    }
+
+    private RagdollEntity separateLeg(int i){
+        if(separating!=-1||legDetached(i)||isStowed()||hasVehicle())return null;
+        separating=i;
+        try{
+            var velocity=getVelocity();
+            var fragment=RagdollEntity.separateTripodLeg(this,i);
+            if(fragment==null)return null;
+            dataTracker.set(DETACHED,detachedLegMask()|1<<i);
+            dataTracker.set(CONTACTS,supportMask()&~(1<<i));
+            // Linear momentum is partitioned, including the tangential component
+            // inherited by the departing pair. The hull retains external impulses.
+            addVelocity(velocity.subtract(fragment.getVelocity()).multiply(fragment.physicsMass()/physicsMass()));
+            velocityModified=true;
+            GravyPhysics.updateTripodGrip(this,null);
+            return fragment;
+        }finally{
+            separating=-1;claimed=false;
+        }
+    }
     public float footOffset(int i){return (short)(int)dataTracker.get(FOOT.get(i))/256f;}
+    private Vec3d relativeFoot(int i){
+        int xz=dataTracker.get(STRIDE.get(i));
+        return new Vec3d((short)xz/256.,footOffset(i),(short)(xz>>>16)/256.);
+    }
+    private void cacheFeet(){
+        for(int i=0;i<3;i++){
+            var next=relativeFoot(i);
+            oldFeet[i]=newFeet[i]==null?next:newFeet[i];newFeet[i]=next;
+        }
+    }
+    Vec3d footTravel(int i,float fraction){
+        if(!getWorld().isClient||newFeet[i]==null)return relativeFoot(i);
+        return oldFeet[i].lerp(newFeet[i],Math.clamp(fraction,0f,1f));
+    }
     public Vec3d supportNormal(int i){
         int packed=dataTracker.get(FOOT.get(i));
         double x=(byte)(packed>>>16)/127.,z=(byte)(packed>>>24)/127.;
         Vec3d normal=new Vec3d(x,Math.sqrt(Math.max(0,1-x*x-z*z)),z).normalize();
         return ActorFrameMath.toWorld(normal,TripodSupport.up(this));
     }
+    /** Move the sprung chassis without displacing its feet. A foot in flight
+     * cannot tilt the hull towards its clearance arc. */
+    public float heave(float fraction){
+        if(isStowed()||underThrust()||supportMask()==0)return 0;
+        double average=0;int count=0;
+        for(int i=0;i<3;i++)if((supportMask()&1<<i)!=0){
+            average+=footTravel(i,fraction).y;count++;
+        }
+        double sag=(3-count)*1.35+legDamage(0)+legDamage(1)+legDamage(2);
+        return (float)Math.clamp(average/count*55/getHeight()-sag,-8,4);
+    }
+    private double bearing(int i){
+        if((supportMask()&1<<i)!=0)return footOffset(i);
+        int n=0;double h=0;
+        for(int j=0;j<3;j++)if((supportMask()&1<<j)!=0){h+=footOffset(j);n++;}
+        return n==0?0:h/n;
+    }
     public float tiltX(){
-        return (float)Math.clamp((.5*(footOffset(1)+footOffset(2))-footOffset(0))/(1.5*tripodClass().footRadius()),-.32,.32);
+        return (float)Math.clamp((.5*(bearing(1)+bearing(2))-bearing(0))/(1.5*tripodClass().footRadius()),-.32,.32);
     }
     public float tiltZ(){
-        return (float)Math.clamp((footOffset(2)-footOffset(1))/(Math.sqrt(3)*tripodClass().footRadius()),-.32,.32);
+        return (float)Math.clamp((bearing(2)-bearing(1))/(Math.sqrt(3)*tripodClass().footRadius()),-.32,.32);
     }
     @Override protected EntityDimensions getBaseDimensions(EntityPose pose) {
         var t=tripodClass();
@@ -135,6 +245,8 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
     @Override public void onTrackedDataSet(TrackedData<?> key) {
         super.onTrackedDataSet(key);
         if(key==CLASS||key==STOWED) {
+            if(gait!=null)gait.reset();
+            if(newFeet!=null)java.util.Arrays.fill(newFeet,null);
             reinitDimensions();
             setBoundingBox(calculateBoundingBox());
         }
@@ -152,33 +264,67 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
     private void updateMobility(){
         double wear=legDamage(0)+legDamage(1)+legDamage(2);
         var t=tripodClass();
-        double factor=Math.max(.08,1-.42*wear);
+        double side=moduleWear(-1)+moduleWear(1);
+        double factor=Math.max(.08,1-.42*wear-(t==TripodClass.LIGHT?.22:.065)*side);
+        boolean banks=t==TripodClass.HEAVY||t==TripodClass.COLOSSUS;
+        shieldRegenPerSec=banks?(float)(3*(1-.5*side)):3;
+        energyRegenPerSec=banks?(float)(16*(1-.36*side)):16;
         var movement=getAttributeInstance(EntityAttributes.GENERIC_MOVEMENT_SPEED);
         movement.setBaseValue(t.speed*factor);
         getAttributeInstance(EntityAttributes.GENERIC_STEP_HEIGHT).setBaseValue(t.step*factor);
     }
     private void sampleFeet(){
-        if(isStowed()||hasVehicle()){
+        if(isStowed()||hasVehicle()||GravyPhysics.controls(this)){
+            gait.reset();
+            for(var key:STRIDE)dataTracker.set(key,0);
             dataTracker.set(CONTACTS,0);
             for(var key:FOOT)dataTracker.set(key,0);
             unsupportedTicks=0;
             return;
         }
-        var sample=TripodSupport.sample(this);
-        if(!sample.known()) { dataTracker.set(CONTACTS,0);unsupportedTicks=0;return; }
+        Vec3d up=TripodSupport.up(this);
+        var sample=gait.advance(this,up);
+        if(!sample.known()) {
+            dataTracker.set(CONTACTS,0);
+            for(var key:FOOT)dataTracker.set(key,0);
+            for(var key:STRIDE)dataTracker.set(key,0);
+            unsupportedTicks=0;
+            return;
+        }
+        if(gait.braking()&&(isOnGround()||ActorFrames.active(this))){
+            getNavigation().stop();
+            setForwardSpeed(0);
+            setSidewaysSpeed(0);
+            // Resist tangential travel only, preserving fall and external impulses.
+            var brake=ActorFrames.tangent(this,getVelocity()).multiply(-.42);
+            if(brake.lengthSquared()>.01)brake=brake.normalize().multiply(.1);
+            addVelocity(brake);
+        }
         int mask=sample.mask();
-        Vec3d up=TripodSupport.up(this),lean=Vec3d.ZERO;
+        Vec3d lean=Vec3d.ZERO;
+        double yaw=Math.toRadians(bodyYaw),cos=Math.cos(yaw),sin=Math.sin(yaw);
         for(int i=0;i<3;i++){
-            if(legDamage(i)>=1)mask&=~(1<<i);
+            if(legDamage(i)>=1||gait.inStep(i))mask&=~(1<<i);
+            var delta=ActorFrameMath.toLocal(gait.point(i).subtract(TripodSupport.foot(this,i)),up);
+            int dx=(int)Math.round((cos*delta.x+sin*delta.z)*256);
+            int dz=(int)Math.round((sin*delta.x-cos*delta.z)*256);
+            dataTracker.set(STRIDE.get(i),(dx&65535)|(dz<<16));
             boolean planted=(mask & (1<<i))!=0;
-            double y=planted?sample.offset(i):underThrust()?getHeight()*.135:isOnGround()?-getHeight()*.075:0;
+            double y=gait.inStep(i)?gait.offset(i):planted?sample.offset(i):underThrust()?getHeight()*.135:isOnGround()?-getHeight()*.075:0;
             Vec3d n=planted?ActorFrameMath.toLocal(sample.normal(i),up):Vec3d.ZERO;
             int packed=((int)Math.round(y*256)&0xffff)|(((int)Math.round(n.x*127)&255)<<16)|(((int)Math.round(n.z*127)&255)<<24);
             dataTracker.set(FOOT.get(i),packed);
-            if(planted)lean=lean.add(TripodSupport.foot(this,i).subtract(getPos()).normalize());
+            if(planted)lean=lean.add(gait.point(i).subtract(getPos()).normalize());
         }
         dataTracker.set(CONTACTS,mask);
+        if(gait.landed()&&!isSilent()){
+            var at=gait.point(gait.last()).add(up.multiply(footOffset(gait.last())));
+            getWorld().playSound(null,at.x,at.y,at.z,
+                SoundEvents.ENTITY_IRON_GOLEM_STEP,SoundCategory.HOSTILE,
+                .32f+getHeight()*.02f,1.26f-getHeight()*.014f);
+        }
         int count=Integer.bitCount(mask);
+        if(count==2&&gait.inStep()){unsupportedTicks=0;return;}
         if(count==3||hasNoGravity()||deploying||(!isOnGround()&&!ActorFrames.active(this))){unsupportedTicks=0;return;}
         if(count==2) {
             unsupportedTicks=0;
@@ -197,10 +343,10 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
     }
 
     @Override public java.util.Optional<Vec3d> physicsRaycast(Vec3d a,Vec3d b){return new TripodParts(this).trace(a,b);}
-    @Override public double physicsMass(){return tripodClass().mass();}
+    @Override public double physicsMass(){return TripodWreckRig.carriedMass(tripodClass(),detachedLegMask());}
     @Override public Vec3d physicsVelocity(){return getVelocity().multiply(20);}
-    @Override public Vec3d physicsCentre(){return getPos().add(TripodSupport.up(this).multiply(.63*getHeight()));}
-    @Override public Vec3d physicsAimPoint(){return getPos().add(TripodSupport.up(this).multiply(.69*getHeight()));}
+    @Override public Vec3d physicsCentre(){return getPos().add(TripodSupport.up(this).multiply((.63+.01*heave(1))*getHeight()));}
+    @Override public Vec3d physicsAimPoint(){return getPos().add(TripodSupport.up(this).multiply((.69+.01*heave(1))*getHeight()));}
     @Override public void applyPhysicsImpulse(Vec3d point,Vec3d impulse){
         if(!getWorld().isClient&&!hasVehicle()&&Double.isFinite(impulse.lengthSquared())){
             addVelocity(impulse.multiply(.05/physicsMass()));velocityModified=true;
@@ -208,18 +354,22 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
     }
     @Override public void weaponHit(Vec3d point,Vec3d incoming,float amount){
         if(getWorld().isClient||!isAlive()||!Float.isFinite(amount)||amount<=0)return;
-        PhysicsTarget.super.weaponHit(point,incoming,amount);
         var parts=new TripodParts(this);
-        int side=parts.engineAt(point);
-        if(side!=0){
-            int shift=side<0?0:8;
-            int wear=Math.min(255,Math.round(255*(engineWear(side)+amount/85f)));
-            dataTracker.set(ENGINES,(dataTracker.get(ENGINES)&~(255<<shift))|(wear<<shift));
+        int side=parts.sideAt(point);
+        if(side!=0||parts.sensorAt(point)){
+            PhysicsTarget.super.weaponHit(point,incoming,amount);
+            damageModule(side,amount,point);
             return;
         }
         int i=parts.legAt(point);
-        if(i<0)return;
+        if(i<0){PhysicsTarget.super.weaponHit(point,incoming,amount);return;}
         int value=Math.min(255,Math.round(255*(legDamage(i)+amount/(float)(tripodClass().health*.24))));
+        // Separate from the struck pose before disabling the actuator. Only
+        // the final owner of the contact gets the impulse, including its torque.
+        var piece=value==255?separateLeg(i):null;
+        if(!isAlive()||isRemoved())return;
+        if(piece!=null)piece.weaponHit(point,incoming,amount);
+        else PhysicsTarget.super.weaponHit(point,incoming,amount);
         dataTracker.set(DAMAGE,(dataTracker.get(DAMAGE)&~(255<<(8*i))) | value<<(8*i));
         updateMobility();
     }
@@ -247,17 +397,41 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
 		builder.add(CHARGE, 0f);
         builder.add(ENGINES,0);builder.add(LIFT,false);
         builder.add(CLASS,0);builder.add(STOWED,false);
-        builder.add(CONTACTS,0);builder.add(DAMAGE,0);
+        builder.add(CONTACTS,0);builder.add(DAMAGE,0);builder.add(DETACHED,0);
         for(var key:FOOT)builder.add(key,0);
+        for(var key:STRIDE)builder.add(key,0);
 	}
 
 	@Override
 	protected void initGoals() {
 		goalSelector.add(1, new TripodBattleGoal(this));
-		goalSelector.add(6, new WanderAroundFarGoal(this, 0.7) {
-            @Override public boolean canStart() {
-                return !deploying&&!hasVehicle()&&!isStowed()&&tripodClass()==TripodClass.LIGHT&&super.canStart();
+        goalSelector.add(6, new Goal() {
+            private Vec3d destination;
+            private int until;
+            { setControls(EnumSet.of(Control.MOVE)); }
+            private boolean free() {
+                return !deploying && !hasVehicle() && !isStowed() && getTarget()==null
+                        && !GravyPhysics.controls(TripodEntity.this) && tripodClass()==TripodClass.LIGHT
+                        && (isOnGround() || ActorFrames.active(TripodEntity.this))
+                        && Integer.bitCount(supportMask())>=2;
             }
+            @Override public boolean canStart() {
+                return getRandom().nextInt(90)==0 && free();
+            }
+            @Override public void start() {
+                double angle=getRandom().nextDouble()*Math.PI*2;
+                var dir=ActorFrameMath.toWorld(new Vec3d(Math.sin(angle),0,Math.cos(angle)),
+                        TripodSupport.up(TripodEntity.this));
+                destination=getPos().add(dir.multiply(5+getRandom().nextInt(6)));
+                until=age+84;
+                getNavigation().stop();
+                nextFoothold=age;
+            }
+            @Override public boolean shouldContinue() {
+                return age<until && free() && destination.squaredDistanceTo(getPos())>1;
+            }
+            @Override public void tick() { steerWalker(destination.subtract(getPos()),.7); }
+            @Override public void stop() { stopWalking(); }
         });
 		goalSelector.add(8, new LookAtEntityGoal(this, LivingEntity.class, 24f));
 		HostileEnvironment.installTargets(this, this.targetSelector);
@@ -282,20 +456,31 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
 			deathHandled = false;
 			return;
 		}
-		wreckReplaced = RagdollEntity.spawnFromTripod(this, source) != null;
-		if (wreckReplaced) setInvisible(true);
+		var wreck=RagdollEntity.spawnFromTripod(this,source);
+        wreckReplaced=wreck!=null;
+        if(wreckReplaced){
+            setInvisible(true);
+            GravyPhysics.updateTripodGrip(this,wreck);
+        }
 	}
 
 	@Override
 	public void writeCustomDataToNbt(NbtCompound tag) {
 		super.writeCustomDataToNbt(tag);
         tag.putString("TripodClass",tripodClass().id());
+        tag.putInt("TripodModules",dataTracker.get(ENGINES));
         if(tripodClass()==TripodClass.FLYING){
-            tag.putInt("TripodEngines",dataTracker.get(ENGINES));
+            tag.putInt("TripodEngines",dataTracker.get(ENGINES)&65535);
             if(underThrust())tag.putBoolean("TripodLift",true);
-            if(Double.isFinite(hoverY))tag.putDouble("TripodHoverY",hoverY);
+            if(Double.isFinite(hoverY)){
+                tag.putDouble("TripodHoverY",hoverY);
+                if(hoverAxis!=null){
+                    tag.putDouble("TripodUpX",hoverAxis.x);tag.putDouble("TripodUpY",hoverAxis.y);tag.putDouble("TripodUpZ",hoverAxis.z);
+                }
+            }
         }
         tag.putInt("TripodLegWear",dataTracker.get(DAMAGE));
+        tag.putInt("TripodDetached",detachedLegMask());
         tag.putBoolean("TripodStowed",isStowed());
 		tag.putBoolean("tripodDeathHandled", deathHandled);
 		tag.putBoolean("tripodWreckReplaced", wreckReplaced);
@@ -306,10 +491,14 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
 		var savedClass=TripodClass.parse(tag.getString("TripodClass"));
         setTripodClass(savedClass);
         super.readCustomDataFromNbt(tag);
-        dataTracker.set(ENGINES,tag.getInt("TripodEngines")&65535);
+        dataTracker.set(ENGINES,tag.contains("TripodModules")?tag.getInt("TripodModules")&0xffffff:tag.getInt("TripodEngines")&65535);
         dataTracker.set(LIFT,tag.getBoolean("TripodLift"));
         hoverY=tag.contains("TripodHoverY")?tag.getDouble("TripodHoverY"):Double.NaN;
+        hoverAxis=ActorFrameMath.decode(tag.getDouble("TripodUpX"),tag.getDouble("TripodUpY"),tag.getDouble("TripodUpZ"));
+        if(hoverAxis.lengthSquared()<.5)hoverAxis=ActorFrameMath.WORLD_UP;
         dataTracker.set(DAMAGE,tag.getInt("TripodLegWear")&0xffffff);
+        dataTracker.set(DETACHED,tag.getInt("TripodDetached")&7);
+        gait.reset();
         setStowed(tag.getBoolean("TripodStowed"));
         updateMobility();
 		deathHandled = isDead() || tag.getBoolean("tripodDeathHandled");
@@ -324,9 +513,12 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
             if(tripodClass()==TripodClass.FLYING||underThrust())updateFlight();
         }
         super.tick();
-        if(getWorld().isClient)return;
+        if(getWorld().isClient){cacheFeet();return;}
         if(isAlive())sampleFeet();
-        if(deploying||isStowed()||hasVehicle()){chargeTimer=0;dataTracker.set(CHARGE,0f);return;}
+        if(getTarget()!=null&&moduleWear(0)>=1&&distanceTo(getTarget())>tripodClass().standoff){
+            setTarget(null);getNavigation().stop();chargeTimer=0;
+        }
+        if(deploying||isStowed()||hasVehicle()||GravyPhysics.controls(this)){chargeTimer=0;dataTracker.set(CHARGE,0f);return;}
 		if (wreckReplaced && isDead()) setInvisible(true);
 		float dt = 1f / 20f;
 		if (lanceCooldown > 0) lanceCooldown -= dt;
@@ -386,6 +578,53 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
 		}
 	}
 
+    // Even the small frame occupies a 5 x 10 x 5 volume. A vanilla land
+    // path for it queries hundreds of collision cells per candidate. Plan a
+    // single foothold instead, then let the normal mover resolve the hull.
+    private int nextFoothold, sidestep;
+    private Vec3d heading=Vec3d.ZERO;
+    private void stopWalking() {
+        heading=Vec3d.ZERO;
+        nextFoothold=age;
+        sidestep=0;
+        getNavigation().stop();
+        setForwardSpeed(0);
+        setSidewaysSpeed(0);
+    }
+
+    private void steerWalker(Vec3d wish, double speed) {
+        Vec3d forward=ActorFrames.tangent(this,wish).normalize();
+        if(forward.lengthSquared()<.5 || gait.braking()) {stopWalking();return;}
+        Vec3d up=TripodSupport.up(this);
+        if(age>=nextFoothold || heading.dotProduct(forward)<-.2) {
+            // One terrain sample per decision. On a missing or blocked
+            // foothold try the two flanks on successive decisions.
+            if(horizontalCollision && sidestep==0) sidestep=1;
+            double turn=(getId()&1)==0?1:-1;
+            Vec3d dir=sidestep==0?forward:forward.multiply(.5)
+                    .add(up.crossProduct(forward).multiply(sidestep*turn*.8660254037844386));
+            double reach=tripodClass().footRadius()+Math.min(1.25,tripodClass().step*.65);
+            var foot=TripodSupport.prospect(this,getPos().add(dir.multiply(reach)),up);
+            if(foot.normal().dotProduct(up)>=.5) {
+                heading=dir;
+                nextFoothold=age+6;
+                if(horizontalCollision) sidestep=sidestep>0?-1:1;
+                else sidestep=0;
+            } else {
+                heading=Vec3d.ZERO;
+                nextFoothold=age+3;
+                sidestep=sidestep==0?1:sidestep==1?-1:0;
+            }
+        }
+        if(heading.lengthSquared()<.5){setForwardSpeed(0);return;}
+        if(ActorFrames.active(this)) {
+            ActorFrames.driveSurface(this,heading,speed*getAttributeValue(EntityAttributes.GENERIC_MOVEMENT_SPEED)*.77);
+        } else {
+            Vec3d goal=getPos().add(heading.multiply(getWidth()+4));
+            getMoveControl().moveTo(goal.x,goal.y,goal.z,speed);
+        }
+    }
+
 	/** Hold a firing standoff, back off if crowded, lance on cooldown, stomp if underfoot. */
 	private static class TripodBattleGoal extends Goal {
 		private final TripodEntity tripod;
@@ -398,7 +637,8 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
 		@Override
 		public boolean canStart() {
 			LivingEntity t = tripod.getTarget();
-			return t != null && t.isAlive() && !tripod.isStowed() && !tripod.hasVehicle() && !tripod.deploying;
+			return t != null && t.isAlive() && !tripod.isStowed() && !tripod.hasVehicle() && !tripod.deploying
+                && !GravyPhysics.controls(tripod);
 		}
 
 		@Override
@@ -408,8 +648,8 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
 
 		@Override
 		public void stop() {
-			tripod.getNavigation().stop();
-		}
+            tripod.stopWalking();
+        }
 
 		@Override
 		public void tick() {
@@ -425,30 +665,13 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
 			FlightAttitude.steer(tripod, com.terminaldetector.drmd.world.gravity.ActorFrames.tangent(tripod,toTarget), (float)kind.turn, dt);
 			if(!com.terminaldetector.drmd.world.gravity.ActorFrames.active(tripod))tripod.getLookControl().lookAt(target, 30f, 30f);
 
-			if(tripod.underThrust())tripod.getNavigation().stop();
-            else if(com.terminaldetector.drmd.world.gravity.ActorFrames.active(tripod)) {
-				double speed=dist>standoff+3?.2:dist<standoff-4?-.18:0;
-				com.terminaldetector.drmd.world.gravity.ActorFrames.driveSurface(tripod,toTarget.multiply(Math.signum(speed)),Math.abs(speed)*tripod.getAttributeValue(EntityAttributes.GENERIC_MOVEMENT_SPEED)/.26);
-			} else if(kind!=TripodClass.LIGHT){
-                // A 29-block footprint makes the ordinary path node search disproportionately expensive.
-                if(dist>standoff+3||dist<standoff-4) {
-                    Vec3d toward=toTarget.multiply(1,0,1).normalize();
-                    double step=dist>standoff+3?1:-1;
-                    Vec3d goal=tripod.getPos().add(toward.multiply(step*(tripod.getWidth()+4)));
-                    tripod.getMoveControl().moveTo(goal.x,goal.y,goal.z,1);
-                }
-            } else if (dist > standoff + 3) {
-				tripod.getNavigation().startMovingTo(target, 1.0);
-			} else if (dist < standoff - 4) {
-				// Too close for the lance — walk backwards along the target vector.
-				Vec3d away = tripod.getPos().subtract(target.getPos());
-				if (away.lengthSquared() > 1e-6) {
-					Vec3d retreat = tripod.getPos().add(away.normalize().multiply(8));
-					tripod.getNavigation().startMovingTo(retreat.x, retreat.y, retreat.z, 0.9);
-				}
-			} else {
-				tripod.getNavigation().stop();
-			}
+            if (tripod.underThrust() || dist>=standoff-4 && dist<=standoff+3) {
+                tripod.stopWalking();
+            } else if (dist>standoff+3) {
+                tripod.steerWalker(toTarget,1);
+            } else {
+                tripod.steerWalker(toTarget.negate(),.9);
+            }
 
 			if (dist <= STOMP_RANGE) {
 				tripod.stomp();

@@ -16,13 +16,14 @@ public final class EnclaveSite {
 	public final BlockPos anchor;
 	public final EnclaveOrigin origin;
 	public final MachineAttitude attitude;
-	/** 0..3 */
+	/** Generated camps use 0..3. Deep industrial settlements reach 4. */
 	public final int techLevel;
 	/** 0..3 scarce→stocked */
 	public final int resourcePressure;
 	/** 0..3 toward outsiders */
 	public final int hostility;
 	public final String nameKey;
+	public final int districtSlot;
 
 	private EnclaveSite(
 			long seed,
@@ -34,6 +35,12 @@ public final class EnclaveSite {
 			int hostility,
 			String nameKey
 	) {
+        this(seed,anchor,origin,attitude,techLevel,resourcePressure,hostility,nameKey,-1);
+    }
+
+    private EnclaveSite(long seed,BlockPos anchor,EnclaveOrigin origin,MachineAttitude attitude,
+                        int techLevel,int resourcePressure,int hostility,String nameKey,int districtSlot) {
+        this.districtSlot=districtSlot;
 		this.seed = seed;
 		this.anchor = anchor.toImmutable();
 		this.origin = origin;
@@ -95,11 +102,25 @@ public final class EnclaveSite {
                 3,3,1,WORKSHOP);
     }
 
+    static EnclaveSite settlement(long seed,BlockPos desk,int slot) {
+        var origin=switch(slot){
+            case 0,3,5 -> EnclaveOrigin.ENGINEERS;
+            case 2,6 -> EnclaveOrigin.MINERS;
+            case 4 -> EnclaveOrigin.MILITARY;
+            default -> EnclaveOrigin.SCAVENGERS;
+        };
+        int grade=switch(slot){case 1->0; case 2->1; case 0,4->2; case 3,5->3; default->4;};
+        long local=hash(seed,slot,desk.getY());
+        return new EnclaveSite(local,desk,origin,MachineAttitude.USE,grade,slot==1?1:2,
+                slot==4?2:1,"enclave.drmd."+origin.id+"."+Math.floorMod(local,4),slot);
+    }
+
     boolean isWorkshop(){return WORKSHOP.equals(nameKey);}
 
     public NbtCompound save() {
 		NbtCompound tag = new NbtCompound();
 		tag.putLong("seed", seed);
+        if(districtSlot>=0)tag.putInt("district",districtSlot);
 		tag.putInt("x", anchor.getX());
 		tag.putInt("y", anchor.getY());
 		tag.putInt("z", anchor.getZ());
@@ -121,7 +142,8 @@ public final class EnclaveSite {
 				tag.getInt("tech"),
 				tag.getInt("res"),
 				tag.getInt("host"),
-				tag.getString("name")
+				tag.getString("name"),
+                tag.contains("district") && tag.getInt("district")>=0 && tag.getInt("district")<=6 ? tag.getInt("district"):-1
 		);
 	}
 

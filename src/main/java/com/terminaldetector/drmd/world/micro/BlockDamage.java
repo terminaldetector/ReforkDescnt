@@ -4,11 +4,10 @@ import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import net.minecraft.block.BlockState;
-import net.minecraft.particle.BlockStateParticleEffect;
-import net.minecraft.particle.ParticleTypes;
+import com.terminaldetector.drmd.hyrender.core.FractureVolume;
+import net.minecraft.state.property.Properties;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.server.world.ServerWorld;
-import net.minecraft.sound.SoundCategory;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 
@@ -61,14 +60,13 @@ public final class BlockDamage {
 		var carved = world.getBlockEntity(pos) instanceof CarvedBlockEntity existing ? existing : null;
 		if (carved != null && carved.thermalReadOnly()) return HitResult.UNCHANGED;
 		long before = carved != null ? carved.mask() : MicroGrid.FULL;
-		double radius = radiusFor(state, world, pos, damage);
+		var material = sourceOf(world,pos,state);
+		double radius = radiusFor(material, world, pos, damage);
 		if (radius <= 0) return HitResult.UNCHANGED;
 
 		long after;
 		if (strokeEnd == null) {
-			after = MicroGrid.carve(before, impact.x - pos.getX(), impact.y - pos.getY(), impact.z - pos.getZ(), radius);
-			// A repeated point hit deepens the hole if its initial cells are already gone.
-			if (after == before) after = MicroGrid.carve(before, 0.5, 0.5, 0.5, radius * 0.6);
+            after = chip(before, material, impact.x-pos.getX(), impact.y-pos.getY(), impact.z-pos.getZ(), radius, true);
 		} else {
 			after = before & ~MicroGrid.build((x,y,z) -> ThermalBore.distanceTo(
 					pos.getX() + (x+.5) * MicroGrid.CELL_SIZE, pos.getY() + (y+.5) * MicroGrid.CELL_SIZE,
@@ -78,13 +76,15 @@ public final class BlockDamage {
 		if (after == before) return HitResult.UNCHANGED;
 
 		if (MicroGrid.isEmpty(after)) {
-			destroy(world, pos, sourceOf(world, pos, state));
-			return HitResult.DESTROYED;
+            if (!world.breakBlock(pos, false)) return HitResult.UNCHANGED;
+            world.setBlockBreakingInfo(breakerId(pos), pos, -1);
+            FractureEffects.destroyed(world,pos,material);
+            com.terminaldetector.drmd.world.store.SurfaceIngest.onGroundChanged(world, pos);
+            return HitResult.DESTROYED;
 		}
 
 		if (!applyShape(world, pos, state, after)) return HitResult.UNCHANGED;
-		var stage = MicroGrid.stage(after);
-		if (stage != MicroGrid.stage(before)) announceStage(world, pos, sourceOf(world, pos, state), stage);
+        // CarvedDebris emits bounded client particles from the actual removed bits.
 		return HitResult.CARVED;
 	}
 
@@ -133,8 +133,9 @@ public final class BlockDamage {
 		if (damage <= 0) return false;
 		Vec3d toward = centre.subtract(Vec3d.ofCenter(pos)).normalize().multiply(.45);
 		long before = world.getBlockEntity(pos) instanceof CarvedBlockEntity c ? c.mask() : MicroGrid.FULL;
-		double radius = radiusFor(state,world,pos,damage);
-		long after = MicroGrid.carve(before, .5+toward.x, .5+toward.y, .5+toward.z, radius);
+		var material = sourceOf(world,pos,state);
+		double radius = radiusFor(material,world,pos,damage);
+		long after = chip(before,material,.5+toward.x,.5+toward.y,.5+toward.z,radius,false);
 		if (after == before || MicroGrid.isEmpty(after)) return false;
 		if (!applyShape(world,pos,state,after)) return false;
 		return true;
@@ -214,9 +215,7 @@ public final class BlockDamage {
 	 * and clamped so nothing short of a blast can swallow a whole block in one shot — the point of
 	 * the ladder is that walls come apart visibly rather than blinking out.
 	 */
-	private static double radiusFor(BlockState state, ServerWorld world, BlockPos pos, float damage) {
-		// A carved shell is soft by itself; what resists is the material it is standing in for.
-		BlockState material = sourceOf(world, pos, state);
+	private static double radiusFor(BlockState material, ServerWorld world, BlockPos pos, float damage) {
 		float hardness = Math.max(0.2f, material.getHardness(world, pos));
 		double resistance = Math.min(hardness, TOUGH) * CarvedBlock.materialProfile(material).resistance();
 		double cells = damage / (DAMAGE_PER_CELL * resistance);
@@ -226,37 +225,14 @@ public final class BlockDamage {
 		return Math.min(0.75, Math.max(0.30, radiusCells * MicroGrid.CELL_SIZE * 2.0));
 	}
 
-	private static void destroy(ServerWorld world, BlockPos pos, BlockState state) {
-		world.setBlockBreakingInfo(breakerId(pos), pos, -1);
-		world.breakBlock(pos, false);
-		world.spawnParticles(new BlockStateParticleEffect(ParticleTypes.BLOCK, state),
-				pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, 24, 0.3, 0.3, 0.3, 0.05);
-		world.spawnParticles(ParticleTypes.ASH,
-				pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, 10, 0.35, 0.35, 0.35, 0.02);
-		world.playSound(null, pos, state.getSoundGroup().getBreakSound(),
-				SoundCategory.BLOCKS, 0.7f, 0.9f);
-		// The ground changed shape, so the horizon's memory of it is stale.
-		com.terminaldetector.drmd.world.store.SurfaceIngest.onGroundChanged(world, pos);
-	}
-
-	/** A puff at each rung of the ladder, so the stage a wall is at is readable while shooting it. */
-	private static void announceStage(ServerWorld world, BlockPos pos, BlockState state,
-									  MicroGrid.Stage stage) {
-		int count = switch (stage) {
-			case CHIPPED -> 3;
-			case HALVED -> 6;
-			case CRITICAL -> 10;
-			case DEBRIS -> 16;
-			default -> 0;
-		};
-		if (count == 0) return;
-		world.spawnParticles(new BlockStateParticleEffect(ParticleTypes.BLOCK, state),
-				pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, count, 0.25, 0.25, 0.25, 0.02);
-		if (stage == MicroGrid.Stage.DEBRIS) {
-			world.spawnParticles(ParticleTypes.ASH,
-					pos.getX() + 0.5, pos.getY() + 0.6, pos.getZ() + 0.5, 6, 0.2, 0.2, 0.2, 0.01);
-		}
-	}
+    private static long chip(long mask,BlockState source,double x,double y,double z,double radius,boolean deepen) {
+        var grain=source.contains(Properties.AXIS) ? switch(source.get(Properties.AXIS)) {
+            case X -> FractureVolume.Grain.X;
+            case Y -> FractureVolume.Grain.Y;
+            case Z -> FractureVolume.Grain.Z;
+        } : FractureVolume.Grain.X;
+        return FractureVolume.chip(mask,CarvedBlock.materialProfile(source),grain,x,y,z,radius,deepen);
+    }
 
 	/**
 	 * A stable id per position for the crack overlay.
@@ -267,6 +243,7 @@ public final class BlockDamage {
 	 */
 	private static int breakerId(BlockPos pos) {
 		// Negative, to stay clear of real entity ids.
-		return -(Math.abs((int) (pos.asLong() * 0x9E3779B1L >>> 33)) % 1_000_000) - 1;
+		int mixed=pos.getX()*73856093 ^ pos.getY()*19349663 ^ pos.getZ()*83492791;
+        return mixed | Integer.MIN_VALUE;
 	}
 }

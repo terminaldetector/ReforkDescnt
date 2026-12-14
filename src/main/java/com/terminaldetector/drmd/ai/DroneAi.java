@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.ai;
 
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.entity.DroneEntity;
+import com.terminaldetector.drmd.world.mega.SkyUfoEscorts.Assignment;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.ai.goal.Goal;
 import net.minecraft.util.math.MathHelper;
@@ -86,14 +87,20 @@ public final class DroneAi {
                 supportWorld=world;supportPortalFrame=drone.portalFrameRevision();supportPatient=null;supportScanAt=now;}
             var entity=supportPatient==null?null:world.getEntity(supportPatient);
             var escort=drone.ufoEscort();
-            double range=DescentMod.su(500);
+            double range=escort==null?DescentMod.su(500):Assignment.SERVICE_RANGE;
             DroneEntity patient=entity instanceof DroneEntity ally&&DroneSwarmAi.validSupportAlly(drone,ally,range)
                 &&(escort==null||escort.mayService(ally))
-                &&ally.serviceCondition(drone)<.85f?ally:null;
+                &&(ally.serviceCondition(drone)<.85f||escort!=null&&drone.serviceStock()>0
+                    &&ally.moduleState()!=0&&drone.squaredDistanceTo(ally)<36)?ally:null;
+            // Finish the current strip at contact. Otherwise the dispatch threshold
+            // strands the final 6/48 damage points on an already docked machine.
+            if(escort!=null&&patient!=null&&patient.moduleState()!=0&&drone.serviceStock()>0
+                &&drone.squaredDistanceTo(patient)<36)return patient;
             if(patient==null)supportPatient=null;
             if(now<supportScanAt)return patient;
             supportScanAt=now+5;patient=escort==null?DroneSwarmAi.mostDamagedAlly(drone,range):escort.injuredWingman(drone,range);
-            if(patient==null||patient.serviceCondition(drone)>=.85f){supportPatient=null;return null;}
+            if(patient==null||patient.serviceCondition(drone)>=.85f
+                ||escort!=null&&!DroneSwarmAi.validSupportAlly(drone,patient,range)){supportPatient=null;return null;}
             supportPatient=patient.getUuid();return patient;
         }
 
@@ -105,6 +112,16 @@ public final class DroneAi {
             }
 			LivingEntity target = drone.getTarget();
 			var escort = drone.ufoEscort();
+            // Approach only an active technician with material for this repair.
+            if(escort!=null&&(drone.moduleState()!=0||drone.getHealth()<drone.getMaxHealth()*.5f)){
+                var tender=escort.requestService(drone);
+                if(tender!=null&&DroneSwarmAi.validSupportAlly(drone,tender,
+                        Assignment.SERVICE_RANGE)){
+                    drone.setTarget(null);
+                    tickEscortStation(rendezvous(tender));
+                    return;
+                }
+            }
 			if (escort != null && !escort.engages(drone, target)) {
 				if (target != null) drone.setTarget(null);
 				if (!escort.canSupport(drone) || !quietSupportAvailable()) {
@@ -189,14 +206,29 @@ public final class DroneAi {
 			}
 		}
 
+        private Vec3d rendezvous(DroneEntity ally){
+            var station=ally.physicsCentre().subtract(0,drone.getHeight()*.5,0);
+            var towards=station.subtract(drone.getPos());
+            if(towards.lengthSquared()<16&&FlightRouteSpace.clearSight(drone,drone.getEyePos(),ally.physicsCentre(),8)){
+                // Park outside the ally's physical envelope, even while banking.
+                double space=towards.length();
+                if(space>1.e-5)station=station.subtract(towards.multiply(2.6/space));
+                else station=station.add(0,2.6,0);
+            }
+            return station;
+        }
+
 		private void tickEscortStation(Vec3d station) {
 			var delta = station.subtract(drone.getPos());
 			var velocity = Vec3d.ZERO;
 			if (delta.lengthSquared() > .25) {
 				double speed = DescentMod.su(drone.getRole().speed)*drone.thrustFactor() / 20;
-				var desired = delta.normalize().multiply(Math.min(speed, delta.length() * .25));
+                double approach=drone.ufoEscort()==null?.25:.14;
+				var desired = delta.normalize().multiply(Math.min(speed, delta.length() * approach));
 				velocity = navigation.quietSupport(drone.steerFlightVelocity(desired), station);
 				alignAttitude(drone, velocity, desired, 1f / 20);
+            } else if(drone.ufoEscort()!=null&&drone.getVelocity().lengthSquared()>.0001){
+                velocity=navigation.quietSupport(drone.steerFlightVelocity(Vec3d.ZERO),station);
 			} else {
 				navigation.stop();
 			}
@@ -261,36 +293,35 @@ public final class DroneAi {
 
 		private void tickSupport(Vec3d pos, Vec3d tpos, Vec3d toTarget, double dist,
 								 LivingEntity target, float dt) {
-			DroneEntity ally = supportPatient();
-			float worst = ally == null ? 1f : ally.serviceCondition(drone);
-			Vec3d desire;
-			if (ally != null && worst < 0.85f) {
-				desire = ally.getPos().subtract(pos);
-				if (desire.lengthSquared() > 1e-4) desire = desire.normalize();
-				if (pos.distanceTo(ally.getPos()) < 6
+            DroneEntity ally=supportPatient();
+            if(ally!=null){
+                if(pos.squaredDistanceTo(ally.getPos())<36
                     &&DroneSwarmAi.validSupportAlly(drone,ally,DescentMod.su(500))
-                    &&FlightRouteSpace.clearSight(drone,drone.getEyePos(),ally.getBoundingBox().getCenter(),16)) {
-					drone.service(ally);
-				}
-			} else {
-                if(target==null){
-                    if(recovery!=null&&recovery.available(drone))tickEscortStation(recovery.destination(drone));
-                    else navigation.stop();
-                    return;
+                    &&FlightRouteSpace.clearSight(drone,drone.getEyePos(),ally.getBoundingBox().getCenter(),16)){
+                    drone.service(ally);
                 }
-				// Keep clear of the threat, orbit the flock.
-				desire = pos.subtract(tpos);
-				if (desire.lengthSquared() < 1e-4) desire = new Vec3d(0, 1, 0);
-				// Enemy attraction would cancel this retreat and turn tiny rounding residue into a dive.
-                desire = desire.normalize().add(DroneSwarmAi.compute(drone, null));
-				if (desire.lengthSquared() > 1e-6) desire = desire.normalize();
-			}
-			double maxSpd = DescentMod.su(drone.getRole().speed)*drone.thrustFactor();
-			var requested=drone.steerFlightVelocity(desire.multiply(maxSpd/20.0));
-            var aim=ally!=null&&worst<.85f?ally.getBoundingBox().getCenter():pos.add(desire.multiply(16));
-            drone.setVelocity(target==null?navigation.quietSupport(requested,aim):navigation.steer(requested,aim));
-			drone.velocityModified = true;
-			alignAttitude(drone, drone.getVelocity(), desire, dt);
+            }else if(target==null){
+                if(recovery!=null&&recovery.available(drone))tickEscortStation(recovery.destination(drone));
+                else navigation.stop();
+                return;
+            }
+            if(drone.ufoEscort()!=null){
+                tickEscortStation(ally!=null?rendezvous(ally):drone.ufoEscort().flightStation(drone));
+            }else{
+                Vec3d desire;
+                if(ally!=null)desire=ally.getPos().subtract(pos).normalize();
+                else {
+                    desire=pos.subtract(tpos);
+                    if(desire.lengthSquared()<1e-4)desire=new Vec3d(0,1,0);
+                    desire=desire.normalize().add(DroneSwarmAi.compute(drone,null)).normalize();
+                }
+                double maxSpd=DescentMod.su(drone.getRole().speed)*drone.thrustFactor();
+                var requested=drone.steerFlightVelocity(desire.multiply(maxSpd/20.0));
+                var aim=ally!=null?ally.getBoundingBox().getCenter():pos.add(desire.multiply(16));
+                drone.setVelocity(target==null?navigation.quietSupport(requested,aim):navigation.steer(requested,aim));
+                drone.velocityModified=true;
+                alignAttitude(drone,drone.getVelocity(),desire,dt);
+            }
 			// Support still snipes if something is already on them.
 			if (target!=null&&dist < DescentMod.su(900) && drone.weaponRole().weaponDamage > 0) {
 				DroneSquadCoordinator.attack(drone, target);
@@ -314,7 +345,7 @@ public final class DroneAi {
 			Vec3d desire = nearestCoverDirection(pos, away);
 			// Fear beats the patrol speed a role cruises at — this is the one moment a drone is
 			// trying to survive rather than hold a formation.
-			double maxSpd = DescentMod.su(drone.getRole().speed) * 1.15;
+			double maxSpd = DescentMod.su(drone.getRole().speed) * 1.15 * (drone.ufoEscort()==null?1:drone.thrustFactor());
 			Vec3d vel = navigation.steer(drone.steerFlightVelocity(desire.multiply(maxSpd / 20.0)),pos.add(desire.multiply(16)));
 			drone.setVelocity(vel);
 			drone.velocityModified = true;
@@ -352,6 +383,7 @@ public final class DroneAi {
 			if (vel.lengthSquared() < 1e-6) return;
 			FlightAttitude.steer(drone, vel, 9f, dt);
 			float bank = FlightAttitude.bankTarget(vel, desire, 55f);
+            if(drone.ufoEscort()!=null)bank+=drone.ufoEscort().trim(drone.moduleState());
 			drone.setFlightRoll(FlightAttitude.approachAngle(drone.getFlightRoll(), bank, 6f, dt));
 		}
 	}

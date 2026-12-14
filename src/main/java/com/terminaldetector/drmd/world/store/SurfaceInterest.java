@@ -12,10 +12,14 @@ final class SurfaceInterest {
     private final LinkedHashSet<Long> revisions = new LinkedHashSet<>();
     private int cursor;
     private int lastX, lastZ;
-    private boolean located;
+    private boolean located, watchesEarth;
     private int forwardX, forwardZ;
     private static final int MAX_PROBES = 24;
     private static final int[][] APRON = apron();
+
+    boolean hasRevisions() { return !revisions.isEmpty(); }
+
+    void watchEarth(boolean active) { watchesEarth = active; }
 
     void changed(long key) {
         revisions.add(key);
@@ -45,8 +49,9 @@ final class SurfaceInterest {
         for (int i = 0; i < tries; i++) {
             long key = revisions.removeFirst();
             int l = SectionKey.level(key);
-            if (Math.abs(SectionKey.sectionX(key) - SectionKey.sectionOf(lastX, l)) > reach(l)
-                    || Math.abs(SectionKey.sectionZ(key) - SectionKey.sectionOf(lastZ, l)) > reach(l)) continue;
+            if (!(watchesEarth && EarthSurfaceWindow.contains(key))
+                    && (Math.abs(SectionKey.sectionX(key) - SectionKey.sectionOf(lastX, l)) > reach(l)
+                    || Math.abs(SectionKey.sectionZ(key) - SectionKey.sectionOf(lastZ, l)) > reach(l))) continue;
             if (send.test(key)) return true;
             revisions.add(key);
         }

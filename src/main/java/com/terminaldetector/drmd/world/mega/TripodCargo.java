@@ -71,7 +71,7 @@ public final class TripodCargo {
         var body=ship.physics();
         dryMass=body.mass();dryInertia=body.inertia();
         var spin=body.angularVelocity();
-        double m=mob.tripodClass().mass();
+        double m=mob.physicsMass();
         var r=new Vec3(SOCKET.x,SOCKET.y-mob.getHeight()/2,SOCKET.z).minus(ship.localCentre());
         double w=mob.getWidth(),h=mob.getHeight(),side=(w*w+h*h)/12;
         var tensor=D6Mat3.diagonal(side+r.lengthSquared(),w*w/6+r.lengthSquared(),side+r.lengthSquared())

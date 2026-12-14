@@ -165,9 +165,15 @@ public final class SurfaceIngest {
 
 	/** Chunk load: sample it into level 0. */
 	public static void onChunkLoad(ServerWorld world, WorldChunk chunk) {
+        measure(world, chunk);
+    }
+
+    /** True only after publishing a resolved survey, including confirmed empty ground.
+     * A loaded XZ column can still be missing the edited winning cube. */
+    private static boolean measure(ServerWorld world, WorldChunk chunk) {
 		SurfaceStore live = store;
-		if (live == null) return;
-		if (world.getRegistryKey() != World.OVERWORLD) return;
+		if (live == null) return false;
+		if (world.getRegistryKey() != World.OVERWORLD) return false;
 
 		int baseX = chunk.getPos().getStartX();
 		int baseZ = chunk.getPos().getStartZ();
@@ -190,12 +196,10 @@ public final class SurfaceIngest {
 				int z = baseZ + sz;
 				int y = chunk.sampleHeightmap(Heightmap.Type.WORLD_SURFACE, x, z);
 				if (lunar && y >= LunarTerrain.BASE_Y) {
-					ingestEarthGround(world, chunk, live, LunarTerrain.GROUND_MAX_Y);
-					return;
+					return ingestEarthGround(world, chunk, live, LunarTerrain.GROUND_MAX_Y);
 				}
 				if (continuum && y >= ContinuumTerrain.SURFACE_LIMIT_Y) {
-					ingestEarthGround(world, chunk, live, ContinuumTerrain.SURFACE_LIMIT_Y);
-					return;
+					return ingestEarthGround(world, chunk, live, ContinuumTerrain.SURFACE_LIMIT_Y);
 				}
 				if (orbital != null && orbital.contains(x, y, z)) {
 					orbitalPeaks[sx * 16 + sz] = y;
@@ -224,7 +228,7 @@ public final class SurfaceIngest {
 		if (bestY == Integer.MIN_VALUE) {
 			// Try again on the next actual cube arrival or edit, not on every idle budget pass.
 			if (world == storeWorld) nativePending.acknowledge(chunk.getPos().toLong());
-			return;
+			return false;
 		}
 
 		// Chunk.sampleHeightmap names the top block; its physical top face is one above.
@@ -234,13 +238,12 @@ public final class SurfaceIngest {
 		if (!WorldAccess.of(world).isVolumeAvailable(
 				D6ChunkPos.ofBlock(top.getX(), top.getY(), top.getZ()))) {
 			if (world == storeWorld) nativePending.offer(chunk.getPos().toLong());
-			return;
+			return false;
 		}
 		if (continuum && (!intersectsContinuumGround(bestY, bestY + 1) || chunk.getBlockState(top).isAir())) {
 			// A sparse native heightmap can point to an empty block after a cube changes.
 			// Keep the last observation unless the loaded ground sections resolve its replacement.
-			ingestEarthGround(world, chunk, live, ContinuumTerrain.SURFACE_LIMIT_Y);
-			return;
+			return ingestEarthGround(world, chunk, live, ContinuumTerrain.SURFACE_LIMIT_Y);
 		}
 		var peak = peakAt(chunk, top, orbital);
 		int rgb = colourAt(world, chunk, peak.pos());
@@ -248,6 +251,7 @@ public final class SurfaceIngest {
 				surveyRelief(world, chunk, peak, orbital, bands)))
 			SurfaceStreamer.invalidate(SectionKey.of(0,SectionKey.sectionOf(baseX,0),SectionKey.sectionOf(baseZ,0)));
 		if (world == storeWorld) nativePending.acknowledge(chunk.getPos().toLong());
+        return true;
 	}
 
 	record GroundSample(boolean available, BlockPos top) {
@@ -268,7 +272,7 @@ public final class SurfaceIngest {
 		return GroundSample.EMPTY;
 	}
 
-	private static void ingestEarthGround(ServerWorld world, WorldChunk chunk, SurfaceStore live, int topY) {
+	private static boolean ingestEarthGround(ServerWorld world, WorldChunk chunk, SurfaceStore live, int topY) {
 		var pos = chunk.getPos();
 		var sample = highestEarthGround(topY, cubeY -> {
 			if (!CubicAvailability.available(world, new D6ChunkPos(pos.x, cubeY, pos.z))) {
@@ -291,7 +295,7 @@ public final class SurfaceIngest {
 		});
 		if (!sample.available()) {
 			if (world == storeWorld) nativePending.offer(pos.toLong());
-			return;
+			return false;
 		}
 		int x = pos.getStartX(), z = pos.getStartZ();
 		BlockPos top = sample.top();
@@ -301,6 +305,7 @@ public final class SurfaceIngest {
 						residentColourAt(chunk, peak.pos()), peak.drop(), surveyRelief(world, chunk, peak, null, null));
 		if (changed) SurfaceStreamer.invalidate(SectionKey.of(0, SectionKey.sectionOf(x, 0), SectionKey.sectionOf(z, 0)));
 		if (world == storeWorld) nativePending.acknowledge(pos.toLong());
+        return true;
 	}
 
 	private record Peak(BlockPos pos, int drop) {}
@@ -600,8 +605,9 @@ public final class SurfaceIngest {
 			remaining--;
 			var pos = new ChunkPos(edit.getKey());
 			var loaded = CubicAvailability.loadedColumn(world, pos.x, pos.z);
-			if (loaded == null) revokeStalePeak(live, pos, edit.getValue());
-			else onChunkLoad(world, loaded);
+            // Only committed edits can revoke a previous peak on a failed probe.
+            // Ordinary sparse loads still retain their last trustworthy observation.
+            if (loaded == null || !measure(world, loaded)) revokeStalePeak(live, pos, edit.getValue());
 		}
 		if(world!=null && remaining>0) refreshAvailable(world,remaining);
 		live.rebuildDirty(REBUILD_PER_TICK,SurfaceStreamer::invalidate);

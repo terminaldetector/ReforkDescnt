@@ -23,13 +23,19 @@ final class EnclaveSupply {
         return ((long)x << 32) | (z & 0xffffffffL);
     }
 
+    // A vertical stack of cities can share the same x/z cell, never the same supply.
+    // The high word here is outside the range of any valid Minecraft cell coordinate.
+    private static long account(EnclaveSite site) {
+        return site.districtSlot<0 ? cell(site.anchor) : Long.MIN_VALUE+site.districtSlot;
+    }
+
     static int capacity(EnclaveSite site) {
         return site.resourcePressure == 0 ? 0 : 2 * site.resourcePressure + site.techLevel;
     }
 
     int stock(EnclaveSite site) {
         int max = capacity(site);
-        return Math.min(max, remaining.getOrDefault(cell(site.anchor), max));
+        return Math.min(max, remaining.getOrDefault(account(site), max));
     }
 
     /** Called only on the server thread after inventory and service checks. */
@@ -45,7 +51,7 @@ final class EnclaveSupply {
         Integer previous = served.get(owner);
         if (previous != null && Integer.compareUnsigned(tick - previous, EXCHANGE_TICKS) < 0) return false;
         served.put(owner, tick);
-        long key = cell(site.anchor);
+        long key = account(site);
         if (next == max) remaining.remove(key);
         else remaining.put(key, next);
         return true;

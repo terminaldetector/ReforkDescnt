@@ -40,6 +40,11 @@ final class PlanetMaterial extends MaterialRules implements MaterialRules.Materi
 
     private BlockState material(int x,int y,int z,long coastSeed,BabelComplex.Site babel) {
         if (y >= ContinuumAltitudeProfile.MOON_BASE_Y) return lunar(x,y,z);
+        var settlement=DistrictSettlement.near(scale,x,y,z);
+        if(settlement!=null) return babelBlock(settlement.cell(x,y,z));
+        // Clear the interpolation halo where the terrace meets the open air.
+        if(y>72 && y<=144 && x>=50 && x<=222 && z>=34 && z<=174)
+            return Blocks.AIR.getDefaultState();
         if (BabelComplex.candidate(x,y,z) && Math.abs(x-babel.x())<=768) {
             var cell=babel.cell(x,y,z);
             if (cell!=null) return babelBlock(cell);
@@ -52,7 +57,10 @@ final class PlanetMaterial extends MaterialRules implements MaterialRules.Materi
         }
         if (y >= ContinuumTerrain.SURFACE_LIMIT_Y) return null;
         double wall = PlanetGeology.passage(scale,x,y,z);
-        if (wall >= -4 && wall <= 4) return lining(scale,x,y,z);
+        // A positive lattice sample at a settlement boundary must not leave
+        // a one-block stone curtain across either flight corridor.
+        if (wall < -4) return Blocks.AIR.getDefaultState();
+        if (wall <= 4) return lining(scale,x,y,z);
         double depth = scale.depth(x,y,z);
         if (depth >= -48 && depth < 54) return PlanetCoast.material(scale,x,y,z,depth,coastSeed);
         if (y > -64 && Math.abs(x) <= 512 && Math.abs(z) <= 512) return null;

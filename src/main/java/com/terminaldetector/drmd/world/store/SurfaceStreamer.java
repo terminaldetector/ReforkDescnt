@@ -64,6 +64,7 @@ public final class SurfaceStreamer {
 	private static final int PER_PASS = 6;
 	/** Ticks between passes. */
 	private static final int INTERVAL = 20;
+    private static final int EDIT_INTERVAL = 5;
 
 	private static final EarthReliefTask relief = new EarthReliefTask();
 
@@ -88,6 +89,7 @@ public final class SurfaceStreamer {
 
 	private static final class Subscription {
 		boolean reliefSent;
+        int spare;
 		final Delivered delivered = new Delivered();
 		final EarthSurfaceWindow earth = new EarthSurfaceWindow();
         final SurfaceInterest interest = new SurfaceInterest();
@@ -109,7 +111,10 @@ public final class SurfaceStreamer {
 	}
 
 	public static void tick(MinecraftServer server) {
-		if (server.getTicks() % INTERVAL != 0) return;
+        int tick = server.getTicks();
+        if (tick % EDIT_INTERVAL != 0) return;
+        boolean survey = tick % INTERVAL == 0;
+        if (!survey && sent.isEmpty()) return;
 		SurfaceStore store = SurfaceIngest.store();
 		if (store == null) return;
 
@@ -119,8 +124,17 @@ public final class SurfaceStreamer {
 					&& player.getWorld().getRegistryKey() != World.END) {
 				continue;
 			}
-			lookup.beginPlayer(store, server.getTicks());
-			pump(player);
+            if (survey) {
+                lookup.beginPlayer(store, tick);
+                pump(player);
+                continue;
+            }
+            // Only spend packets left over by the regular survey. Never repeat
+            // lookahead, disk I/O or player-motion prediction between surveys.
+            var subscription = sent.get(player.getUuid());
+            if (subscription == null || subscription.spare == 0 || !subscription.interest.hasRevisions()) continue;
+            lookup.revisionsOnly(store, tick);
+            if (subscription.interest.revision(key -> deliver(player, subscription, key))) subscription.spare--;
 		}
 	}
 
@@ -156,8 +170,10 @@ public final class SurfaceStreamer {
 
 		// Share the existing packet budget with the fixed Earth window. This must also work
 		// on dedicated servers, which cannot query the client's active DH renderer.
-		if (ContinuumAltitudeProfile.earthRelativeHeight(player.getY()) >= EarthSurfaceWindow.FADE_START
-				&& ContinuumAltitudeProfile.applies(player.getWorld())) {
+        boolean watchesEarth = ContinuumAltitudeProfile.earthRelativeHeight(player.getY()) >= EarthSurfaceWindow.FADE_START
+                && ContinuumAltitudeProfile.applies(player.getWorld());
+        subscription.interest.watchEarth(watchesEarth);
+        if (watchesEarth) {
 			budget -= subscription.earth.send(2, key -> deliver(player, subscription, key));
 		}
 
@@ -175,7 +191,8 @@ public final class SurfaceStreamer {
 				if (deliver(player, subscription, key)) budget--;
 			}
 		}
-        if (budget > 0) subscription.interest.extend(budget, key -> deliver(player, subscription, key));
+        if (budget > 0) budget -= subscription.interest.extend(budget, key -> deliver(player, subscription, key));
+        subscription.spare = Math.max(0, budget);
     }
 
     private static EarthRelief flatSurface(FlatChunkGenerator flat, int bottom, int top) {

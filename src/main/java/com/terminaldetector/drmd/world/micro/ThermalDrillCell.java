@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.micro;
 
 import net.minecraft.nbt.*;
+import com.terminaldetector.drmd.hyrender.core.RigidMaterial;
 import java.util.*;
 
 /** Optional bounded source-preserving rim metadata, never an autonomous excavation job. */
@@ -14,7 +15,11 @@ public record ThermalDrillCell(int dose,int heat,long lastPulse,long coolAt,List
     }
     public static ThermalDrillCell cold(long now){return new ThermalDrillCell(0,0,Math.max(0,now-1),Math.max(0,now-1),List.of());}
     public ThermalDrillCell pulse(long now,float hardness,ThermalBore desired){
+        return pulse(now,hardness,desired,RigidMaterial.DEFAULT);
+    }
+    public ThermalDrillCell pulse(long now,float hardness,ThermalBore desired,RigidMaterial material){
         if(now<=lastPulse)return this;
+        hardness=material.thermalHardness(hardness);
         int next=Math.min(14,(now>=coolAt?0:dose)+1),stage=next<ThermalBore.softenDose(hardness)?1:next<ThermalBore.meltDose(hardness)?2:3;
         var shapes=new ArrayList<>(bores);
         if(stage>=2){
@@ -24,7 +29,7 @@ public record ThermalDrillCell(int dose,int heat,long lastPulse,long coolAt,List
             else if(shapes.size()<MAX_BORES)shapes.add(bore);
             else return this; // A third unrelated field is refused, never an unbounded ancestry list.
         }
-        return new ThermalDrillCell(next,stage,now,now+COOL_TICKS,shapes);
+        return new ThermalDrillCell(next,stage,now,now+material.coolingTicks(),shapes);
     }
     public ThermalDrillCell cooled(){return new ThermalDrillCell(0,0,lastPulse,coolAt,bores);}
     public long mask(long before){for(var b:bores)before&=b.mask();return before;}

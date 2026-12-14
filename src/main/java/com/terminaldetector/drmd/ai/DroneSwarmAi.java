@@ -188,7 +188,11 @@ public final class DroneSwarmAi {
 	}
     /** Current identity/allegiance and full loaded volumes, including after a portal or actor removal. */
     static boolean validSupportAlly(DroneEntity drone,DroneEntity ally,double radius){
-        if(!(drone.getWorld() instanceof ServerWorld world)||!world.getServer().isOnThread()||!Double.isFinite(radius)||radius<=0||radius>32
+        // The carrier has exactly three known wingmate UUIDs. Only a direct lookup
+        // may exceed the 32-block neighbourhood limit. The flock scan stays bounded.
+        double limit=radius>32&&drone.ufoEscort()!=null&&drone.ufoEscort().mayService(ally)
+            ?com.terminaldetector.drmd.world.mega.SkyUfoEscorts.Assignment.SERVICE_RANGE:32;
+        if(!(drone.getWorld() instanceof ServerWorld world)||!world.getServer().isOnThread()||!Double.isFinite(radius)||radius<=0||radius>limit
             ||!DroneSquadCoordinator.allies(drone,ally)||world.getEntity(drone.getUuid())!=drone||world.getEntity(ally.getUuid())!=ally
             ||drone.squaredDistanceTo(ally)>radius*radius)return false;
         return supportVolumeLoaded(world,drone)&&supportVolumeLoaded(world,ally);

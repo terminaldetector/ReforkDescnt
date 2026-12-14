@@ -180,7 +180,7 @@ final class InfrastructureNavigation {
                     disabled=false;
                     leg=null;
                     close();
-                }).dimensions(left+(i%2)*(col+6),top+91+(i/2)*24,col,20).build());
+                }).dimensions(left+(i%2)*(col+6),top+91+(i/2)*18,col,17).build());
             }
             addDrawableChild(ButtonWidget.builder(Text.translatable(KEY+"off"),b->{
                 disabled=true;

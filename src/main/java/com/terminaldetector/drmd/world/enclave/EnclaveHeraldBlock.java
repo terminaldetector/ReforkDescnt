@@ -33,7 +33,7 @@ public class EnclaveHeraldBlock extends Block {
 		ActionResult action = EnclaveMissionSystem.useHerald(sw, pos, sp, hit);
 		if(!player.isSneaking())return action;
 		try {
-			EnclaveSite site = EnclaveSite.generate(sw.getSeed(), pos);
+			EnclaveSite site = WorkshopContact.site(sw,pos);
 			FactionMemory mem = FactionMemory.of(sw);
 			if (site.origin == EnclaveOrigin.ENGINEERS && mem.engineersHelpSuit(sp)) {
 				player.sendMessage(Text.translatable("dialogue.drmd.engineer.suit_help"), false);

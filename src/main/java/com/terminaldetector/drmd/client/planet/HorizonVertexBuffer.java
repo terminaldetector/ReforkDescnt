@@ -197,6 +197,10 @@ public final class HorizonVertexBuffer {
         }
     }
 
+    static boolean hasSurface() {
+        return visible != null && visible.terrainEnd > 0;
+    }
+
     public static void draw(Matrix4f view) {
         drawPages(view, RenderSystem.getProjectionMatrix(), RenderSystem.getShader());
     }

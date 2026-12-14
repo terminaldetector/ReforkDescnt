@@ -140,6 +140,48 @@ public final class DistantHorizonsCompat {
         }
     }
 
+    /** Borrowed GL name, valid for the current render pass only. DH owns its lifetime.
+     * farDepth is the actual glClearDepth value, including reversed-Z renderers.
+     * We never compare DH clip coordinates with Minecraft's projection. */
+    public record Depth(int texture, float farDepth) {}
+
+    public static Depth currentDepth() {
+        if (!isPresent() || RendererLookup.renderer == null) return null;
+        var access = DepthAccess.INSTANCE;
+        if (access == null) return null;
+        try {
+            Object proxy = access.proxy.get(null);
+            if (proxy == null) return null;
+            Object result = access.texture.invoke(proxy);
+            if (result == null || !access.success.getBoolean(result)
+                    || !(access.payload.get(result) instanceof Integer id) || id <= 0) return null;
+            float clear = access.farDepth.getFloat(access.direction.invoke(proxy));
+            return clear == 0f || clear == 1f ? new Depth(id, clear) : null;
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
+            // DH may be rebuilding its targets during resource reload.
+            return null;
+        }
+    }
+
+    // Optional independently of the cubic bridge. No DH classes in a Forge method signature.
+    private record DepthAccess(Field proxy, Method texture, Method direction, Field farDepth,
+                               Field success, Field payload) {
+        private static final DepthAccess INSTANCE = find();
+        private static DepthAccess find() {
+            try {
+                var proxy = Class.forName(API + "DhApi$Delayed").getField("renderProxy");
+                var type = proxy.getType();
+                var texture = type.getMethod("getDhDepthTextureGlId");
+                var direction = type.getMethod("getDepthDirection");
+                return new DepthAccess(proxy, texture, direction, direction.getReturnType().getField("farDepth"),
+                        texture.getReturnType().getField("success"), texture.getReturnType().getField("payload"));
+            } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
+                DescentMod.LOGGER.warn("DH depth API unavailable, leaving the surface to DH: {}", unavailable.toString());
+                return null;
+            }
+        }
+    }
+
     private record CubicRenderer(Method predicate, Method viewDistance) {
         static CubicRenderer find() {
             try {

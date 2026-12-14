@@ -5,6 +5,7 @@ import com.terminaldetector.drmd.ai.AiRole;
 import com.terminaldetector.drmd.ai.FlightRouteSpace;
 import com.terminaldetector.drmd.ai.HostileEnvironment;
 import com.terminaldetector.drmd.entity.DroneEntity;
+import com.terminaldetector.drmd.entity.model.DroneModuleRig;
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.entity.ProjectileEntity;
 import com.terminaldetector.drmd.weapon.core.WeaponCore;
@@ -49,7 +50,11 @@ public final class SkyUfoEscorts {
 
         public AiRole weapon() { return weapon; }
 
-        private static Slot read(String id) {
+        public String id() { return id; }
+        public AiRole flightRole() { return role; }
+        public byte wireId() { return (byte)(ordinal()+1); }
+        public static Slot fromWire(int id) { return id>=1 && id<=SLOTS.length ? SLOTS[id-1] : null; }
+        public static Slot read(String id) {
             for (var slot : SLOTS) if (slot.id.equals(id)) return slot;
             return null;
         }
@@ -149,6 +154,8 @@ public final class SkyUfoEscorts {
         private final UUID carrierId;
         private final Slot slot;
         private final List<UUID> wingmen;
+        private final UUID tenderId;
+        public static final double SERVICE_RANGE=56;
         private int ownerMissing, egressTicks;
         private Vec3d egressDirection;
         private boolean lostCarrier;
@@ -158,6 +165,7 @@ public final class SkyUfoEscorts {
         private Assignment(UUID carrierId, Slot slot) {
             this.carrierId = carrierId;
             this.slot = slot;
+            tenderId=Slot.SUPPORT.craftId(carrierId);
             wingmen = Arrays.stream(SLOTS).filter(other -> other != slot).map(other -> other.craftId(carrierId)).toList();
         }
 
@@ -249,18 +257,66 @@ public final class SkyUfoEscorts {
             frame(centre);
         }
 
+        /** Carrier-local lanes move in the same attitude frame as their landing ports.
+         * The three patrols differ in radius, period and vertical excursion. The tender
+         * stays in the upper service pocket, outside the carrier's collision hull. */
         public Vec3d flightStation(DroneEntity drone) {
+            long time=drone.getWorld().getTime();
             if(regrouped()){
-                // Patrol a local perimeter while the service craft stays in reach.
-                double phase=((drone.getWorld().getTime()/40+slot.ordinal()*2)&7)*Math.PI/4;
-                double radius=slot==Slot.SUPPORT?1:4.6;
+                double phase=cycle(time,400)+slot.ordinal()*Math.PI*.5;
+                double radius=switch(slot){case GUNNER->4.6;case MISSILE->3.3;case LASER->5.7;case SUPPORT->.9;};
                 return rally.add(flank.multiply(Math.cos(phase)*radius)).add(normal.multiply(Math.sin(phase)*radius))
                     .add(egressDirection.multiply(Math.cos(phase*2)*1.35));
             }
             if (withdrawing()) return drone.getPos().add(egressDirection.multiply(14));
             var carrier = carrier(drone);
             if (carrier == null) return drone.getPos();
-            return carrier.localToWorld(slot.side.multiply(15).add(0, slot == Slot.SUPPORT ? 5 : -6, 0));
+            double t=cycle(time,switch(slot){case GUNNER->260;case MISSILE->480;case LASER->200;case SUPPORT->360;});
+            var station=switch(slot){
+                case GUNNER -> new Vec3d(-13+3*Math.sin(t),-6,15+2*Math.cos(t));
+                case MISSILE -> new Vec3d(13+Math.sin(t),-4+3*Math.cos(t),13);
+                case LASER -> new Vec3d(16+3*Math.sin(t),-7+3*Math.sin(t*2),-16+3*Math.cos(t));
+                case SUPPORT -> new Vec3d(-9+2*Math.cos(t),8,-9+2*Math.sin(t));
+            };
+            return carrier.localToWorld(station);
+        }
+
+        private static double cycle(long time,int period){
+            return Math.floorMod(time,period)*(2*Math.PI/period);
+        }
+
+        /** A damaged machine approaches the actual moving tender. No service across
+         * unloaded cells, no new entity and no target lock on a missing technician. */
+        public DroneEntity requestService(DroneEntity drone){
+            if(slot==Slot.SUPPORT||withdrawing()&&!regrouped()||!canSupport(drone)
+                ||!(drone.getWorld() instanceof ServerWorld world))return null;
+            if(!(world.getEntity(tenderId) instanceof DroneEntity tender)||!tender.isAlive()||tender.isAiDisabled()
+                ||!tender.canOperate()||!mayService(tender)||drone.squaredDistanceTo(tender)>SERVICE_RANGE*SERVICE_RANGE
+                ||tender.getHealth()<tender.getMaxHealth()*.22f||drone.serviceCondition(tender)>=.85f)return null;
+            return tender;
+        }
+
+        /** Keep momentum after release and limit steering with the remaining actuators.
+         * The live contact rig supplies mass including its missing side sections. */
+        public Vec3d accelerate(DroneEntity drone,Vec3d request){
+            var velocity=drone.getVelocity();
+            var difference=request.subtract(velocity);
+            double force=switch(slot){case GUNNER->.53;case MISSILE->.39;case LASER->.54;case SUPPORT->.51;};
+            double step=force*drone.thrustFactor()/Math.max(1,drone.physicsMass());
+            return difference.lengthSquared()<=step*step?request:velocity.add(difference.normalize().multiply(step));
+        }
+
+        public float thrust(int state){
+            float drive=DroneModuleRig.wear(state,DroneModuleRig.DRIVE)/(float)DroneModuleRig.HEALTH;
+            float fins=(DroneModuleRig.wear(state,DroneModuleRig.PORT)+DroneModuleRig.wear(state,DroneModuleRig.STARBOARD))
+                /(2f*DroneModuleRig.HEALTH);
+            float sideShare=switch(slot){case MISSILE,LASER->.46f;case GUNNER,SUPPORT->.24f;};
+            return Math.max(.1f,1-(.90f-sideShare)*drive-sideShare*fins);
+        }
+
+        public float trim(int state){
+            float imbalance=DroneModuleRig.wear(state,DroneModuleRig.STARBOARD)-DroneModuleRig.wear(state,DroneModuleRig.PORT);
+            return imbalance*(slot==Slot.LASER?22f:13f)/DroneModuleRig.HEALTH;
         }
 
         public boolean canSupport(DroneEntity drone) { return regrouped()||active(carrier(drone)); }

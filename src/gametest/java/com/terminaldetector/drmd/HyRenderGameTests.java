@@ -200,10 +200,10 @@ public final class HyRenderGameTests {
             var revision = body.shapeRevision();
             c.assertTrue(!body.cutLocalBlock(front, revision, 0)
                     && !body.cutLocalBlock(front, revision, MicroGrid.FULL)
-                    && !body.cutLocalBlock(back, revision, TUNNEL)
+                    && !BlockBodyEntity.canCutMaterial(Blocks.COPPER_BLOCK.getDefaultState())
                     && !body.cutLocalBlock(front.up(), revision, TUNNEL)
                     && body.shapeRevision() == revision && body.localCut(front) == null,
-                    "reject empty edit, whole block, iron and empty space without mutation");
+                    "reject empty edit, whole block, oxidising copper and empty space without mutation");
             var heldPoint = body.localToWorld(new Vec3d(1.5,.5,.5));
             var heldSpeed = body.surfaceVelocityAt(heldPoint);
             var entrance = TUNNEL & MicroGrid.build((x,y,z) -> x < 2);
@@ -245,11 +245,21 @@ public final class HyRenderGameTests {
                     && restored.surfaceVelocityAt(heldPoint).distanceTo(heldSpeed) < 1e-7,
                     "hull identity, cut receipt, shape revision and material velocity survive NBT");
             assertFlightBore(c, restored);
+            c.assertTrue(restored.cutLocalBlock(back, restored.shapeRevision(), TUNNEL)
+                    && restored.localCut(back).mask() == ~TUNNEL
+                    && Math.abs(restored.physicsMass()-1.5) < 1e-8,
+                    "iron loses exactly the second quarter block");
+            var channel = new BlockBodyWorldAccess(restored);
+            c.assertTrue(channel.raycastBlockBody(restored.localToWorld(new Vec3d(-1,.5,.5)),
+                            restored.localToWorld(new Vec3d(3,.5,.5))).isEmpty()
+                    && channel.raycastBlockBody(restored.localToWorld(new Vec3d(3,.875,.5)),
+                            restored.localToWorld(new Vec3d(-1,.875,.5))).orElseThrow().localBlock().equals(back),
+                    "the bore goes through both materials while the iron rim still blocks a ray");
             restored.discard();
             c.assertTrue(world.getEntitiesByClass(BlockBodyEntity.class, new Box(at).expand(4), Entity::isAlive).isEmpty(),
                     "no fragment or duplicate owner for a through-hole");
             MovingPickChecks.verify(c, at);
-            System.out.println("HYRENDER_FLIGHT_PASS command=true channel=48/64 mass=1.75 backing=true collision=true"
+            System.out.println("HYRENDER_FLIGHT_PASS command=true channel=48/64 mass=1.5 backing=true metalCut=true collision=true"
                     + " staleRejected=true reload=true");
         });
     }
@@ -408,6 +418,39 @@ public final class HyRenderGameTests {
         });
     }
 
+    @GameTest(templateName=EMPTY_STRUCTURE, batchId="hyrender-glass")
+    public void oldGlazingRetainsItsWorldMotionAfterDensityChange(TestContext c) {
+        var saved=new NbtCompound();
+        saved.putInt("materialMassVersion",1);
+        saved.put("shape",BodyShapeCodec.write(java.util.List.of(
+                new BlockBodyEntity.Cell(BlockPos.ORIGIN, Blocks.GLASS.getDefaultState()),
+                new BlockBodyEntity.Cell(BlockPos.ORIGIN.east(), Blocks.IRON_BLOCK.getDefaultState()))));
+        var pose=new NbtCompound();
+        pose.putDouble("qw",1);
+        pose.putDouble("lz",5.0/12);
+        pose.putDouble("vx",2);
+        saved.put("body",pose);
+        for (int i=0;i<2;i++) {
+            var hull=ModEntities.BLOCK_BODY.create(c.getWorld());
+            try {
+                hull.readNbt(saved);
+                var point=hull.localToWorld(new Vec3d(1,.5,.5));
+                c.assertTrue(Math.abs(hull.physicsMass()-1.5)<1e-8
+                        && Math.abs(hull.localCentre().x()-7d/6)<1e-8
+                        && point.distanceTo(hull.getPos())<1e-8
+                        && Math.abs(hull.physics().angularVelocity().z()-.5)<1e-8
+                        && hull.surfaceVelocityAt(point).distanceTo(new Vec3d(2,0,0))<1e-8,
+                        "density migration retains the old grid, rotation and point velocity");
+                c.assertTrue(!hull.cutLocalBlock(BlockPos.ORIGIN,hull.shapeRevision(),TUNNEL)
+                        && hull.localCut(BlockPos.ORIGIN)==null,
+                        "transparent glass cannot acquire an opaque hull cut");
+                saved=hull.writeNbt(new NbtCompound());
+                c.assertTrue(saved.getInt("materialMassVersion")==2,"migrate glass once");
+            } finally { hull.discard(); }
+        }
+        c.complete();
+    }
+
     private static void verifyLegacyMass(TestContext c) {
         var saved = new NbtCompound();
         // In the unit-density model this pair has COM at x=1 and Izz=5/6.
@@ -435,7 +478,7 @@ public final class HyRenderGameTests {
                         && hull.physicsGravity() && hull.isOrbitalConstruction() && hull.passengerGravity().y() == -3,
                         "legacy pivot, point velocity, spin and gravity survive density migration and second load");
                 saved = hull.writeNbt(new NbtCompound());
-                c.assertTrue(saved.getInt("materialMassVersion") == 1, "do not migrate twice");
+                c.assertTrue(saved.getInt("materialMassVersion") == 2, "do not migrate twice");
             } finally {
                 hull.discard();
             }

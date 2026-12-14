@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.entity.model;
 
 import com.terminaldetector.drmd.entity.mob.TripodEntity;
+import com.terminaldetector.drmd.entity.mob.TripodPose;
 import com.terminaldetector.drmd.world.gravity.ActorFrameMath;
 import com.terminaldetector.drmd.world.gravity.ActorFrames;
 import net.minecraft.client.model.ModelData;
@@ -31,6 +32,8 @@ public final class TripodModel extends EntityModel<TripodEntity> {
     private final Leg[] legs=new Leg[3];
     private int type;
     private boolean distant;
+    private float optics,port,starboard;
+    private boolean powered;
 
     public TripodModel(ModelPart root) {
         this.root=root;
@@ -118,6 +121,13 @@ public final class TripodModel extends EntityModel<TripodEntity> {
         }
         for(int i=0;i<3;i++) {
             float a=(float)(Math.PI*2*i/3);
+            // The severed socket stays on the chassis. The entire pivot, both
+            // actuator links and sole leave with the physical knee assembly.
+            chassis.addChild("socket"+i,mesh().uv(28,72).cuboid(-3,0,-3,6,3,6)
+                .uv(44,72).cuboid(-2,3,-2,4,2,4)
+                .uv(96,0).cuboid(-2,5,-1,1,2,1)
+                .uv(96,0).cuboid(1,5,0,1,3,1),
+                ModelTransform.of(HIP*MathHelper.sin(a),6,HIP*MathHelper.cos(a),0,a,0));
             var hip=root.addChild("hip"+i,mesh().uv(0,72).cuboid(-3.5f,-3,-3.5f,7,5,7)
                 .uv(68,28).cuboid(-4,-10,-4,8,10,4),
                 ModelTransform.of(HIP*MathHelper.sin(a),FLOOR-57,HIP*MathHelper.cos(a),0,a,0));
@@ -141,52 +151,45 @@ public final class TripodModel extends EntityModel<TripodEntity> {
     private static final class Leg {
         private final int index;
         private final ModelPart hip, upper, thigh, lower, shin, ankle, sole;
-        private final float spoke;
+
         private float damage;
         Leg(ModelPart root,int index) {
             this.index=index;
-            spoke=(float)(index*Math.PI*2/3);
+
             hip=root.getChild("hip"+index); upper=hip.getChild("upper"+index);
             thigh=upper.getChild("shaft"); lower=upper.getChild("lower"+index);
             shin=lower.getChild("shaft"); ankle=lower.getChild("ankle"); sole=ankle.getChild("sole");
         }
-        void pose(TripodEntity actor,float radius,float phase,float gait,boolean folded) {
+        void pose(TripodEntity actor,float fraction,boolean folded) {
+            hip.visible=!actor.legDetached(index);
+            if(!hip.visible)return;
             damage=actor.legDamage(index);
-            boolean braced=(actor.supportMask() & (1<<index))!=0;
-            float lift=0;
-            // One third of the stride per swing, with the other two legs braced.
-            if(!folded && actor.supportMask()==7) {
-                float pulse=Math.max(0,2*MathHelper.cos(phase+spoke)-1);
-                lift=pulse*pulse*gait*2.4f;
-            }
-            float offset=folded?0:100*actor.footOffset(index)/actor.getHeight();
-            if(damage>=1) offset=5;
-            // The two telescoping links join the same three contact nodes as TripodParts.
-            // A raised foot takes 45% of the surface displacement into the knee.
-            float reach=radius-HIP, knee=radius*1.04f-HIP;
-            float upperY=23-.45f*offset-.55f*lift;
-            float lowerY=31-.55f*offset-.45f*lift;
-            float top=(float)Math.hypot(knee,upperY);
-            float bottom=(float)Math.hypot(reach-knee,lowerY);
-            upper.pitch=(float)Math.atan2(knee,upperY);
-            lower.pitch=(float)Math.atan2(reach-knee,lowerY)-upper.pitch;
-            thigh.yScale=top/UPPER; lower.pivotY=top;
-            shin.yScale=bottom/LOWER; ankle.pivotY=bottom;
+            var pose=TripodPose.solve(actor,index,fraction);
+            hip.pivotY=FLOOR-(float)pose.hip().y;
+            hip.yaw=(float)pose.yaw();
+            var thighAxis=pose.knee().subtract(pose.hip());
+            var shinAxis=pose.ankle().subtract(pose.knee());
+            upper.pitch=(float)Math.atan2(Math.hypot(thighAxis.x,thighAxis.z),-thighAxis.y);
+            lower.pitch=(float)Math.atan2(-Math.hypot(shinAxis.x,shinAxis.z),-shinAxis.y)-upper.pitch;
+            lower.pivotY=(float)thighAxis.length();thigh.yScale=lower.pivotY/UPPER;
+            ankle.pivotY=(float)shinAxis.length();shin.yScale=ankle.pivotY/LOWER;
             ankle.pitch=-lower.pitch-upper.pitch;
             sole.pitch=sole.roll=0;
-            if(braced && !folded && lift<.1f) {
+            boolean braced=(actor.supportMask() & (1<<index))!=0;
+            if(braced&&!folded&&damage<1){
                 Vec3d n=actor.supportNormal(index);
-                if(ActorFrames.active(actor)) n=ActorFrameMath.toLocal(n,ActorFrames.up(actor));
-                double a=spoke+Math.toRadians(actor.bodyYaw);
+                if(ActorFrames.active(actor))n=ActorFrameMath.toLocal(n,ActorFrames.up(actor));
+                double a=hip.yaw+Math.toRadians(actor.bodyYaw);
                 double x=Math.cos(a)*n.x+Math.sin(a)*n.z;
                 double z=Math.sin(a)*n.x-Math.cos(a)*n.z;
                 sole.roll=(float)Math.atan2(x,n.y);
                 sole.pitch=(float)-Math.asin(Math.clamp(z,-1.,1.));
-            } else if(folded) sole.pitch=.65f;
+            }else if(folded||damage>=1)sole.pitch=.65f;
             if(damage>.45f) thigh.getChild("plate").visible=false;
             if(damage>.7f) shin.getChild("brace").visible=false;
         }
-        void render(MatrixStack matrices, VertexConsumer out,int light,int overlay,int color) {
+        void render(MatrixStack matrices, VertexConsumer out,int light,int overlay,int color,boolean detail,int variant) {
+            if(!hip.visible)return;
             if(damage>0) {
                 int r=(int)(((color>>16)&255)*(1-.38f*damage));
                 int g=(int)(((color>>8)&255)*(1-.84f*damage));
@@ -194,6 +197,18 @@ public final class TripodModel extends EntityModel<TripodEntity> {
                 color=(color&0xff000000)|(r<<16)|(g<<8)|b;
             }
             hip.render(matrices,out,light,overlay,color);
+            if(!detail)return;
+            matrices.push();
+            hip.rotate(matrices);
+            upper.rotate(matrices);
+            matrices.push();
+            thigh.rotate(matrices);
+            TripodArmour.draw(variant,false,damage,matrices,out,light,overlay,color);
+            matrices.pop();
+            lower.rotate(matrices);
+            shin.rotate(matrices);
+            TripodArmour.draw(variant,true,damage,matrices,out,light,overlay,color);
+            matrices.pop();
         }
     }
 
@@ -202,7 +217,13 @@ public final class TripodModel extends EntityModel<TripodEntity> {
         type=entity.tripodClass().ordinal();
         applyVariant(root,type);
         boolean folded=entity.isStowed();
+        float fraction=MathHelper.clamp(animationProgress-entity.age,0,1);
         float charge=folded?0:entity.getChargeLevel();
+        optics=entity.moduleWear(0);
+        port=entity.moduleWear(-1);
+        starboard=entity.moduleWear(1);
+        powered=entity.isAlive()&&!folded;
+        chassis.pivotY=FLOOR-69-entity.heave(fraction);
         float yaw=folded?0:(float)Math.toRadians(MathHelper.clamp(headYaw,-60,60));
         float pitch=folded?0:(float)Math.toRadians(MathHelper.clamp(headPitch,-40,40));
         chassis.pitch=folded?0:-entity.tiltX();
@@ -214,25 +235,68 @@ public final class TripodModel extends EntityModel<TripodEntity> {
         ray.pitch=pitch*.38f;
         ray.pivotZ=-4-charge*2;
         ray.xScale=ray.yScale=1+charge*.24f;
+        var kit=chassis.getChild(KITS[type]);
+        // Pivot the visible working modules, leaving articulated hardpoints behind on failure.
+        for(int side=-1;side<=1;side+=2){
+            float wear=side<0?port:starboard;
+            switch(type){
+                case 0 -> {
+                    var foil=kit.getChild("foil"+side);
+                    foil.roll=-side*(.26f+.21f*limbDistance+.73f*wear);
+                    foil.pitch=.18f+.26f*charge-.63f*wear;
+                }
+                case 1 -> {
+                    var plate=kit.getChild("shield"+side);
+                    plate.roll=-side*(.28f+.15f*charge+.36f*wear);
+                    plate.pitch=.18f+wear*.53f;
+                }
+                case 2 -> {
+                    var bank=kit.getChild("capacitor"+side);
+                    bank.pivotY=-4-charge*3+wear*4;
+                    bank.roll=side*(.11f*charge+.48f*wear);
+                }
+                case 3 -> {
+                    for(int row=0;row<3;row++){
+                        var vane=kit.getChild("gill"+side+"_"+row);
+                        vane.pitch=.21f+charge*(.42f+.15f*row)-wear*.57f;
+                        kit.getChild("arc"+side+"_"+row).pitch=-.36f-.14f*row-.15f*charge+wear*.4f;
+                    }
+                }
+            }
+        }
         if(type==4){
-            var kit=chassis.getChild(KITS[type]);
             for(int i=0;i<2;i++){
                 int side=2*i-1;
                 var pod=kit.getChild(i==0?"engine-1":"engine1");
                 float wear=entity.engineWear(side);
                 boolean on=entity.underThrust()&&wear<1;
                 pod.getChild("cowl").visible=wear<.66f;
-                pod.pitch=on?MathHelper.clamp(limbDistance*.25f,0,.28f):0;
+                var localVelocity=ActorFrameMath.toLocal(entity.getVelocity(),com.terminaldetector.drmd.entity.mob.TripodSupport.up(entity));
+                double heading=Math.toRadians(entity.bodyYaw);
+                pod.pitch=on?MathHelper.clamp((float)(localVelocity.z*Math.cos(heading)-localVelocity.x*Math.sin(heading)),-.31f,.31f):0;
+                for(int j=0;j<3;j++)pod.getChild("vane"+j).pitch=on?.24f+.12f*charge:-.08f-wear*.36f;
                 pod.roll=side*(on?.09f:.32f*wear);
                 var plume=pod.getChild("jet");
                 plume.visible=on;
                 plume.yScale=(1-.5f*wear)*(1.3f+.3f*MathHelper.sin(animationProgress*1.6f+side));
             }
         }
-        float radius=folded?(.14f*55/.64f):(float)(entity.tripodClass().footRadius()*100/entity.tripodClass().height());
-        float gait=MathHelper.clamp(limbDistance,0,1)*(1-charge*.9f);
-        float phase=limbAngle*(.46f-.065f*type);
-        for(var leg:legs) leg.pose(entity,radius,phase,gait,folded);
+        for(var leg:legs){
+            chassis.getChild("socket"+leg.index).visible=entity.legDetached(leg.index);
+            leg.pose(entity,fraction,folded);
+        }
+    }
+
+    public static void drawWreckLink(ModelPart root,int index,int variant,float damage,
+            MatrixStack matrices,VertexConsumer out,int light,int overlay,int colour){
+        boolean lower=(index&1)==0;
+        matrices.push();
+        root.rotate(matrices);
+        var limb=lower?root:root.getChild("upper"+(index-1)/2);
+        if(!lower)limb.rotate(matrices);
+        limb.getChild("shaft").rotate(matrices);
+        TripodArmour.draw(variant,lower,damage,matrices,out,light,overlay,colour);
+        matrices.pop();
     }
 
     public static void drawWreckMantle(int type,MatrixStack matrices,VertexConsumer out,int light,int overlay,int colour) {
@@ -243,12 +307,15 @@ public final class TripodModel extends EntityModel<TripodEntity> {
         // The vanilla living renderer translates -1.501 before drawing a 24-unit pivot.
         matrices.push();
         matrices.translate(0,.001f,0);
-        chassis.render(matrices,out,light,overlay,color);
+        neck.visible=false;
+        try{chassis.render(matrices,out,light,overlay,color);}finally{neck.visible=true;}
         matrices.push();
         chassis.rotate(matrices);
-        SHELL[type+(distant?KITS.length:0)].render(matrices,out,light,overlay,color);
+        int opticTint=optics>=1?(color&0xff000000)|0x423736:color;
+        neck.render(matrices,out,light,overlay,opticTint);
+        SHELL[type+(distant?KITS.length:0)].render(matrices,out,light,overlay,color,powered,port,starboard,optics);
         matrices.pop();
-        for(var leg:legs) leg.render(matrices,out,light,overlay,color);
+        for(var leg:legs)leg.render(matrices,out,light,overlay,color,!distant,type);
         matrices.pop();
     }
 }

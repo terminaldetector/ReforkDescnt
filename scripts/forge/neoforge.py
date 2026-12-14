@@ -23,6 +23,7 @@ CREATE_URL = 'https://cdn.modrinth.com/data/LNytGWDc/versions/UjX6dr61/create-1.
 CREATE_TYPES = (
     'api/contraption/BlockMovementChecks', 'content/equipment/wrench/IWrenchable',
     'content/kinetics/base/IRotate', 'content/kinetics/base/KineticBlockEntity',
+    'content/kinetics/base/KineticBlock', 'content/kinetics/KineticNetwork', 'foundation/block/IBE',
     'content/kinetics/base/DirectionalShaftHalvesBlockEntity',
     'content/kinetics/transmission/SplitShaftBlockEntity', 'content/kinetics/gearbox/GearboxBlockEntity',
     'foundation/blockEntity/SmartBlockEntity', 'foundation/blockEntity/CachedRenderBBBlockEntity',
@@ -144,6 +145,8 @@ def adapt(path, source):
             'var bus = context.getModEventBus();',
             '''bus.addListener(com.terminaldetector.drmd.forge.networking.v1.PayloadTypeRegistry::bind);
         if (net.neoforged.fml.ModList.get().isLoaded("create")) {
+            bus.addListener(com.terminaldetector.drmd.forge.compat.CreateLoadCoupling::register);
+            bus.addListener(com.terminaldetector.drmd.forge.compat.CreateLoadCoupling::creative);
             bus.addListener((net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent event) ->
                 event.enqueueWork(com.terminaldetector.drmd.forge.compat.CreateIntegration::install));
         }''')
@@ -224,7 +227,12 @@ def package(forge, work, resources, target, version):
             for path in sorted(root.rglob('*')):
                 if path.is_file() and path.name != 'mods.toml':
                     jar.write(path, path.relative_to(root).as_posix())
-        for name in ['META-INF/neoforge.mods.toml', 'drmd.mixins.json', 'META-INF/accesstransformer.cfg']:
+        for name in ['META-INF/neoforge.mods.toml', 'drmd.mixins.json', 'META-INF/accesstransformer.cfg',
+                     'assets/drmd/blockstates/create_load_coupling.json',
+                     'assets/drmd/models/item/create_load_coupling.json',
+                     'assets/drmd/models/block/create_load_coupling.json',
+                     'data/drmd/recipe/create/create_load_coupling.json',
+                     'data/drmd/loot_table/blocks/create_load_coupling.json']:
             jar.getinfo(name)
     shutil.copyfile(work/'release.jar', target)
     print(target, hashlib.sha256(target.read_bytes()).hexdigest())

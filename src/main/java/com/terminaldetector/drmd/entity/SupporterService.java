@@ -40,7 +40,8 @@ public final class SupporterService {
         var world=owner.getServerWorld();
         if(!world.getServer().isOnThread()||!owner.isAlive()||owner.isSpectator()||action<0||action>9)return false;
         var bot=active(owner);
-        boolean expedition=(action==2||action==8||action==9)&&SubspaceSystem.insideOrigin(owner)!=null;
+        boolean expedition=(action==2||action==8||action==9)&&SubspaceSystem.insideOrigin(owner)!=null
+                || action==8 && SubspaceSystem.guidedGate(owner,true)!=null;
         if((action==8||action==9)&&!expedition)return false;
         if(action==9){
             var chart=SubspaceSystem.chart(owner);

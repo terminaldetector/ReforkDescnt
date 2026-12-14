@@ -76,6 +76,33 @@ class PlanetInfrastructureTest {
         }
     }
 
+    @Test void marketDocksKeepBothGliderApproachesClearAndTheCounterReachable() {
+        for(var scale:PlanetScale.values()) for(int slot=0;slot<=Zone.values().length;slot++){
+            var market=DistrictSettlement.get(scale,slot);
+            var desk=market.herald;
+            assertSame(market,DistrictSettlement.near(scale,desk.getX(),desk.getY(),desk.getZ()));
+            assertEquals(BabelComplex.Cell.HERALD,market.cell(desk.getX(),desk.getY(),desk.getZ()));
+            for(int dx:new int[]{-2,2}) {
+                assertEquals(BabelComplex.Cell.DECK,market.cell(desk.getX()+dx,desk.getY()-1,desk.getZ()+2));
+                for(int y=0;y<2;y++)assertEquals(BabelComplex.Cell.AIR,
+                        market.cell(desk.getX()+dx,desk.getY()+y,desk.getZ()+2));
+            }
+            if(market.zone==null){
+                for(int i=0;i<8;i++){
+                    int x=market.center.getX(),y=67+i,z=48+i;
+                    assertEquals(BabelComplex.Cell.STAIR_SOUTH,market.cell(x,y,z));
+                    for(int h=1;h<=4;h++)assertEquals(BabelComplex.Cell.AIR,market.cell(x,y+h,z));
+                }
+                continue;
+            }
+            int sign=market.center.getX()<ContinuumTerrain.SHAFT_X?1:-1;
+            for(int u=0;u<=76;u++)for(int dv:new int[]{0,Math.round(u*10f/19)})
+                for(int y:new int[]{-3,0,3}) for(int z:new int[]{-3,0,3})
+                    assertEquals(BabelComplex.Cell.AIR,market.cell(market.center.getX()+sign*u,
+                            market.center.getY()+y,market.center.getZ()+dv+z));
+        }
+    }
+
     private static Marking finish(PlanetScale scale,BlockPos pos) {
         return marking(scale,pos.getX(),pos.getY(),pos.getZ());
     }

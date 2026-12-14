@@ -15,6 +15,7 @@ import com.terminaldetector.drmd.physics.ragdoll.RagdollPortalTransfer;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.entity.model.FlightWreckRig;
 import com.terminaldetector.drmd.entity.model.DroneModuleRig;
+import com.terminaldetector.drmd.world.mega.SkyUfoEscorts.Slot;
 import com.terminaldetector.drmd.ai.AiRole;
 import com.terminaldetector.drmd.entity.model.TripodWreckRig;
 import com.terminaldetector.drmd.entity.model.ShapesWreckRig;
@@ -65,6 +66,8 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 	private RagdollRig rig = RagdollRig.scoutDrone();
     private FlightEnemyKind flightHull;
     private AiRole airframe;
+    private Slot escortFrame;
+    public Slot escortFrame(){return escortFrame;}
     private int airframeWear;
     // A recoverable strip is a finite part of the donor inventory. Wrecks created
     // by commands, old saves and non-machine rigs never mint supplies.
@@ -93,6 +96,9 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
     public int airframeWear(){return airframeWear;}
     private float hullScale=1;
     private int rigVersion=FlightWreckRig.LEGACY_VERSION;
+    private int tripodSections=TripodWreckRig.FULL;
+    private int tripodWear;
+    public int tripodWear(){return tripodWear;}
     /** One owned optional metadata bundle; unsupported physics stays opaque and has no authority. */
     private NbtCompound opaqueRigData;
     private boolean hasRenderPose;
@@ -178,14 +184,14 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 
     private static RagdollEntity spawnRig(ServerWorld world,Vec3d origin,Vec3d velocityPerTick,Quat rotation,
                                            FlightEnemyKind kind,float scale,int version) {
-        return spawnRig(world,origin,velocityPerTick,rotation,kind,scale,version,null,0);
+        return spawnRig(world,origin,velocityPerTick,rotation,kind,scale,version,null,0,null);
     }
 
     private static RagdollEntity spawnRig(ServerWorld world,Vec3d origin,Vec3d velocityPerTick,Quat rotation,
-                                           FlightEnemyKind kind,float scale,int version,AiRole role,int wear) {
+                                           FlightEnemyKind kind,float scale,int version,AiRole role,int wear,Slot escort) {
         RagdollEntity ragdoll = ModEntities.RAGDOLL.create(world);
 		if (ragdoll == null) return null;
-        ragdoll.configureHull(kind,scale,version,role,wear);
+        ragdoll.configureHull(kind,scale,version,role,wear,escort);
 		Vec3 originD6 = pure(origin);
 		Vec3 velocityD6 = pure(velocityPerTick).scaled(20);
 		ragdoll.simulation = new RagdollSimulation(ragdoll.rig, originD6, rotation, velocityD6);
@@ -218,21 +224,63 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
         return wreck;
     }
 
-    /** Preserve the walking frame, including wall gravity. One entity owns all seven parts. */
-    public static RagdollEntity spawnFromTripod(TripodEntity actor, DamageSource source) {
+    /** Pose the chosen material before publishing anything to the world. */
+    private static RagdollEntity prepareTripod(ServerWorld world,TripodEntity actor,int sections) {
         float scale=actor.getHeight()/6f;
-        if (!(actor.getWorld() instanceof ServerWorld world) || actor.isStowed() || actor.hasVehicle()
-            || !com.terminaldetector.drmd.physics.PhysicsProfileState.expanded(world)
-            || !FlightWreckRig.validScale(scale)) return null;
+        if(actor.isStowed()||actor.hasVehicle()||!world.getServer().isOnThread()
+            ||!com.terminaldetector.drmd.physics.PhysicsProfileState.expanded(world)
+            ||!FlightWreckRig.validScale(scale))return null;
         Quat yaw=ImmPtlQuaternions.rotationByRadians(new Vec3(0,1,0),-Math.toRadians(actor.bodyYaw));
         Quat rotation=ImmPtlQuaternions.hamiltonProduct(OrientationFrame.fromUp(ActorFrames.up(actor)),yaw).normalized();
-        var wreck=spawnRig(world,actor.getPos(),actor.getVelocity(),rotation,null,scale,TripodWreckRig.VERSION);
-        if(wreck!=null) {
-            wreck.debrisGroup=RagdollDebrisGroups.causeGroup(world,source);
-            wreck.debrisCause=source.getName();
-            wreck.debrisBorn=world.getTime();
-            wreck.refreshDebrisGroup();
+        var wreck=ModEntities.RAGDOLL.create(world);
+        if(wreck==null)return null;
+        int version=sections==TripodWreckRig.FULL?TripodWreckRig.VERSION:TripodWreckRig.SECTION_VERSION;
+        wreck.configureHull(null,scale,version,null,0,null,sections);
+        wreck.simulation=new RagdollSimulation(wreck.rig,pure(actor.getPos()),rotation,pure(actor.getVelocity()).scaled(20));
+        TripodWreckRig.pose(wreck.simulation,actor,sections);
+        for(int i=0;i<3;i++)if((sections&1<<i)!=0){
+            int damage=(sections&TripodWreckRig.CHASSIS)==0?255:Math.round(actor.legDamage(i)*255);
+            wreck.tripodWear|=damage<<(8*i);
         }
+        wreck.syncEntityFromSimulation();
+        wreck.dataTracker.set(POSE,wreck.trackedPose());
+        return wreck;
+    }
+
+    /** Only a reserved live socket may separate. Spawn callbacks can veto or
+     * even kill the source; in that case its own death path owns the leg. */
+    public static RagdollEntity separateTripodLeg(TripodEntity actor,int leg) {
+        if(!(actor.getWorld() instanceof ServerWorld world)||!world.getServer().isOnThread()
+                ||world.getEntity(actor.getUuid())!=actor||!actor.claimLegRelease(leg))return null;
+        var sourceType=actor.tripodClass();
+        var sourcePosition=actor.getPos();
+        var piece=prepareTripod(world,actor,1<<leg);
+        if(piece==null||!world.shouldTickEntity(piece.getBlockPos())
+                ||!piece.insideLoadedWorld(piece.getBoundingBox()))return null;
+        piece.debrisGroup=actor.getUuid();
+        piece.debrisCause="tripod_leg";
+        piece.debrisBorn=world.getTime();
+        boolean accepted=false;
+        try{
+            accepted=world.spawnEntity(piece)&&world.getEntity(piece.getUuid())==piece&&piece.isAlive()
+                &&actor.separatingLeg(leg)&&world.getEntity(actor.getUuid())==actor
+                &&actor.tripodClass()==sourceType&&actor.getPos().equals(sourcePosition);
+            return accepted?piece:null;
+        }finally{
+            if(!accepted&&!piece.isRemoved())piece.discard();
+        }
+    }
+
+    /** The surviving chassis receives only material still owned by the walker. */
+    public static RagdollEntity spawnFromTripod(TripodEntity actor, DamageSource source) {
+        if(!(actor.getWorld() instanceof ServerWorld world)||actor.isAlive())return null;
+        int sections=TripodWreckRig.FULL&~actor.detachedLegMask();
+        var wreck=prepareTripod(world,actor,sections);
+        if(wreck==null||!world.spawnEntity(wreck)||!wreck.isAlive())return null;
+        wreck.debrisGroup=sections==TripodWreckRig.FULL?RagdollDebrisGroups.causeGroup(world,source):actor.getUuid();
+        wreck.debrisCause=source.getName();
+        wreck.debrisBorn=world.getTime();
+        wreck.refreshDebrisGroup();
         return wreck;
     }
 
@@ -244,7 +292,7 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 		var kind=drone instanceof FlightEnemyEntity typed?typed.kind():null;
         RagdollEntity ragdoll = spawnRig(world,origin,drone.getVelocity(),rotation,kind,drone.getScale(),
             kind==null?DroneModuleRig.VERSION:FlightWreckRig.currentVersion(kind),
-            kind==null?drone.getRole():null,drone.moduleState());
+            kind==null?drone.getRole():null,drone.moduleState(),kind==null?drone.escortFrame():null);
 		if (ragdoll == null) return null;
         // Only a successful spawn can take ownership. A repeated callback has no second reserve.
         ragdoll.serviceStock=drone.handOffStock();
@@ -269,7 +317,9 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 			return;
 		}
         if(!rigVersionSupported())return;
-		if (!com.terminaldetector.drmd.world.contraption.PartGrip.held(getUuid()) && ++lifeTicks > MAX_LIFETIME_TICKS) {
+        boolean heldTripod=tripodHull()&&lifeTicks>=MAX_LIFETIME_TICKS
+            &&com.terminaldetector.drmd.physics.GravyPhysics.held(getUuid());
+		if (!heldTripod && !com.terminaldetector.drmd.world.contraption.PartGrip.held(getUuid()) && ++lifeTicks > MAX_LIFETIME_TICKS) {
 			discard();
 			return;
 		}
@@ -602,29 +652,50 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 	}
 
     public boolean shapesHull(){return rigVersion==ShapesWreckRig.VERSION;}
-    public boolean tripodHull(){return rigVersion==TripodWreckRig.VERSION;}
+    public boolean tripodHull(){return rigVersion==TripodWreckRig.VERSION||rigVersion==TripodWreckRig.SECTION_VERSION;}
+    public int tripodSections(){return tripodSections;}
     /** Ground rigs and legacy scouts have no flight hull. */
     public FlightEnemyKind flightHullKind(){return flightHull;}
     public float hullScale(){return hullScale;}
     public int rigVersion(){return rigVersion;}
     public boolean rigVersionSupported(){return opaqueRigData==null;}
     private boolean configureHull(FlightEnemyKind kind,float scale,int version){
-        return configureHull(kind,scale,version,null,0);
+        return configureHull(kind,scale,version,null,0,null);
     }
-    private boolean configureHull(FlightEnemyKind kind,float scale,int version,AiRole role,int wear){
-        if(flightHull==kind&&Float.compare(hullScale,scale)==0&&rigVersion==version&&airframe==role&&airframeWear==wear)return false;
+    private boolean configureHull(FlightEnemyKind kind,float scale,int version,AiRole role,int wear,Slot escort){
+        return configureHull(kind,scale,version,role,wear,escort,TripodWreckRig.FULL);
+    }
+    private boolean configureHull(FlightEnemyKind kind,float scale,int version,AiRole role,int wear,Slot escort,int sections){
+        if(flightHull==kind&&Float.compare(hullScale,scale)==0&&rigVersion==version&&airframe==role&&airframeWear==wear
+                &&escortFrame==escort&&tripodSections==sections)return false;
+        tripodSections=sections;
+        escortFrame=escort;
         airframe=role;airframeWear=wear;
         flightHull=kind;hullScale=scale;rigVersion=version;
         // Unsupported metadata may use recognizable geometry for display, never v1 physics.
-        rig=role!=null?DroneModuleRig.get(role,null,wear).wreck(scale):shapesHull()?ShapesWreckRig.create(scale):tripodHull()?TripodWreckRig.create(scale):FlightWreckRig.create(kind,scale,FlightWreckRig.supportedVersion(version)?version:FlightWreckRig.LEGACY_VERSION);
+        rig=role!=null?DroneModuleRig.get(role,null,wear,escort).wreck(scale):shapesHull()?ShapesWreckRig.create(scale):tripodHull()?TripodWreckRig.create(scale,tripodSections):FlightWreckRig.create(kind,scale,FlightWreckRig.supportedVersion(version)?version:FlightWreckRig.LEGACY_VERSION);
         previousRenderParts=restRenderParts();currentRenderParts=previousRenderParts;return true;
     }
     private void writeHullIdentity(NbtCompound tag){
-        if(opaqueRigData!=null){copyKeys(opaqueRigData,tag,List.of("hullVersion","flightHull","hullScale","rigVersion","airframeRole","airframeWear"));return;}
+        if(opaqueRigData!=null){copyKeys(opaqueRigData,tag,List.of("hullVersion","flightHull","hullScale","rigVersion","airframeRole","airframeWear","escortFrame","tripodSections","tripodWear"));return;}
+        if(rigVersion==TripodWreckRig.SECTION_VERSION)tag.putInt("tripodSections",tripodSections);
+        if(tripodHull()&&tripodWear!=0)tag.putInt("tripodWear",tripodWear);
         if(airframe!=null)tag.putString("airframeRole",airframe.id);
+        if(escortFrame!=null)tag.putString("escortFrame",escortFrame.id());
         if(airframeWear!=0)tag.putInt("airframeWear",airframeWear);
         tag.putInt("hullVersion",1);tag.putString("flightHull",airframe!=null?DroneModuleRig.ID:shapesHull()?ShapesWreckRig.ID:tripodHull()?TripodWreckRig.ID:flightHull==null?"":flightHull.id);tag.putFloat("hullScale",hullScale);tag.putInt("rigVersion",rigVersion);
     }
+    private static boolean validTripodIdentity(NbtCompound tag,int version){
+        if(version==TripodWreckRig.VERSION)return !tag.contains("tripodSections");
+        if(version!=TripodWreckRig.SECTION_VERSION||!tag.contains("tripodSections",NbtElement.INT_TYPE)
+                ||!tag.contains("hullScale",NbtElement.NUMBER_TYPE)||!FlightWreckRig.validScale(tag.getFloat("hullScale")))return false;
+        int sections=tag.getInt("tripodSections");
+        if(sections==TripodWreckRig.FULL||!TripodWreckRig.validSections(sections))return false;
+        // Both persistent and tracked poses must have the exact compact order.
+        var body=tag.contains("ragdoll")?tag.getCompound("ragdoll"):tag;
+        return body.getList("parts",NbtElement.COMPOUND_TYPE).size()==TripodWreckRig.partCount(sections);
+    }
+
     private boolean readHullIdentity(NbtCompound tag){
         int version=tag.contains("rigVersion")?tag.getInt("rigVersion"):FlightWreckRig.LEGACY_VERSION;
         boolean tripod=TripodWreckRig.ID.equals(tag.getString("flightHull"));
@@ -632,23 +703,27 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
         boolean drone=DroneModuleRig.ID.equals(tag.getString("flightHull"));
         AiRole role=drone?AiRole.fromId(tag.getString("airframeRole")):null;
         if(role!=null&&!role.id.equals(tag.getString("airframeRole")))role=null;
+        Slot escort=drone&&tag.contains("escortFrame")?Slot.read(tag.getString("escortFrame")):null;
         boolean supported=drone
             ? tag.getInt("hullVersion")==1&&tag.contains("rigVersion",NbtElement.INT_TYPE)
                 &&version==DroneModuleRig.VERSION&&role!=null
+                &&(!tag.contains("escortFrame")||escort!=null&&escort.flightRole()==role)
             :tripod||shapes
             ? tag.getInt("hullVersion")==1 && tag.contains("rigVersion",NbtElement.INT_TYPE)
-                && version==(shapes?ShapesWreckRig.VERSION:TripodWreckRig.VERSION)
+                && (shapes?version==ShapesWreckRig.VERSION:validTripodIdentity(tag,version))
             : !tag.contains("rigVersion") || tag.contains("rigVersion",NbtElement.INT_TYPE) && FlightWreckRig.supportedVersion(version);
         opaqueRigData=null;
         if(!supported){
             opaqueRigData=new NbtCompound();
-            copyKeys(tag,opaqueRigData,List.of("hullVersion","flightHull","hullScale","rigVersion","airframeRole","airframeWear","ragdoll","life"));
+            copyKeys(tag,opaqueRigData,List.of("hullVersion","flightHull","hullScale","rigVersion","airframeRole","airframeWear","escortFrame","tripodSections","tripodWear","ragdoll","life"));
             version=0; // explicit refused state, not legacy authority
         }
         FlightEnemyKind kind=null;float scale=1;
         if(tag.getInt("hullVersion")==1){for(var value:FlightEnemyKind.values())if(value.id.equals(tag.getString("flightHull"))){kind=value;break;}scale=tag.contains("hullScale",NbtElement.NUMBER_TYPE)?tag.getFloat("hullScale"):1;if(!FlightWreckRig.validScale(scale))scale=1;}
+        tripodWear=tripod&&supported?tag.getInt("tripodWear")&0xffffff:0;
         return configureHull(kind,scale,version,supported?role:null,
-            supported&&(drone||kind!=null)?DroneModuleRig.valid(tag.getInt("airframeWear")):0);
+            supported&&(drone||kind!=null)?DroneModuleRig.valid(tag.getInt("airframeWear")):0,supported?escort:null,
+            supported&&tripod&&version==TripodWreckRig.SECTION_VERSION?tag.getInt("tripodSections"):TripodWreckRig.FULL);
     }
 
     private static void copyKeys(NbtCompound source,NbtCompound target,List<String> keys){
@@ -899,7 +974,10 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 	}
 
     public record PartHit(int index, Vec3d point) {}
-    public long gripRevision() {return ((long)portalPoseEpoch<<32) | (rigVersion & 0xffffffffL);}
+    public long gripRevision() {
+        long topology=rigVersion==TripodWreckRig.SECTION_VERSION?(long)tripodSections<<16:0;
+        return ((long)portalPoseEpoch<<32)|topology|(rigVersion&0xffffffffL);
+    }
 
     /** Keep the index of the first oriented box. Re-selecting by nearest centre after a turn
      * can suddenly switch the gripped bone when two limbs overlap. */

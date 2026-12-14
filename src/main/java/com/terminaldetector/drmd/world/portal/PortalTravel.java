@@ -145,8 +145,7 @@ public final class PortalTravel {
         var transform = D6PortalTransform.of(plane(first), sourceNormal, targetPlane, targetNormal);
         var remainder = transform.transformVelocity(movement.scaled(1 - earliest));
         var attempt = PortalTransfer.prepareFlight(world, pilot, transform, remainder, movement, first.span, tick, id -> onCooldown(id, tick));
-        if (attempt.accepted() == null || !attempt.accepted().apply()) return false;
-        transferred(world, first, attempt);
+        if (!commit(world, first, attempt)) return false;
         return true;
     }
     public static void drain(ServerWorld world){
@@ -301,24 +300,27 @@ public final class PortalTravel {
         var residual=transform.transformVelocity(reference.minus(step.hit));
         var attempt=pending==null?PortalTransfer.prepare(world,entity,transform,residual,step.hit,f.span,gun,now,id->onCooldown(id,now),solverComplete)
             :PortalTransfer.prepareCurrent(world,entity,transform,residual,step.hit,f.span,gun,now,id->onCooldown(id,now));
-        if(attempt.accepted()==null||!attempt.accepted().apply()){
+        if(!commit(world,f,attempt)){
             if(pendingAllowed&&!PortalDestinationCollision.available(world,new Box(f.partner).expand(f.span+2))){if(pending==null)rememberCrossing(world,entity,f,step);}
             else if(waiting!=null)waiting.remove(entity.getUuid());
             DiagTrace.count("portal.blockedGroup");return attempt;
         }
-        transferred(world,f,attempt);return attempt;
+        return attempt;
     }
 
-    private static void transferred(ServerWorld world, Face face, PortalTransfer.Attempt attempt) {
+    private static boolean commit(ServerWorld world, Face face, PortalTransfer.Attempt attempt) {
+        if(attempt.accepted()==null)return false;
+        var passage=SubspaceSystem.passage(world,face.source,face.partner,attempt.members());
+        if(passage==null || !attempt.accepted().apply())return false;
         var waiting = WAITING.get(world);
         for (var member : attempt.members()) {
             markArrived(member.getUuid(), face.tick);
-            if (member instanceof ServerPlayerEntity player)
-                SubspaceSystem.crossed(player, face.source, face.partner);
             if (waiting != null) waiting.remove(member.getUuid());
         }
         DiagTrace.record("portal","carried group of "+attempt.members().size()+" through "+face.source+" to "+face.partner);
         DiagTrace.count("portal.carried");
+        passage.run();
+        return true;
     }
     public static boolean exitIsClear(ServerWorld world,Entity traveller,Vec3d destination) {
         if(!Double.isFinite(destination.lengthSquared()))return false;

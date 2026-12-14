@@ -48,6 +48,7 @@
     "drmd:ship_laser",
     "drmd:ship_rocket",
     "drmd:mechanical_bearing",
+    {"id": "drmd:create_load_coupling", "required": false},
     "drmd:rotary_drive",
     "drmd:sliding_bearing",
     "drmd:linear_drive",

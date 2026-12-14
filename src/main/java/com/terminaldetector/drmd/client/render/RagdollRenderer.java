@@ -27,7 +27,7 @@ public final class RagdollRenderer extends EntityRenderer<RagdollEntity> {
     private static final Identifier TRIPOD = Identifier.of("drmd","textures/entity/tripod.png");
 	private final ModelPart tripodRoot;
 	private final ModelPart[] tripodParts = new ModelPart[7];
-	private int tripodVariant = -1;
+	private int tripodVariant = -1,tripodSections,tripodWear;
 
 	public RagdollRenderer(EntityRendererFactory.Context context) {
 		super(context);
@@ -54,15 +54,19 @@ public final class RagdollRenderer extends EntityRenderer<RagdollEntity> {
 		for (var part:tripodParts) part.pivotX = part.pivotY = part.pivotZ = 0;
 	}
 
-	private void prepareTripod(int variant) {
-		if (tripodVariant==variant) return;
-		tripodVariant=variant;
+	private void prepareTripod(int variant,int sections,int wear) {
+        if(tripodVariant==variant&&tripodSections==sections&&tripodWear==wear)return;
+        tripodVariant=variant;tripodSections=sections;tripodWear=wear;
 		TripodModel.applyVariant(tripodRoot,variant);
 		double radius=TripodWreckRig.radius(variant);
 		double thigh=radius*1.04-11.5, shin=-.04*radius;
 		for(int leg=0;leg<3;leg++) {
 			var upper=tripodParts[1+leg*2].getChild("upper"+leg);
 			var lower=tripodParts[2+leg*2];
+            tripodParts[0].getChild("socket"+leg).visible=(sections&1<<leg)==0;
+            float damage=((wear>>>(leg*8))&255)/255f;
+            if(damage>.45f)upper.getChild("shaft").getChild("plate").visible=false;
+            if(damage>.7f)lower.getChild("shaft").getChild("brace").visible=false;
 			upper.pitch=(float)Math.atan2(thigh,23);
 			upper.getChild("shaft").yScale=(float)(Math.hypot(thigh,23)/26);
 			lower.pitch=(float)Math.atan2(shin,31);
@@ -83,9 +87,13 @@ public final class RagdollRenderer extends EntityRenderer<RagdollEntity> {
 		ModelPart shin=index%2==1?tripodParts[index+1]:null;
 		if (shin!=null) shin.visible=false;
 		try {
-			tripodParts[index].render(matrices,vertices,light,OverlayTexture.DEFAULT_UV,0xFF997F72);
-			if(index==0) TripodModel.drawWreckMantle(tripodVariant,matrices,vertices,
-					light,OverlayTexture.DEFAULT_UV,0xFF997F72);
+            float wear=index==0?0:((tripodWear>>>(((index-1)/2)*8))&255)/255f;
+            int tint=wear>=1?0xFF904623:0xFF997F72;
+            tripodParts[index].render(matrices,vertices,light,OverlayTexture.DEFAULT_UV,tint);
+            if(index==0)TripodModel.drawWreckMantle(tripodVariant,matrices,vertices,
+                    light,OverlayTexture.DEFAULT_UV,tint);
+            else TripodModel.drawWreckLink(tripodParts[index],index,tripodVariant,wear,
+                    matrices,vertices,light,OverlayTexture.DEFAULT_UV,tint);
 		} finally {
 			if (shin!=null) shin.visible=true;
 		}
@@ -113,7 +121,7 @@ public final class RagdollRenderer extends EntityRenderer<RagdollEntity> {
 		VertexConsumer vertices = consumers.getBuffer(entity.airframe()!=null||entity.flightHullKind()!=null?
                 RenderLayer.getEntityCutoutNoCull(DronePanels.SKIN):entity.shapesHull()?RenderLayer.getEntityCutoutNoCull(SHAPES):entity.tripodHull()?RenderLayer.getEntityCutoutNoCull(TRIPOD):RenderLayer.getEntitySolid(WHITE));
 
-		if (entity.tripodHull()) prepareTripod(TripodWreckRig.variant(entity.hullScale()));
+		if (entity.tripodHull()) prepareTripod(TripodWreckRig.variant(entity.hullScale()),entity.tripodSections(),entity.tripodWear());
 		for (int i = 0; i < count; i++) {
 			RagdollEntity.RenderPart a = previous.get(i);
 			RagdollEntity.RenderPart b = current.get(i);
@@ -136,11 +144,11 @@ public final class RagdollRenderer extends EntityRenderer<RagdollEntity> {
                 matrices.scale(scale,-scale,-scale);
                 infantry[i].render(matrices,vertices,light,OverlayTexture.DEFAULT_UV);
             }else if(entity.tripodHull()){
-                drawTripodPart(i,segment,entity.hullScale(),matrices,vertices,light);
+                drawTripodPart(TripodWreckRig.modelSlot(entity.tripodSections(),i),segment,entity.hullScale(),matrices,vertices,light);
             }else if(entity.airframe()!=null){
                 matrices.translate(-segment.restPosition().x(),-segment.restPosition().y(),-segment.restPosition().z());
                 float scale=entity.hullScale();matrices.scale(scale,scale,scale);
-                DronePanels.draw(i,entity.airframe(),entity.airframeWear(),entity.loadedClamps(),
+                DronePanels.draw(i,entity.airframe(),entity.escortFrame(),entity.airframeWear(),entity.loadedClamps(),
                     com.terminaldetector.drmd.ai.DroneFlightDetail.showSmallHullDetails(dispatcher.getSquaredDistanceToCamera(entity)),
                     false,true,0,0,0,matrices.peek(),vertices,light,OverlayTexture.DEFAULT_UV,0xffafa299);
             }else if(entity.flightHullKind()==null){

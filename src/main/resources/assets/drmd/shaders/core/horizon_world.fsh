@@ -6,6 +6,8 @@ flat in int authoredOrbital;
 uniform float InnerRadius;
 uniform float FieldOuterRadius;
 uniform vec3 EarthLimb;
+uniform sampler2D DhTerrainDepth;
+uniform vec3 DhTarget;
 uniform vec4 ColorModulator;
 uniform vec4 FogColor;
 uniform float Ps1FarFogDensity;
@@ -18,6 +20,15 @@ void main() {
     // Certified station/asteroid solids are opaque closed boxes. Ground and legacy
     // skirts retain their existing two-sided policy; native foreground depth stays authoritative.
     if (authoredOrbital == 1 && !gl_FrontFacing) discard;
+    // Only clear texels in DH's own attachment have no owner. Do not
+    // compare compressed MC depth with DH depth, or interpolate a silhouette.
+    if (DhTarget.z >= 0.0) {
+        ivec2 extent = textureSize(DhTerrainDepth, 0);
+        ivec2 pixel = ivec2(gl_FragCoord.xy * vec2(extent) / DhTarget.xy);
+        if (any(lessThanEqual(extent, ivec2(0)))) discard;
+        float depth = texelFetch(DhTerrainDepth, clamp(pixel, ivec2(0), extent - 1), 0).r;
+        if (depth != DhTarget.z) discard;
+    }
     // Source weights use the original perspective, not the compressed per-vertex clip W.
     vec3 sourceEyeVector = trueEyeVector / max(sourceScale, 0.0000001);
     float horizontal = authoredOrbital == 1 ? length(sourceEyeVector) : length(sourceEyeVector.xz);

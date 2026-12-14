@@ -46,13 +46,25 @@ public class PortalPanelBlockEntity extends BlockEntity {
 	private boolean linked;
 	private BlockPos linkPartnerPos;
 	private RegistryKey<World> linkPartnerDim;
+    // Server-only provenance survives losing the far end. An ordinary relink revokes it.
+    private UUID expedition;
+    public boolean belongsToExpedition(UUID token) { return token != null && token.equals(expedition); }
+
+    public void linkExpedition(UUID token, BlockPos partner) {
+        if (!(world instanceof ServerWorld server) || !server.getServer().isOnThread()
+                || token==null || partner==null || projectorOwner!=null || attachedEntityId!=null
+                || expedition!=null && !token.equals(expedition)
+                || linked && (!belongsToExpedition(token) || !partner.equals(linkPartnerPos)
+                    || !server.getRegistryKey().equals(linkPartnerDim)))throw new IllegalStateException("Foreign portal");
+        applyLink(null,partner,server.getRegistryKey(),token);
+    }
 	private UUID projectorOwner;
 	private int projectorSlot;
 	public UUID projectorOwner(){return projectorOwner;}
 	public int projectorSlot(){return projectorSlot;}
 	public void claimProjector(UUID owner,int slot){
 		if(owner==null || slot<1 || slot>2)throw new IllegalArgumentException("projector owner/channel");
-		projectorOwner=owner;projectorSlot=slot;markDirty();
+		expedition=null;projectorOwner=owner;projectorSlot=slot;markDirty();
 	}
 	public boolean ownedBy(UUID owner,int slot){return owner.equals(projectorOwner) && slot==projectorSlot;}
 
@@ -61,17 +73,22 @@ public class PortalPanelBlockEntity extends BlockEntity {
 	}
 
 	public UUID getAttachedEntityId() { return attachedEntityId; }
-	public void setAttachedEntityId(UUID id) { this.attachedEntityId = id; markDirty(); }
+	public void setAttachedEntityId(UUID id) { if(id!=null)expedition=null; this.attachedEntityId = id; markDirty(); }
 
 	public boolean isLinked() { return linked; }
 	@Nullable public BlockPos getLinkPartnerPos() { return linkPartnerPos; }
 	@Nullable public RegistryKey<World> getLinkPartnerDim() { return linkPartnerDim; }
 
 	public void setLink(UUID attachedEntityId, BlockPos partnerPos, RegistryKey<World> partnerDim) {
+        applyLink(attachedEntityId,partnerPos,partnerDim,null);
+    }
+
+    private void applyLink(UUID attachedEntityId,BlockPos partnerPos,RegistryKey<World> partnerDim,UUID token) {
 		if(world instanceof ServerWorld server){
 			com.terminaldetector.drmd.world.portal.PortalExitInterest.release(server,pos);
 			PortalTravel.cancelSource(server,pos);
 		}
+        expedition=token;
 		this.attachedEntityId = attachedEntityId;
 		this.linked = true;
 		this.linkPartnerPos = partnerPos;
@@ -101,6 +118,10 @@ public class PortalPanelBlockEntity extends BlockEntity {
 	@Override
 	protected void writeNbt(NbtCompound nbt, RegistryWrapper.WrapperLookup registryLookup) {
 		super.writeNbt(nbt, registryLookup);
+        if(expedition!=null){
+            nbt.putUuid("subspaceRoute",expedition);
+            nbt.putIntArray("subspaceAnchor",new int[]{pos.getX(),pos.getY(),pos.getZ()});
+        }
 		if(projectorOwner!=null){nbt.putUuid("projectorOwner",projectorOwner);nbt.putInt("projectorSlot",projectorSlot);}
 		if (attachedEntityId != null) nbt.putUuid("attached", attachedEntityId);
 		nbt.putBoolean("linked", linked);
@@ -126,6 +147,10 @@ public class PortalPanelBlockEntity extends BlockEntity {
 		linkPartnerDim = nbt.contains("partnerDim")
 				? RegistryKey.of(RegistryKeys.WORLD, Identifier.of(nbt.getString("partnerDim")))
 				: null;
+        var anchor=nbt.getIntArray("subspaceAnchor");
+        expedition=projectorOwner==null && attachedEntityId==null && nbt.containsUuid("subspaceRoute")
+                && anchor.length==3 && anchor[0]==pos.getX() && anchor[1]==pos.getY() && anchor[2]==pos.getZ()
+                ?nbt.getUuid("subspaceRoute"):null;
         notifyClient();
         if(projectorOwner!=null && world instanceof ServerWorld server)com.terminaldetector.drmd.world.portal.gun.PortalGunState.get(server);
 	}
@@ -171,7 +196,10 @@ public class PortalPanelBlockEntity extends BlockEntity {
 	 */
 	@Override
 	public NbtCompound toInitialChunkDataNbt(RegistryWrapper.WrapperLookup registries) {
-		return createNbt(registries);
+        var tag=createNbt(registries);
+        tag.remove("subspaceRoute");
+        tag.remove("subspaceAnchor");
+        return tag;
 	}
 
 	@Override

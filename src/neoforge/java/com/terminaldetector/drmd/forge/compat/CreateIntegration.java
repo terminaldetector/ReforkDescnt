@@ -10,9 +10,12 @@ import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.contraption.CreateAssembly;
+import com.terminaldetector.drmd.world.contraption.BodyJointRegistry;
+import com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingBlock;
 import com.terminaldetector.drmd.world.contraption.mechanism.ShaftDrive;
 import com.terminaldetector.drmd.forge.event.player.UseBlockCallback;
 import net.minecraft.registry.Registries;
+import net.minecraft.state.property.Properties;
 import net.minecraft.text.Text;
 import net.minecraft.util.ActionResult;
 import net.minecraft.util.Identifier;
@@ -36,7 +39,15 @@ public final class CreateIntegration {
                 CreateAssembly.ownsGeometry(state) ? CheckResult.FAIL : CheckResult.PASS);
         BlockMovementChecks.registerMovementNecessaryCheck((state, world, pos) ->
                 CreateAssembly.ownsGeometry(state) ? CheckResult.SUCCESS : CheckResult.PASS);
-        BlockMovementChecks.registerMovementAllowedCheck((state, world, pos) -> movement(state));
+        BlockMovementChecks.registerMovementAllowedCheck((state, world, pos) -> {
+            // A physical stage keeps its socket in the world. Moving the backing
+            // shaft is legal and simply removes power from that stage.
+            boolean coupling = state.getBlock() instanceof CreateLoadCoupling;
+            if ((state.getBlock() instanceof MechanicalBearingBlock || coupling) && world instanceof ServerWorld server
+                    && (!server.getServer().isOnThread() || BodyJointRegistry.get(server).occupiedSocket(
+                            coupling ? pos.offset(state.get(Properties.FACING)) : pos))) return CheckResult.FAIL;
+            return movement(state);
+        });
         var wrench = Identifier.of("create", "wrench");
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
             if (!(level instanceof ServerWorld world) || player.isSpectator()
@@ -61,8 +72,10 @@ public final class CreateIntegration {
         var chunk = CubicAvailability.fullColumnAt(world, cube);
         if (chunk == null) return Double.NaN;
         var state = chunk.getBlockState(shaft);
-        if (!(state.getBlock() instanceof IRotate rotate)
-                || !rotate.hasShaftTowards(world, shaft, state, towardsDrive)) return Double.NaN;
+        if (!(state.getBlock() instanceof IRotate rotate)) return Double.NaN;
+        boolean coupling=state.getBlock() instanceof CreateLoadCoupling;
+        if (coupling ? state.get(Properties.FACING)!=towardsDrive
+                : !rotate.hasShaftTowards(world, shaft, state, towardsDrive)) return Double.NaN;
         var entity = chunk.getBlockEntity(shaft, WorldChunk.CreationType.CHECK);
         if (!(entity instanceof KineticBlockEntity kinetic) || entity.isRemoved() || entity.getWorld() != world
                 || !entity.getPos().equals(shaft) || entity.getCachedState() != state) return Double.NaN;
@@ -70,6 +83,10 @@ public final class CreateIntegration {
         // supported drives expose only their rotation axis to this adapter.
         if (!(kinetic instanceof GearboxBlockEntity) && rotate.getRotationAxis(state) != towardsDrive.getAxis())
             return Double.NaN;
+        // Demand must reach the real consumer before reading the speed. An
+        // overloaded network holds its load until a workpiece actually leaves.
+        if (coupling && (!(kinetic instanceof CreateLoadCoupling.Consumer consumer)
+                || !consumer.sample(world,towardsDrive))) return 0;
         if (!kinetic.hasNetwork() || kinetic.needsSpeedUpdate() || kinetic.isOverStressed()) return 0;
         float speed = kinetic.getSpeed();
         if (speed == 0 || !Float.isFinite(speed)) return 0;

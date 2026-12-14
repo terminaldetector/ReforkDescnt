@@ -76,7 +76,7 @@ public final class BodyVolumeLeases {
         record Request(UUID id,BodyBounds bounds,long revision){}
         var active=new ArrayList<Request>();
         for(var id:activeIds) {
-            var body=loaded.get(id);var bounds=body==null?registry.lastBounds(id).orElse(null):body.loadingBounds();
+            var body=loaded.get(id);var bounds=body==null?registry.lastBounds(id).orElse(null):registry.loadingBounds(body);
             if(bounds!=null)active.add(new Request(id,bounds,body==null?-1:body.shapeRevision()));
         }
         State state=WORLDS.get(world);

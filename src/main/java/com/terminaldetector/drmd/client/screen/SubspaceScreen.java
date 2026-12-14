@@ -20,7 +20,7 @@ public final class SubspaceScreen extends Screen {
     private final ClientWorld source;
     private boolean returning;
     private int left,top,right,split;
-    private ButtonWidget map;
+    private ButtonWidget map,guide;
 
     public SubspaceScreen(InventoryScreen parent,ClientWorld world){
         super(label("title"));
@@ -61,12 +61,26 @@ public final class SubspaceScreen extends Screen {
             client.setScreen(new WireMapScreen(parent,source));
         }).dimensions(right-124,top+5,58,18).build());
         map.active=hasRoute(view());
+        guide=addDrawableChild(ButtonWidget.builder(Text.translatable("container.drmd.supporter.objective.short"),button->{
+            if(!canGuide(view()))return;
+            com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking.send(
+                    new com.terminaldetector.drmd.network.ModNetworking.ActionPayload("guide8"));
+            close();
+        }).dimensions(right-113,top+158,107,17).build());
+        guide.setTooltip(Tooltip.of(Text.translatable("container.drmd.supporter.objective.hint")));
+        guide.active=canGuide(view());
         addDrawableChild(ButtonWidget.builder(Text.translatable("drmd.map.back"),b->close())
                 .dimensions(right-64,top+5,58,18).build());
     }
 
     static boolean hasRoute(SubspaceSync.View v){
         return v.available()&&v.target()!=null&&v.objective()>=1&&v.objective()<=5;
+    }
+    private boolean canGuide(SubspaceSync.View v){
+        if(!valid() || !hasRoute(v) || !parent.getScreenHandler().getCursorStack().isEmpty())return false;
+        var p=client.player;
+        return v.objective()==1?p.squaredDistanceTo(Vec3d.ofCenter(v.target()))<=48*48:
+                SubspaceSync.inside(source.getRegistryKey().getValue(),p.getX(),p.getY(),p.getZ());
     }
     private boolean valid(){
         return client.player!=null&&client.world==source&&client.player.isAlive()
@@ -98,6 +112,7 @@ public final class SubspaceScreen extends Screen {
         if(!valid())return;
         var state=view();
         map.active=hasRoute(state);
+        guide.active=canGuide(state);
         int step=state.available()&&state.objective()>=1&&state.objective()<=7?state.objective():0;
         int accent=step==6?GREEN:step==7?0xff927a:PINK;
         ctx.fill(0,0,width,height,0xed061019);
@@ -117,7 +132,7 @@ public final class SubspaceScreen extends Screen {
         entry(ctx,5,state.returned(),step);
         course(ctx,state.target());
         int span=right-left-20;
-        line(ctx,label("stage."+step),left+10,top+164,span,accent);
+        line(ctx,label("stage."+step),left+10,top+164,span-111,accent);
         int y=top+180;
         for(var part:textRenderer.wrapLines(label("hint."+step),span)){
             ctx.drawText(textRenderer,part,left+10,y,WHITE,false);

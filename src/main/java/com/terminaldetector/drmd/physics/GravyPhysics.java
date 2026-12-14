@@ -104,6 +104,26 @@ public final class GravyPhysics {
 		return false;
 	}
 
+    /** Read the existing immutable formation. The transfer owns geometry and clearance. */
+    public static List<Held> portalCargo(ServerPlayerEntity pilot) {
+        var grab=GRABS.get(pilot.getUuid());
+        return grab==null?List.of():grab.targets();
+    }
+
+    public static boolean transferable(ServerPlayerEntity pilot,Entity cargo) {
+        return stillInReach(pilot,cargo) && !cargo.hasVehicle() && !cargo.hasPassengers();
+    }
+
+    /** Multiple pilots may be holding one piece. All must be on the same carrier. */
+    public static boolean wholeFormation(Set<UUID> members) {
+        for(var entry:GRABS.entrySet()){
+            boolean pilot=members.contains(entry.getKey());
+            for(var part:entry.getValue().targets())
+                if(pilot!=members.contains(part.targetId()))return false;
+        }
+        return true;
+    }
+
 	public static boolean isHolding(ServerPlayerEntity player) {
 		return player != null && GRABS.containsKey(player.getUuid());
 	}
@@ -160,21 +180,36 @@ public final class GravyPhysics {
 
 	/** Use the registered wreck only if it still fits the original tool and its remaining formation. */
 	public static void inheritDroneGrip(DroneEntity drone, RagdollEntity wreck) {
-		var grip = HELD_MOBS.get(drone.getUuid());
-		if (grip == null || grip.mob() != drone || drone.getWorld() != wreck.getWorld()) return;
+		rebindHeldMass(drone,wreck);
+	}
+
+	/** The drive stays on the surviving chassis. The separated pair starts
+	 * unowned and may be selected independently through the ordinary grip. */
+	public static void updateTripodGrip(com.terminaldetector.drmd.entity.mob.TripodEntity actor,RagdollEntity wreck) {
+		if(!controls(actor))return;
+		if(wreck!=null&&(!wreck.tripodHull()||!wreck.isAlive()
+				||(wreck.tripodSections()&com.terminaldetector.drmd.entity.model.TripodWreckRig.CHASSIS)==0
+				||!(actor.getWorld() instanceof ServerWorld world)||world.getEntity(wreck.getUuid())!=wreck
+				||com.terminaldetector.drmd.world.contraption.PartGrip.held(wreck.getUuid())))return;
+		rebindHeldMass(actor,wreck==null?actor:wreck);
+	}
+
+	private static void rebindHeldMass(MobEntity source,Entity target){
+		var grip = HELD_MOBS.get(source.getUuid());
+		if (grip == null || grip.mob() != source || source.getWorld() != target.getWorld()) return;
 		var grab = GRABS.get(grip.owner());
 		if (grab == null) return;
 		var targets = new ArrayList<>(grab.targets());
 		for (int i = 0; i < targets.size(); i++) {
 			Held old = targets.get(i);
-			if (!old.targetId().equals(drone.getUuid())) continue;
-			double mass = massOf(wreck);
+			if (!old.targetId().equals(source.getUuid())) continue;
+			double mass = massOf(target);
 			if (!grab.mode().accepts(targets.size() - 1, grab.totalMass() - old.mass(), mass)) return;
-			targets.set(i, new Held(wreck.getUuid(), mass));
+			targets.set(i, new Held(target.getUuid(), mass));
 			var updated = new Grab(grab.mode(), targets);
 			GRABS.put(grip.owner(), updated);
-			HELD_MOBS.remove(drone.getUuid(), grip);
-			var player = ((ServerWorld)drone.getWorld()).getServer().getPlayerManager().getPlayer(grip.owner());
+			if(source!=target)HELD_MOBS.remove(source.getUuid(), grip);
+			var player = ((ServerWorld)source.getWorld()).getServer().getPlayerManager().getPlayer(grip.owner());
 			if (player != null) com.terminaldetector.drmd.network.ModNetworking.weaponLoad(player,
 					(float)(updated.totalMass() / grab.mode().maxMass()));
 			return;

@@ -38,6 +38,15 @@ public final class ShaftDrive {
         return available() && !offHand.isEmpty() && WRENCH.equals(Registries.ITEM.getId(offHand.getItem()));
     }
 
+    /** Preserve the distinction between an absent socket and a connected, stopped
+     * gearbox during assembly. A saved mount brakes on either condition. */
+    public static double worldTarget(ServerWorld world, BlockPos shaft, Direction towardsDrive, boolean slider) {
+        var source=reader;
+        if (source==null || !world.getServer().isOnThread()) return Double.NaN;
+        double rpm=source.rpm(world,shaft,towardsDrive);
+        return Double.isFinite(rpm) ? targetSpeed(rpm,slider,false) : Double.NaN;
+    }
+
     static double sample(BlockBodyEntity body, BlockPos drive, Direction facing) {
         var source = reader;
         if (source == null || !(body.getWorld() instanceof ServerWorld world) || !world.getServer().isOnThread())

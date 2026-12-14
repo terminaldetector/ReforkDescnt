@@ -36,4 +36,37 @@ class TripodWreckRigTest {
         }
         assertThrows(IllegalArgumentException.class,()->TripodWreckRig.create(Double.NaN));
     }
+
+    @Test void everySeparationPartitionsOriginalPartsMassAndKneeJoints(){
+        for(var variant:TripodClass.values()){
+            double scale=variant.height()/6.;
+            var full=TripodWreckRig.create(scale);
+            for(int missing=1;missing<=7;missing++){
+                var sections=new java.util.ArrayList<Integer>();
+                sections.add(TripodWreckRig.FULL&~missing);
+                for(int i=0;i<3;i++)if((missing&1<<i)!=0)sections.add(1<<i);
+                var slots=new java.util.HashSet<Integer>();
+                double mass=0;
+                for(int mask:sections){
+                    var rig=TripodWreckRig.create(scale,mask);
+                    assertEquals(rig.segments().size()-1,rig.joints().size());
+                    var sim=new RagdollSimulation(rig,new Vec3(0,0,0),PortalTransform.Quat.IDENTITY,new Vec3(0,0,0));
+                    if((mask&TripodWreckRig.CHASSIS)!=0)
+                        assertEquals(TripodWreckRig.carriedMass(variant,missing),sim.totalMass(),1e-8);
+                    else assertEquals(2,rig.segments().size());
+                    for(int i=0;i<rig.joints().size();i++)assertEquals(0,sim.jointError(i),1e-8);
+                    for(int i=0;i<rig.segments().size();i++){
+                        int slot=TripodWreckRig.modelSlot(mask,i);
+                        assertTrue(slots.add(slot));
+                        assertEquals(full.segments().get(slot),rig.segments().get(i));
+                    }
+                    mass+=sim.totalMass();
+                }
+                assertEquals(7,slots.size());
+                assertEquals(variant.mass(),mass,1e-8);
+            }
+        }
+        assertThrows(IllegalArgumentException.class,()->TripodWreckRig.create(1,0));
+        assertThrows(IllegalArgumentException.class,()->TripodWreckRig.create(1,3));
+    }
 }

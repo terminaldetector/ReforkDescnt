@@ -29,6 +29,8 @@ final class WorkshopContact {
     }
 
     static EnclaveSite site(ServerWorld world,BlockPos pos) {
+        var district=DistrictService.at(world,pos);
+        if(district!=null)return EnclaveSite.settlement(world.getSeed(),pos,district.slot);
         Site site=BabelSystem.site(world);
         if(site!=null) {
             var market=at(site,MARKET);

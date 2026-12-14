@@ -157,6 +157,7 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 
 	private double planetDensity(NoisePos pos, PlanetScale profile) {
 		int x = pos.blockX(), y = pos.blockY(), z = pos.blockZ();
+		if (DistrictSettlement.near(profile,x,y,z)!=null) return 1;
 		double depth = profile.depth(x, y, z);
 		if (depth < -48) return -1;
 		double wall = PlanetGeology.passage(profile, x, y, z);

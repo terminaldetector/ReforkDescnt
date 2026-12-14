@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.client.render;
 
 import com.terminaldetector.drmd.ai.AiRole;
+import com.terminaldetector.drmd.world.mega.SkyUfoEscorts.Slot;
 import com.terminaldetector.drmd.entity.model.DroneAirframe;
 import net.minecraft.client.render.LightmapTextureManager;
 import net.minecraft.client.render.VertexConsumer;
@@ -18,11 +19,20 @@ public final class DronePanels {
     public static int draw(int index,AiRole role,int damage,int clamps,boolean detail,boolean powered,boolean chipped,
                            float clock,float pulse,float thrust,MatrixStack.Entry pose,VertexConsumer vertices,
                            int light,int overlay,int tint){
-        var surfaces=DroneAirframe.forRole(role).surfaces(index,detail,damage);
+        return draw(index,role,null,damage,clamps,detail,powered,chipped,clock,pulse,thrust,pose,vertices,light,overlay,tint);
+    }
+    public static int draw(int index,AiRole role,Slot escort,int damage,int clamps,boolean detail,boolean powered,boolean chipped,
+                           float clock,float pulse,float thrust,MatrixStack.Entry pose,VertexConsumer vertices,
+                           int light,int overlay,int tint){
+        var surfaces=DroneAirframe.forRole(role,escort).surfaces(index,detail,damage);
         boolean scar=chipped||wear(damage,index)>0;
         float sweep=powered&&index==OPTICS?.48f*MathHelper.sin(clock*.083f):0;
         float sin=sweep==0?0:MathHelper.sin(sweep),cos=sweep==0?1:MathHelper.cos(sweep);
         float side=index==PORT?-1:1;
+        // Signature uses the one existing material pass. No particle, entity or
+        // extra draw call per engine. Each circuit dims with its own wear counter.
+        float condition=escort==null?1:1-wear(damage,index)/(float)HEALTH;
+        float beacon=escort==null||!powered?0:.64f+.20f*MathHelper.sin(clock*(.062f+.015f*escort.ordinal())+side*.74f);
         int emitted=0;
         for(int f=0;f<surfaces.size();f++){
             var surface=surfaces.get(f);
@@ -38,6 +48,12 @@ public final class DronePanels {
             if(face.emissive()){
                 if(powered){
                     float intensity=index==DRIVE?.28f+.72f*thrust:index==OPTICS?.9f:.36f+.64f*pulse;
+                    if(escort!=null){
+                        if(surface.action()==DroneAirframe.Action.EXHAUST)intensity=.30f+.70f*thrust;
+                        if(surface.action()==DroneAirframe.Action.BEACON)intensity=beacon;
+                        intensity*=.24f+.76f*condition;
+                        if(condition<.5f)rgb=ColorHelper.Argb.lerp(condition*2,0xfd5426,rgb);
+                    }
                     rgb=ColorHelper.Argb.lerp(intensity,0x23292f,rgb);
                     lit=LightmapTextureManager.MAX_LIGHT_COORDINATE;
                 }else rgb=0x282825;

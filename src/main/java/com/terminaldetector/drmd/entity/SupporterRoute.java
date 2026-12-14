@@ -10,7 +10,6 @@ import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import com.terminaldetector.drmd.world.dungeon.FacilityReactorFight;
 import com.terminaldetector.drmd.world.subspace.SubspaceLayout;
 import com.terminaldetector.drmd.world.subspace.SubspaceSystem;
-import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlockEntity;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import net.minecraft.block.BlockState;
@@ -94,6 +93,7 @@ public final class SupporterRoute {
     private BlockPos origin;
     private FacilityReactorFight.Facility mission;
     private final BlockPos gate;
+    private final boolean inbound;
     public enum Order { EXIT, OBJECTIVE, CACHE }
     private final Order orderType;
     private final java.util.List<BlockPos> shortcuts;
@@ -123,8 +123,10 @@ public final class SupporterRoute {
         deadline=world.getTime()+600;
         budget=BUDGETS.computeIfAbsent(world,w->new RouteWorkBudget(12,48,12));
         this.orderType=orderType;
-        gate=valid(start)?SubspaceSystem.insideOrigin(owner):null;
-        shortcuts=gate==null?java.util.List.of():SubspaceSystem.shortcut(world);
+        var room=valid(start)?SubspaceSystem.insideOrigin(owner):null;
+        inbound=room==null && objective() && valid(start);
+        gate=inbound?SubspaceSystem.guidedGate(owner,true):room;
+        shortcuts=room==null?java.util.List.of():SubspaceSystem.shortcut(world);
         if (!valid(start) || orderType!=Order.EXIT && gate==null) { failed=true; return; }
         if (gate!=null) {
             destination=target();
@@ -154,7 +156,7 @@ public final class SupporterRoute {
                 && world.getBlockEntity(destination)==original;
     }
     boolean returnGate(){return returnGate;}
-    boolean inside(){return gate!=null && gate.equals(SubspaceSystem.insideOrigin(owner));}
+    boolean inside(){return gate!=null && gate.equals(inbound?SubspaceSystem.guidedGate(owner,true):SubspaceSystem.insideOrigin(owner));}
     void cancel(){budget.release(request);}
 
     // Approach from the room side. The pilot, not the guide, must cross the return plane.
@@ -167,12 +169,8 @@ public final class SupporterRoute {
         var view=objective()?SubspaceSystem.view(owner):null;
         objectiveStage=view==null?5:view.objective();
         returnGate=objectiveStage==5;
-        if(returnGate){
-            if(WorldAccess.of(world).readIfLoaded(gate).isEmpty()
-                    || !(world.getBlockEntity(gate) instanceof PortalPanelBlockEntity panel)
-                    || !panel.isLinked() || panel.getLinkPartnerPos()==null || !SubspaceSystem.isOpenGate(world,gate,panel.getLinkPartnerPos()))return null;
-            return gate.south(2);
-        }
+        if(inbound)return objectiveStage==1 && gate.equals(SubspaceSystem.guidedGate(owner,true))?gate.north(2):null;
+        if(returnGate)return gate.equals(SubspaceSystem.guidedGate(owner,false))?gate.south(2):null;
         return switch(objectiveStage){
             case 2,3,4 -> view.target();
             default -> null;
@@ -223,7 +221,11 @@ public final class SupporterRoute {
     }
 
     private boolean inRange(BlockPos p) {
-        if(gate!=null){
+        if(inbound){
+            // From behind the panel, route around an edge instead of across the trigger.
+            if(p.getZ()==gate.getZ() && Math.abs(p.getX()-gate.getX())<=2
+                    && p.getY()>=gate.getY()-3 && p.getY()<=gate.getY()+2)return false;
+        }else if(gate!=null){
             if(!SubspaceLayout.contains(p.getX()-gate.getX(),p.getY()-gate.getY(),p.getZ()-gate.getZ()))return false;
             // Never cut through the return aperture or a shortcut while leading a pilot.
             if(p.getZ()<=gate.getZ() && origin.getZ()>gate.getZ())return false;
@@ -271,8 +273,8 @@ public final class SupporterRoute {
     // Only candidates within interaction distance need a ray. Test from the pilot's
     // prospective eye, not from the drone's current location on the other side of the room.
     private boolean visibleApproach(BlockPos feet) {
-        if(feet.getSquaredDistance(destination)>(returnGate||cache()?1:4))return false;
-        var mark=returnGate?gate:destination;
+        if(feet.getSquaredDistance(destination)>(returnGate||inbound||cache()?1:4))return false;
+        var mark=returnGate||inbound?gate:destination;
         var eye=Vec3d.ofBottomCenter(feet).add(0,owner.getEyeHeight(owner.getPose()),0);
         var end=waypoint(mark);
         var corridor=new Box(eye,end).expand(1e-6);

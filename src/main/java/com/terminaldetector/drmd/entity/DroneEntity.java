@@ -46,6 +46,8 @@ public class DroneEntity extends HostileEntity implements PhysicsTarget {
      * two additional clamps. One strip restores a full module. */
     public static final int STRIP=DroneModuleRig.HEALTH,STOCK_LIMIT=3*STRIP;
     private static final TrackedData<Byte> CLAMPS=DataTracker.registerData(DroneEntity.class,TrackedDataHandlerRegistry.BYTE);
+    private static final TrackedData<Byte> ESCORT_FRAME=DataTracker.registerData(DroneEntity.class,TrackedDataHandlerRegistry.BYTE);
+    public SkyUfoEscorts.Slot escortFrame(){return SkyUfoEscorts.Slot.fromWire(dataTracker.get(ESCORT_FRAME));}
     private int serviceStock=STRIP;
     private static final byte WORK_PULSE=122;
     public int serviceStock(){return serviceStock;}
@@ -98,7 +100,10 @@ public class DroneEntity extends HostileEntity implements PhysicsTarget {
         attackCooldown=4;
         return true;
     }
-    public float thrustFactor(){return (offline(DroneModuleRig.DRIVE)?.28f:1f)*(liftingMaterial()?.16f:1f);}
+    public float thrustFactor(){
+        if(ufoEscort!=null)return ufoEscort.thrust(moduleState());
+        return (offline(DroneModuleRig.DRIVE)?.28f:1f)*(liftingMaterial()?.16f:1f);
+    }
     public float workPulse(float delta){return Math.max(0,1-(age-lastWorkTick+delta)/7f);}
     private void worked(){
         // Use the native entity status channel only for an accepted action, never each frame.
@@ -108,7 +113,7 @@ public class DroneEntity extends HostileEntity implements PhysicsTarget {
         }
     }
     private FlightEnemyKind flightKind(){return this instanceof FlightEnemyEntity f?f.kind():null;}
-    private DroneModuleRig modules(){return DroneModuleRig.get(getRole(),flightKind(),moduleState());}
+    private DroneModuleRig modules(){return DroneModuleRig.get(getRole(),flightKind(),moduleState(),escortFrame());}
     @Override public Vec3d physicsCentre(){return getBoundingBox().getCenter();}
     @Override public Vec3d physicsVelocity(){return getVelocity().multiply(20);}
     @Override public double physicsMass(){
@@ -223,6 +228,7 @@ public class DroneEntity extends HostileEntity implements PhysicsTarget {
 
 	public void assignUfoEscort(SkyUfoEscorts.Assignment assignment) {
 		ufoEscort = assignment;
+        dataTracker.set(ESCORT_FRAME,assignment.slot().wireId());
 		applyRole(assignment.flightRole());
 		setPersistent();
 	}
@@ -237,8 +243,8 @@ public class DroneEntity extends HostileEntity implements PhysicsTarget {
     public boolean lunarWithdrawing(long now) { return lunarPattern != null && lunarPattern.withdrawing(now); }
 
     /** Goal input before navigation; generic drones keep their existing direct steering. */
-    public Vec3d steerFlightVelocity(Vec3d desired){return desired;}
-    public boolean continuousFlightSteering(){return false;}
+    public Vec3d steerFlightVelocity(Vec3d desired){return ufoEscort==null?desired:ufoEscort.accelerate(this,desired);}
+    public boolean continuousFlightSteering(){return ufoEscort!=null;}
 
     private long steeringUpdates;
     private long coastingUpdates;
@@ -296,6 +302,7 @@ public class DroneEntity extends HostileEntity implements PhysicsTarget {
 		builder.add(FLIGHT_ROLL, 0f);
         builder.add(MODULES,0);
         builder.add(CLAMPS,(byte)1);
+        builder.add(ESCORT_FRAME,(byte)0);
 	}
 
 	@Override
@@ -506,7 +513,10 @@ public class DroneEntity extends HostileEntity implements PhysicsTarget {
             Math.clamp(nbt.getInt("serviceStock"),0,STOCK_LIMIT));
 		ufoEscort = SkyUfoEscorts.Assignment.read(nbt, getUuid());
 		if (ufoEscort != null) assignUfoEscort(ufoEscort);
-		else applyRole(AiRole.fromId(nbt.getString("role"),defaultRole()));
+		else {
+            dataTracker.set(ESCORT_FRAME,(byte)0);
+            applyRole(AiRole.fromId(nbt.getString("role"),defaultRole()));
+        }
 		if(nbt.contains("Health",net.minecraft.nbt.NbtElement.NUMBER_TYPE))setHealth(savedHealth);
 		if(nbt.contains("shield",net.minecraft.nbt.NbtElement.NUMBER_TYPE))shield=nbt.getFloat("shield");
 		if(nbt.contains("armor",net.minecraft.nbt.NbtElement.NUMBER_TYPE))armor=nbt.getFloat("armor");

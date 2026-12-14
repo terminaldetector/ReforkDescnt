@@ -30,6 +30,13 @@ public class FactionMemory extends PersistentState {
     final EnclaveArchive archive = new EnclaveArchive();
     WorkshopLog workshop = new WorkshopLog();
 	private final EnclaveSupply supply = new EnclaveSupply();
+    private int settlers;
+    boolean arrived(int index){return (settlers & (1<<index))!=0;}
+    void recordArrival(int index){
+        settlers|=1<<index;
+        markDirty();
+    }
+
 	private EnclaveMissionLedger missions = new EnclaveMissionLedger();
 
 	public static FactionMemory get(ServerWorld overworld) {
@@ -76,6 +83,7 @@ public class FactionMemory extends PersistentState {
 		if(nbt.contains("workshop"))s.workshop=WorkshopLog.read(nbt.getCompound("workshop"));
         s.archive.read(nbt.getCompound("archive"));
         s.supply.read(nbt);
+        s.settlers=nbt.getInt("districtResidents");
 		s.survey.read(nbt);
 		s.missions = EnclaveMissionLedger.read(nbt.get("missions"));
 		return s;
@@ -115,6 +123,7 @@ public class FactionMemory extends PersistentState {
 		nbt.put("workshop",workshop.write());
         nbt.put("archive",archive.write());
         supply.write(nbt);
+        if(settlers!=0)nbt.putInt("districtResidents",settlers);
 		survey.write(nbt);
 		var missionTag = missions.write();
 		if (missionTag == null) nbt.remove("missions"); else nbt.put("missions", missionTag);

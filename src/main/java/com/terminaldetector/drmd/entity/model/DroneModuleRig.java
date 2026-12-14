@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.entity.model;
 
 import com.terminaldetector.drmd.ai.AiRole;
+import com.terminaldetector.drmd.world.mega.SkyUfoEscorts.Slot;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.entity.FlightEnemyKind;
@@ -23,6 +24,7 @@ public final class DroneModuleRig {
     public static final double ROOT=.18, BAY_X=.29;
     private static final Vec3 ZERO=new Vec3(0,0,0);
     private static final EnumMap<AiRole,DroneModuleRig[]> BY_ROLE=new EnumMap<>(AiRole.class);
+    private static final EnumMap<Slot,DroneModuleRig[]> ESCORTS=new EnumMap<>(Slot.class);
     private static final EnumMap<FlightEnemyKind,DroneModuleRig> FLIGHT=new EnumMap<>(FlightEnemyKind.class);
 
     /** Keep a blocker's full articulated box only while its casing remains.
@@ -53,26 +55,35 @@ public final class DroneModuleRig {
                 continue;
             }
             var states=new DroneModuleRig[16];
-            for(int disabled=0;disabled<16;disabled++)states[disabled]=build(role,disabled);
+            for(int disabled=0;disabled<16;disabled++)states[disabled]=build(role,disabled,null);
             BY_ROLE.put(family,states);
             BY_ROLE.put(role,states);
+        }
+        for(var slot:Slot.values()){
+            var states=new DroneModuleRig[16];
+            for(int bits=0;bits<16;bits++)states[bits]=build(slot.flightRole(),bits,EscortFrame.of(slot));
+            ESCORTS.put(slot,states);
         }
         for(var kind:FlightEnemyKind.values())
             FLIGHT.put(kind,new DroneModuleRig(FlightWreckRig.create(kind,1).segments()));
     }
-    private static DroneModuleRig build(AiRole role,int bits){
+    private static DroneModuleRig build(AiRole role,int bits,EscortFrame frame){
         var parts=new ArrayList<RagdollRig.Segment>(5);
         double coreMass=switch(role){case HEAVY,HEAVY_ELITE -> 6;case INTERCEPTOR, LASER -> 2.8;default -> 4;};
-        parts.add(new RagdollRig.Segment("keel",coreMass,new Vec3(ROOT,ROOT,ROOT),ZERO));
+        parts.add(new RagdollRig.Segment("keel",frame==null?coreMass:frame.keelMass(),
+            new Vec3(ROOT,frame==null?ROOT:frame.height(),ROOT),ZERO));
         for(int i=1;i<=4;i++){
             boolean broken=(bits&(1<<(i-1)))!=0;
             double half=broken?.026:i<=2?.109:.101;
+            if(frame!=null&&!broken)half=((i==DRIVE?frame.tail():i==OPTICS?frame.nose():frame.span())-ROOT)*.5;
             double side=i==PORT?-1:1;
             var centre=i<=2?new Vec3(0,0,(i==DRIVE?-1:1)*(ROOT+half)):new Vec3(side*(ROOT+half),0,0);
             var extents=broken?(i<=2?new Vec3(.073,.073,half):new Vec3(half,.073,.073))
                 :i<=2?new Vec3(.132,.132,half):new Vec3(half,.112,.182);
+            if(frame!=null&&!broken)extents=i<=2?new Vec3(.132,Math.min(.132,frame.height()),half)
+                :new Vec3(half,frame.finHeight(),frame.chord());
             parts.add(new RagdollRig.Segment(switch(i){case DRIVE->"drive";case OPTICS->"optic";case PORT->"port";default->"starboard";},
-                broken?.14:i<=2?.54:.72,extents,centre));
+                broken?.14:i<=2?.54:frame==null?.72:frame.finMass(),extents,centre));
         }
         return new DroneModuleRig(parts);
     }
@@ -92,10 +103,13 @@ public final class DroneModuleRig {
     }
     public static boolean disabled(int state,int module){return wear(state,module)==HEALTH;}
     public static DroneModuleRig get(AiRole role,FlightEnemyKind kind,int state){
+        return get(role,kind,state,null);
+    }
+    public static DroneModuleRig get(AiRole role,FlightEnemyKind kind,int state,Slot escort){
         if(kind!=null)return FLIGHT.get(kind);
         int bits=0;
         for(int i=1;i<=4;i++)if(disabled(state,i))bits|=1<<(i-1);
-        return BY_ROLE.get(role)[bits];
+        return (escort==null?BY_ROLE.get(role):ESCORTS.get(escort))[bits];
     }
     public RagdollRig wreck(double scale){
         if(!FlightWreckRig.validScale(scale))throw new IllegalArgumentException("invalid aircraft scale");

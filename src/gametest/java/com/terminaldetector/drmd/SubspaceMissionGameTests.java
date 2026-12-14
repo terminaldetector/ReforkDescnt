@@ -7,6 +7,7 @@ import com.terminaldetector.drmd.flight.FlightSystem;
 import com.terminaldetector.drmd.entity.mob.SubspaceFormEntity;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.portal.PortalTravel;
+import com.terminaldetector.drmd.physics.GravyPhysics;
 import com.terminaldetector.drmd.world.portal.mirror.MirrorBlockEntity;
 import com.terminaldetector.drmd.world.portal.mirror.MirrorCubeBlock;
 import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
@@ -59,7 +60,7 @@ public final class SubspaceMissionGameTests {
             Participant visitor;
             int ticks;
             boolean entered, surveying;
-            int cooldownTicks;
+            int cooldownTicks,enteredAt;
             int logins;
             int retries;
             SubspaceFormEntity interrupted;
@@ -120,6 +121,7 @@ public final class SubspaceMissionGameTests {
                         c.assertTrue(SubspaceSystem.chart(player)==null,"outside pilots must not get the internal chart");
                         checkMirrors(c,player);
                         enterAndActivate(c,player);
+                        enteredAt = ticks;
                         entered = true;
                         c.assertTrue(SubspaceSystem.freeFlightInside(player),"departing in free flight");
                         reconnect();
@@ -166,13 +168,14 @@ public final class SubspaceMissionGameTests {
                         c.assertTrue(artifacts(player)==0,"no artifact from an interrupted encounter");
                         return;
                     }
+                    if(ticks-enteredAt<=10)return; // Native arrival cooldown also applies after reconnect.
                     finishMission(c,player,bosses.getFirst());
                 } catch (Throwable failure) {
                     close();
                     throw failure;
                 }
                 close();
-                System.out.println("SUBSPACE_MISSION_PASS survival=1 calibrator=true edgeFlight=true lattice=true sparse=true shortcut=true idleZeroG=true mirrorCubes=50 prisms=25 mirrorAxes=3 chartDamage=true rejoin=flight,walk cache=true boss=1 retries=2 guards=2 repair=true artifacts=1 returned=true ticks="+ticks);
+                System.out.println("SUBSPACE_MISSION_PASS survival=1 calibrator=true edgeFlight=true lattice=true sparse=true shortcut=true idleZeroG=true mirrorCubes=50 prisms=25 mirrorAxes=3 chartDamage=true rejoin=flight,walk cache=true boss=1 retries=2 guards=2 repair=orphan,blocked,foreign artifacts=1 returned=true ticks="+ticks);
                 c.complete();
             }
 
@@ -246,6 +249,12 @@ public final class SubspaceMissionGameTests {
         c.assertTrue(c.getWorld().getBlockState(CACHE).isOf(ModBlocks.SUBSPACE_CACHE)
                 && c.getWorld().getBlockEntity(CACHE) instanceof Inventory stock && !stock.isEmpty(),
                 "the lower branch has a physical supply cache");
+        c.assertTrue(ENTRY.equals(SubspaceSystem.guidedGate(player,true)), "guide offers the entrance before entry");
+        var panel=c.getWorld().getBlockState(EXIT);
+        c.getWorld().setBlockState(EXIT,panel.with(PortalPanelBlock.CHANNEL,1),Block.NOTIFY_LISTENERS);
+        c.assertTrue(SubspaceSystem.guidedGate(player,true)==null && !SubspaceSystem.isOpenGate(c.getWorld(),ENTRY,EXIT)
+                && SubspaceSystem.view(player).objective()==7,"a mismatched remote channel cannot impersonate an expedition gate");
+        c.getWorld().setBlockState(EXIT,panel,Block.NOTIFY_LISTENERS);
         interact(c,player,ENERGY,Direction.EAST,ModBlocks.SUBSPACE_ENERGY);
         c.assertTrue(initial.equals(SubspaceSystem.view(player))
                         && c.getWorld().getEntitiesByClass(SubspaceFormEntity.class,ARENA,SubspaceFormEntity::boss).isEmpty(),
@@ -322,9 +331,18 @@ public final class SubspaceMissionGameTests {
                 && world.getBlockState(VAULT).isAir(),"repair must preserve other builds");
         world.setBlockState(ENERGY,Blocks.AIR.getDefaultState(),Block.NOTIFY_LISTENERS);
         world.setBlockState(EXIT,Blocks.AIR.getDefaultState(),Block.NOTIFY_LISTENERS);
-        c.assertTrue(SubspaceSystem.view(player).objective()==7 && !SubspaceSystem.repair(world)
-                && !world.getBlockState(ENTRY).isAir(),"a remaining panel blocks replacement");
-        c.assertTrue(!SubspaceSystem.chart(player).returnOpen(),"broken exit must not appear active");
+        c.assertTrue(SubspaceSystem.view(player).objective()==7 && !SubspaceSystem.chart(player).returnOpen(),
+                "broken exit must not appear active");
+        exerciseCalibratorRepair(c,player);
+        c.assertTrue(world.getBlockState(ENERGY).isAir() && world.getBlockState(VAULT).isAir()
+                && world.getBlockEntity(CACHE)==cache && cache.isEmpty() && artifacts(player)==1,
+                "gate service never rebuilds other nodes, supplies or rewards");
+        world.setBlockState(EXIT,Blocks.AIR.getDefaultState(),Block.NOTIFY_LISTENERS);
+        world.setBlockState(ENTRY,Blocks.AIR.getDefaultState(),Block.NOTIFY_LISTENERS);
+        world.setBlockState(ENTRY,ModWorldBlocks.PORTAL_PANEL.getDefaultState(),Block.NOTIFY_LISTENERS);
+        var foreign=world.getBlockEntity(ENTRY);
+        c.assertTrue(!SubspaceSystem.repair(world) && foreign!=null && world.getBlockEntity(ENTRY)==foreign
+                && world.getBlockState(EXIT).isAir(), "a replacement at the same anchor is never adopted");
         world.setBlockState(ENTRY,Blocks.AIR.getDefaultState(),Block.NOTIFY_LISTENERS);
         c.assertTrue(SubspaceSystem.repair(world) && SubspaceSystem.repair(world)
                 && world.getBlockState(ENERGY).isOf(ModBlocks.SUBSPACE_ENERGY)
@@ -341,12 +359,73 @@ public final class SubspaceMissionGameTests {
         c.assertTrue(changed.near()==null && changed.far()==null && changed.cache()==null && changed.returnOpen()
                         && !com.terminaldetector.drmd.entity.SupporterService.action(player,9)
                         && SubspaceSystem.view(player).equals(claim),"losing optional landmarks preserves the main mission");
-        player.setPosition(Vec3d.ofBottomCenter(ENTRY.north(2)));
-        SubspaceSystem.crossed(player,EXIT,ENTRY);
+        // A wide formation must not split across the gate or complete the journal.
+        var start=Vec3d.ofCenter(EXIT).add(0,-.9,1.5);
+        player.setPosition(start);
+        var cargo=new ItemEntity(world,start.x+3,start.y+1,start.z-1.5,new ItemStack(Items.QUARTZ));
+        cargo.setPickupDelay(200);
+        try{
+            c.assertTrue(world.spawnEntity(cargo) && GravyPhysics.tryGrab(player,cargo,1f),"capture one real cargo entity");
+            var outside=cargo.getPos();
+            player.move(MovementType.SELF,new Vec3d(0,0,-1.25));
+            PortalTravel.carry(world,EXIT,Direction.SOUTH,ENTRY,Direction.NORTH,PortalPanelBlock.HALF_SPAN);
+            c.assertTrue(cargo.getPos().equals(outside) && !SubspaceSystem.view(player).returned()
+                    && SubspaceSystem.insideOrigin(player)!=null,"the full formation must fit");
+            player.setPosition(start);
+            cargo.setPosition(start.x,start.y+1,start.z-1.5);
+            player.move(MovementType.SELF,new Vec3d(0,0,-1.25));
+            var offset=cargo.getPos().subtract(player.getPos());
+            PortalTravel.carry(world,EXIT,Direction.SOUTH,ENTRY,Direction.NORTH,PortalPanelBlock.HALF_SPAN);
+            c.assertTrue(world.getEntity(cargo.getUuid())==cargo && GravyPhysics.held(cargo.getUuid())
+                    && cargo.getPos().subtract(player.getPos()).squaredDistanceTo(offset)<1e-9
+                    && player.squaredDistanceTo(Vec3d.ofCenter(ENTRY))<16,"same cargo and relative pose after return");
+        }finally{
+            GravyPhysics.release(player);
+            cargo.discard();
+        }
         c.assertTrue(SubspaceSystem.chart(player)==null,"return closes the personal chart");
         var ended = SubspaceSystem.view(player);
         c.assertTrue(ended.objective()==6 && ended.returned() && ended.claimed() && artifacts(player)==1,
                 "the return preserves both inventory and completion");
+    }
+
+    private static void exerciseCalibratorRepair(TestContext c,ServerPlayerEntity player) {
+        var world=c.getWorld();
+        player.setPosition(Vec3d.ofBottomCenter(EXIT.south(5)));
+        var survivor=world.getBlockEntity(ENTRY);
+        c.assertTrue(survivor!=null && survivor.createNbt(world.getRegistryManager()).containsUuid("subspaceRoute")
+                && !survivor.toInitialChunkDataNbt(world.getRegistryManager()).contains("subspaceRoute"),
+                "the server persists the original anchor even after unlink");
+        var tool=ModItems.SUBSPACE_CALIBRATOR;
+        var previous=player.getMainHandStack();
+        var hand=net.minecraft.util.Hand.MAIN_HAND;
+        var stack=new ItemStack(tool);
+        player.setStackInHand(hand,stack);
+        try{
+            for(int pass=0;pass<2;pass++){
+                player.getItemCooldownManager().remove(tool);
+                c.assertTrue(tool.use(world,player,hand).getResult().isAccepted() && player.isUsingItem(),
+                        "survival pilot can initiate repair from the far side");
+                for(int left=tool.getMaxUseTime(stack,player);left>0;left--)tool.usageTick(world,player,stack,left);
+                // A late edit cancels the first attempt. Never remove a block to clear the aperture.
+                if(pass==0)world.setBlockState(EXIT.east(),Blocks.STONE.getDefaultState(),Block.NOTIFY_LISTENERS);
+                c.assertTrue(tool.finishUsing(stack,world,player)==stack && stack.getCount()==1,
+                        "calibrator stays reusable");
+                player.stopUsingItem();
+                if(pass==0){
+                    c.assertTrue(world.getBlockState(EXIT).isAir() && world.getBlockEntity(ENTRY)==survivor
+                            && world.getBlockState(EXIT.east()).isOf(Blocks.STONE),"late obstruction leaves both ends intact");
+                    world.setBlockState(EXIT.east(),Blocks.AIR.getDefaultState(),Block.NOTIFY_LISTENERS);
+                }
+            }
+            var fresh=world.getBlockEntity(EXIT);
+            tool.finishUsing(stack,world,player);
+            c.assertTrue(fresh!=null && fresh==world.getBlockEntity(EXIT) && survivor==world.getBlockEntity(ENTRY)
+                    && SubspaceSystem.chart(player).returnOpen(),"a finished hold cannot replay or replace the survivor");
+        }finally{
+            player.stopUsingItem();
+            player.setStackInHand(hand,previous);
+        }
     }
 
     private static int artifacts(ServerPlayerEntity player) {

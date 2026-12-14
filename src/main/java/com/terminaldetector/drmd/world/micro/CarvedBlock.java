@@ -158,6 +158,25 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 	// These vanilla cube_all states have one opaque sprite, no facing, tint, storage,
 	// gravity or active properties. A modded tag alone cannot guarantee those invariants.
 	private static final Map<Block, RigidMaterial> MATERIALS = materialTable();
+    // Contact/thermal properties do not grant permission to rotate, detach,
+    // render opaquely or replace the original state of a partial block.
+    private static final Map<Block, RigidMaterial> SURFACES = surfaceTable();
+
+    private static Map<Block,RigidMaterial> surfaceTable() {
+        var surfaces = new IdentityHashMap<Block,RigidMaterial>(MATERIALS);
+        for (var block : List.of(Blocks.DIRT, Blocks.COARSE_DIRT, Blocks.GRASS_BLOCK, Blocks.CLAY,
+                Blocks.ROOTED_DIRT, Blocks.PODZOL, Blocks.MYCELIUM, Blocks.MUD, Blocks.SAND,
+                Blocks.RED_SAND, Blocks.GRAVEL, Blocks.MOSS_BLOCK, Blocks.SOUL_SOIL, Blocks.SNOW_BLOCK))
+            surfaces.put(block, RigidMaterial.SOIL);
+        for (var block : List.of(Blocks.ICE, Blocks.PACKED_ICE, Blocks.BLUE_ICE, Blocks.FROSTED_ICE))
+            surfaces.put(block, RigidMaterial.ICE);
+        for (var block : List.of(Blocks.GLASS, Blocks.TINTED_GLASS, Blocks.GLASS_PANE))
+            surfaces.put(block, RigidMaterial.GLASS);
+        for (var block : List.of(Blocks.COPPER_BLOCK, Blocks.EXPOSED_COPPER, Blocks.WEATHERED_COPPER,
+                Blocks.OXIDIZED_COPPER, Blocks.IRON_BARS, Blocks.CHAIN))
+            surfaces.put(block, RigidMaterial.METAL);
+        return surfaces;
+    }
 
 	private static Map<Block, RigidMaterial> materialTable() {
 		var table = new IdentityHashMap<Block, RigidMaterial>();
@@ -180,11 +199,24 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 				Blocks.PURPLE_CONCRETE, Blocks.BLUE_CONCRETE, Blocks.BROWN_CONCRETE, Blocks.GREEN_CONCRETE,
 				Blocks.RED_CONCRETE, Blocks.BLACK_CONCRETE))
 			table.put(block, RigidMaterial.CONCRETE);
-		return table;
+		for (var block : List.of(Blocks.IRON_BLOCK, Blocks.GOLD_BLOCK, Blocks.NETHERITE_BLOCK,
+                Blocks.WAXED_COPPER_BLOCK, Blocks.WAXED_EXPOSED_COPPER, Blocks.WAXED_WEATHERED_COPPER,
+                Blocks.WAXED_OXIDIZED_COPPER))
+            table.put(block, RigidMaterial.METAL);
+        return table;
 	}
 
 	public static RigidMaterial materialProfile(BlockState source) {
-		return source == null ? RigidMaterial.DEFAULT : MATERIALS.getOrDefault(source.getBlock(), RigidMaterial.DEFAULT);
+		if (source == null) return RigidMaterial.DEFAULT;
+        var state = OrganicMaterials.materialSource(source);
+        var block = state.getBlock();
+        var known = SURFACES.get(block);
+        if (known != null) return known;
+        if (block instanceof net.minecraft.block.StainedGlassBlock
+                || block instanceof net.minecraft.block.StainedGlassPaneBlock) return RigidMaterial.GLASS;
+        if (block instanceof net.minecraft.block.PillarBlock && state.isIn(net.minecraft.registry.tag.BlockTags.LOGS))
+            return RigidMaterial.LOG;
+        return RigidMaterial.DEFAULT;
 	}
 
 	public static boolean timber(BlockState source) {
@@ -194,7 +226,7 @@ public class CarvedBlock extends BlockWithEntity implements net.minecraft.block.
 	/** Unwrapped materials whose flat lattice can pass between the world and a moving body.
 	 * Terrain materials require the authored flag, even when they share the same sprite. */
 	public static boolean rigidMaterial(BlockState source) {
-		return materialProfile(source) != RigidMaterial.DEFAULT;
+		return source != null && MATERIALS.containsKey(source.getBlock());
 	}
 
 	/** These vanilla blocks are construction even without a second authored palette state. */

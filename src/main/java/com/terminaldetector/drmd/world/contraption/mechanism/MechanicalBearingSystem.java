@@ -98,11 +98,21 @@ public final class MechanicalBearingSystem {
                 });
                 return result == CreateWorkpiece.Result.LANDED;
             }
+            var mount=registry.worldBearing(body.getUuid());
+            if (mount!=null && mount.cell().equals(cell)) {
+                if (!com.terminaldetector.drmd.world.edit.WorldEditSafety.mayChange(player.getServerWorld(),mount.socket(),player))
+                    return false;
+                registry.unmount(body.getUuid());
+            }
             for(var link:registry.forBody(body.getUuid()))if(link.blockDriven()&&owns(link,body,cell))registry.remove(link.id());
             message(player,"unlinked");return true;
         }
         var previous=pending(player);
         if(previous==null||previous.body()==null){
+            if (ShaftDrive.selected(player.getOffHandStack()) && WorldBearing.mount(player,body,cell)) {
+                message(player,"shaft_mounted");
+                return true;
+            }
             SELECTIONS.put(player.getUuid(),new Selection(player.getWorld().getRegistryKey(),player.getServer().getTicks(),null,body.getUuid(),cell.toImmutable(),body.shapeRevision()));
             message(player,"bearing_selected");return true;
         }
@@ -195,7 +205,8 @@ public final class MechanicalBearingSystem {
             base = candidate;
             socket = cell;
         }
-        return base != null && connect(world,base,socket,body,bearing);
+        if (base!=null) return connect(world,base,socket,body,bearing);
+        return ShaftDrive.selected(player.getOffHandStack()) && WorldBearing.mount(player,body,bearing);
     }
     /** Public assembly primitive: material anchors must already meet; never move either body. */
     public static boolean connect(ServerWorld world,BlockBodyEntity a,BlockPos ca,BlockBodyEntity b,BlockPos cb){

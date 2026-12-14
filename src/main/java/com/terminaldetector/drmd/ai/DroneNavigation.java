@@ -84,7 +84,7 @@ public final class DroneNavigation {
     }
     Vec3d investigate(Vec3d velocity,Vec3d target){return steer(velocity,target,true,true);}
     private Vec3d steer(Vec3d velocity,Vec3d target,boolean seekSight,boolean investigation) {
-        return steer(velocity,target,seekSight,investigation,false);
+        return steer(velocity,target,seekSight,investigation,drone!=null&&drone.ufoEscort()!=null);
     }
     /** Scanner and Seeker retain their weapon-specific manoeuvres in open space. */
     public Vec3d steerFlyer(Vec3d velocity,Vec3d target,boolean trackingEnemy) {

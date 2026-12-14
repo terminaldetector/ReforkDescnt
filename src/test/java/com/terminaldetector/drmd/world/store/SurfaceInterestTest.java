@@ -22,4 +22,18 @@ class SurfaceInterestTest {
         sent.clear();
         assertEquals(24,interest.extend(100,sent::add));
     }
+
+    @Test void orbitingObserverStillReceivesEditsInsideTheFixedEarthSurvey() {
+        var interest = new SurfaceInterest();
+        interest.move(18_000, -11_000);
+        long ingress = SectionKey.of(0, -1, 1);
+        interest.watchEarth(true);
+        interest.changed(ingress);
+        assertTrue(interest.hasRevisions());
+        assertTrue(interest.revision(key -> key == ingress));
+        assertFalse(interest.hasRevisions());
+        interest.watchEarth(false);
+        interest.changed(ingress);
+        assertFalse(interest.revision(key -> true));
+    }
 }

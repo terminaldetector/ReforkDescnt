@@ -14,7 +14,7 @@ import java.util.List;
 public final class PlanetInfrastructure {
     public enum Node {
         MAIN(0,0), HUB(0,80), SERVICE(0,160),
-        HANGAR(192,80), POWER(192,192), DEPOT(192,-32);
+        HANGAR(192,80), POWER(192,192), DEPOT(192,-32), MARKET(-152,80);
 
         final int u, z;
         Node(int u,int z) { this.u=u; this.z=z; }
@@ -45,6 +45,8 @@ public final class PlanetInfrastructure {
     }
 
     private static final Link[] LINKS={
+            new Link(Node.MARKET,Node.HUB,16,14),
+            new Link(Node.MARKET,Node.SERVICE,12,12),
             new Link(Node.MAIN,Node.HUB,13,12),
             new Link(Node.HUB,Node.SERVICE,13,12),
             new Link(Node.HUB,Node.HANGAR,16,14),
@@ -99,7 +101,7 @@ public final class PlanetInfrastructure {
         }
 
         double rooms(int u,int h,int z) {
-            if (u < -40 || u > 264) return 128;
+            if (u < -240 || u > 264) return 128;
             int i=zone.ordinal();
             int cross=Math.abs(z-Node.HUB.z);
             // Preserve the old bay and leave a narrower bulkhead to the flight hangar.
@@ -110,7 +112,8 @@ public final class PlanetInfrastructure {
             // land on the intended block, independent of the mirror and Y lattice.
             int end=Math.min(Math.abs(z-Node.DEPOT.z),Math.abs(z-Node.POWER.z));
             double plant=Math.max(side-(PANEL-Node.POWER.u-.5),Math.max(end-24,h-18));
-            double wall=Math.min(hub,Math.min(hangar,plant));
+            double market=Math.max(Math.abs(u-Node.MARKET.u)-72,Math.max(cross-56,h-22));
+            double wall=Math.min(market,Math.min(hub,Math.min(hangar,plant)));
             if (h<=26) for (Link link:LINKS) wall=Math.min(wall,link.wall(u,h,z));
             return wall;
         }

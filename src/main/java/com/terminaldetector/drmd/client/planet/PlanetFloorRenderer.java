@@ -17,7 +17,7 @@ import org.lwjgl.opengl.GL14;
 
 /**
  * The internal far-terrain fallback uses {@link HorizonProjection} to preserve source sight lines.
- * For native cubic worlds, measured surfaces fill this fallback when there is no active provider.
+ * For native cubic worlds, measured surfaces fill gaps in the current DH depth pass.
  * Legacy worlds retain the procedural backdrop and its altitude transition.
  */
 public final class PlanetFloorRenderer {
@@ -33,6 +33,7 @@ public final class PlanetFloorRenderer {
 		HorizonShader.register();
         HorizonVertexBuffer.register();
         VoxyCoverage.register();
+        DhTerrainCoverage.register();
         com.terminaldetector.drmd.client.cloud.AltitudeCloudRenderer.register();
         WorldRenderEvents.BEFORE_ENTITIES.register(PlanetFloorRenderer::render);
 	}
@@ -55,8 +56,8 @@ public final class PlanetFloorRenderer {
 		if (!endDim && !overworld) return;
 		if (VoxyCoverage.covers(mc.world)) return;
 		boolean observedOnly = overworld && CubicAvailability.backend(mc.world) != CubicAvailability.Backend.STOCK;
-		if (overworld && DistantHorizonsCompat.coverage(mc.world) != DistantHorizonsCompat.Coverage.NONE
-				&& (observedOnly || !DescentConfig.planetFloorWithDistantHorizons)) return;
+        boolean dh = overworld && DistantHorizonsCompat.coverage(mc.world) != DistantHorizonsCompat.Coverage.NONE;
+        if (dh && !observedOnly && !DescentConfig.planetFloorWithDistantHorizons) return;
 		Vec3d cam = ctx.camera().getPos();
 		float observedGround = PlanetClientState.INSTANCE.reliefY((int)Math.floor(cam.x), (int)Math.floor(cam.z));
 		double altitude = observedGround != SurfaceSection.NO_HEIGHT
@@ -72,7 +73,16 @@ public final class PlanetFloorRenderer {
 		double viewBlocks = mc.options.getClampedViewDistance() * 16.0;
 		double clip = viewBlocks * 4.0;
         float opacity = overworld ? GROUND_COVERAGE.opacity(mc, cam, seed, alpha, clip, observedOnly) : alpha;
+        if (dh && observedOnly) {
+            double drop = observedGround != SurfaceSection.NO_HEIGHT ? cam.y - observedGround
+                    : cam.y - PlanetMap.SEA_LEVEL;
+            opacity *= DhTerrainCoverage.altitudeWeight(drop, DistantHorizonsCompat.cubicVerticalViewDistance(mc.world));
+        }
         if (opacity <= 0) return;
+        var dhDepth = dh ? DhTerrainCoverage.depth(mc) : null;
+        // The optional stock overlay remains a user choice. Native never draws
+        // a second unmasked ground over an unrecognised third-party pass.
+        if (dh && observedOnly && dhDepth == null) return;
 
 		// Blend toward the orbit-band share by the same alpha the map itself faded in by, so the
 		// reach boost has no seam of its own — it grows in exactly as the map becomes visible.
@@ -123,7 +133,7 @@ public final class PlanetFloorRenderer {
 			RenderSystem.setShader(HorizonShader::program);
 			RenderSystem.setShaderColor(1f, 1f, 1f, opacity);
 			if (!HorizonVertexBuffer.prepare(mesh)) return;
-			HorizonVertexBuffer.draw(mat);
+            if (!DhTerrainCoverage.draw(mat, dhDepth)) return;
 			com.terminaldetector.drmd.client.cloud.AltitudeCloudRenderer.captureFar(mesh, mat,
 						dx, dy, dz, (float) inner, (float) reach, orbitalMask, orbitalShift);
 		} finally {

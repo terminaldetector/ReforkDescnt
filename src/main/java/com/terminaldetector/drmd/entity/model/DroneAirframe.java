@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.entity.model;
 
 import com.terminaldetector.drmd.ai.AiRole;
+import com.terminaldetector.drmd.world.mega.SkyUfoEscorts.Slot;
 import com.terminaldetector.drmd.entity.model.FlightEnemyMesh.Face;
 import com.terminaldetector.drmd.entity.model.FlightEnemyMesh.Panel;
 import com.terminaldetector.drmd.entity.model.FlightEnemyMesh.Vertex;
@@ -19,21 +20,26 @@ import static com.terminaldetector.drmd.entity.model.FlightEnemyMesh.plated;
  * Each variant is built once and contains no entity, world or animation state.
  */
 public final class DroneAirframe {
-    public enum Action { FIXED, LENS, EXHAUST, TOOL, DOOR, STRIP_A, STRIP_B, STRIP_C }
+    public enum Action { FIXED, LENS, EXHAUST, BEACON, TOOL, DOOR, STRIP_A, STRIP_B, STRIP_C }
     public record Surface(Face face, Action action) {}
     private record Section(List<Surface> close,List<Surface> far,List<Surface> socket){}
     private static final EnumMap<AiRole,DroneAirframe> SHIPS=new EnumMap<>(AiRole.class);
-    static {for(var role:AiRole.values())SHIPS.put(role,new DroneAirframe(role));}
+    private static final EnumMap<Slot,DroneAirframe> ESCORTS=new EnumMap<>(Slot.class);
+    static {
+        for(var role:AiRole.values())SHIPS.put(role,new DroneAirframe(role,null));
+        for(var slot:Slot.values())ESCORTS.put(slot,new DroneAirframe(slot.flightRole(),slot));
+    }
     private final Section[] sections=new Section[5];
     private final AiRole role;
     private final int alloy,light;
     private static final int STEEL=0x8798a3,GRAPHITE=0x343f4a,DARK=0x202935;
     public static DroneAirframe forRole(AiRole role){return SHIPS.get(role);}
+    public static DroneAirframe forRole(AiRole role,Slot slot){return slot==null?forRole(role):ESCORTS.get(slot);}
     public List<Surface> surfaces(int part,boolean detailed,int state){
         var section=sections[part];
         return disabled(state,part)?section.socket:detailed?section.close:section.far;
     }
-    private DroneAirframe(AiRole role){
+    private DroneAirframe(AiRole role,Slot slot){
         this.role=role;
         alloy=switch(role){
             case MG->0xbc8048;case ARTILLERY,RPG,HEAVY->0xb35639;case HEAVY_ELITE->0x655873;
@@ -45,7 +51,8 @@ public final class DroneAirframe {
             case MG->0xffd17a;case SEEKER->0xf4ffe1;default->0xff754a;
         };
         for(int part=0;part<sections.length;part++)
-            sections[part]=new Section(build(part,true),build(part,false),socket(part));
+            sections[part]=slot==null?new Section(build(part,true),build(part,false),socket(part))
+                :new Section(escort(slot,part,true),escort(slot,part,false),socket(part));
     }
     private static Vertex v(double x,double y,double z){return new Vertex((float)x,(float)y,(float)z);}
     private static Vertex[] band(double x,double y,double z,double halfWidth,double halfHeight,double ridge){
@@ -83,6 +90,127 @@ public final class DroneAirframe {
         }
         return List.copyOf(out);
     }
+    private static void strips(List<Surface> out){
+        for(int clamp=0;clamp<3;clamp++){
+            double x=clamp==0?0:clamp==1?-.075:.075;
+            var action=clamp==0?Action.STRIP_A:clamp==1?Action.STRIP_B:Action.STRIP_C;
+            shell(out,band(x,.15,-.108,.031,.028,.8),band(x,.145,.126,.031,.025,.8),
+                0xbaa572,Panel.SPINE,action);
+        }
+    }
+
+    /** Four carrier frames. Retain the primary hull outline and running lights in PS1 and far LOD.
+     * Each wing owns its own lamps and casing, so losing one never blanks its opposite. */
+    private List<Surface> escort(Slot slot,int part,boolean detail){
+        var out=new ArrayList<Surface>();
+        var body=EscortFrame.of(slot);
+        boolean tender=slot==Slot.SUPPORT;
+        boolean manta=slot==Slot.LASER;
+        boolean twin=slot==Slot.MISSILE;
+        double h=body.height();
+        double baseHeight=Math.min(h*.79,.123);
+        if(part==CORE){
+            double crown=tender?.134:h;
+            var back=band(0,0,-ROOT,.132,baseHeight,.84);
+            var aft=band(0,0,-.081,ROOT,crown*.86,1);
+            var beam=band(0,0,.049,ROOT,crown*.94,1);
+            var bow=band(0,0,ROOT,.132,baseHeight,.84);
+            join(out,back,aft,STEEL,Panel.SPINE,Action.FIXED);
+            join(out,aft,beam,GRAPHITE,Panel.JUNCTION,Action.FIXED);
+            join(out,beam,bow,alloy,Panel.BROW,Action.FIXED);
+            cap(out,back,GRAPHITE,Panel.NECK,Action.FIXED,true);
+            cap(out,bow,GRAPHITE,Panel.NECK,Action.FIXED,false);
+            if(tender&&detail)strips(out);
+            // A common recessed keel and numbered, luminous bars under the flying group.
+            if(detail){
+                shell(out,band(0,-crown*.78,-.12,.093,.19*crown,.89),
+                    band(0,-crown*.78,.125,.071,.19*crown,.89),DARK,Panel.LOWER,Action.FIXED);
+                for(int bar=0;bar<=slot.ordinal();bar++){
+                    double z=(bar-slot.ordinal()*.5)*.047;
+                    var f=plated(Panel.OPTIC,light,v(-.049,-crown*.98,z-.012),v(.049,-crown*.98,z-.012),
+                        v(.049,-crown*.98,z+.012),v(-.049,-crown*.98,z+.012));
+                    out.add(new Surface(f,Action.BEACON));
+                }
+            }
+        }else if(part==DRIVE){
+            double z=-body.tail();
+            double w=manta?.125:twin?.076:.104;
+            double r=manta?.046:twin?.116:.086;
+            shell(out,band(0,0,z+.006,w,r,.86),band(0,0,-ROOT,.132,baseHeight,.84),GRAPHITE,Panel.LOUVRE,Action.FIXED);
+            int count=manta?1:tender?3:2;
+            for(int j=0;j<count;j++){
+                double offset=(j-(count-1)*.5)/count*1.72;
+                double x=twin?0:offset*w,y=twin?offset*r:0;
+                double dx=w*.73/(twin?1:count),dy=r*.75/(twin?count:1);
+                if(detail)cap(out,band(x,y,z+.004,dx*1.14,dy*1.12,.86),STEEL,Panel.RIM,Action.FIXED,true);
+                cap(out,band(x,y,z+.001,dx,dy,.86),light,Panel.DRIVE,Action.EXHAUST,true);
+            }
+        }else if(part==OPTICS){
+            double z=body.nose();
+            double w=manta?.048:tender?.085:.12;
+            double r=manta?.047:twin?.094:.073;
+            shell(out,band(0,0,ROOT,.132,baseHeight,.84),band(0,0,z-.005,w,r,.89),DARK,Panel.BROW,Action.FIXED);
+            if(twin||tender){
+                cap(out,band(0,0,z-.002,.044,.044,1),light,Panel.EYE,Action.LENS,false);
+                if(detail)cap(out,band(0,0,z,.031,.012,1),GRAPHITE,Panel.NECK,Action.LENS,false);
+            }else cap(out,band(0,0,z-.001,w*.81,r*.38,.93),light,Panel.OPTIC,Action.FIXED,false);
+        }else{
+            double side=part==PORT?-1:1;
+            double x=(ROOT+body.span())*.5;
+            double w=x-ROOT,r=body.finHeight(),z=body.chord();
+            // The coupling projects out of the flat waist into every working
+            // suspension. Leave the shorter burnt stub when that section is lost.
+            shell(out,band(side*.216,0,-.068,.036,.039,1),band(side*.216,0,.038,.036,.039,1),
+                GRAPHITE,Panel.JUNCTION,Action.FIXED);
+            switch(slot){
+                case GUNNER -> {
+                    // Low ram shoulders form an uninterrupted armoured brow.
+                    var back=band(side*x,.013,-z+.002,w*.84,.084,.78);
+                    var beam=band(side*x,0,z*.66,w,r,.68);
+                    var front=band(side*x,-.018,z-.003,w*.91,.067,.75);
+                    join(out,back,beam,alloy,Panel.MANEUVER,Action.FIXED);
+                    join(out,beam,front,STEEL,Panel.BROW,Action.FIXED);
+                    cap(out,back,DARK,Panel.RIM,Action.FIXED,true);
+                    cap(out,front,STEEL,Panel.RIM,Action.FIXED,false);
+                    cap(out,band(side*x,-.014,z,w*.55,.014,.82),light,Panel.OPTIC,Action.BEACON,false);
+                    if(detail)for(int n=-1;n<=1;n++)cap(out,
+                        band(side*x,n*.04+.012,-z,.041,.009,1),GRAPHITE,Panel.LOUVRE,Action.FIXED,true);
+                }
+                case MISSILE -> {
+                    // A deep forked twin-tail, legible looking down or from behind.
+                    shell(out,band(side*x,0,-z+.005,w,r,.71),band(side*x,0,z-.002,w*.73,.083,.95),
+                        alloy,Panel.SPINE,Action.FIXED);
+                    for(int k:new int[]{-1,1}){
+                        cap(out,band(side*x,k*.148,-z,.029,.036,.79),light,Panel.DRIVE,Action.EXHAUST,true);
+                        if(detail)cap(out,band(side*x,k*.052,z,.031,.014,.89),GRAPHITE,Panel.RIM,Action.FIXED,false);
+                    }
+                }
+                case LASER -> {
+                    // Swept arrowhead cut from one continuous foil.
+                    var a=band(side*(body.span()-.06),-.019,-z+.004,.06,.035,.68);
+                    var b=band(side*x,0,-.049,w,r,.94);
+                    var c=band(side*(ROOT+.042),.025,z,.042,.018,.71);
+                    join(out,a,b,STEEL,Panel.TRAILING,Action.FIXED);
+                    join(out,b,c,alloy,Panel.MANEUVER,Action.FIXED);
+                    cap(out,a,GRAPHITE,Panel.RIM,Action.FIXED,true);
+                    cap(out,c,GRAPHITE,Panel.RIM,Action.FIXED,false);
+                    cap(out,band(side*(body.span()-.06),-.019,-z,.036,.016,.8),light,Panel.DRIVE,Action.EXHAUST,true);
+                }
+                case SUPPORT -> {
+                    // Open service yokes with articulated tips and a visible space between the jaws.
+                    shell(out,band(side*x,0,-z,w*.88,.068,.83),band(side*x,0,-.025,w,r,.91),
+                        alloy,Panel.JUNCTION,Action.FIXED);
+                    for(int k:new int[]{-1,1}){
+                        shell(out,band(side*(x+.024),k*.089,-.055,.051,.04,.83),
+                            band(side*(x-.019),k*.063,z-.025,.041,.024,.87),STEEL,Panel.NECK,Action.TOOL);
+                        cap(out,band(side*(x-.019),k*.063,z-.023,.026,.014,.85),light,Panel.OPTIC,Action.TOOL,false);
+                    }
+                }
+            }
+        }
+        return List.copyOf(out);
+    }
+
     private List<Surface> build(int part,boolean detail){
         var out=new ArrayList<Surface>();
         if(part==CORE){
@@ -101,12 +229,7 @@ public final class DroneAirframe {
             if(detail&&role==AiRole.SUPPORT){
                 // Three capped repair strips on the dorsal spine. A strip stays with
                 // this part through a crash until a passing technician takes it.
-                for(int clamp=0;clamp<3;clamp++){
-                    double x=clamp==0?0:clamp==1?-.075:.075;
-                    var action=clamp==0?Action.STRIP_A:clamp==1?Action.STRIP_B:Action.STRIP_C;
-                    shell(out,band(x,.15,-.108,.031,.028,.8),band(x,.145,.126,.031,.025,.8),
-                        0xbaa572,Panel.SPINE,action);
-                }
+                strips(out);
             }
             if(detail&&square){
                 for(int side:new int[]{-1,1})

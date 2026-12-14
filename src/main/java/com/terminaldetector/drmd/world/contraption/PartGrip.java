@@ -54,8 +54,8 @@ public final class PartGrip {
     private static final class Grip {
         final UUID target;
         final int entityId, part;
-        final long revision, bodyEpoch;
-        final Input start;
+        long revision, bodyEpoch;
+        Input start;
         final Vec3 local;
         Vec3d eye;
         Quat attitude;
@@ -81,6 +81,33 @@ public final class PartGrip {
     }
     public static boolean held(UUID id){return HOLDERS.containsKey(id);}
     public static int selectedPart(UUID player){var grip=ACTIVE.get(player);return grip==null?-1:grip.part;}
+    static UUID holder(UUID id){return HOLDERS.get(id);}
+    static UUID cargo(ServerPlayerEntity player){
+        var grip=ACTIVE.get(player.getUuid());
+        return grip==null?null:grip.target;
+    }
+    static boolean validCargo(ServerPlayerEntity player,Entity target){
+        var grip=ACTIVE.get(player.getUuid());
+        if(grip==null || !grip.target.equals(target.getUuid()) || grip.entityId!=target.getId()
+                || player.getServer().getTicks()-grip.pulse>TIMEOUT || !allowed(player,grip.start)
+                || revision(target)!=grip.revision
+                || target instanceof BlockBodyEntity hull && hull.portalEpoch()!=grip.bodyEpoch)return false;
+        var body=physical(player,target,grip.part);
+        if(body==null)return false;
+        var anchor=mc(centre(target,body).plus(body.rotation().rotate(grip.local)));
+        return player.getEyePos().squaredDistanceTo(anchor)<=RANGE*RANGE;
+    }
+    static void moved(ServerPlayerEntity player,com.terminaldetector.drmd.d6.D6PortalTransform transform){
+        var grip=ACTIVE.get(player.getUuid());
+        if(grip==null)return;
+        var target=player.getServerWorld().getEntity(grip.target);
+        if(target==null || target.getId()!=grip.entityId){release(player.getUuid());return;}
+        grip.eye=player.getEyePos();
+        grip.attitude=transform.transformOrientation(grip.attitude);
+        grip.start=new Input(grip.start.dimension,DescentPlayerData.get(player).portalEpoch(),START);
+        grip.revision=revision(target);
+        if(target instanceof BlockBodyEntity hull)grip.bodyEpoch=hull.portalEpoch();
+    }
     static void clear(){ACTIVE.clear(); HOLDERS.clear();}
     static boolean release(UUID player){
         var old=ACTIVE.remove(player);

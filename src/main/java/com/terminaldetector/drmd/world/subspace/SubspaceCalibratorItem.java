@@ -56,7 +56,8 @@ public final class SubspaceCalibratorItem extends Item {
         final Hand hand;
         final Vec3d origin;
         final Profile profile;
-        final BlockPos entry, exit;
+        final BlockPos entry, exit, preview;
+        final SubspaceGate.Repair repair;
         int checked;
         Survey(ServerPlayerEntity p, Hand hand, Profile profile) {
             this.hand = hand;
@@ -64,6 +65,19 @@ public final class SubspaceCalibratorItem extends Item {
             origin = p.getPos();
             entry = BlockPos.ofFloored(p.getEyePos()).south(profile.south);
             exit = entry.add(profile.dx, 0, profile.dz);
+            preview=entry;
+            repair=null;
+        }
+
+        Survey(ServerPlayerEntity p,Hand hand,SubspaceGate.Repair repair) {
+            this.hand=hand;
+            this.repair=repair;
+            this.profile=null;
+            origin=p.getPos();
+            entry=repair.entry();
+            exit=repair.exit();
+            preview=origin.squaredDistanceTo(Vec3d.ofCenter(entry))<=origin.squaredDistanceTo(Vec3d.ofCenter(exit))
+                    ?entry:exit;
         }
 
         boolean active(ServerPlayerEntity p) {
@@ -74,9 +88,9 @@ public final class SubspaceCalibratorItem extends Item {
             var world = p.getServerWorld();
             for (int i=-2;i<2;i++) for (int side : new int[]{-1,1}) {
                 for (int axis=0;axis<2;axis++) {
-                    double x = entry.getX()+.5+(axis==0 ? side*2 : i*side);
-                    double y = entry.getY()+.5+(axis==0 ? -i*side : side*2);
-                    world.spawnParticles(p, ParticleTypes.END_ROD, false, x,y,entry.getZ()+.5,1,0,0,0,0);
+                    double x = preview.getX()+.5+(axis==0 ? side*2 : i*side);
+                    double y = preview.getY()+.5+(axis==0 ? -i*side : side*2);
+                    world.spawnParticles(p, ParticleTypes.END_ROD, false, x,y,preview.getZ()+.5,1,0,0,0,0);
                 }
             }
         }
@@ -106,6 +120,7 @@ public final class SubspaceCalibratorItem extends Item {
     @Override public void appendTooltip(ItemStack stack,TooltipContext context,List<Text> tooltip,TooltipType type) {
         tooltip.add(label("use"));
         tooltip.add(label("limits"));
+        tooltip.add(label("repair_hint"));
     }
 
     @Override public int getMaxUseTime(ItemStack stack, LivingEntity owner) { return HOLD; }
@@ -119,6 +134,18 @@ public final class SubspaceCalibratorItem extends Item {
         if (!(user instanceof ServerPlayerEntity p) || !allowed(p) || p.getItemCooldownManager().isCoolingDown(this))
             return TypedActionResult.fail(stack);
         var w = p.getServerWorld();
+        var damaged=SubspaceSystem.repairNearby(p);
+        if (damaged!=null) {
+            var repair=damaged.preview(w);
+            if(repair==null)return reject(p,stack,label("repair_denied"));
+            if(!editable(p,repair.entry()) || !editable(p,repair.exit()))return reject(p,stack,label("protected"));
+            var survey=new Survey(p,hand,repair);
+            pending.put(p,survey);
+            p.sendMessage(label("repair_preview",repair.missing().toShortString()),false);
+            survey.preview(p);
+            p.setCurrentHand(hand);
+            return TypedActionResult.consume(stack);
+        }
         var status = SubspaceSystem.placementStatus(w);
         if (status != null) return reject(p,stack,status);
         if (w.getDifficulty()==Difficulty.PEACEFUL) return reject(p,stack,label("peaceful"));
@@ -152,16 +179,20 @@ public final class SubspaceCalibratorItem extends Item {
             p.clearActiveItem();
             return;
         }
-        // Bound the cost of checking every actual write. SubspaceSystem performs its own
-        // loaded-volume sweep, including all air lanes, after the reservation succeeds.
-        var cells = SubspaceLayout.cells();
-        int until = Math.min(cells.size(), s.checked + Math.ceilDiv(cells.size(), HOLD-1));
-        while (s.checked < until) {
-            var cell = cells.get(s.checked++);
-            if (!editable(p,s.exit.add(cell.x(),cell.y(),cell.z()))) {
-                reject(p,stack,label("protected"));
-                p.clearActiveItem();
-                return;
+        if(s.repair!=null){
+            s.checked++;
+        }else{
+            // Bound the cost of checking every actual write. SubspaceSystem performs its own
+            // loaded-volume sweep, including all air lanes, after the reservation succeeds.
+            var cells = SubspaceLayout.cells();
+            int until = Math.min(cells.size(), s.checked + Math.ceilDiv(cells.size(), HOLD-1));
+            while (s.checked < until) {
+                var cell = cells.get(s.checked++);
+                if (!editable(p,s.exit.add(cell.x(),cell.y(),cell.z()))) {
+                    reject(p,stack,label("protected"));
+                    p.clearActiveItem();
+                    return;
+                }
             }
         }
         if (left % 10 == 0) {
@@ -182,6 +213,18 @@ public final class SubspaceCalibratorItem extends Item {
         var s = pending.remove(p);
         if (s == null) return stack;
         var w = p.getServerWorld();
+        if(s.repair!=null){
+            // The single-use survey has already been removed. Recheck both permissions and, on
+            // the server, the same ledger, survivor, site clearance and proximity after the hold.
+            if(!s.active(p) || s.checked<HOLD-1 || !stack.isOf(this) || !p.getStackInHand(s.hand).isOf(this)
+                    || !editable(p,s.entry) || !editable(p,s.exit) || !SubspaceSystem.restoreGate(p,s.repair)){
+                reject(p,stack,label("repair_denied"));
+                return stack;
+            }
+            p.getItemCooldownManager().set(this,100);
+            p.sendMessage(label("repair_done"),false);
+            return stack;
+        }
         if (!s.active(p) || s.checked != SubspaceLayout.cells().size()
                 || !p.getStackInHand(s.hand).isOf(this) || !s.profile.equals(Profile.read(w))
                 || w.getDifficulty()==Difficulty.PEACEFUL || !editable(p,s.entry) || !editable(p,s.exit)

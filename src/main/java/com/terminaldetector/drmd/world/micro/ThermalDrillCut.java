@@ -151,7 +151,7 @@ public final class ThermalDrillCut {
                     contactedRim = true;
                 }
                 if(before.lastPulse()>now){budget.refused++;cursor.retryDeferred=true;continue;}
-                var next=before.pulse(now,hardness,desired);
+                var next=before.pulse(now,hardness,desired,CarvedBlock.materialProfile(source));
                 if(next==before&&now>before.lastPulse()){budget.refused++;continue;}
                 if(next.heat()<3||next.bores().stream().noneMatch(q->q.sameAxis(desired)&&q.radius()>=desired.radius()))cursor.incomplete++;
                 if(next==before)continue;

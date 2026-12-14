@@ -94,7 +94,9 @@ public final class EnclaveMissionSystem {
         var definition=current(site);geometry(world,player,site.herald(),site.anchor(),site.steps());
         var state=WorldAccess.of(world).readIfLoaded(block(site.herald()));
         if(state.isEmpty()||!state.get().isOf(ModWorldBlocks.ENCLAVE_HERALD))throw new IllegalArgumentException("Original herald is missing or unavailable");
-        var actual=EnclaveSite.generate(world.getSeed(),block(site.herald()));
+        var actual=WorkshopContact.site(world,block(site.herald()));
+        // Authored contracts bound before a district was added retain their original origin.
+        if(!actual.origin.id.equals(site.origin()))actual=EnclaveSite.generate(world.getSeed(),block(site.herald()));
         if(!actual.origin.id.equals(site.origin())||!EnclaveQuest.offer(actual).kind.name().equals(definition.offeredKind()))throw new IllegalArgumentException("Mission origin/offer changed");
         return definition;
     }
@@ -126,7 +128,7 @@ public final class EnclaveMissionSystem {
         geometry(world,player,point(herald),point(anchor),definition.at(point(anchor)));
         var access=WorldAccess.of(world);var heraldState=access.readIfLoaded(herald);
         if(heraldState.isEmpty()||!heraldState.get().isOf(ModWorldBlocks.ENCLAVE_HERALD))throw new IllegalArgumentException("Existing loaded herald required");
-        var origin=EnclaveSite.generate(world.getSeed(),herald);
+        var origin=WorkshopContact.site(world,herald);
         if(!origin.origin.id.equals(EnclaveOrigin.MINERS.id)||!EnclaveQuest.offer(origin).kind.name().equals(definition.offeredKind()))throw new IllegalArgumentException("This authored contract needs the existing MINERS/EXPLORE_SHAFT contact");
         for(var step:definition.at(point(anchor)))if(step.type()==Type.BREAK_BLOCK){
             var pos=block(step.block());var state=access.readIfLoaded(pos).orElseThrow(()->new IllegalArgumentException("Target is unavailable"));
@@ -198,7 +200,7 @@ public final class EnclaveMissionSystem {
                     if(!world.getBlockState(herald).isOf(ModWorldBlocks.ENCLAVE_HERALD))return ActionResult.CONSUME;
                     EnclaveContact.talk(world,player,herald,WorkshopContact.site(world,herald),memory);
                 } else {
-                    player.sendMessage(EnclaveDialogue.line(EnclaveSite.generate(world.getSeed(),herald),world.getTime()),false);
+                    player.sendMessage(EnclaveDialogue.line(WorkshopContact.site(world,herald),world.getTime()),false);
                 }
                 // Unbound contacts can share local news. Do not present a fictitious quest or an error.
                 if(memory.missions().site(world.getRegistryKey().getValue().toString(),point(herald)).isEmpty())
@@ -275,6 +277,8 @@ public final class EnclaveMissionSystem {
     /** Authoring only: neither branch advances objectives or exposes a reward command. */
     private static void registerCommands(){
         CommandRegistrationCallback.EVENT.register((dispatcher,registryAccess,environment)->{
+            dispatcher.register(CommandManager.literal("ugmarkets")
+                    .executes(command->DistrictService.routes(command.getSource().getPlayerOrThrow())));
             dispatcher.register(CommandManager.literal("ugintel")
                 .requires(source->source.getEntity() instanceof ServerPlayerEntity player && connected(player.getServerWorld(),player))
                 .executes(command->EnclaveContact.recall(command.getSource().getPlayerOrThrow())));
@@ -339,6 +343,7 @@ public final class EnclaveMissionSystem {
             IntelSync.send(player,EnclaveReport.view(FactionMemory.of(player.getServerWorld()),player.getUuid()));
         });
         ServerTickEvents.END_WORLD_TICK.register(EnclaveMissionSystem::tick);
+        ServerTickEvents.END_WORLD_TICK.register(DistrictService::tick);
         PlayerBlockBreakEvents.AFTER.register((world,player,pos,state,entity)->{
             if(world instanceof ServerWorld serverWorld&&player instanceof ServerPlayerEntity serverPlayer)broke(serverWorld,serverPlayer,pos,state,entity);
         });

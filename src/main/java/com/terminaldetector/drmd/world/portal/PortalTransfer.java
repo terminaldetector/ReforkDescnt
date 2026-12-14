@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.portal;
 
 import com.terminaldetector.drmd.DescentPlayerData;
+import com.terminaldetector.drmd.physics.GravyPhysics;
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.d6.*;
 import com.terminaldetector.drmd.physics.collision.*;
@@ -28,17 +29,63 @@ final class PortalTransfer {
     private record Hull(BlockBodyEntity entity,D6PhysicsBody.Snapshot before,Vec3 velocity,Vec3 momentum,Vec3 pivot,long revision,List<BodyBounds> shapes,Entity vehicle,List<Entity> passengers) {}
     private PortalTransfer(){}
     record Membership(List<Entity> members,boolean complete) {}
+    private static boolean includeCargo(ServerWorld world,ServerPlayerEntity pilot,ArrayDeque<Entity> queue){
+        var id=FragmentCarry.portalCargo(pilot);
+        if(id!=null){
+            var target=world.getEntity(id);
+            if(target==null || target.hasVehicle() || target.hasPassengers())return false;
+            queue.add(target);
+        }
+        for(var part:GravyPhysics.portalCargo(pilot)){
+            var target=world.getEntity(part.targetId());
+            if(!GravyPhysics.transferable(pilot,target))return false;
+            queue.add(target);
+        }
+        return true;
+    }
+
+    private static boolean wholeCargo(Map<UUID,Entity> members){
+        if(!GravyPhysics.wholeFormation(members.keySet()))return false;
+        for(var entity:members.values()){
+            var holder=FragmentCarry.portalHolder(entity.getUuid());
+            if(holder!=null && !members.containsKey(holder))return false;
+            if(entity instanceof ServerPlayerEntity pilot){
+                var id=FragmentCarry.portalCargo(pilot);
+                if(id!=null && !FragmentCarry.validCargo(pilot,members.get(id)))return false;
+            }
+        }
+        return true;
+    }
+
     static Membership gather(ServerWorld world,Entity root,Predicate<UUID> cooling){
         if(!world.getServer().isOnThread())return new Membership(List.of(root),false);
         var members=new LinkedHashMap<UUID,Entity>();var queue=new ArrayDeque<Entity>();queue.add(root.getRootVehicle());
-        Map<UUID,BlockBodyEntity> indexed=null;var registry=BodyJointRegistry.get(world);
+        Map<UUID,BlockBodyEntity> indexed=null;
+        Map<Integer,List<ServerPlayerEntity>> riders=null;
+        var registry=BodyJointRegistry.get(world);
         while(!queue.isEmpty()){
             Entity entity=queue.removeFirst();if(members.containsKey(entity.getUuid()))continue;
             if(members.size()>=MAX_MEMBERS||entity.isRemoved()||entity.getWorld()!=world||cooling.test(entity.getUuid()))return refusedGroup(members,entity);
             members.put(entity.getUuid(),entity);queue.addAll(entity.getPassengerList());
+            if(entity instanceof ServerPlayerEntity pilot && !includeCargo(world,pilot,queue))return refusedGroup(members,pilot);
             if(entity instanceof BlockBodyEntity body){
-                if(indexed==null){indexed=new HashMap<>();for(var candidate:BodySpatialIndex.loaded(world))indexed.put(candidate.getUuid(),candidate);}
+                if(registry.worldBearing(body.getUuid())!=null)return refusedGroup(members,body);
+                if(indexed==null){
+                    indexed=new HashMap<>();
+                    for(var candidate:BodySpatialIndex.loaded(world))indexed.put(candidate.getUuid(),candidate);
+                    riders=new HashMap<>();
+                    for(var pilot:BoardingSystem.players(world)){
+                        var aboard=BoardingSystem.state(pilot);
+                        if(aboard==null)continue;
+                        if(aboard.support()>=0)riders.computeIfAbsent(aboard.support(),k->new ArrayList<>()).add(pilot);
+                        if(aboard.gravityOwner()>=0 && aboard.gravityOwner()!=aboard.support())
+                            riders.computeIfAbsent(aboard.gravityOwner(),k->new ArrayList<>()).add(pilot);
+                    }
+                }
                 if(indexed.get(body.getUuid())!=body)return refusedGroup(members,body);
+                // Grounded riders are discovered before closing the graph so their cargo joins too.
+                for(var pilot:riders.getOrDefault(body.getId(),List.of()))
+                    if(!pilot.hasVehicle() && !members.containsKey(pilot.getUuid()))queue.add(pilot);
                 for(var link:registry.forBody(body.getUuid()))for(var endpoint:List.of(link.a(),link.b())){
                     var connected=indexed.get(endpoint.body());if(connected==null)return refusedGroup(members,body);
                     if(!members.containsKey(connected.getUuid()))queue.add(connected.getRootVehicle());
@@ -47,22 +94,13 @@ final class PortalTransfer {
         }
         var bodyIds=new HashSet<Integer>();for(var e:members.values())if(e instanceof BlockBodyEntity b)bodyIds.add(b.getId());
         if(bodyIds.size()>MAX_BODIES)return new Membership(List.copyOf(members.values()),false);
-        if(!bodyIds.isEmpty())for(var p:BoardingSystem.players(world)){
-            var s=BoardingSystem.state(p);
-            if(s!=null&&(bodyIds.contains(s.support())||bodyIds.contains(s.gravityOwner()))){
-                if(p.hasVehicle()&&!members.containsKey(p.getRootVehicle().getUuid()))return new Membership(List.copyOf(members.values()),false);
-                if(members.size()>=MAX_MEMBERS)return new Membership(List.copyOf(members.values()),false);members.put(p.getUuid(),p);
-                var riding=new ArrayDeque<Entity>(p.getPassengerList());
-                while(!riding.isEmpty()){
-                    var passenger=riding.removeFirst();if(members.containsKey(passenger.getUuid()))continue;
-                    if(members.size()>=MAX_MEMBERS||passenger.isRemoved()||passenger.getWorld()!=world||passenger instanceof BlockBodyEntity)return new Membership(List.copyOf(members.values()),false);
-                    members.put(passenger.getUuid(),passenger);riding.addAll(passenger.getPassengerList());
-                }
-            }
-        }
+        // Riding an independent carrier never grants permission to drag it via a deck contact.
+        for(var id:bodyIds)for(var pilot:riders.getOrDefault(id,List.of()))
+            if(!members.containsKey(pilot.getUuid()) || !members.containsKey(pilot.getRootVehicle().getUuid()))
+                return new Membership(List.copyOf(members.values()),false);
         // Spatial candidates are admitted only by a real carrier field or material support contact.
         if(!bodyIds.isEmpty()&&!occupants(world,members,bodyIds))return new Membership(List.copyOf(members.values()),false);
-        return new Membership(List.copyOf(members.values()),true);
+        return new Membership(List.copyOf(members.values()),wholeCargo(members));
     }
     private static Membership refusedGroup(Map<UUID,Entity> members,Entity last){members.putIfAbsent(last.getUuid(),last);return new Membership(List.copyOf(members.values()),false);}
     static Attempt prepare(ServerWorld world,Entity root,D6PortalTransform base,Vec3 remainder,Vec3 hit,double halfSpan,
@@ -94,21 +132,25 @@ final class PortalTransfer {
             if(count>MAX_SHAPES)return new Attempt(List.copyOf(members.values()),null);
         }
         var sourceRemainder=base.rotation().inverse().rotate(remainder);
+        var projected=base.transformVelocity(projectedMove);
+        var atPlane=sourceRemainder.minus(projectedMove);
         // Project real geometry; radius alone rejects a long narrow hull that fits a portal head-on.
         if(strictAperture||!hulls.isEmpty()||members.size()>1){
-            for(var h:hulls)for(var local:h.shapes())if(!fits(OrientedBox.local(local,h.entity.massPosition(),h.entity.localCentre(),h.entity.rotation()),base,halfSpan-.125,sourceRemainder))return new Attempt(List.copyOf(members.values()),null);
-            for(var a:actors)if(!fits(currentBox(a),base,halfSpan-.125,sourceRemainder.minus(projectedMove)))return new Attempt(List.copyOf(members.values()),null);
+            for(var h:hulls)for(var local:h.shapes())if(!fits(OrientedBox.local(local,h.entity.massPosition(),h.entity.localCentre(),h.entity.rotation()),base,halfSpan-.125,atPlane))return new Attempt(List.copyOf(members.values()),null);
+            for(var a:actors)if(!fits(currentBox(a),base,halfSpan-.125,atPlane))return new Attempt(List.copyOf(members.values()),null);
         }
         // A leading-edge crossing extracts the entire group in front of the destination plane.
         // This is ONE shared translation: joint anchors and rider-relative positions cannot diverge.
         double clearance=PortalCrossing.EXIT_CLEARANCE;
         for(var h:hulls)for(var local:h.shapes()){
-            var q=base.transformOrientation(h.entity.rotation());var com=base.transformPoint(h.entity.massPosition());
+            var q=base.transformOrientation(h.entity.rotation());var com=base.transformPoint(h.entity.massPosition()).plus(projected);
             clearance=Math.max(clearance,.01-minimum(OrientedBox.local(local,com.minus(remainder),h.entity.localCentre(),q),base.destPoint(),base.destNormal()));
         }
         for(var a:actors)clearance=Math.max(clearance,.01-minimum(destinationBox(a,base,base.transformPoint(a.before.plus(projectedMove)).minus(remainder)),base.destPoint(),base.destNormal()));
-        var transform=D6PortalTransform.of(base.sourcePoint(),base.sourceNormal(),base.destPoint().plus(base.destNormal().scaled(clearance)),base.destNormal());
-        var plan=new Plan(world,List.copyOf(members.values()),actors,hulls,bodyIds,transform,remainder,projectedMove,registry);
+        // Predicted free flight is one shared offset for pilots, articulated rigs and hulls alike.
+        var transform=D6PortalTransform.of(base.sourcePoint(),base.sourceNormal(),base.destPoint().plus(projected)
+                .plus(base.destNormal().scaled(clearance)),base.destNormal());
+        var plan=new Plan(world,List.copyOf(members.values()),actors,hulls,bodyIds,transform,remainder,registry);
         return new Attempt(plan.members,plan.validate()?plan:null);
     }
     private static boolean occupants(ServerWorld world,Map<UUID,Entity> members,Set<Integer> bodyIds){
@@ -199,10 +241,20 @@ final class PortalTransfer {
     static Vec3 pure(Vec3d v){return new Vec3(v.x,v.y,v.z);}
     static Vec3d mc(Vec3 v){return new Vec3d(v.x(),v.y(),v.z());}
 
+    private record Cargo(UUID hand,List<GravyPhysics.Held> formation){
+        static Cargo of(ServerPlayerEntity pilot){
+            return new Cargo(FragmentCarry.portalCargo(pilot),GravyPhysics.portalCargo(pilot));
+        }
+    }
+
     static final class Plan {
-        final ServerWorld world;final List<Entity> members;final List<Actor> actors;final List<Hull> hulls;final Set<Integer> bodyIds;final D6PortalTransform transform;final Vec3 remainder,projectedMove;final BodyJointRegistry registry;final Map<UUID,List<BodyJointLink>> topology=new LinkedHashMap<>();final Map<com.terminaldetector.drmd.entity.RagdollEntity,com.terminaldetector.drmd.entity.RagdollEntity.PreparedPortalTransfer> ragdolls=new LinkedHashMap<>();final Map<com.terminaldetector.drmd.entity.DroneEntity,com.terminaldetector.drmd.ai.DronePortalState.Prepared> drones=new LinkedHashMap<>();final Map<AerialBombEntity,AerialBombEntity.PreparedPortalFrame> ordnanceFrames=new LinkedHashMap<>();boolean applied;
-        Plan(ServerWorld world,List<Entity> members,List<Actor> actors,List<Hull> hulls,Set<Integer> bodyIds,D6PortalTransform transform,Vec3 remainder,Vec3 projectedMove,BodyJointRegistry registry){this.world=world;this.members=members;this.actors=actors;this.hulls=hulls;this.bodyIds=Set.copyOf(bodyIds);this.transform=transform;this.remainder=remainder;this.projectedMove=projectedMove;this.registry=registry;for(var h:hulls)topology.put(h.entity.getUuid(),registry.forBody(h.entity.getUuid()));}
-        private Vec3 destination(Actor actor){return transform.transformPoint(actor.before.plus(projectedMove));}
+        private final Map<UUID,Cargo> cargo=new HashMap<>();
+        final ServerWorld world;final List<Entity> members;final List<Actor> actors;final List<Hull> hulls;final Set<Integer> bodyIds;final D6PortalTransform transform;final Vec3 remainder;final BodyJointRegistry registry;final Map<UUID,List<BodyJointLink>> topology=new LinkedHashMap<>();final Map<com.terminaldetector.drmd.entity.RagdollEntity,com.terminaldetector.drmd.entity.RagdollEntity.PreparedPortalTransfer> ragdolls=new LinkedHashMap<>();final Map<com.terminaldetector.drmd.entity.DroneEntity,com.terminaldetector.drmd.ai.DronePortalState.Prepared> drones=new LinkedHashMap<>();final Map<AerialBombEntity,AerialBombEntity.PreparedPortalFrame> ordnanceFrames=new LinkedHashMap<>();boolean applied;
+        Plan(ServerWorld world,List<Entity> members,List<Actor> actors,List<Hull> hulls,Set<Integer> bodyIds,D6PortalTransform transform,Vec3 remainder,BodyJointRegistry registry){this.world=world;this.members=members;this.actors=actors;this.hulls=hulls;this.bodyIds=Set.copyOf(bodyIds);this.transform=transform;this.remainder=remainder;this.registry=registry;
+            for(var h:hulls)topology.put(h.entity.getUuid(),registry.forBody(h.entity.getUuid()));
+            for(var a:actors)if(a.entity instanceof ServerPlayerEntity pilot)cargo.put(pilot.getUuid(),Cargo.of(pilot));
+        }
+        private Vec3 destination(Actor actor){return transform.transformPoint(actor.before);}
         boolean validate(){
             var moving=Set.copyOf(members);
             for(var h:hulls){var shapes=new ArrayList<PortalDestinationCollision.Shape>();var q=transform.transformOrientation(h.entity.rotation());var com=transform.transformPoint(h.entity.massPosition());
@@ -231,6 +283,12 @@ final class PortalTransfer {
         }
         boolean current(){
             if(applied||!world.getServer().isOnThread())return false;
+            var manifest=new HashMap<UUID,Entity>();
+            for(var member:members){
+                manifest.put(member.getUuid(),member);
+                if(member instanceof ServerPlayerEntity pilot && !Cargo.of(pilot).equals(cargo.get(pilot.getUuid())))return false;
+            }
+            if(!wholeCargo(manifest))return false;
             for(var entry:topology.entrySet())if(!registry.forBody(entry.getKey()).equals(entry.getValue()))return false;
             for(var h:hulls)if(h.entity.isRemoved()||h.entity.getWorld()!=world||h.entity.shapeRevision()!=h.revision||(!h.entity.physics().matches(h.before))||!pure(h.entity.getPos()).equals(h.pivot)||h.entity.getVehicle()!=h.vehicle||!h.entity.getPassengerList().equals(h.passengers))return false;
             for(var a:actors){
@@ -253,6 +311,7 @@ final class PortalTransfer {
             }
             PortalEntitySync.publish(members);
             for(var a:actors)if(a.entity instanceof ServerPlayerEntity)applyActor(a);
+            for(var a:actors)if(a.entity instanceof ServerPlayerEntity pilot)FragmentCarry.portalMoved(pilot,transform);
             return true;
         }
         private void applyActor(Actor a){
