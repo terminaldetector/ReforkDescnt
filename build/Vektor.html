@@ -1,0 +1,2605 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>VEKTOR — орбитальная песочница</title>
+  <link rel="icon" href="data:," />
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #0a1322;
+      color: #edf6ff;
+      font:
+        14px Arial,
+        sans-serif;
+    }
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    #hud {
+      cursor: crosshair;
+    }
+    aside {
+      position: absolute;
+      right: 0;
+      top: 0;
+      width: min(456px, 100%);
+      height: 100%;
+      overflow: auto;
+      background: rgba(7, 15, 28, 0.97);
+      padding: 20px 24px;
+      border-left: 1px solid #455363;
+      box-shadow: -25px 0 110px #0005;
+      scrollbar-color: #506376 #081322;
+    }
+    header,
+    section,
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    header {
+      justify-content: space-between;
+      margin-bottom: 16px;
+    }
+    h1 {
+      font-size: 21px;
+      letter-spacing: 4px;
+      margin: 0;
+    }
+    h1 span {
+      color: #7fffe4;
+    }
+    h2 {
+      font: 600 12px monospace;
+      letter-spacing: 1.6px;
+      color: #8da7c3;
+      margin: 17px 0 9px;
+    }
+    button,
+    select {
+      font: 600 13px Arial;
+      color: #e3edf8;
+      background: #18263a;
+      border: 1px solid #31425a;
+      padding: 11px 9px;
+      border-radius: 4px;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.12s;
+    }
+    button:hover,
+    select:hover {
+      border-color: #80ffe4;
+      background: #20384a;
+    }
+    button.on {
+      color: #87ffe1;
+      background: #113337;
+      border-color: #427f7f;
+    }
+    section button,
+    .row > * {
+      flex: 1;
+      text-align: center;
+    }
+    .items {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 7px;
+    }
+    .items button {
+      padding: 13px 10px;
+    }
+    button b {
+      display: block;
+      color: #9eb0c8;
+      font: 11px monospace;
+      margin: 0 0 7px;
+    }
+    .swatch {
+      width: 13px;
+      height: 13px;
+      display: inline-block;
+      margin: 0 7px 0 0;
+      vertical-align: -2px;
+      border-radius: 2px;
+    }
+    #objects button:nth-last-child(-n + 2) {
+      color: #ffb38d;
+    }
+    #close {
+      background: #7fffe4;
+      color: #101827;
+      font-weight: 700;
+    }
+    .row {
+      margin-top: 7px;
+    }
+    #status {
+      margin-top: 13px;
+      color: #81f5df;
+      font: 12px monospace;
+      min-height: 16px;
+    }
+    input {
+      accent-color: #7fffe4;
+      width: 100%;
+    }
+    p {
+      line-height: 1.55;
+      color: #a8bed2;
+      margin: 9px 0;
+    }
+    dt {
+      float: left;
+      clear: both;
+      font: 600 13px monospace;
+      color: #8ffff0;
+    }
+    dd {
+      margin: 0 0 11px 139px;
+    }
+    #error {
+      position: fixed;
+      left: 2%;
+      top: 20%;
+      background: #341e26;
+      max-width: 90%;
+      white-space: pre-wrap;
+    }
+    #reset {
+      color: #ffa286;
+    }
+    [hidden] {
+      display: none !important;
+    }
+  </style>
+  <canvas id="view"></canvas
+  ><canvas id="hud"></canvas>
+  <aside id="menu" hidden>
+    <header>
+      <h1><span>///</span> VEKTOR</h1>
+      <button id="close">В игру</button>
+    </header>
+    <section>
+      <button id="create">Создать</button><button id="settings">Мир</button
+      ><button id="help">Управление</button>
+    </section>
+    <div id="createPane">
+      <h2>МАТЕРИАЛЫ</h2>
+      <div class="items" id="materials"></div>
+      <h2>ОБЪЕКТЫ</h2>
+      <div class="items" id="objects"></div>
+      <p>Объект появится у прицела. Для пары разместите два кольца в разных местах.</p>
+      <div class="row"><button id="undo">↶ Отменить · Z</button><button id="save">Сохранить · K</button></div>
+    </div>
+    <div id="settingsPane" hidden>
+      <h2>СЦЕНА</h2>
+      <div class="row"><button id="orbit">Орбита</button><button id="lab">Лаборатория</button></div>
+      <div id="labTools" hidden>
+        <div class="row">
+          <button id="cam">Камера A/B</button><button id="before">До</button><button id="after">После</button>
+        </div>
+      </div>
+      <div class="row">
+        <button id="replay">▶ Повтор маршрута</button><button id="reset">Сбросить сцену</button>
+      </div>
+      <h2>ИЗОБРАЖЕНИЕ</h2>
+      <div class="row"><button id="profile">Профиль</button><button id="nav">Метки</button></div>
+      <div class="row">
+        <select id="quality" aria-label="Ширина кадра">
+          <option value="0">Разрешение · Авто</option>
+          <option>320</option>
+          <option>640</option>
+          <option>960</option>
+          <option>1280</option>
+          <option>1920</option>
+        </select>
+      </div>
+      <h2>ИНТЕНСИВНОСТЬ ТОРМОЖЕНИЯ</h2>
+      <input aria-label="Торможение" type="range" min="1" max="14" value="8" id="brake" />
+      <p>Автосохранение в этом браузере. Для каждой сцены отдельный слот. Повтор не меняет слоты.</p>
+    </div>
+    <div id="helpPane" hidden>
+      <h2>ПИЛОТИРОВАНИЕ</h2>
+      <dl>
+        <dt>W S / A D</dt>
+        <dd>Тяга / стрейф</dd>
+        <dt>Пробел / C</dt>
+        <dd>Вверх / вниз</dd>
+        <dt>Q / E</dt>
+        <dd>Крен влево / вправо</dd>
+        <dt>Shift / X</dt>
+        <dd>Форсаж / гашение дрейфа</dd>
+        <dt>L</dt>
+        <dd>Выравнивание при удержании</dd>
+        <dt>F</dt>
+        <dd>Выйти у земли / сесть рядом</dd>
+      </dl>
+      <h2>ИНСТРУМЕНТЫ</h2>
+      <dl>
+        <dt>1 / 2</dt>
+        <dd>Импульс / бур · ЛКМ</dd>
+        <dt>3</dt>
+        <dd>ЛКМ снять, ПКМ поставить</dd>
+        <dt>4</dt>
+        <dd>ЛКМ взять или отпустить, ПКМ бросить</dd>
+        <dt>R + мышь</dt>
+        <dd>Поворот в захвате</dd>
+        <dt>Колесо</dt>
+        <dd>Дистанция захвата</dd>
+        <dt>G / Delete</dt>
+        <dd>Заморозить / удалить</dd>
+        <dt>Z / K</dt>
+        <dd>Отмена / сохранить</dd>
+        <dt>V</dt>
+        <dd>Следующее тело для навигации</dd>
+        <dt>P / N</dt>
+        <dd>Профиль / метки</dd>
+        <dt>Tab / Esc</dt>
+        <dd>Меню / пауза</dd>
+      </dl>
+    </div>
+    <h2>ЭКСПЕРИМЕНТ</h2>
+    <div class="row"><button id="ai"></button><button id="god"></button></div>
+    <div id="status"></div>
+  </aside>
+  <pre id="error" hidden></pre>
+  <script type="module">
+// world/math.js
+const X = [1, 0, 0],
+  Y = [0, 1, 0],
+  Z = [0, 0, 1],
+  F = [0, 0, -1],
+  I = [0, 0, 0, 1],
+  O = [0, 0, 0]
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
+  sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s]
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+const len = (a) => Math.sqrt(dot(a, a)),
+  unit = (a) => mul(a, 1 / (len(a) || 1)),
+  clamp = (n, a, b) => Math.max(a, Math.min(n, b)),
+  mix = (a, b, t) => add(a, mul(sub(b, a), t))
+const inv = (q) => [-q[0], -q[1], -q[2], q[3]],
+  rot = (q, a) => add(a, mul(cross(q, add(cross(q, a), mul(a, q[3]))), 2))
+function quat(a, b) {
+  const c = add(add(mul(a, b[3]), mul(b, a[3])), cross(a, b))
+  c.push(a[3] * b[3] - dot(a, b))
+  const s = Math.hypot(...c)
+  return c.map((x) => x / s)
+}
+const axis = (u, t) => [...mul(unit(u), Math.sin(t / 2)), Math.cos(t / 2)]
+function align(a, b, k = 1) {
+  const n = cross(a, b)
+  return axis(
+    len(n) > 1e-6 ? n : Math.abs(a[0]) < 0.9 ? cross(a, X) : cross(a, Y),
+    Math.acos(clamp(dot(a, b), -1, 1)) * k,
+  )
+}
+const look = (d) =>
+  quat(axis(Y, Math.atan2(-d[0], -d[2])), axis(X, Math.asin(clamp(unit(d)[1], -1, 1))))
+function noise(x, y, z, seed = 0) {
+  let a = Math.imul(x, 11953) ^ Math.imul(y, 337541) ^ Math.imul(z, 991) ^ seed
+  a = Math.imul(a ^ (a >>> 13), 0x45d9f3b)
+  return ((a ^ (a >>> 16)) >>> 0) / 4294967296
+}
+
+
+// world/grid.js
+
+// Albedo in sRGB, resistance, relative density, emission.
+const palette = [
+  ['Пустота', '000000', 0, 0],
+  ['Сланец', '565470', 2, 2.4],
+  ['Базальт', '39374e', 3, 3],
+  ['Песчаник', 'c5734e', 1, 1.8],
+  ['Охра', 'f09a61', 1, 1.6],
+  ['Глина', '944741', 1, 2],
+  ['Сталь', '485976', 3, 4],
+  ['Керамика', 'e9e9d8', 2, 2],
+  ['Графит', '20293d', 3, 3],
+  ['Сигнальный', 'ff5923', 2, 2],
+  ['Ион', '63ffed', 1, 1, 1],
+  ['Лава', 'ff5e30', 1, 1, 1],
+  ['Реголит', 'c8c1ad', 1, 2],
+  ['Пепел', '96939a', 2, 2],
+  ['Лёд', '73bfce', 1, 1],
+  ['Вольфрам', '292331', 4, 5],
+  ['Плазма', 'ff2962', 1, 1, 1],
+  ['Золото', 'ffc455', 2, 2],
+  ['Белый свет', 'fff5cc', 1, 1, 1],
+  ['Малахит', '267f82', 1, 1],
+  ['Умбра', '743a36', 2, 2],
+]
+const key = (x, y, z) => (x >> 4) + 8 + 16 * ((y >> 4) + 8) + 256 * ((z >> 4) + 8)
+const base = (k) => [((k % 16) - 8) * 16, (((k >> 4) % 16) - 8) * 16, ((k >> 8) - 8) * 16]
+const index = (x, y, z) => (x & 15) + 16 * (y & 15) + 256 * (z & 15)
+const valid = (x, y, z) => x >= -128 && y >= -128 && z >= -128 && x < 128 && y < 128 && z < 128
+class Body {
+  constructor(kind, p = O, s = 1, q = I) {
+    Object.assign(this, {
+      kind,
+      p,
+      s,
+      q,
+      v: O,
+      w: O,
+      chunks: new Map(),
+      dirty: new Set(),
+      changed: new Set(),
+      mass: 0,
+      revision: 0,
+      lo: [128, 128, 128],
+      hi: [-128, -128, -128],
+      hp: 100,
+    })
+  }
+  local(p) {
+    return mul(rot(inv(this.q), sub(p, this.p)), 1 / this.s)
+  }
+  world(p) {
+    return add(this.p, rot(this.q, mul(p, this.s)))
+  }
+  get(x, y, z) {
+    return valid(x, y, z) ? this.chunks.get(key(x, y, z))?.data[index(x, y, z)] || 0 : 0
+  }
+  set(x, y, z, m, edit = false) {
+    if (!valid(x, y, z)) return
+    const k = key(x, y, z),
+      i = index(x, y, z)
+    let c = this.chunks.get(k)
+    const old = c?.data[i] || 0
+    if (old === m) return
+    if (!c) {
+      c = { data: new Uint8Array(4096), count: 0 }
+      this.chunks.set(k, c)
+    }
+    this.mass += (palette[m][3] - palette[old][3]) * this.s ** 3
+    c.data[i] = m
+    c.count += Number(!!m) - Number(!!old)
+    if (!c.count) this.chunks.delete(k)
+    if (m) {
+      this.lo[0] = Math.min(this.lo[0], x)
+      this.lo[1] = Math.min(this.lo[1], y)
+      this.lo[2] = Math.min(this.lo[2], z)
+      this.hi[0] = Math.max(this.hi[0], x + 1)
+      this.hi[1] = Math.max(this.hi[1], y + 1)
+      this.hi[2] = Math.max(this.hi[2], z + 1)
+    }
+    this.revision++
+    this.dirty.add(k)
+    if (edit) this.changed.add(k)
+  }
+  box(x, y, z, X, Y, Z, m) {
+    for (let i = x; i < X; i++) for (let j = y; j < Y; j++) for (let k = z; k < Z; k++) this.set(i, j, k, m)
+  }
+}
+// Parameter t is measured in world units. Re-enter voxel DDA exactly at the next occupied brick.
+function cast(b, p, d, limit = 1e5) {
+  if (!b.chunks.size) return null
+  const a = b.local(p),
+    v = mul(rot(inv(b.q), d), 1 / b.s)
+  let t = 0,
+    end = limit,
+    side = 0
+  for (let j = 0; j < 3; j++) {
+    if (Math.abs(v[j]) < 1e-10) {
+      if (a[j] < b.lo[j] || a[j] >= b.hi[j]) return null
+      v[j] = 1e-12
+    }
+    const x = (b.lo[j] - a[j]) / v[j],
+      y = (b.hi[j] - a[j]) / v[j]
+    if (Math.min(x, y) > t) {
+      t = Math.min(x, y)
+      side = j
+    }
+    end = Math.min(end, Math.max(x, y))
+  }
+  if (end <= t) return null
+  let cell = add(a, mul(v, t + 1e-6)).map(Math.floor)
+  while (t < end) {
+    const c = b.chunks.get(key(...cell)),
+      m = c?.data[index(...cell)]
+    if (m) {
+      const n = [0, 0, 0]
+      n[side] = -Math.sign(v[side])
+      return { b, t, m, n, cell, point: add(p, mul(d, t)), normal: rot(b.q, n) }
+    }
+    let next = Infinity
+    for (let j = 0; j < 3; j++) {
+      const h = c ? cell[j] + (v[j] > 0) : ((cell[j] >> 4) + (v[j] > 0)) * 16
+      const u = (h - a[j]) / v[j]
+      if (u < next) {
+        next = u
+        side = j
+      }
+    }
+    t = Math.max(next, t + 1e-7)
+    cell = add(a, mul(v, t + 1e-6)).map(Math.floor)
+  }
+  return null
+}
+function ray(bodies, p, d, limit, skip) {
+  let hit = null
+  for (const b of bodies)
+    if (b !== skip) {
+      const h = cast(b, p, d, limit)
+      if (h) {
+        limit = h.t
+        hit = h
+      }
+    }
+  return hit
+}
+function contact(b, p, r) {
+  const a = b.local(p),
+    s = r / b.s
+  for (let i = 0; i < 3; i++) if (a[i] + s <= b.lo[i] || a[i] - s >= b.hi[i]) return null
+  let depth = 0,
+    n = null
+  for (let x = Math.floor(a[0] - s); x < a[0] + s; x++)
+    for (let y = Math.floor(a[1] - s); y < a[1] + s; y++)
+      for (let z = Math.floor(a[2] - s); z < a[2] + s; z++)
+        if (b.get(x, y, z)) {
+          let delta = sub(a, [clamp(a[0], x, x + 1), clamp(a[1], y, y + 1), clamp(a[2], z, z + 1)]),
+            l = len(delta)
+          if (s - l > depth) {
+            depth = s - l
+            n = l ? mul(delta, 1 / l) : [0, 1, 0]
+          }
+        }
+  return n && { depth: depth * b.s, n: rot(b.q, n) }
+}
+function patch(b, edits) {
+  const undo = []
+  for (const [x, y, z, m] of edits) {
+    const old = b.get(x, y, z)
+    if (old !== m && valid(x, y, z)) {
+      undo.push([x, y, z, old])
+      b.set(x, y, z, m, true)
+    }
+  }
+  return undo.reverse()
+}
+
+
+// render/light.js
+const fragment = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp usampler3D;
+precision highp usampler2D;
+out vec4 frag;
+uniform usampler3D pool;
+uniform usampler2D pages;
+uniform vec4 tint[24];
+uniform vec4 origin[40], low[40], high[40];
+uniform mat3 local[40], view;
+uniform int count;
+uniform vec3 sun, zenith, skyColor;
+uniform float air, time;
+uniform vec3 lens;
+
+float hash(vec3 p){
+ p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);
+}
+int brick(int id,ivec3 cell){
+ ivec3 a=(cell>>4)+8;
+ if(any(lessThan(a,ivec3(0)))||any(greaterThan(a,ivec3(15))))return -1;
+ return int(texelFetch(pages,ivec2(a.x+a.y*16,a.z+id*16),0).r)-1;
+}
+int sampleCell(int k,ivec3 c){
+ ivec3 base=ivec3(k&15,(k>>4)&15,k>>8)*16;
+ return int(texelFetch(pool,base+(c&15),0).r);
+}
+float occ(int i,ivec3 c){
+ int k=brick(i,c);
+ return k<0?0.:float(sampleCell(k,c)>0);
+}
+struct Hit{float t;int i;int m;vec3 n;ivec3 c;vec3 uv;};
+vec3 axisMin(vec3 d){
+ return d.x<=min(d.y,d.z)?vec3(1,0,0):d.y<=d.z?vec3(0,1,0):vec3(0,0,1);
+}
+Hit trace(vec3 eye,vec3 rd,float limit,bool shadow){
+ Hit best=Hit(limit,-1,0,vec3(0),ivec3(0),vec3(0));
+ for(int i=0;i<40;i++){
+  if(i>=count)break;
+  vec3 o=local[i]*(eye-origin[i].xyz)*origin[i].w;
+  vec3 d=local[i]*rd;
+  d=mix(d,vec3(.0000001),lessThan(abs(d),vec3(.0000001)));
+  vec3 r=1./d;
+  vec3 a=(low[i].xyz-o)*r,b=(high[i].xyz-o)*r;
+  vec3 mn=min(a,b),mx=max(a,b);
+  float nearT=max(0.,max(max(mn.x,mn.y),mn.z));
+  float farT=min(best.t*origin[i].w,min(min(mx.x,mx.y),mx.z));
+  if(farT<=nearT)continue;
+  vec3 signD=sign(d),positive=max(signD,0.);
+  vec3 side=axisMin(-mn);
+  // Two-level DDA, t in local cells. Never march by a guessed distance.
+  for(int j=0;j<52;j++){
+   if(nearT>=farT)break;
+   ivec3 c=ivec3(floor(o+d*(nearT+.0006)));
+   ivec3 ch=c>>4;
+   vec3 exitT=(vec3(ch)*16.+positive*16.-o)*r;
+   float end=min(farT,min(exitT.x,min(exitT.y,exitT.z)));
+   int k=brick(i,c);
+   if(k>=0){
+    vec3 steps=(vec3(c)+positive-o)*r;
+    for(int h=0;h<49;h++){
+     if(nearT>=end||any(notEqual(c>>4,ch)))break;
+     int m=sampleCell(k,c);
+     if(m>0){
+      best=Hit(nearT/origin[i].w,i,m,-signD*side,c,clamp(o+nearT*d-vec3(c),0.,1.));
+      if(shadow)return best;
+      farT=-1.;break;
+     }
+     side=axisMin(steps);
+     nearT=dot(steps,side);
+     c+=ivec3(side*signD);
+     steps+=abs(r)*side;
+    }
+   }
+   side=axisMin(exitT);
+   nearT=end;
+  }
+ }
+ return best;
+}
+float stars(vec3 d,float k){
+ vec3 p=d*k;
+ float f=hash(floor(p));
+ return smoothstep(.975,1.,f)*smoothstep(.3,0.,length(fract(p)-.5));
+}
+vec3 sky(vec3 d){
+ float u=dot(d,zenith);
+ vec3 space=mix(vec3(.019,.029,.081),vec3(.10,.165,.29),.5+.5*d.y);
+ float band=dot(d,normalize(vec3(-.44,1.,.04)))+.045*sin(d.x*14.+d.z*3.);
+ space+=vec3(.13,.09,.19)*exp(-9.*abs(band))*(.8+.2*sin(d.x*33.+d.z*8.));
+ space+=vec3(.93,.94,1.)*(stars(d,94.)+stars(d,192.)*.7+stars(d,57.)*.8);
+ float h=exp(-max(0.,u)*3.2);
+ vec3 haze=mix(vec3(.04,.23,.44),skyColor,h);
+ float g=max(dot(d,sun),0.);
+ return mix(space,haze,air*(.34+.66*h))+vec3(1.,.7,.4)*(pow(g,18.)*.42+pow(g,240.)*.74+smoothstep(.99945,.99955,g)*2.);
+}
+void main(){
+ vec2 uv=(gl_FragCoord.xy-.5*lens.xy)/lens.y;
+ vec3 rd=view*normalize(vec3(uv*lens.z,-1));
+ Hit hit=trace(vec3(0),rd,5000.,false);
+ vec3 col;
+ if(hit.i<0)col=sky(rd);
+ else{
+  int i=hit.i;
+  vec3 n=transpose(local[i])*hit.n;
+  vec3 pt=rd*hit.t;
+  vec4 mat=tint[hit.m];
+  float l=max(dot(n,sun),0.);
+  if(l>0.&&mat.a==0.&&trace(pt+n*(.002/origin[i].w),sun,120.,true).i>=0)l=0.;
+  float ao=1.;
+  vec3 cell=vec3(hit.c);
+  if(hit.t*origin[i].w<100.){
+   ivec3 f=hit.c+ivec3(hit.n);
+   vec3 w=hit.uv-.5;
+   vec3 s=sign(w)*(1.-abs(hit.n));
+   vec3 a=abs(w)*2.;a*=a;
+   if(s.x!=0.)ao-=.20*a.x*occ(i,f+ivec3(s.x,0,0));
+   if(s.y!=0.)ao-=.20*a.y*occ(i,f+ivec3(0,s.y,0));
+   if(s.z!=0.)ao-=.20*a.z*occ(i,f+ivec3(0,0,s.z));
+  }
+  float grain=hash(cell+80.)-.5;
+  float bounce=dot(n,zenith);
+  vec3 ambient=vec3(.43,.48,.64)+vec3(.10,.14,.16)*bounce+max(0.,-bounce)*vec3(.26,.11,.07);
+  vec3 lamp=vec3(.56,.64,.68)*max(0.,dot(-rd,n))/(1.+.037*hit.t*hit.t);
+  vec3 light=ambient+vec3(.72,.60,.42)*l+lamp;
+  col=mat.rgb*light*ao*(1.+grain*.16);
+  col+=vec3(.04,.035,.065)*(1.-l);
+  if(mat.a>0.)col=mat.rgb*1.14+vec3(.04);
+  if(low[i].w>0.)col+=vec3(1.,.19,.1)*low[i].w;
+  float mist=(1.-exp(-.009*hit.t))*air;
+  col=mix(col,skyColor,mist*.67*exp(-max(dot(rd,zenith),0.)*4.));
+  col+=vec3(.14,.22,.33)*(1.-exp(-hit.t*.0014));
+ }
+ col=min(col,vec3(.80)+.2*(1.-exp(-max(vec3(0.),col-.80)*5.)));col*=1.025-.14*dot(uv,uv);
+ frag=vec4(col,1);
+}`
+
+
+// render/renderer.js
+
+
+
+function matrix(q) {
+  return [...rot(q, X), ...rot(q, Y), ...rot(q, Z)]
+}
+class Renderer {
+  constructor(canvas) {
+    const g = (this.g = canvas.getContext('webgl2', {
+      alpha: false,
+      antialias: false,
+      preserveDrawingBuffer: true,
+    }))
+    if (!g) throw Error('Для запуска нужен WebGL 2')
+    const program = g.createProgram()
+    for (const [type, src] of [
+      [
+        g.VERTEX_SHADER,
+        `#version 300 es
+  void main(){gl_Position=vec4(vec2((gl_VertexID<<1)&2,gl_VertexID&2)*2.-1.,0.,1.);}`,
+      ],
+      [g.FRAGMENT_SHADER, fragment],
+    ]) {
+      const shader = g.createShader(type)
+      g.shaderSource(shader, src)
+      g.compileShader(shader)
+      if (!g.getShaderParameter(shader, g.COMPILE_STATUS)) throw Error(g.getShaderInfoLog(shader))
+      g.attachShader(program, shader)
+    }
+    g.linkProgram(program)
+    if (!g.getProgramParameter(program, g.LINK_STATUS)) throw Error(g.getProgramInfoLog(program))
+    g.useProgram(program)
+    const u = (this.u = (name) => g.getUniformLocation(program, name))
+    g.uniform4fv(
+      u('tint'),
+      palette.flatMap(([_, hex, h, d, e]) =>
+        [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).concat(e || 0),
+      ),
+    )
+    for (const [i, t] of [g.TEXTURE_3D, g.TEXTURE_2D].entries()) {
+      g.activeTexture(g.TEXTURE0 + i)
+      g.bindTexture(t, g.createTexture())
+      for (const f of [g.TEXTURE_MIN_FILTER, g.TEXTURE_MAG_FILTER]) g.texParameteri(t, f, g.NEAREST)
+      if (i) g.texStorage2D(t, 1, g.R16UI, 256, 640)
+      else g.texStorage3D(t, 1, g.R8UI, 256, 256, 256)
+    }
+    g.uniform1i(u('pool'), 0)
+    g.uniform1i(u('pages'), 1)
+    this.reset()
+  }
+  reset() {
+    this.tables = new Map()
+    this.free = Array.from({ length: 4096 }, (_, i) => 4096 - i)
+  }
+  sync(bodies) {
+    const { g, tables, free } = this
+    for (const [b, t] of tables)
+      if (!bodies.includes(b)) {
+        for (const k of t.data) if (k) free.push(k)
+        tables.delete(b)
+      }
+    this.uploads = 0
+    g.activeTexture(g.TEXTURE0)
+    for (const [i, b] of bodies.entries()) {
+      let t = tables.get(b)
+      if (!t) {
+        t = { data: new Uint16Array(4096) }
+        tables.set(b, t)
+        for (const k of b.chunks.keys()) b.dirty.add(k)
+      }
+      let changed = i !== t.i
+      for (const k of b.dirty) {
+        const c = b.chunks.get(k)
+        if (c) {
+          if (!t.data[k]) {
+            if (!free.length) throw Error('Атлас заполнен')
+            t.data[k] = free.pop()
+            changed = true
+          }
+          let a = t.data[k] - 1
+          g.texSubImage3D(
+            g.TEXTURE_3D,
+            0,
+            (a & 15) * 16,
+            ((a >> 4) & 15) * 16,
+            (a >> 8) * 16,
+            16,
+            16,
+            16,
+            g.RED_INTEGER,
+            g.UNSIGNED_BYTE,
+            c.data,
+          )
+          this.uploads++
+        } else if (t.data[k]) {
+          free.push(t.data[k])
+          t.data[k] = 0
+          changed = true
+        }
+      }
+      b.dirty.clear()
+      if (changed) {
+        t.i = i
+        g.activeTexture(g.TEXTURE1)
+        g.texSubImage2D(g.TEXTURE_2D, 0, 0, i * 16, 256, 16, g.RED_INTEGER, g.UNSIGNED_SHORT, t.data)
+        g.activeTexture(g.TEXTURE0)
+      }
+    }
+  }
+  draw(bodies, cam, env) {
+    const { g, u } = this
+    this.sync(bodies)
+    const w = g.canvas.width,
+      h = g.canvas.height
+    g.viewport(0, 0, w, h)
+    g.uniform3f(u('lens'), w, h, 2 * Math.tan((cam.fov * Math.PI) / 360))
+    g.uniform3fv(u('zenith'), env.up)
+    g.uniform3fv(u('sun'), env.sun)
+    g.uniform3fv(u('skyColor'), env.sky)
+    g.uniform1f(u('air'), env.air)
+    g.uniformMatrix3fv(u('view'), false, matrix(cam.q))
+    g.uniform1i(u('count'), bodies.length)
+    g.uniform4fv(
+      u('origin'),
+      bodies.flatMap((b) => [...sub(b.p, cam.p), 1 / b.s]),
+    )
+    g.uniform4fv(
+      u('low'),
+      bodies.flatMap((b) => [...b.lo, b.flash || 0]),
+    )
+    g.uniform4fv(
+      u('high'),
+      bodies.flatMap((b) => [...b.hi, 0]),
+    )
+    g.uniformMatrix3fv(
+      u('local'),
+      false,
+      bodies.flatMap((b) => matrix(inv(b.q))),
+    )
+    g.drawArrays(g.TRIANGLES, 0, 3)
+  }
+}
+
+
+// world/save.js
+
+// RLE of edited chunks only, including tombstones for emptied base chunks.
+function encode(data) {
+  if (!data) return []
+  const runs = []
+  for (let i = 0; i < 4096; ) {
+    let j = i + 1
+    while (j < 4096 && data[j] === data[i]) j++
+    runs.push((j - i) * 256 + data[i])
+    i = j
+  }
+  return runs
+}
+function save(world) {
+  return JSON.stringify({
+    format: 1,
+    seed: world.seed,
+    objects: world.bodies.map((b) => {
+      const { chunks, dirty, changed, lo, hi, mass, revision, ...state } = b
+      return {
+        state,
+        delta: Array.from(b.baseId != null ? changed : chunks.keys(), (k) => [
+          k,
+          encode(chunks.get(k)?.data),
+        ]),
+      }
+    }),
+  })
+}
+function restore(factory, str) {
+  const { format, seed, objects } = JSON.parse(str)
+  if (format !== 1) throw Error('Формат сохранения')
+  const world = factory(seed),
+    originals = world.bodies
+  world.bodies = objects.map(({ state, delta }) => {
+    const b = Object.assign(
+      originals.find((x) => state.baseId != null && x.baseId === state.baseId) || new Body(state.kind),
+      state,
+    )
+    for (const [k, runs] of delta) {
+      let i = 0
+      const [x, y, z] = base(k)
+      for (const run of runs.length ? runs : [4096 * 256]) {
+        const end = i + (run >> 8)
+        for (; i < end; i++) b.set(x + (i & 15), y + ((i >> 4) & 15), z + (i >> 8), run & 255, true)
+      }
+      b.changed.add(k)
+    }
+    return b
+  })
+  return world
+}
+
+
+// sim/physics.js
+
+
+const dt = 1 / 90
+function field(bodies, p) {
+  let g = 0,
+    up = Y,
+    body,
+    air = 0
+  for (const b of bodies) {
+    if (b.flat) return { g: b.flat, up: Y, body: b, air: 1 }
+    if (!b.g) continue
+    const delta = sub(p, b.p),
+      r = len(delta)
+    const strength = b.g * clamp(1 - Math.max(0, r - b.radius) / (b.radius * 0.85), 0, 1) ** 2
+    if (strength > g) {
+      up = unit(delta)
+      g = strength
+      body = b
+      air = b.atmo ? clamp(1 - (r - b.radius) / 48, 0, 1) : 0
+    }
+  }
+  return { up, g, body, air }
+}
+// Broad phase uses a conservative bound. Narrow phase queries occupied cells on both sides.
+const skins = new WeakMap()
+function skin(b) {
+  let result = skins.get(b)
+  if (result && result.revision === b.revision) return result
+  let points = [],
+    radius = 0
+  for (const [k, c] of b.chunks) {
+    const [x, y, z] = base(k)
+    for (let i = 0; i < 4096; i++)
+      if (c.data[i]) {
+        const u = x + (i & 15),
+          v = y + ((i >> 4) & 15),
+          w = z + (i >> 8)
+        if (
+          b.get(u - 1, v, w) &&
+          b.get(u + 1, v, w) &&
+          b.get(u, v - 1, w) &&
+          b.get(u, v + 1, w) &&
+          b.get(u, v, w - 1) &&
+          b.get(u, v, w + 1)
+        )
+          continue
+        const pt = mul([u + 0.5, v + 0.5, w + 0.5], b.s)
+        points.push(pt)
+        radius = Math.max(radius, len(pt) + b.s * 0.9)
+      }
+  }
+  result = { revision: b.revision, points, radius }
+  skins.set(b, result)
+  return result
+}
+function touch(obj, other) {
+  if (obj.walk) {
+    const up = obj.up || Y
+    return (
+      contact(other, obj.p, 0.42) ||
+      contact(other, add(obj.p, mul(up, 0.48)), 0.39) ||
+      contact(other, add(obj.p, mul(up, 0.96)), 0.35)
+    )
+  }
+  const { points, radius } = skin(obj)
+  const a = other.local(obj.p)
+  for (let j = 0; j < 3; j++)
+    if (a[j] + radius / other.s <= other.lo[j] || a[j] - radius / other.s >= other.hi[j]) return
+  if (other.fixed && other.s >= 0.5 && !contact(other, obj.p, radius)) return
+  let best = null
+  for (const pt of points) {
+    const r = rot(obj.q, pt),
+      h = contact(other, add(obj.p, r), obj.s * 0.51)
+    if (h && (!best || h.depth > best.depth)) best = { ...h, r }
+  }
+  return best
+}
+function fits(bodies, obj) {
+  return !bodies.some((b) => b !== obj && touch(obj, b))
+}
+function integrate(bodies, obj, dt, up, driven = false) {
+  const steps = Math.max(1, Math.ceil((len(obj.v) * dt) / (obj.walk ? 0.22 : obj.s * 0.42)))
+  if (obj.walk) obj.up = up
+  obj.grounded = false
+  for (let i = 0; i < steps; i++) {
+    const prev = obj.p
+    obj.p = add(obj.p, mul(obj.v, dt / steps))
+    if (len(obj.w) > 0.001) obj.q = quat(axis(obj.w, (len(obj.w) * dt) / steps), obj.q)
+    for (const other of bodies) {
+      if (other === obj) continue
+      const h = touch(obj, other)
+      if (!h) continue
+      let { n, depth, r } = h
+      if ((obj.walk || obj.kind === 'walker') && dot(n, up) < 0.5 && obj.onFloor) {
+        const target = obj.p
+        obj.p = add(target, mul(up, 1.04))
+        if (fits(bodies, obj)) continue
+        obj.p = target
+      }
+      obj.p = add(obj.p, mul(n, depth + 0.0002))
+      if (dot(n, up) > 0.45) obj.grounded = true
+      const v2 = add(other.v, cross(other.w, sub(obj.p, other.p)))
+      const speed = dot(sub(obj.v, v2), n)
+      if (speed < 0) {
+        const movable = !other.fixed && !other.frozen
+        const ratio = movable ? other.mass / (other.mass + obj.mass) : 1
+        const j = -speed * (driven ? 1 : 1.28) * ratio
+        obj.v = add(obj.v, mul(n, j))
+        if (movable) {
+          other.sleep = false
+          other.quiet = 0
+          other.v = sub(other.v, mul(n, (j * obj.mass) / other.mass))
+        }
+        if (!driven && r) obj.w = add(mul(obj.w, 0.86), mul(cross(r, n), j * 0.25))
+      }
+      if (!driven) {
+        obj.v = mul(obj.v, 0.955)
+        obj.w = mul(obj.w, 0.94)
+      }
+      if (depth > 0.45 && !obj.walk) obj.p = prev
+    }
+  }
+  obj.onFloor = obj.grounded
+}
+function movePlayer(actor, bodies, input, f) {
+  const { up, g } = f
+  let q = actor.q
+  if (actor.walk || input.level) {
+    const horiz = unit(sub(rot(q, X), mul(up, dot(rot(q, X), up))))
+    q = quat(align(rot(q, X), horiz, 0.1), q)
+    if (input.level && !actor.walk) q = quat(align(rot(q, Y), up, 0.055), q)
+    if (actor.walk && actor.lastUp) q = quat(align(actor.lastUp, up), q)
+  }
+  actor.lastUp = up
+  if (!actor.walk && input.roll) q = quat(q, axis(F, dt * input.roll * 2.35))
+  actor.q = q
+  const front = rot(q, F),
+    side = rot(q, X)
+  if (actor.walk) {
+    const flat = unit(sub(front, mul(up, dot(front, up))))
+    const goal = mul(
+      unit(add(mul(flat, input.z), mul(unit(cross(flat, up)), input.x))),
+      input.boost ? 8 : 4.7,
+    )
+    let y = dot(actor.v, up) - g * dt
+    if (actor.onFloor && input.y > 0) y = 5.9
+    actor.v = add(mul(up, y), add(mul(sub(actor.v, mul(up, dot(actor.v, up))), 0.79), mul(goal, 0.21)))
+  } else {
+    const thrust = rot(q, unit([input.x, input.y, -input.z]))
+    actor.v = add(actor.v, mul(thrust, dt * (input.boost ? 31 : 12)))
+    actor.v = sub(actor.v, mul(up, g * 0.16 * dt))
+    if (input.brake) actor.v = mul(actor.v, Math.exp(-input.brake * dt))
+    const max = input.boost ? 24 : 11
+    if (len(actor.v) > max && len(thrust) > 0 && dot(actor.v, thrust) > 0)
+      actor.v = mul(unit(actor.v), Math.max(max, len(actor.v) - dt * 18))
+  }
+  integrate(bodies, actor, dt, up, true)
+}
+
+
+// sandbox/lab.js
+
+
+// Rebuilt from measurements in HybridRenderCheck, origin (14,201,14).
+function lab(seed = 701) {
+  const b = new Body('stand', [0, 0, 0], 0.25)
+  Object.assign(b, { fixed: true, baseId: 0, flat: 8, name: 'Стенд' })
+  b.box(-48, -4, -36, 56, 0, 44, 7)
+  function block(x, y, z, m) {
+    b.box(x * 4, y * 4, z * 4, x * 4 + 4, y * 4 + 4, z * 4 + 4, m)
+  }
+  for (const c of [-6, 6])
+    for (let x = -4; x <= 4; x++)
+      for (let z = -4; z <= 4; z++)
+        for (let y = 0; y < 5 - Math.max(Math.abs(x), Math.abs(z)); y++) block(c + x, y, z - 1, 1)
+  block(6, 2, 4, 1)
+  for (let y = 0; y < 4; y++) block(11, y, 0, 5)
+  for (const x of [-4, -2]) {
+    block(x, 1, 5, x === -4 ? 17 : 5)
+    for (let i = 0; i < 4; i++)
+      for (let j = 0; j < 4; j++)
+        for (let k = 0; k < 4; k++)
+          if (Math.hypot(i - 3.1, j - 2.7, k - 3.1) < 1.8) b.set(x * 4 + i, 4 + j, 20 + k, 0)
+  }
+  return {
+    seed,
+    bodies: [b],
+    start: [0, 9.62, 15],
+    q: axis(X, (-28 * Math.PI) / 180),
+    fov: 77.2,
+    sun: unit([-0.38, 1, 0.25]),
+    sky: [0.69, 0.81, 1],
+    air: 1,
+    nav: [],
+  }
+}
+function labCut(b, after = true) {
+  const edits = []
+  for (let i = 0; i < 8; i++)
+    for (let j = 0; j < 4; j++)
+      for (let k = 0; k < 4; k++) {
+        const m = i >= 4 ? (after ? 5 : 0) : after && Math.hypot(i - 1.5, j - 1.5, k - 3.3) < 2 ? 0 : 1
+        edits.push([24 + i, 8 + j, 16 + k, m])
+      }
+  return patch(b, edits)
+}
+
+
+// sandbox/orbit.js
+
+
+function planet(seed) {
+  const b = new Body('planet')
+  Object.assign(b, { fixed: true, radius: 80, g: 10, name: 'Кальдера', atmo: 1 })
+  for (let x = -88; x < 88; x++)
+    for (let z = -88; z < 88; z++) {
+      const u = x + 0.5,
+        v = z + 0.5
+      const waves =
+        3 * Math.sin(u * 0.19 + v * 0.08) +
+        2 * Math.cos(v * 0.31 - u * 0.11) +
+        1.5 * Math.sin(u * 0.52 + v * 0.24)
+      const ravine = Math.max(0, 1 - Math.abs(u + 14 + Math.sin(v * 0.2) * 3) / 5)
+      const mesa = Math.max(0, 1 - Math.hypot(u - 14, v + 22) / 17)
+      const ridge = Math.max(0, 1 - Math.hypot(u + 31, v + 22) / 15)
+      const r = 79 + waves * 0.62
+      const r2 = r * r - u * u - v * v
+      if (r2 < 0) continue
+      const bottom = Math.floor(-Math.sqrt(r2))
+      const top = Math.round(-bottom - 18 * ravine + mesa * 25 + ridge * 22)
+      for (let y = bottom; y < top; y++) {
+        let f = noise(x, y, z, seed),
+          h = top - y
+        let band = Math.sin(0.8 * y + 0.7 * Math.sin(u * 0.32) + v * 0.06)
+        let m =
+          h <= 2
+            ? f < 0.19
+              ? 3
+              : 4
+            : h < 14
+              ? band > 0.45
+                ? 3
+                : band < -0.45
+                  ? 5
+                  : 20
+              : f < 0.05
+                ? 14
+                : band > 0.5
+                  ? 2
+                  : 1
+        b.set(x, y, z, m)
+      }
+    }
+  // Pad and runway, inset landing lights, chevrons, pylons.
+  b.box(-10, 74, -9, 10, 80, 17, 6)
+  b.box(-10, 80, -9, 10, 87, 17, 0)
+  for (let x = -10; x < 10; x++)
+    for (let z = -9; z < 17; z++) {
+      const u = Math.abs(x + 0.5),
+        v = Math.abs(z - 6)
+      let m = (x + 10) % 5 === 0 || (z + 10) % 6 === 0 ? 8 : 6
+      if (u === 8.5) m = z % 4 ? 7 : 10
+      if (u === 9.5) m = z & 2 ? 8 : 9
+      if ((u === 6.5 && v < 6) || (v === 6 && u < 7)) m = 7
+      if (u < 4 && (z === Math.floor(u) - 5 || z === Math.floor(u) - 4)) m = 9
+      if ((v < 3 && u === 2.5) || (v === 0 && u < 3)) m = 7
+      b.set(x, 79, z, m)
+    }
+  for (const i of [-10, 9])
+    for (const k of [-8, 14]) {
+      b.box(i, 80, k, i + 1, 83, k + 1, 8)
+      b.set(i, 81, k, 9)
+      b.set(i, 83, k, 10)
+    }
+  // Industrial outcrop with a 90 degree bend and alternating restrictions.
+  b.box(8, 75, -31, 22, 89, -14, 2)
+  b.box(10, 78, -30, 19, 86, -7, 0)
+  b.box(14, 78, -29, 41, 86, -21, 0)
+  for (let z = -28; z <= -13; z += 5) {
+    b.box(9, 77, z, 20, 87, z + 1, 8)
+    b.box(10, 78, z, 19, 86, z + 1, 0)
+    for (let x of [9, 19]) {
+      b.box(x, 78, z, x + 1, 85, z + 1, 9)
+      b.box(x, 80, z + 1, x + 1, 84, z + 2, 10)
+    }
+    b.box(12, 86, z, 17, 87, z + 1, 18)
+  }
+  b.box(10, 78, -19, 13, 86, -18, 6)
+  b.box(16, 78, -19, 19, 86, -18, 6)
+  b.box(22, 78, -29, 23, 80, -21, 6)
+  b.box(22, 83, -29, 23, 86, -21, 6)
+  b.box(10, 87, -14, 19, 89, -13, 7)
+  for (let x = 10; x < 19; x += 2) b.set(x, 87, -13, 9)
+  for (const x of [10, 17]) {
+    b.box(x, 89, -20, x + 2, 97, -18, 8)
+    b.box(x, 93, -20, x + 2, 95, -18, 9)
+    b.box(x, 97, -20, x + 2, 98, -18, 11)
+  }
+  for (let z = -25; z < 0; z++)
+    for (let x = 13; x < 16; x++) b.set(x, 77, z, x === 14 && z % 3 === 0 ? 10 : 8)
+  // Crane on the opposite lip.
+  b.box(-24, 73, -15, -21, 98, -12, 8)
+  for (let y = 80; y < 98; y += 4) b.box(-24, y, -15, -21, y + 2, -12, 9)
+  b.box(-27, 96, -15, -10, 98, -13, 9)
+  b.box(-12, 89, -14, -11, 96, -13, 8)
+  b.set(-12, 88, -14, 17)
+  b.box(-25, 93, -13, -20, 96, -10, 6)
+  b.box(-24, 94, -10, -21, 95, -9, 10)
+  return b
+}
+function moon(seed) {
+  const b = new Body('moon', [4, 218, -412], 1.5)
+  Object.assign(b, { fixed: true, radius: 66, g: 2.4, name: 'Луна' })
+  for (let x = -44; x < 44; x++)
+    for (let y = -44; y < 44; y++)
+      for (let z = -44; z < 44; z++) {
+        const u = x + 0.5,
+          v = y + 0.5,
+          w = z + 0.5,
+          r = Math.sqrt(u * u + v * v + w * w)
+        if (r > 44) continue
+        const basin = Math.hypot(u + 12, v - 8, w - 44)
+        if (basin < 16 || Math.hypot(u - 21, v - 14, w - 33) < 7 || Math.hypot(u + 3, v + 29, w - 35) < 10)
+          continue
+        const f = noise(x, y, z, seed)
+        const grey =
+          Math.sin(u * 0.23 + v * 0.32) + Math.cos(w * 0.43 + u * 0.16) + Math.sin(v * 0.45 + w * 0.17)
+        b.set(x, y, z, basin < 18 ? 13 : r < 39 ? (f < 0.14 ? 14 : 1) : grey + f * 0.79 < -0.18 ? 13 : 12)
+      }
+  b.box(3, -6, 16, 5, 6, 45, 0)
+  b.box(3, -4, 14, 46, 4, 20, 0)
+  for (let z = 20; z <= 42; z += 4) for (let y of [-5, 4]) b.set(2, y, z, 10)
+  for (let x = 7; x < 44; x += 4) b.set(x, 4, 17, 17)
+  return b
+}
+function rock(p, r, seed, i) {
+  const b = new Body('rock', p, 0.8)
+  Object.assign(b, {
+    fixed: true,
+    name: ['Ядро', 'Вертекс', 'Осколок', 'Риф', 'Кварц', 'Фобос'][i],
+    radius: r * 0.8,
+    g: 0.26,
+    w: i === 1 ? [0.03, 0.095, 0] : O,
+  })
+  for (let x = -r; x <= r; x++)
+    for (let y = -r; y <= r; y++)
+      for (let z = -r; z <= r; z++) {
+        let h = noise(x, y, z, seed)
+        let f = Math.sin(x * 0.55 + y * 0.43) + Math.sin(y * 0.6 - z * 0.33) + Math.cos(x * 0.35 - z * 0.58)
+        if (Math.hypot(x * 0.93 + z * 0.2, y * 1.14, z) < r * 0.86 + f * 0.83 + h)
+          b.set(x, y, z, f < -1.35 ? (h > 0.87 ? 10 : 19) : f > 0.98 ? 13 : h > 0.69 ? 2 : 1)
+      }
+  return b
+}
+function orbit(seed = 42017) {
+  const bodies = [
+    planet(seed),
+    moon(seed),
+    ...[
+      [[190, 216, -284], 18],
+      [[-104, 148, -177], 19],
+      [[-64, 157, -206], 9],
+      [[239, 197, -261], 13],
+      [[-101, 161, -216], 11],
+      [[151, 174, -307], 11],
+    ].map(([p, r], i) => rock(p, r, seed, i)),
+  ]
+  bodies.forEach((b, i) => (b.baseId = i))
+  return {
+    seed,
+    bodies,
+    start: [0.25, 82.1, 11],
+    q: axis(X, 0.045),
+    fov: 69,
+    sun: unit([-0.72, 0.74, 0.36]),
+    sky: [1, 0.64, 0.43],
+    air: 0.84,
+    nav: [0, 1, 2, 3],
+  }
+}
+
+
+// sim/ai.js
+
+
+
+function steer(b, goal, up, bodies, air) {
+  const d = unit(goal),
+    side = unit(cross(d, up))
+  const options = [d]
+  for (const angle of [0.72, -0.72, 1.4, -1.4]) options.push(rot(axis(up, angle), d))
+  if (air) options.push(unit(add(d, up)), unit(sub(d, up)), up, mul(up, -1))
+  let best = d,
+    value = -10
+  for (const v of options) {
+    let clear = 4
+    const right = unit(cross(v, up))
+    for (const offset of [
+      O,
+      mul(right, 1.05),
+      mul(right, -1.05),
+      mul(up, 0.54),
+      mul(up, air ? -0.54 : -0.28),
+    ]) {
+      const h = ray(bodies, add(b.p, offset), v, clear, b)
+      if (h) clear = h.t
+    }
+    let score = dot(v, d) + Math.min(3, clear) * 0.95
+    if (score > value) {
+      best = v
+      value = score
+    }
+    if (clear >= 3 && v === d) break
+  }
+  return best
+}
+function brain(game, b) {
+  const { bodies, actor, time } = game,
+    { up, g } = field(bodies, b.p)
+  const diff = sub(actor.p, b.p),
+    dist = len(diff),
+    dir = unit(diff),
+    air = b.kind === 'drone'
+  if (dist > 100) return
+  const facing = air ? dir : unit(sub(dir, mul(up, dot(dir, up))))
+  const a = align(F, facing)
+  b.q = air ? a : quat(align(rot(a, Y), up), a)
+  if (!b.nextPlan || time > b.nextPlan) {
+    let goal = facing
+    if (air) {
+      const strafe = unit(cross(facing, up))
+      goal = add(
+        mul(dir, clamp((dist - 8) / 4, -1, 1)),
+        add(mul(strafe, 0.52 * Math.sin(time * 1.7)), mul(up, 0.49 * Math.cos(time * 1.25))),
+      )
+    }
+    b.plan = steer(b, goal, up, bodies, air)
+    b.nextPlan = time + 0.15
+  }
+  const vel = mul(b.plan, air ? 4.7 : 3.3)
+  if (air) b.v = add(mul(b.v, 0.95), mul(vel, 0.05))
+  else b.v = add(add(mul(b.v, 0.84), mul(vel, 0.16)), mul(up, dot(b.v, up) * 0.16 - g * dt))
+  integrate(bodies, b, dt, up, true)
+  b.cool = (b.cool || 0) - dt
+  if (b.charge > 0) {
+    b.charge -= dt
+    b.flash = 0.5 + 0.4 * Math.sin(time * 36)
+    if (b.charge <= 0) {
+      b.flash = 0
+      b.cool = air ? 1.12 : 0.7
+      const aim = unit(sub(b.aim, b.p))
+      const t = dot(diff, aim),
+        miss = len(sub(diff, mul(aim, t)))
+      const block = ray(bodies, b.p, aim, t, b)
+      game.beam(b.p, block?.point || b.aim, '#ff315b')
+      if (!block && t > 0 && miss < (actor.walk ? 0.74 : 1.55) && dist < (air ? 32 : 3.1))
+        game.damage(air ? 26 : 34)
+    }
+  } else if (b.cool <= 0 && dist < (air ? 28 : 2.6) && !ray(bodies, b.p, dir, dist - 0.1, b)) {
+    b.charge = air ? 0.63 : 0.31
+    b.aim = actor.p
+    game.event('warn')
+  }
+}
+
+
+// sim/fracture.js
+
+
+const dirs = [X, Y, Z, ...[X, Y, Z].map((a) => mul(a, -1))]
+// Explore only bounded components adjacent to the cut. A large connected component stays put.
+function fracture(b, cut, capacity) {
+  const found = [],
+    seen = new Set(),
+    dust = []
+  if (!capacity || !cut.length) return { found, dust }
+  const encode = ([x, y, z]) => x + 256 * y + 65536 * z
+  const candidates = cut.flatMap(([x, y, z]) => dirs.map((d) => add([x, y, z], d)))
+  let budget = 4800
+  for (const start of candidates) {
+    if (!capacity || budget <= 0) break
+    if (!b.get(...start) || seen.has(encode(start))) continue
+    let queue = [start],
+      anchored = false
+    const visit = new Set([encode(start)])
+    for (let i = 0; i < queue.length; i++) {
+      if (queue.length > 220 || --budget < 0) {
+        anchored = true
+        break
+      }
+      for (const d of dirs) {
+        const p = add(queue[i], d),
+          k = encode(p)
+        if (!b.get(...p) || visit.has(k)) continue
+        if (seen.has(k)) {
+          anchored = true
+          break
+        }
+        visit.add(k)
+        queue.push(p)
+      }
+      if (anchored) break
+    }
+    for (const k of visit) seen.add(k)
+    if (anchored || queue.length >= 220 || (!b.fixed && queue.length * b.s ** 3 > b.mass * 0.22)) continue
+    const pivot = mul(queue.reduce(add, O), 1 / queue.length).map(Math.round)
+    const part = new Body('debris', b.world(pivot), b.s, b.q)
+    part.name = 'Обломок'
+    part.v = add(b.v, rot(b.q, [0.23, 0.52, -0.7]))
+    part.w = [0.41, 0.2, -0.18]
+    for (const p of queue) part.set(...sub(p, pivot), b.get(...p))
+    cut.unshift(
+      ...patch(
+        b,
+        queue.map((p) => [...p, 0]),
+      ),
+    )
+    if (queue.length < 4) dust.push(part.p)
+    else {
+      found.push(part)
+      capacity--
+    }
+  }
+  return { found, dust }
+}
+
+
+// sandbox/models.js
+
+
+const names = {
+  crate: 'Контейнер',
+  beam: 'Балка',
+  core: 'Реактор',
+  glider: 'Глайдер',
+  walker: 'Шагоход',
+  drone: 'Перехватчик',
+  gate: 'Портал',
+  debris: 'Обломок',
+}
+function model(kind, p, q = I) {
+  const b = new Body(kind, p, kind === 'gate' ? 0.25 : 0.2, q)
+  b.name = names[kind]
+  const box = (...a) => b.box(...a)
+  if (kind === 'crate') {
+    box(-4, -4, -4, 4, 4, 4, 9)
+    for (const x of [-4, 3])
+      for (const y of [-4, 3]) {
+        box(x, y, -4, x + 1, y + 1, 4, 8)
+        box(-4, x, y, 4, x + 1, y + 1, 8)
+        box(x, -4, y, x + 1, 4, y + 1, 8)
+      }
+    box(-2, -2, -5, 2, 2, 5, 6)
+    box(-1, 0, -5, 1, 1, 5, 10)
+  } else if (kind === 'beam') {
+    box(-12, -1, -1, 12, 1, 1, 6)
+    for (const y of [-2, 1]) box(-12, y, -2, 12, y + 1, 2, 17)
+  } else if (kind === 'core') {
+    for (let i = -5; i < 5; i++)
+      for (let j = -5; j < 5; j++)
+        for (let k = -5; k < 5; k++)
+          if (Math.hypot(i + 0.5, j + 0.5, k + 0.5) < 5)
+            b.set(i, j, k, i === 0 || j === 0 || k === 0 ? 10 : 19)
+  } else if (kind === 'glider') {
+    box(-2, -2, -6, 2, 2, 6, 7)
+    box(-2, 1, -4, 2, 3, 2, 8)
+    box(-1, 2, -3, 1, 3, 1, 14)
+    for (let i = 0; i < 8; i++) {
+      box(-i - 1, -1, i - 5, i + 1, 1, 4, i > 5 ? 9 : 7)
+    }
+    for (const x of [-6, 4]) {
+      box(x, -1, 0, x + 2, 2, 6, 8)
+      box(x, 0, 6, x + 2, 1, 7, 10)
+      box(x, 1, 3, x + 1, 4, 5, 9)
+    }
+    box(-1, -1, -7, 1, 1, -5, 9)
+  } else if (kind === 'walker') {
+    b.mob = true
+    b.hp = 90
+    for (const x of [-4, 2])
+      for (const z of [-3, 1]) {
+        box(x, -5, z, x + 2, 0, z + 2, 8)
+        box(x, -4, z, x + 2, -2, z + 2, 17)
+      }
+    box(-4, -1, -3, 4, 3, 3, 5)
+    box(-3, 1, -4, 3, 4, 1, 15)
+    box(-2, 2, -4, 2, 3, -3, 16)
+  } else if (kind === 'drone') {
+    b.mob = true
+    b.hp = 80
+    box(-3, -2, -3, 3, 2, 3, 15)
+    box(-2, -1, -4, 2, 1, -3, 16)
+    for (let i = -7; i < 7; i++) {
+      const j = Math.floor(Math.abs(i + 0.5) / 2)
+      box(i, j - 1, j - 2, i + 1, j + 1, j + 2, 5)
+      box(i, -j - 1, j - 1, i + 1, -j + 1, j + 2, 8)
+      if (Math.abs(i + 0.5) > 5) b.set(i, j, j - 3, 16)
+    }
+  } else if (kind === 'gate') {
+    b.frozen = true
+    for (let i = -11; i < 11; i++)
+      for (let j = -11; j < 11; j++) {
+        let l = Math.hypot(i + 0.5, j + 0.5)
+        if (l < 11 && l > 9) box(i, j, -1, i + 1, j + 1, 1, l < 10 ? 10 : 8)
+      }
+  }
+  return b
+}
+
+
+// sandbox/game.js
+
+
+
+
+
+
+const toolsList = ['Импульс', 'Бур', 'Блок', 'Захват']
+const idle = { x: 0, y: 0, z: 0, roll: 0, boost: false, brake: 0 }
+class Game {
+  constructor(world, event = () => {}) {
+    Object.assign(this, {
+      world,
+      bodies: world.bodies,
+      event,
+      ai: true,
+      god: false,
+      time: 0,
+      dead: 0,
+      history: [],
+      effects: [],
+      cool: 0,
+      tool: 0,
+      material: 9,
+      hold: 5,
+      hit: 0,
+      notice: '',
+      until: 0,
+      deaths: 0,
+    })
+    this.respawn()
+  }
+  respawn() {
+    this.actor = model('glider', this.world.start, this.world.q)
+    this.hp = 100
+    this.held = null
+    this.dead = 0
+    this.hit = 0
+    for (let i = 0; i < 32 && !fits(this.bodies, this.actor); i++) this.actor.p = add(this.actor.p, Y)
+  }
+  get cam() {
+    let a = this.actor
+    return { p: a.walk ? add(a.p, mul(field(this.bodies, a.p).up, 0.96)) : a.p, q: a.q, fov: this.world.fov }
+  }
+  get front() {
+    return rot(this.actor.q, F)
+  }
+  get env() {
+    const f = field(this.bodies, this.actor.p)
+    return { ...f, air: f.air * this.world.air, sky: this.world.sky, sun: this.world.sun }
+  }
+  look(x, y) {
+    const a = this.actor,
+      up = a.walk ? this.env.up : rot(a.q, Y)
+    a.q = quat(axis(up, -x), a.q)
+    const q = quat(a.q, axis(X, -y))
+    if (!a.walk || Math.abs(dot(rot(q, F), up)) < 0.998) a.q = q
+  }
+  message(s) {
+    this.notice = s
+    this.until = this.time + 2.25
+  }
+  target(limit = 55) {
+    return ray(this.bodies, this.cam.p, this.front, limit)
+  }
+  remove(b) {
+    const i = this.bodies.indexOf(b)
+    if (i >= 0) this.bodies.splice(i, 1)
+    if (this.held === b) this.held = null
+  }
+  remember(fn) {
+    this.history.push(fn)
+    if (this.history.length > 36) this.history.shift()
+    this.event('change')
+  }
+  undo() {
+    if (!this.history.length) return this.message('Нет правок')
+    this.history.pop()()
+    this.event('change')
+    this.message('Действие отменено')
+  }
+  damage(amount) {
+    if (this.god || this.dead) return
+    this.hp = Math.max(0, this.hp - amount)
+    this.hit = 0.55
+    this.event('damage')
+    if (!this.hp) {
+      this.dead = 2.1
+      this.held = null
+      this.deaths++
+      this.event('death')
+    }
+  }
+  beam(p, end, color) {
+    this.effects.push({ p, end, color, life: 0.17 })
+  }
+  dust(p, color = '#ffbc78') {
+    for (let i = 0; i < 12; i++)
+      this.effects.push({
+        p,
+        color,
+        v: mul(unit([Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5]), Math.random() * 4),
+        life: 0.36,
+      })
+  }
+  select(n) {
+    this.tool = n
+    this.held = null
+    this.cool = 0
+  }
+  action(alt = false) {
+    if (this.dead || this.cool > 0) return
+    const p = this.cam.p,
+      d = this.front,
+      h = this.target(this.tool === 0 ? 130 : 38)
+    if (this.tool === 3) {
+      this.cool = 0.18
+      if (this.held) {
+        if (alt) this.held.v = mul(d, 14)
+        this.held = null
+        return
+      }
+      if (!h || h.b.fixed) return this.message('Наведите на объект')
+      this.held = h.b
+      this.held.frozen = false
+      this.held.sleep = false
+      this.hold = clamp(len(sub(h.b.p, p)), 3, 15)
+      return
+    }
+    if (this.tool === 0) {
+      this.cool = 0.205
+      this.event('shot')
+      const muzzle = add(add(p, mul(d, 0.95)), rot(this.actor.q, [0.34, -0.23, 0]))
+      this.beam(muzzle, h?.point || add(p, mul(d, 100)), '#7dfcff')
+      if (h) {
+        this.dust(h.point, '#86fff3')
+        if (h.b.mob) {
+          h.b.hp -= 28
+          h.b.flash = 1
+          if (h.b.hp <= 0) {
+            this.remove(h.b)
+            this.event('change')
+            this.message('Цель уничтожена')
+          }
+        } else if (!h.b.fixed && !h.b.frozen) {
+          h.b.sleep = false
+          h.b.v = add(h.b.v, mul(d, 12 / Math.max(0.5, h.b.mass)))
+        }
+      }
+      return
+    }
+    if (!h) return
+    const { b, cell, n, m } = h
+    const edits = []
+    if (this.tool === 1) {
+      const radius = 2.75
+      let c = b.local(h.point),
+        r = (radius + 4.1) / b.s,
+        dir = rot(inv(b.q), d)
+      for (let x = Math.floor(c[0] - r); x < c[0] + r; x++)
+        for (let y = Math.floor(c[1] - r); y < c[1] + r; y++)
+          for (let z = Math.floor(c[2] - r); z < c[2] + r; z++) {
+            const off = mul(sub([x + 0.5, y + 0.5, z + 0.5], c), b.s)
+            if (b.get(x, y, z) && len(sub(off, mul(dir, clamp(dot(off, dir), -1.6, 4.1)))) < radius)
+              edits.push([x, y, z, 0])
+          }
+      this.cool = 0.085 * palette[m][2]
+      this.dust(h.point)
+      this.event('drill')
+    } else {
+      this.cool = 0.185
+      const dest = alt ? add(cell, n) : cell
+      if (!valid(...dest)) return this.message('Граница сетки')
+      if (alt && len(sub(b.world(add(dest, [0.5, 0.5, 0.5])), this.actor.p)) < 1.6)
+        return this.message('Слишком близко')
+      edits.push([...dest, alt ? this.material : 0])
+      this.event('block')
+    }
+    const undo = patch(b, edits)
+    const capacity = Math.min(
+      40 - this.bodies.length,
+      8 - this.bodies.filter((x) => x.kind === 'debris').length,
+    )
+    const { found, dust } = alt || b.mob ? { found: [], dust: [] } : fracture(b, undo, capacity)
+    this.bodies.push(...found)
+    for (const p of dust) this.dust(p)
+    for (const a of this.bodies)
+      if (a.sleep) {
+        a.sleep = false
+        a.quiet = 0
+      }
+    const gone = !b.chunks.size && !b.fixed
+    if (gone) this.remove(b)
+    this.remember(() => {
+      for (const a of found) this.remove(a)
+      if (gone && this.bodies.length < 40) this.bodies.push(b)
+      patch(b, undo)
+    })
+  }
+  spawn(kind) {
+    if (this.dead) return
+    if (this.bodies.length >= 40) return this.message('Лимит тел • 40')
+    const d = this.front,
+      cam = this.cam
+    const dist = kind === 'drone' ? 8 : kind === 'gate' ? 7 : 6
+    const h = this.target(dist + 1)
+    let p = h ? add(h.point, mul(h.normal, kind === 'gate' ? 3 : 1.55)) : add(cam.p, mul(d, dist))
+    let f = field(this.bodies, p)
+    if (kind === 'walker') {
+      const floor = ray(this.bodies, p, mul(f.up, -1), 35)
+      if (floor) p = add(floor.point, mul(f.up, 1.08))
+    }
+    const b = model(kind, p, kind === 'gate' || kind === 'glider' ? cam.q : align(Y, f.up))
+    for (let i = 0; i < 8 && !fits(this.bodies, b); i++) b.p = add(b.p, mul(f.up, 0.6))
+    if (!fits(this.bodies, b) || len(sub(b.p, this.actor.p)) < 2) return this.message('Нет места')
+    if (kind === 'gate') {
+      const gates = this.bodies.filter((a) => a.kind === 'gate')
+      if (gates.length === 2) return this.message('Уже есть пара порталов')
+      if (gates.length)
+        for (const c of b.chunks.values())
+          for (let i = 0; i < c.data.length; i++) if (c.data[i] === 10) c.data[i] = 11
+    }
+    this.bodies.push(b)
+    this.message(
+      b.name + (kind === 'gate' ? ' • ' + this.bodies.filter((x) => x.kind === 'gate').length + '/2' : ''),
+    )
+    this.remember(() => this.remove(b))
+    return b
+  }
+  manipulate(del = false) {
+    const b = this.held || this.target(28)?.b
+    if (!b || b.fixed) return this.message('Наведите на объект')
+    if (del) {
+      this.remove(b)
+      this.remember(() => {
+        if (this.bodies.length < 40) this.bodies.push(b)
+      })
+      this.message('Объект удалён')
+    } else {
+      b.frozen = !b.frozen
+      this.held = null
+      b.v = O
+      b.w = O
+      this.message(b.frozen ? 'Объект заморожен' : 'Объект свободен')
+    }
+  }
+  board() {
+    if (this.dead) return
+    const a = this.actor
+    if (a.walk) {
+      const b = this.bodies.find((b) => b.kind === 'glider' && len(sub(a.p, b.p)) < 5.5)
+      if (!b) return this.message('Подойдите к глайдеру')
+      b.frozen = false
+      b.sleep = false
+      this.remove(b)
+      this.actor = b
+      this.message('Глайдер • 6DoF')
+    } else {
+      const { up, g } = this.env
+      if (g < 0.05 || len(a.v) > 4 || this.bodies.length >= 40)
+        return this.message('Для выхода затормозите у поверхности')
+      const walk = { walk: true, up, v: O, w: O, q: a.q, mass: 1 }
+      let ok = false
+      for (const v of [X, mul(X, -1), Z, F]) {
+        const p = add(a.p, mul(rot(a.q, v), 2.65))
+        const h = ray(this.bodies, p, mul(up, -1), 5)
+        if (!h) continue
+        walk.p = add(h.point, mul(up, 0.48))
+        if (fits([...this.bodies, a], walk)) {
+          ok = true
+          break
+        }
+      }
+      if (!ok) return this.message('Нет места для выхода')
+      walk.q = quat(align(rot(a.q, Y), up), a.q)
+      a.v = O
+      a.w = O
+      a.frozen = true
+      this.bodies.push(a)
+      this.actor = walk
+      this.message('Пешком • F вернуться')
+    }
+    this.held = null
+    this.event('change')
+  }
+  portals(old) {
+    if (this.time < this.lockUntil) return
+    const gates = this.bodies.filter((b) => b.kind === 'gate')
+    if (gates.length !== 2) return
+    for (let i = 0; i < 2; i++) {
+      const src = gates[i],
+        dst = gates[1 - i],
+        a = this.actor
+      const p = src.local(a.p),
+        prev = src.local(old)
+      if (p[2] * prev[2] > 0 || p[2] === prev[2] || Math.hypot(p[0], p[1]) > 8) continue
+      const q = quat(dst.q, quat(axis(Y, Math.PI), inv(src.q)))
+      a.p = dst.world([-p[0], p[1], -Math.sign(p[2] || 1) * 3])
+      a.q = quat(q, a.q)
+      a.v = rot(q, a.v)
+      this.lockUntil = this.time + 0.6
+      this.message('Переход')
+      break
+    }
+  }
+  step(control = idle) {
+    this.time += dt
+    this.cool -= dt
+    this.hit = Math.max(0, this.hit - dt)
+    this.effects = this.effects.filter((e) => (e.life -= dt) > 0)
+    for (const e of this.effects) if (e.v) e.p = add(e.p, mul(e.v, dt))
+    if (this.dead) {
+      if ((this.dead -= dt) <= 0) {
+        this.respawn()
+        this.message('Возрождение • ' + this.world.bodies[0].name)
+      }
+      return
+    }
+    const old = this.actor.p
+    movePlayer(this.actor, this.bodies, control, this.env)
+    this.portals(old)
+    if (control.fire && this.tool !== 3) this.action(control.alt)
+    for (const b of this.bodies) {
+      b.flash = Math.max(0, (b.flash || 0) - dt * 4)
+      if (b.fixed) {
+        if (len(b.w)) b.q = quat(axis(b.w, len(b.w) * dt), b.q)
+        continue
+      }
+      if (b.frozen || b.sleep) continue
+      const { up, g } = field(this.bodies, b.p)
+      if (b === this.held) {
+        const target = add(this.cam.p, mul(this.front, this.hold))
+        b.v = mul(sub(target, b.p), 8)
+        if (len(b.v) > 18) b.v = mul(unit(b.v), 18)
+        b.w = control.turn ? mul(rot(this.actor.q, control.turn), 2) : O
+      } else if (b.mob) {
+        if (this.ai) brain(this, b)
+        continue
+      } else b.v = sub(b.v, mul(up, g * dt))
+      integrate(this.bodies, b, dt, up)
+      if (b !== this.held && len(b.v) + len(b.w) < 0.14) {
+        b.quiet = (b.quiet || 0) + dt
+        if (b.quiet > 0.72) {
+          b.sleep = true
+          b.v = O
+          b.w = O
+        }
+      } else b.quiet = 0
+    }
+  }
+}
+
+
+// sandbox/hud.js
+
+
+
+const mint = '#7fffe4',
+  white = '#f6fafb',
+  muted = '#adbed0',
+  amber = '#ffb060',
+  dark = 'rgba(6,15,32,.81)',
+  red = '#ff5261'
+function hud(canvas, g, state) {
+  const c = canvas.getContext('2d'),
+    scale = Math.min(canvas.width / 1100, canvas.height / 625)
+  const W = canvas.width / scale,
+    H = canvas.height / scale,
+    x = W / 2,
+    y = H / 2
+  c.setTransform(scale, 0, 0, scale, 0, 0)
+  c.clearRect(0, 0, W, H)
+  function text(t, x, y, size = 13, color = white, align = 'left', bold = 600, font = 'Arial, sans-serif') {
+    c.font = bold + ' ' + size + 'px ' + font
+    c.textAlign = align
+    c.fillStyle = color
+    c.fillText(t, x, y)
+  }
+  const mono = (t, x, y, s = 13, color = white, align = 'left') =>
+    text(t, x, y, s, color, align, 600, 'monospace')
+  function rect(x, y, w, h, color) {
+    c.fillStyle = color
+    c.fillRect(x, y, w, h)
+  }
+  function line(a, b, color, w = 1) {
+    c.beginPath()
+    c.moveTo(...a)
+    c.lineTo(...b)
+    c.strokeStyle = color
+    c.lineWidth = w
+    c.stroke()
+  }
+  function path(pts, color, w = 1.6) {
+    c.strokeStyle = color
+    c.lineWidth = w
+    c.beginPath()
+    for (const p of pts) c.lineTo(...p)
+    c.stroke()
+  }
+  function panel(x, y, w, h, color = dark) {
+    c.fillStyle = color
+    c.beginPath()
+    c.moveTo(x, y)
+    c.lineTo(x + w, y)
+    c.lineTo(x + w, y + h - 9)
+    c.lineTo(x + w - 9, y + h)
+    c.lineTo(x, y + h)
+    c.fill()
+  }
+  const cam = g.cam,
+    eye = cam.p,
+    focus = y / Math.tan((cam.fov * Math.PI) / 360)
+  function project(p) {
+    let [u, v, w] = rot(inv(cam.q), sub(p, eye))
+    if (w > -0.04) return null
+    return [x - (u * focus) / w, y + (v * focus) / w, -w]
+  }
+  if (state.clean) return
+  if (g.hit > 0) {
+    const grad = c.createRadialGradient(x, y, H * 0.22, x, y, W * 0.57)
+    grad.addColorStop(0, 'rgba(250,18,40,0)')
+    grad.addColorStop(1, 'rgba(250,18,40,' + g.hit + ')')
+    rect(0, 0, W, H, grad)
+  }
+  for (const e of g.effects) {
+    const a = project(e.p)
+    if (!a) continue
+    if (e.end) {
+      const b = project(e.end) || [x, y]
+      line(a, b, e.color + '48', 10)
+      line(a, b, e.color, 3)
+      line(a, b, white, 1)
+    } else {
+      const r = clamp((20 * e.life) / a[2], 1.4, 6)
+      rect(a[0], a[1], r, r, e.color)
+    }
+  }
+  const { body, g: accel } = g.env
+  if (state.nav)
+    for (const id of g.world.nav) {
+      const b = g.bodies.find((a) => a.baseId === id)
+      const dist = len(sub(b.p, eye)),
+        p = project(b.p)
+      if (
+        !g.caption &&
+        id === g.world.nav[state.beacon] &&
+        (!p || p[0] < 32 || p[1] < 72 || p[0] > W - 32 || p[1] > H - 90)
+      ) {
+        const [dx, dy] = rot(inv(cam.q), sub(b.p, eye)),
+          angle = Math.atan2(-dy, dx)
+        const u = x + Math.cos(angle) * H * 0.34,
+          v = y + Math.sin(angle) * H * 0.34
+        c.save()
+        c.translate(u, v)
+        c.rotate(angle)
+        path(
+          [
+            [-7, -8],
+            [3, 0],
+            [-7, 8],
+          ],
+          dark,
+          6,
+        )
+        path(
+          [
+            [-7, -8],
+            [3, 0],
+            [-7, 8],
+          ],
+          mint,
+          3,
+        )
+        c.restore()
+        const tx = u - 71 * Math.cos(angle),
+          ty = v - 19 * Math.sin(angle)
+        panel(tx - 56, ty - 12, 112, 23)
+        mono(b.name.toUpperCase(), tx, ty + 4, 11, mint, 'center')
+      }
+      if (!p || dist < b.radius * 1.12) continue
+      const [u, v, z] = p
+      if (u < 30 || v < 72 || u > W - 30 || v > H - 85) continue
+      const r = clamp((b.radius * focus) / z, 12, 100)
+      const label = b.name.toUpperCase() + '  ' + Math.round(dist - b.radius) + ' м'
+      const dx = u > x + W * 0.24 ? -1 : 1,
+        tx = u + dx * (r * 0.69 + 18),
+        ty = v - r * 0.68 - 16
+      path(
+        [
+          [u + dx * r * 0.52, v - r * 0.5],
+          [tx, ty],
+          [tx + dx * 16, ty],
+        ],
+        white,
+        1,
+      )
+      rect(tx + (dx < 0 ? -132 : 0), ty - 21, 132, 21, '#08132aaa')
+      mono(label, tx + dx * 6, ty - 6, 12, mint, dx < 0 ? 'right' : 'left')
+    }
+  for (const b of g.bodies)
+    if (b.mob || b === g.held) {
+      const p = project(b.p)
+      if (!p) continue
+      const [u, v, z] = p,
+        k = clamp((focus * 1.6) / z, 18, 180),
+        col = b === g.held ? mint : red
+      if (ray(g.bodies, eye, mul(sub(b.p, eye), 1 / len(sub(b.p, eye))), len(sub(b.p, eye)) - 0.2, b))
+        continue
+      for (const s of [-1, 1])
+        path(
+          [
+            [u + k * s, v - 10],
+            [u + (k + 5) * s, v],
+            [u + k * s, v + 10],
+          ],
+          col,
+          2,
+        )
+      panel(u - 64, v - k - 25, 128, 22, dark)
+      text(
+        b.charge > 0 ? '!   АТАКА' : b.name.toUpperCase(),
+        u,
+        v - k - 10,
+        11,
+        b.charge > 0 ? red : white,
+        'center',
+      )
+      rect(u - 45, v - k, (90 * b.hp) / (b.kind === 'drone' ? 80 : b.kind === 'walker' ? 90 : 100), 3, col)
+    }
+  // Reticle
+  for (let r = 0; r < 4; r++) {
+    c.save()
+    c.translate(x, y)
+    c.rotate((Math.PI * r) / 2)
+    line([8, 0], [16, 0], dark, 4)
+    line([8, 0], [16, 0], mint, 1.8)
+    c.restore()
+  }
+  rect(x - 2, y - 2, 4, 4, white)
+  panel(22, 21, 234, 61)
+  for (let i = 0; i < 3; i++)
+    path(
+      [
+        [34 + i * 7, 56],
+        [43 + i * 7, 37],
+        [50 + i * 7, 56],
+      ],
+      i === 0 ? mint : white,
+      2.4,
+    )
+  text('V E K T O R', 78, 46, 16)
+  mono(
+    (body?.name || 'Свободный полёт').toUpperCase() + '  /  ' + accel.toFixed(1) + ' м/с²',
+    78,
+    67,
+    12,
+    mint,
+  )
+  if (state.profile) {
+    panel(22, 87, 234, 27)
+    mono(
+      (state.ms || 0).toFixed(1) +
+        ' мс   ' +
+        g.bodies.reduce((n, b) => n + b.chunks.size, 0) +
+        ' чанк.   ' +
+        g.bodies.filter((b) => !b.frozen && !b.sleep && (!b.fixed || len(b.w))).length +
+        '/' +
+        g.bodies.length +
+        ' тел',
+      33,
+      105,
+      12,
+      muted,
+    )
+  }
+  if (g.god || !g.ai) mono([g.god ? 'GOD' : '', !g.ai ? 'AI OFF' : ''].join(' '), 32, 136, 14, amber)
+  if (g.caption) {
+    panel(x - 192, 24, 384, 39)
+    text(g.caption, x, 49, 15, mint, 'center')
+  } else {
+    panel(W - 244, 21, 222, 39)
+    mono('TAB', W - 230, 46, 14, mint)
+    text('СОЗДАТЬ', W - 195, 46, 12)
+    mono('H', W - 113, 46, 14, mint)
+    text('КЛАВИШИ', W - 95, 46, 12)
+  }
+  if (g.time < g.until) {
+    panel(x - 158, H - 156, 316, 32)
+    text(g.notice, x, H - 135, 14, white, 'center')
+  }
+  const by = H - 91
+  panel(22, by, 195, 66)
+  text('ЗДОРОВЬЕ', 37, by + 26, 12, muted)
+  mono(g.hp, 200, by + 28, 22, g.hp <= 30 ? red : white, 'right')
+  for (let i = 0; i < 20; i++)
+    rect(37 + i * 8.15, by + 41, 6.1, 10, i * 5 < g.hp ? (g.hp <= 30 ? red : mint) : '#384358')
+  panel(W - 217, by, 195, 66)
+  text(g.actor.walk ? 'ПЕШКОМ' : 'ГЛАЙДЕР', W - 201, by + 26, 12, muted)
+  mono(len(g.actor.v).toFixed(1) + ' м/с', W - 39, by + 28, 17, white, 'right')
+  rect(W - 201, by + 43, 160, 6, '#384358')
+  rect(W - 201, by + 43, 160 * Math.min(1, len(g.actor.v) / 24), 6, amber)
+  for (let i = 0; i < 4; i++) {
+    const u = x - 207 + i * 105,
+      col = g.tool === i ? mint : muted
+    panel(u, by, 100, 66, g.tool === i ? 'rgba(9,43,53,.94)' : dark)
+    if (g.tool === i) rect(u, by, 100, 3, mint)
+    mono(i + 1, u + 9, by + 19, 11, col)
+    text(toolsList[i], u + 50, by + 55, 13, col, 'center')
+    c.save()
+    c.translate(u + 50, by + 23)
+    if (i === 0) {
+      path(
+        [
+          [-16, 6],
+          [-4, -3],
+          [-1, 0],
+          [12, -9],
+          [4, 2],
+          [0, 2],
+          [-7, 8],
+          [-4, 3],
+          [-16, 6],
+        ],
+        col,
+        2,
+      )
+      line([-15, 0], [-7, -6], col)
+    }
+    if (i === 1) {
+      path(
+        [
+          [-12, -7],
+          [12, -7],
+          [0, 10],
+          [-12, -7],
+        ],
+        col,
+      )
+      for (let j = 0; j < 3; j++) line([-10 + j * 3, -1 + j * 4], [10 - j * 3, -5 + j * 4], col, 2)
+    }
+    if (i === 2) {
+      path(
+        [
+          [-10, -5],
+          [0, -10],
+          [10, -5],
+          [10, 6],
+          [0, 11],
+          [-10, 6],
+          [-10, -5],
+          [0, 0],
+          [10, -5],
+        ],
+        col,
+      )
+      line([0, 0], [0, 11], col)
+      rect(19, -4, 9, 9, '#' + palette[g.material][1])
+    }
+    if (i === 3) {
+      for (let j of [-1, 1])
+        path(
+          [
+            [j * 6, -9],
+            [j * 13, -4],
+            [j * 13, 5],
+            [j * 6, 10],
+          ],
+          col,
+          2,
+        )
+      rect(-4, -4, 8, 8, col)
+    }
+    c.restore()
+  }
+  if (!g.caption && !state.menu) {
+    const hint = state.running
+      ? g.held
+        ? 'R + мышь  Поворот     G  Заморозить     ЛКМ  Отпустить'
+        : g.tool === 2
+          ? 'ЛКМ  Снять    ПКМ  Поставить    ' + palette[g.material][0]
+          : g.tool === 3
+            ? 'ЛКМ  Захват     G  Заморозить     Del  Удалить'
+            : 'WASD  Тяга     Пробел  Вверх     Shift  Форсаж     X  Тормоз'
+      : 'ЩЁЛКНИТЕ ДЛЯ ПОЛЁТА    /    TAB  МЕНЮ'
+    panel(x - 216, H - 132, 432, 30)
+    text(hint, x, H - 112, 13, white, 'center')
+  }
+  if (g.dead) {
+    rect(0, 0, W, H, 'rgba(46,8,22,.58)')
+    text('СВЯЗЬ ПОТЕРЯНА', x, y - 8, 34, white, 'center')
+    mono('ВОЗРОЖДЕНИЕ   ' + g.dead.toFixed(1) + ' с', x, y + 31, 17, amber, 'center')
+  }
+}
+
+
+// sandbox/tour.js
+
+
+
+
+// Deterministic autopilot. Only issues normal flight, tool and spawn commands.
+function* tour(g) {
+  const moon = g.bodies[1],
+    rock = g.bodies[2]
+  const bore = [190.32, 216.28, -260]
+  const mark = (p) => len(sub(g.actor.p, p))
+  const log = (s) => {
+    g.caption = s
+    console.log(
+      g.time.toFixed(2),
+      s,
+      g.actor.p.map((x) => +x.toFixed(2)),
+      g.hp,
+    )
+  }
+  function aim(d) {
+    const front = g.front
+    g.actor.q = quat(
+      align(front, d, Math.min(0.11, 0.031 / (Math.acos(clamp(dot(front, d), -1, 1)) || 1))),
+      g.actor.q,
+    )
+  }
+  function* fly(p, lookAt, seconds = 35) {
+    for (let i = 0; i < seconds / dt; i++) {
+      const delta = sub(p, g.actor.p),
+        r = len(delta)
+      const desired = mul(unit(delta), Math.min(23.8, Math.sqrt(33 * r), r * 2))
+      const acc = sub(desired, g.actor.v)
+      aim(unit(sub(lookAt || p, g.actor.p)))
+      const [x, y, z] = rot(inv(g.actor.q), acc)
+      g.step(len(acc) > 0.18 ? { x, y, z: -z, roll: 0, boost: true, brake: 0 } : idle)
+      yield
+      if (r < 0.32 && len(g.actor.v) < 0.65) return
+    }
+    throw Error('Маршрут заблокирован ' + JSON.stringify([p, g.actor.p]))
+  }
+  function* hold(seconds, dir = F) {
+    for (let i = 0; i < seconds / dt; i++) {
+      aim(typeof dir === 'function' ? dir() : dir)
+      g.step({ ...idle, brake: 12 })
+      yield
+    }
+  }
+  log('01   Старт • Кальдера')
+  yield* hold(1.3, unit([0, 0.09, -1]))
+  log('02   Форсаж • курс на Луну')
+  yield* fly([10, 218, -337], [10, 218, -390])
+  log('03   Луна • крен на 90°')
+  function* roll(sign) {
+    for (let i = 0; i < 60; i++) {
+      aim(F)
+      g.step({ ...idle, brake: 12, roll: sign })
+      yield
+    }
+  }
+  yield* hold(0.45)
+  yield* roll(1)
+  yield* fly([10, 218, -361], [10, 218, -398], 6)
+  log('03   Выработка • задний ход')
+  yield* hold(0.48)
+  yield* fly([10, 218, -334], [10, 218, -398], 6)
+  yield* roll(-1)
+  log('04   Пояс • курс на Ядро')
+  yield* fly(bore, rock.p)
+  yield* hold(1)
+  g.select(1)
+  if (!cast(rock, g.cam.p, F, 38)) throw Error('Missing rock')
+  log('05   Бур • сквозной проход')
+  for (let i = 0; i < 900 && cast(rock, g.cam.p, F, 38); i++) {
+    aim(F)
+    g.step({ ...idle, brake: 12, fire: i % 38 === 0 })
+    yield
+  }
+  if (cast(rock, g.cam.p, F, 38)) throw Error('Drill failed')
+  log('06   Вход в астероид')
+  yield* fly([190.32, 216.28, -283], [190.32, 216.28, -321])
+  yield* hold(0.7)
+  log('07   Спавн • перехватчик')
+  g.select(0)
+  const drone = g.spawn('drone')
+  if (!drone) throw Error('Spawn failed')
+  const track = () => unit(sub(drone.p, g.actor.p))
+  yield* hold(0.82, track)
+  log('08   Бой • God mode выключен')
+  g.action()
+  yield* hold(0.67, track)
+  g.action()
+  for (let i = 0; i < 1500 && !g.dead; i++) {
+    aim(track())
+    g.step({ ...idle, brake: 12 })
+    yield
+  }
+  if (!g.dead) throw Error('No death')
+  log('09   Глайдер потерян')
+  while (g.dead) {
+    g.step()
+    yield
+  }
+  log('10   Возрождение • Кальдера')
+  yield* hold(1.2, unit([0, 0.12, -1]))
+  log('11   Возврат к астероиду')
+  yield* fly(bore, rock.p)
+  yield* hold(0.85)
+  if (cast(rock, g.cam.p, F, 38) || !g.bodies.includes(drone) || g.deaths !== 1)
+    throw Error('Persistence failed')
+  log('12   Пролом и перехватчик сохранились')
+  yield* hold(1.6)
+}
+
+
+// sandbox/main.js
+
+
+
+
+
+
+
+
+
+
+
+const $ = (id) => document.getElementById(id),
+  view = $('view'),
+  ui = $('hud'),
+  menu = $('menu')
+const state = { running: false, menu: false, profile: false, nav: true, ms: 0, beacon: -1 }
+let scene = 'orbit',
+  game,
+  renderer,
+  auto = null,
+  previous,
+  started = 0,
+  keys = {},
+  mouse = 0,
+  last = 0,
+  acc = 0,
+  needsDraw = true,
+  dirty = false,
+  saveAt = 0,
+  audio
+let width = 960,
+  frames = 0,
+  quality = 0
+const scenes = { orbit, lab }
+function fail(err) {
+  $('error').hidden = false
+  $('error').textContent = String(err)
+  console.error(err)
+}
+function event(type) {
+  if (type === 'change') {
+    dirty = true
+    saveAt = performance.now() + 800
+    return
+  }
+  if (!audio || audio.state !== 'running') return
+  const t = audio.currentTime,
+    osc = audio.createOscillator(),
+    gain = audio.createGain()
+  const freq = { shot: 840, damage: 155, drill: 82, warn: 490, block: 260, death: 240 }[type] || 200
+  osc.type = type === 'drill' ? 'sawtooth' : 'triangle'
+  osc.frequency.setValueAtTime(freq, t)
+  osc.frequency.exponentialRampToValueAtTime(type === 'warn' ? 980 : 45, t + 0.16)
+  gain.gain.setValueAtTime(0.085, t)
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.22)
+  osc.connect(gain)
+  gain.connect(audio.destination)
+  osc.start(t)
+  osc.stop(t + 0.25)
+}
+function persist() {
+  if (auto || !game) return
+  try {
+    localStorage.setItem('vektor.1.' + scene, save(game.world))
+    dirty = false
+    $('status').textContent = 'Сохранено • ' + new Date().toLocaleTimeString()
+  } catch (e) {
+    dirty = true
+    saveAt = performance.now() + 12000
+    game.message('Ошибка сохранения')
+    $('status').textContent = String(e)
+  }
+}
+function openScene(name, reset = false) {
+  if (game && !reset) persist()
+  scene = name
+  state.beacon = -1
+  let world
+  try {
+    const key = 'vektor.1.' + scene
+    if (reset) localStorage.removeItem(key)
+    const data = localStorage.getItem(key)
+    if (data) world = restore(scenes[name], data)
+  } catch (e) {
+    $('status').textContent = String(e)
+  }
+  game = new Game(world || scenes[name](), event)
+  renderer.reset()
+  dirty = false
+  needsDraw = true
+  updateButtons()
+}
+function updateButtons() {
+  for (const id of ['ai', 'god', 'profile', 'nav', 'lab', 'orbit'])
+    $(id).classList.toggle('on', !!(state[id] || game[id] || scene === id))
+  $('ai').textContent = game.ai ? 'AI ON' : 'AI OFF'
+  $('god').textContent = 'God mode ' + (game.god ? 'ON' : 'OFF')
+  $('labTools').hidden = scene !== 'lab'
+}
+function stopTour() {
+  if (!auto) return
+  auto = null
+  game = previous
+  renderer.reset()
+  state.running = false
+  needsDraw = true
+  dirty = false
+}
+function pane(tab) {
+  stopTour()
+  state.menu = !!tab
+  menu.hidden = !tab
+  needsDraw = true
+  if (!tab) return
+  state.running = false
+  keys = {}
+  mouse = 0
+  if (document.pointerLockElement) document.exitPointerLock()
+  for (const id of ['create', 'settings', 'help']) {
+    $(id + 'Pane').hidden = tab !== id
+    $(id).classList.toggle('on', tab === id)
+  }
+  updateButtons()
+}
+function play() {
+  pane(null)
+  state.running = true
+  last = performance.now()
+  needsDraw = true
+  if (!quality && frames === 0) {
+    const gl = renderer.g,
+      ext = gl.getExtension('WEBGL_debug_renderer_info')
+    if (ext && /swiftshader|llvmpipe/i.test(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL))) {
+      width = 320
+      resize()
+    }
+  }
+  try {
+    ui.requestPointerLock()?.catch(() => {})
+  } catch {}
+  try {
+    audio ??= new AudioContext()
+    audio.resume()
+  } catch {}
+}
+function setButtons() {
+  for (const id of ['create', 'settings', 'help']) $(id).onclick = () => pane(id)
+  for (const id of ['ai', 'god', 'profile', 'nav'])
+    $(id).onclick = () => {
+      const obj = id === 'ai' || id === 'god' ? game : state
+      obj[id] = !obj[id]
+      updateButtons()
+      needsDraw = true
+    }
+  for (const id of ['orbit', 'lab'])
+    $(id).onclick = () => {
+      if (scene !== id) openScene(id)
+    }
+  $('reset').onclick = () => {
+    if (confirm('Удалить правки и объекты текущей сцены?')) {
+      openScene(scene, true)
+      $('status').textContent = 'Создана чистая сцена'
+    }
+  }
+  $('quality').onchange = () => {
+    quality = +$('quality').value
+    width = quality || 800
+    resize()
+  }
+  $('cam').onclick = () => {
+    game.respawn()
+    needsDraw = true
+  }
+  for (const id of ['before', 'after'])
+    $(id).onclick = () => {
+      const b = game.bodies[0],
+        back = labCut(b, id === 'after')
+      game.remember(() => patch(b, back))
+      needsDraw = true
+    }
+  $('replay').onclick = () => {
+    persist()
+    pane(null)
+    previous = game
+    game = new Game(orbit(), event)
+    auto = tour(game)
+    state.running = true
+    renderer.reset()
+    last = performance.now()
+  }
+  $('close').onclick = play
+  $('save').onclick = persist
+  $('undo').onclick = () => {
+    game.undo()
+    needsDraw = true
+  }
+  for (const id of [1, 3, 5, 6, 7, 9, 10, 14, 17, 19, 8, 11]) {
+    const el = document.createElement('button')
+    el.innerHTML = '<i class="swatch" style="background:#' + palette[id][1] + '"></i>' + palette[id][0]
+    el.onclick = () => {
+      game.material = id
+      game.select(2)
+      play()
+    }
+    $('materials').append(el)
+  }
+  for (const id of ['crate', 'beam', 'core', 'glider', 'gate', 'walker', 'drone']) {
+    const el = document.createElement('button')
+    el.textContent = names[id]
+    el.onclick = () => {
+      game.spawn(id)
+      play()
+    }
+    $('objects').append(el)
+  }
+}
+function resize() {
+  ui.width = innerWidth
+  ui.height = innerHeight
+  view.width = Math.min(width, innerWidth)
+  view.height = Math.round((view.width * innerHeight) / innerWidth)
+  needsDraw = true
+}
+function input() {
+  const k = (key) => Number(!!keys[key])
+  return {
+    x: k('KeyD') - k('KeyA'),
+    z: k('KeyW') - k('KeyS'),
+    y: k('Space') - k('KeyC'),
+    roll: k('KeyE') - k('KeyQ'),
+    boost: k('ShiftLeft') || k('ShiftRight'),
+    brake: k('KeyX') * Number($('brake').value),
+    level: k('KeyL'),
+    fire: !!mouse,
+    alt: mouse === 3,
+  }
+}
+function frame(now) {
+  const elapsed = Math.max(0, now - last)
+  last = now
+  if (state.running) {
+    state.ms = state.ms * 0.92 + elapsed * 0.08
+    acc += Math.min(0.2, elapsed / 1000)
+    const control = input()
+    while (acc >= dt) {
+      if (auto) {
+        if (auto.next().done) {
+          stopTour()
+          acc = 0
+          break
+        }
+      } else game.step(control)
+      acc -= dt
+    }
+    if (++frames % (state.ms > 90 ? 4 : 21) === 0 && !quality) {
+      let target =
+        state.ms > 49
+          ? Math.max(256, Math.floor(width * 0.74))
+          : state.ms < 21
+            ? Math.min(innerWidth, 1600, width + 80)
+            : width
+      if (target !== width) {
+        width = target
+        resize()
+      }
+    }
+    needsDraw = true
+  }
+  if (needsDraw) {
+    renderer.draw(game.bodies, game.cam, game.env)
+    hud(ui, game, state)
+    needsDraw = false
+  }
+  if (!auto && ((dirty && now > saveAt) || (state.running && now - started > 12000))) {
+    persist()
+    started = now
+  }
+  requestAnimationFrame(frame)
+}
+function pause() {
+  if (auto) stopTour()
+  state.running = false
+  mouse = 0
+  keys = {}
+  needsDraw = true
+  if (!state.menu) persist()
+}
+document.addEventListener('pointerlockchange', () => {
+  if (!document.pointerLockElement && !auto) pause()
+})
+window.addEventListener('blur', pause)
+window.addEventListener('resize', resize)
+window.addEventListener('pagehide', persist)
+window.addEventListener('keydown', (e) => {
+  const k = e.code
+  if (['Tab', 'Space', 'KeyF'].includes(k)) e.preventDefault()
+  if (e.repeat) return
+  if (k === 'Escape') {
+    if (state.menu) pane(null)
+    pause()
+    return
+  }
+  if (k === 'Tab' || k === 'KeyH') {
+    state.menu ? play() : pane(k === 'Tab' ? 'create' : 'help')
+    return
+  }
+  if (auto) return
+  if (k === 'KeyP' || k === 'KeyN') {
+    $(k === 'KeyP' ? 'profile' : 'nav').click()
+    return
+  }
+  if (!state.running) return
+  keys[k] = true
+  if (/^Digit[1-4]$/.test(k)) game.select(Number(k[5]) - 1)
+  if (k === 'KeyV' && game.world.nav.length) {
+    state.beacon = (state.beacon + 1) % game.world.nav.length
+    state.nav = true
+    const b = game.bodies.find((b) => b.baseId === game.world.nav[state.beacon])
+    game.message('Курс • ' + b.name)
+  }
+  if (k === 'KeyZ') game.undo()
+  if (k === 'KeyK') {
+    persist()
+    if (!dirty) game.message('Сцена сохранена')
+  }
+  if (k === 'KeyF') game.board()
+  if (k === 'KeyG' || k === 'Delete') game.manipulate(k === 'Delete')
+})
+window.addEventListener('keyup', (e) => (keys[e.code] = false))
+window.addEventListener('mouseup', () => (mouse = 0))
+ui.oncontextmenu = (e) => e.preventDefault()
+ui.onmousedown = (e) => {
+  if (auto) return
+  if (!state.running) {
+    play()
+    return
+  }
+  if (state.menu) {
+    play()
+    return
+  }
+  mouse = e.button + 1
+  game.action(mouse === 3)
+}
+ui.onwheel = (e) => {
+  if (game.held) game.hold = Math.max(3, Math.min(16, game.hold + Math.sign(e.deltaY)))
+}
+window.addEventListener('mousemove', (e) => {
+  if (auto || !state.running || game.dead) return
+  const x = e.movementX * 0.00235,
+    y = e.movementY * 0.00235
+  if (keys.KeyR && game.held) {
+    const b = game.held
+    b.q = quat(axis(rot(game.actor.q, Y), x * 3), quat(axis(rot(game.actor.q, X), y * 3), b.q))
+  } else game.look(x, y)
+})
+try {
+  renderer = new Renderer(view)
+  setButtons()
+  openScene('orbit')
+  resize()
+  requestAnimationFrame(frame)
+} catch (e) {
+  fail(e)
+}
+
+</script>
+</html>
