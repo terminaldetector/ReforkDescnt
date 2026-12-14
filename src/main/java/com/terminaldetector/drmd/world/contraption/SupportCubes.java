@@ -31,6 +31,19 @@ final class SupportCubes {
             }
             return column;
         }
+        // Interior cells of an excavation are frequently enqueued by several
+        // neighbours. Reject air before allocating a whole search graph. A
+        // missing cube is unknown and must still go through deferred retry.
+        boolean air(ServerWorld world, BlockPos point) {
+            if (world.isOutOfHeightLimit(point)) return true;
+            var cube = D6ChunkPos.ofBlock(point.getX(), point.getY(), point.getZ());
+            var column = full(world, cube);
+            if (column == null) return false;
+            var section = column.getSection(world.getSectionIndex(point.getY()));
+            return section != null && (section.isEmpty() ||
+                    section.getBlockState(point.getX() & 15, point.getY() & 15, point.getZ() & 15).isAir());
+        }
+
         /** For natural debris with no actor, all points in the same cube
          * and boundary class require exactly the same adjacent cubes.
          * World border and height remain individual per-point checks. */

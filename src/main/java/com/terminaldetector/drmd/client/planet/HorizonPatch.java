@@ -8,7 +8,7 @@ import com.terminaldetector.drmd.world.store.SectionKey;
  * even when an extra relief patch has shifted all subsequent array offsets.
  */
 record HorizonPatch(HorizonGrid.Bounds outer, HorizonGrid.Bounds inner, int pitch, int nextPitch,
-                    int first, int end, int detailUsed, int remaining, Object stamp) {
+                    int first, int end, int detailUsed, int remaining, HorizonPageBounds[] stamp) {
     boolean reusable(HorizonGrid.Bounds bounds, HorizonGrid.Bounds hole, int cell, int outside,
                      int budget, long[] changed) {
         if (!outer.equals(bounds) || !java.util.Objects.equals(inner, hole)

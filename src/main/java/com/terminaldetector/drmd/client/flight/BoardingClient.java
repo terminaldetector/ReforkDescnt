@@ -20,7 +20,9 @@ public final class BoardingClient {
     private static DynamicBodyAttachment.State state;
     private record Prediction(DynamicBodyAttachment.Input input,DynamicBodyAttachment.State state) {}
     private static final NavigableMap<Integer,Prediction> HISTORY=new TreeMap<>();
+    private static final int MAX_OUTSTANDING=16;
     private static Object world;
+    private static ClientPlayerEntity leaseOwner;
     private static int epoch=-1,sequence;
     private static final BoardingEpochBarrier TRANSFERS=new BoardingEpochBarrier();
     private static Vec3 correction=new Vec3(0,0,0);
@@ -38,7 +40,7 @@ public final class BoardingClient {
         final BoardingNetworking.BodyState snapshot;
         final boolean required;
         final Map<Integer,BoardingNetworking.FixedBody> members=new HashMap<>();
-        BodyView previous,current;
+        BodyView previous,current,pending;
         int age=-1,advanced;
         D6PhysicsBody dynamics;
         PredictedDeck(int id, BoardingNetworking.BodyState snapshot, boolean required, PredictedDeck old) {
@@ -104,11 +106,21 @@ public final class BoardingClient {
         ROOTS.clear();ROOTS.putAll(next);MEMBERS.clear();
         for(var deck:ROOTS.values())for(var id:deck.members.keySet())MEMBERS.put(id,deck);
     }
-    private static void publishBodyView(ClientPlayerEntity player,java.util.List<BodyMotion> bodies) {
+    private static void stageBodyViews(java.util.List<BodyMotion> bodies) {
         for(var b:bodies) {
             var deck=ROOTS.get(b.id);if(deck==null||deck.dynamics==null)continue;
-            deck.previous=deck.current==null?new BodyView(b.position(0),b.rotation(0)):deck.age==player.age?deck.previous:deck.current;
-            deck.current=new BodyView(b.position(1),b.rotation(1));deck.age=player.age;
+            if(deck.current==null)deck.previous=deck.current=new BodyView(b.position(0),b.rotation(0));
+            deck.pending=new BodyView(b.position(1),b.rotation(1));
+        }
+    }
+    private static void publishBodyViews(ClientPlayerEntity player) {
+        // Commit once on the player's movement tick, not on packet delivery.
+        // If no packet arrived, do not loop the last interpolation over and over.
+        for(var deck:ROOTS.values()) {
+            if(deck.current==null)continue;
+            if(deck.previous==null||deck.age!=player.age)deck.previous=deck.current;
+            if(deck.pending!=null){deck.current=deck.pending;deck.pending=null;}
+            deck.age=player.age;
         }
     }
     private static void shapeChanged(BlockBodyEntity body,Vec3 oldCentre) {
@@ -117,6 +129,7 @@ public final class BoardingClient {
         Vec3 delta=body.localCentre().minus(oldCentre);
         var v=deck.current;deck.current=new BodyView(v.position().plus(v.rotation().rotate(delta)),v.rotation());
         v=deck.previous;deck.previous=new BodyView(v.position().plus(v.rotation().rotate(delta)),v.rotation());
+        v=deck.pending;if(v!=null)deck.pending=new BodyView(v.position().plus(v.rotation().rotate(delta)),v.rotation());
     }
     private BoardingClient() {}
     public static void register() {
@@ -125,6 +138,9 @@ public final class BoardingClient {
         ClientPlayConnectionEvents.DISCONNECT.register((h,c)->{clear();TRANSFERS.reset();BoardingPose.clearClient();readyOwner=null;});
         ClientPlayConnectionEvents.JOIN.register((h,s,c)->{clear();TRANSFERS.reset();BoardingPose.clearClient();readyOwner=null;});
         com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(c->{
+            // Respawn can replace the player in the same world. The previous
+            // player's queued geometry and movement must not attach to the new one.
+            if(leaseOwner!=null&&(leaseOwner!=c.player||world!=c.world))externalTeleport();
             if(waitingForShape!=null&&c.world!=null) {
                 var pending=waitingForShape;
                 if(geometryReady(pending)){waitingForShape=null;apply(pending);}
@@ -135,12 +151,12 @@ public final class BoardingClient {
         });
     }
     public static boolean drives(ClientPlayerEntity p) {
-        return state!=null&&p.getWorld()==world&&!DescentPlayerData.get(p).isEnabled()&&!p.isSpectator()&&!p.hasVehicle();
+        return state!=null&&p==leaseOwner&&p.getWorld()==world&&!DescentPlayerData.get(p).isEnabled()&&!p.isSpectator()&&!p.hasVehicle();
     }
     /** Server ownership starts before a large hull's tracked geometry finishes loading.
      * Vanilla gravity must not run a second motor while that authoritative state waits. */
     public static boolean ownsMovement(ClientPlayerEntity p) {
-        return drives(p)||(waitingForShape!=null&&waitingForShape.active()
+        return drives(p)||(p==leaseOwner&&p.getWorld()==world&&waitingForShape!=null&&waitingForShape.active()
             &&p.getWorld().getRegistryKey().getValue().equals(waitingForShape.dimension())
             &&!DescentPlayerData.get(p).isEnabled()&&!p.isSpectator()&&!p.hasVehicle());
     }
@@ -151,7 +167,7 @@ public final class BoardingClient {
     public static DynamicBodyAttachment.State predictedState(int acknowledgment){
         var p=HISTORY.get(acknowledgment);return p==null?null:p.state();
     }
-    public static void clear(){var p=MinecraftClient.getInstance().player;if(p!=null)BoardingPose.clear(p);state=null;world=null;epoch=-1;sequence=0;HISTORY.clear();correction=new Vec3(0,0,0);jumpHeld=false;waitingForShape=null;ROOTS.clear();MEMBERS.clear();}
+    public static void clear(){var p=MinecraftClient.getInstance().player;if(p!=null&&(leaseOwner==null||p==leaseOwner))BoardingPose.clear(p);state=null;world=null;leaseOwner=null;epoch=-1;sequence=0;HISTORY.clear();correction=new Vec3(0,0,0);jumpHeld=false;waitingForShape=null;ROOTS.clear();MEMBERS.clear();}
     /** Vanilla owns an explicit transfer. Retire old corrections and pending geometry;
      * the next server boarding lease has a new epoch and may acquire normally. */
     public static void externalTeleport(){TRANSFERS.retireSeen();clear();}
@@ -159,8 +175,13 @@ public final class BoardingClient {
         var mc=MinecraftClient.getInstance();var player=mc.player;
         if(player==null||mc.world==null)return;
         if(!mc.world.getRegistryKey().getValue().equals(p.dimension()))return;
-        if(DescentPlayerData.get(player).isEnabled()){clear();return;}
-        if(world!=null&&world!=mc.world)clear();
+        if(leaseOwner!=null&&(leaseOwner!=player||world!=mc.world))externalTeleport();
+        if(DescentPlayerData.get(player).isEnabled()){
+            // A suit switch can precede delivery of the old deck's last message.
+            // Honour the closure even though the suit now owns the velocity.
+            if(!p.active())TRANSFERS.retireThrough(p.epoch());
+            externalTeleport();return;
+        }
         if(p.epoch()<epoch||!TRANSFERS.accepts(p.epoch()))return;
         Vec3 feet=new Vec3(p.x(),p.y(),p.z()),velocity=new Vec3(p.vx(),p.vy(),p.vz());
         if(!Double.isFinite(feet.lengthSquared())||!Double.isFinite(velocity.lengthSquared()))return;
@@ -173,11 +194,12 @@ public final class BoardingClient {
             }
             TRANSFERS.retireThrough(p.epoch());clear();return;
         }
+        leaseOwner=player;world=mc.world;
         if(!geometryReady(p)){waitingForShape=p;return;}
         waitingForShape=null;
         install(p);
         if(state==null||epoch!=p.epoch()) {
-            world=mc.world;epoch=p.epoch();sequence=p.acknowledgment()+1;HISTORY.clear();correction=new Vec3(0,0,0);
+            epoch=p.epoch();sequence=p.acknowledgment()+1;HISTORY.clear();correction=new Vec3(0,0,0);
             var origin=new DynamicBodyAttachment.State(BoardingSystem.pure(player.getPos()),velocity,p.grounded(),p.support(),authoritative.frame(),authoritative.gravityOwner());
             BoardingWorldMotion.capture(player,origin,false).move(origin.feet(),origin.frame(),feet.minus(origin.feet()));
             state=new DynamicBodyAttachment.State(BoardingSystem.pure(player.getPos()),velocity,p.grounded(),p.support(),authoritative.frame(),authoritative.gravityOwner());
@@ -191,6 +213,9 @@ public final class BoardingClient {
                 var worldCommand=new DynamicBodyAttachment.Input(command.strafe(),command.forward(),command.jump(),replay.frame().rotate(command.look()));
                 replay=DynamicBodyAttachment.step(replay,worldCommand,bodies,player.getWidth(),player.getHeight(),.05,BoardingWorldMotion.capture(player,replay,true));
                 entry.setValue(new Prediction(command,replay));
+                // With a full input window travel() deliberately submits no new
+                // command. A repeated ACK can still carry a newer physical pose.
+                if(lead==HISTORY.size()&&lead>=MAX_OUTSTANDING)stageBodyViews(bodies);
             }
             correction=replay.feet().minus(BoardingSystem.pure(player.getPos()));
             orientLook(player,state.frame(),replay.frame(),replay.gravityOwner());
@@ -201,9 +226,6 @@ public final class BoardingClient {
     public static void travel(ClientPlayerEntity player,Vec3d movement) {
         if(!ownsMovement(player))return;
         if(waitingForShape!=null||state==null||!fixedReady()){player.setVelocity(Vec3d.ZERO);player.fallDistance=0;return;}
-        // Backpressure keeps a stalled connection from growing history or permanently outrunning
-        // the server's bounded command queue. Resume as soon as an acknowledgment arrives.
-        if(HISTORY.size()>=16){player.fallDistance=0;return;}
         var mc=MinecraftClient.getInstance();
         Vec3 offset=correction;double length=offset.length();
         // Smooth normal prediction noise. After a loading stall, limiting a multi-block
@@ -213,6 +235,13 @@ public final class BoardingClient {
         if(length>.2&&length<=.5)offset=offset.scaled(.2/length);
         if(length>.002){Vec3d before=player.getPos();BoardingWorldMotion.capture(player,state,false).move(BoardingSystem.pure(before),state.frame(),offset);correction=correction.minus(BoardingSystem.pure(player.getPos().subtract(before)));}
         Vec3 feet=BoardingSystem.pure(player.getPos());state=new DynamicBodyAttachment.State(feet,state.velocity(),state.grounded(),state.support(),state.frame(),state.gravityOwner());
+        // Backpressure limits new inputs, not authoritative reconciliation. Otherwise
+        // a moving hull walks away from frozen feet until the first advancing ACK.
+        if(HISTORY.size()>=MAX_OUTSTANDING){
+            publishBodyViews(player);BoardingPose.publish(player,state.frame());
+            player.setVelocity(BoardingSystem.mc(state.velocity().scaled(.05)));
+            player.setOnGround(state.grounded());player.fallDistance=0;return;
+        }
         boolean piloting=UfoControlClient.active();
         boolean jump=!piloting&&mc.currentScreen==null&&mc.options.jumpKey.isPressed();
         double strafe=!piloting&&mc.currentScreen==null?Math.max(-1,Math.min(1,movement.x)):0;
@@ -225,7 +254,7 @@ public final class BoardingClient {
         var beforeFrame=state.frame();
         var worldInput=new DynamicBodyAttachment.Input(strafe,forward,input.jump(),beforeFrame.rotate(look));
         state=DynamicBodyAttachment.step(state,worldInput,bodies,player.getWidth(),player.getHeight(),.05,BoardingWorldMotion.capture(player,state,false));
-        orientLook(player,beforeFrame,state.frame(),state.gravityOwner());BoardingPose.publish(player,state.frame());publishBodyView(player,bodies);
+        orientLook(player,beforeFrame,state.frame(),state.gravityOwner());BoardingPose.publish(player,state.frame());stageBodyViews(bodies);publishBodyViews(player);
         player.setVelocity(BoardingSystem.mc(state.velocity().scaled(.05)));player.setOnGround(state.grounded());player.fallDistance=0;
         HISTORY.put(seq,new Prediction(input,state));while(HISTORY.size()>BoardingNetworking.PREDICTION_HISTORY)HISTORY.pollFirstEntry();
     }

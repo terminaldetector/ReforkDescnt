@@ -101,10 +101,13 @@ public final class PlanetFloorRenderer {
         mesh = HorizonVertexBuffer.select(mesh, PlanetClientState.INSTANCE.session(),
                 com.terminaldetector.drmd.client.DescentClientState.lostEarth());
         if (mesh == null || mesh.quads == 0) return;
-        float[] orbitalMask = mesh.orbitalKeys.isEmpty() ? NO_MASK : HorizonOrbitalView.sample(mc,mesh,cam);
 
 		// In 1.21 the object stack is local; positionMatrix is the terrain view, including camera rotation.
 		Matrix4f mat = new Matrix4f(ctx.positionMatrix());
+        float dx = (float)(mesh.originX-cam.x), dy = endDim ? 0f : (float)(mesh.originY-cam.y);
+        float dz = (float)(mesh.originZ-cam.z);
+        if (!HorizonVertexBuffer.cull(mat, dx, dy, dz, (float)inner, (float)reach)) return;
+        float[] orbitalMask = mesh.orbitalKeys.isEmpty() ? NO_MASK : HorizonOrbitalView.sample(mc,mesh,cam);
         // The shader receives source-space parallax and compresses around this frame's eye.
         // Translating already-compressed vertices was not the same projection and made the
         // terrain swing/crawl between rebuilds, especially during fast lateral flight.
@@ -113,9 +116,6 @@ public final class PlanetFloorRenderer {
                 (float)inner,(float)reach,com.terminaldetector.drmd.client.presentation.ScenePresentation.inLowResolutionWorld());
         HorizonShader.orbitalMask(HorizonShader.program(),orbitalMask);
         HorizonShader.orbitalPixelShift(HorizonShader.program(),orbitalShift);
-        float dx = (float)(mesh.originX-cam.x), dy = endDim ? 0f : (float)(mesh.originY-cam.y);
-        float dz = (float)(mesh.originZ-cam.z);
-        HorizonVertexBuffer.cull(mat, dx, dy, dz, (float)inner, (float)reach);
         HorizonShader.position(dx, dy, dz, (float)inner, (float)reach);
         HorizonShader.atmosphere(cam.y, mc.world.getSkyAngle(ctx.tickCounter().getTickDelta(false)),
                 observedOnly && com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile.applies(mc.world));

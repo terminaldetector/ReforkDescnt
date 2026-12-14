@@ -14,6 +14,7 @@ import org.joml.Matrix4f;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.IdentityHashMap;
 
 /**
  * Two bounded sets of pages, one complete and one under construction. Both colour
@@ -24,7 +25,7 @@ import java.util.List;
 public final class HorizonVertexBuffer {
     private HorizonVertexBuffer() {}
 
-    private static final int PAGE = 4096;
+    private static final int PAGE = HorizonPageBounds.PAGE_QUADS;
     private static final int QUADS_PER_FRAME = 2 * PAGE;
     private static final long UPLOAD_NANOS = 2_000_000L;
     private static int session;
@@ -47,17 +48,15 @@ public final class HorizonVertexBuffer {
     }
 
     private static final class Page {
-        final Object stamp;
-        final int first, count, localOffset;
-        HorizonPageBounds bounds;
+        final int first, count;
+        final HorizonPageBounds bounds;
         boolean visibleInView = true;
         VertexBuffer buffer;
 
-        Page(Object stamp, int first, int count, int localOffset) {
-            this.stamp = stamp;
+        Page(HorizonPageBounds bounds, int first, int count) {
+            this.bounds = bounds;
             this.first = first;
             this.count = count;
-            this.localOffset = localOffset;
         }
 
         void upload(PlanetSurfaceMesh source, int[] slots) {
@@ -87,6 +86,9 @@ public final class HorizonVertexBuffer {
         final PlanetSurfaceMesh source;
         final boolean earthLost;
         final List<Page> pages = new ArrayList<>();
+        // Equal extents do not imply equal material or height data. Only the
+        // worker's original bound object certifies page reuse.
+        final IdentityHashMap<HorizonPageBounds, Page> terrain = new IdentityHashMap<>();
         final int[] slots;
         final int terrainEnd;
         int cursor;
@@ -102,7 +104,7 @@ public final class HorizonVertexBuffer {
             }
             terrainEnd = pages.size();
             // The catalogue has its own mask ordering, never inherit slots from another field.
-            if (!earthLost) append(new Object(), end, source.quads);
+            if (!earthLost) append(null, end, source.quads);
             else {
                 // A lost planet takes its surface and terrestrial landmarks with it.
                 // Authored orbital solids keep their server-provided slot indices.
@@ -110,20 +112,19 @@ public final class HorizonVertexBuffer {
                     while (end < source.quads && source.orbitalMasks[end] < 0) end++;
                     int first = end;
                     while (end < source.quads && source.orbitalMasks[end] >= 0) end++;
-                    append(new Object(), first, end);
+                    append(null, first, end);
                 }
             }
         }
 
-        private void append(Object stamp, int first, int end) {
+        private void append(HorizonPageBounds[] stamp, int first, int end) {
             for (int q = first; q < end; q += PAGE) {
-                var page = new Page(stamp, q, Math.min(PAGE, end - q), q - first);
-                if (visible != null) for (var old : visible.pages) {
-                    if (old.stamp == stamp && old.localOffset == page.localOffset && old.count == page.count) {
-                        page.buffer = old.buffer;
-                        page.bounds = old.bounds;
-                        break;
-                    }
+                var bounds = stamp == null ? null : stamp[(q - first) / PAGE];
+                var page = new Page(bounds, q, Math.min(PAGE, end - q));
+                if (bounds != null) {
+                    terrain.put(bounds, page);
+                    var old = visible == null ? null : visible.terrain.get(bounds);
+                    if (old != null && old.count == page.count) page.buffer = old.buffer;
                 }
                 pages.add(page);
             }
@@ -137,7 +138,6 @@ public final class HorizonVertexBuffer {
                 if (page.buffer == null) {
                     if (written != 0 && (written + page.count > QUADS_PER_FRAME ||
                             System.nanoTime() - start >= UPLOAD_NANOS)) return false;
-                    if (cursor < terrainEnd) page.bounds = HorizonPageBounds.of(source.positions, page.first, page.count);
                     page.upload(source, slots);
                     written += page.count;
                 }
@@ -147,11 +147,10 @@ public final class HorizonVertexBuffer {
         }
 
         void retireExcept(Field kept) {
-            outer: for (var page : pages) {
+            for (var page : pages) {
                 if (page.buffer == null) continue;
-                if (kept != null) for (var retained : kept.pages)
-                    if (retained.buffer == page.buffer) continue outer;
-                page.buffer.close();
+                var retained = kept == null || page.bounds == null ? null : kept.terrain.get(page.bounds);
+                if (retained == null || retained.buffer != page.buffer) page.buffer.close();
             }
         }
     }
@@ -190,12 +189,16 @@ public final class HorizonVertexBuffer {
         return uploaded == mesh && buffer != null && !buffer.isClosed();
     }
 
-    static void cull(Matrix4f view, float x, float y, float z, float inner, float reach) {
+    static boolean cull(Matrix4f view, float x, float y, float z, float inner, float reach) {
+        // Catalogue pages have their own orbital masks and pixel shifts.
+        boolean any = visible.pages.size() > visible.terrainEnd;
         Matrix4f m = new Matrix4f(RenderSystem.getProjectionMatrix()).mul(view);
         for (int i = 0; i < visible.terrainEnd; i++) {
             var page = visible.pages.get(i);
-            page.visibleInView = page.bounds.visible(m, x, y, z, inner, reach);
+            page.visibleInView = page.bounds.insideField(x, z) && page.bounds.visible(m, x, y, z, inner, reach);
+            any |= page.visibleInView;
         }
+        return any;
     }
 
     static boolean hasSurface() {

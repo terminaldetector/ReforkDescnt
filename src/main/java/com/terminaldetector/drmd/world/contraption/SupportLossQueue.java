@@ -20,6 +20,8 @@ import static com.terminaldetector.drmd.world.contraption.BlastStructuralCollaps
 /** Server-thread support graph for committed edits. A pending frontier never holds a world or chunk ticket. */
 public final class SupportLossQueue extends PersistentState {
     private static final int MAX_SEEDS = 16384, MAX_GEOLOGY = 2 * BlockBodyEntity.MAX_BLOCKS, VISITS = 384, TRANSFERS = 2;
+    // Soft limit for graph traversal only. Never interrupt an atomic transfer.
+    private static final long SLICE_NS = 2_000_000L;
     // Keep medium buildings coherent. Split larger free components into
     // connected loads instead of clearing 32768 live blocks in one tick.
     static final int SECTION_CELLS = 1024, INTACT_CELLS = 6 * SECTION_CELLS;
@@ -364,6 +366,7 @@ public final class SupportLossQueue extends PersistentState {
     }
 
     private void drain(ServerWorld world) {
+        long start = System.nanoTime();
         long now = world.getTime();
         for (int i = 0; i < 64 && !later.isEmpty() && seeds.size() < MAX_SEEDS; i++) {
             var entry = later.firstEntry();
@@ -379,17 +382,26 @@ public final class SupportLossQueue extends PersistentState {
         var slice = new SupportCubes.Slice();
         int bodies = 0;
         for (int i = 0; i < VISITS && bodies < TRANSFERS; i++) {
+            // Always make progress, even on the first tick after a GC pause.
+            if (i > 0 && ((i & 7) == 0 || bodies != 0)
+                    && System.nanoTime() - start >= SLICE_NS) break;
             if (active == null) {
                 if (detached != null && now >= retryDetachedAt) active = new Search(detached.remaining.first(), 0, detached);
                 else {
                     if (seeds.isEmpty()) break;
                     var seed = seeds.removeFirst();
                     if (detached != null && detached.remaining.contains(seed)) continue;
+                    if (supported.contains(seed) || slice.air(world, seed)) continue;
                     active = new Search(seed, 0);
                 }
             }
             var job = active;
-            var result = job.step(world, slice, supported);
+            // A finished search may have yielded before committing. The same
+            // change listeners guard it while parked, and the usual owner,
+            // cut and permission checks still run before any world mutation.
+            var result = job.frontier.isEmpty() ? Result.FREE : job.step(world, slice, supported);
+            if (result == Result.FREE && i > 0 && job.material.size() >= VISITS
+                    && System.nanoTime() - start >= SLICE_NS) break;
             if (result == Result.PENDING) continue;
             active = null;
             if (job.parent != null && result != Result.FREE) {

@@ -159,14 +159,14 @@ public final class PlanetSurfaceMesh {
 			int outsidePitch = last ? cell : plan.cells()[ring + 1];
 			int first = b.quads, budget = b.detailBudget;
             var old = previous != null && ring < previous.patches.size() ? previous.patches.get(ring) : null;
-            Object stamp;
+            HorizonPageBounds[] stamp;
             if (old != null && old.reusable(bounds, inner, cell, outsidePitch, budget, changed)
                     && b.quads + old.end() - old.first() < MAX_QUADS - 8) {
                 b.copyRing(previous, old);
                 stamp = old.stamp();
             } else {
                 b.emitRing(bounds, inner, cell, outsidePitch, last);
-                stamp = new Object();
+                stamp = HorizonPageBounds.split(b.positions, first, b.quads);
             }
             patches.add(new HorizonPatch(bounds, inner, cell, outsidePitch, first, b.quads,
                     budget - b.detailBudget, b.detailBudget, stamp));

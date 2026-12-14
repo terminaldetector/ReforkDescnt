@@ -5,6 +5,19 @@ import org.joml.Matrix4f;
 /** A page's immutable source-space box. Only the four side planes can reject
  * uncompressed geometry, as true distances routinely exceed the native far plane. */
 record HorizonPageBounds(float minX, float minY, float minZ, float maxX, float maxY, float maxZ) {
+    static final int PAGE_QUADS = 4096;
+
+    // The mesh worker already owns these vertices. Compute their bounds here,
+    // and reuse the identities for exactly copied pages across field revisions.
+    static HorizonPageBounds[] split(float[] points, int first, int end) {
+        var pages = new HorizonPageBounds[(end - first + PAGE_QUADS - 1) / PAGE_QUADS];
+        for (int i = 0; i < pages.length; i++) {
+            int q = first + i * PAGE_QUADS;
+            pages[i] = of(points, q, Math.min(PAGE_QUADS, end - q));
+        }
+        return pages;
+    }
+
     static HorizonPageBounds of(float[] points, int first, int count) {
         float x0 = Float.POSITIVE_INFINITY, y0 = x0, z0 = x0;
         float x1 = Float.NEGATIVE_INFINITY, y1 = x1, z1 = x1;
@@ -14,6 +27,15 @@ record HorizonPageBounds(float minX, float minY, float minZ, float maxX, float m
             z0 = Math.min(z0, points[i+2]); z1 = Math.max(z1, points[i+2]);
         }
         return new HorizonPageBounds(x0,y0,z0,x1,y1,z1);
+    }
+
+    boolean insideField(float x, float z) {
+        // Both the colour and cloud shaders fade to zero beyond the same
+        // horizontal radius. A translated field can leave the disc entirely.
+        double nearX = Math.max(0, Math.max(minX + x, -(maxX + x)));
+        double nearZ = Math.max(0, Math.max(minZ + z, -(maxZ + z)));
+        double extent = HorizonExtent.outerRadius() + 1.0;
+        return nearX * nearX + nearZ * nearZ <= extent * extent;
     }
 
     boolean visible(Matrix4f m, float x, float y, float z, float inner, float reach) {

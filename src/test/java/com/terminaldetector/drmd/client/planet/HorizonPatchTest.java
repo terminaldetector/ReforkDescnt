@@ -36,6 +36,24 @@ class HorizonPatchTest {
         } finally { state.clear(); }
     }
 
+    @Test void pageBoundsRespectRingOffsetAndPartialTailDuringCameraDrift() {
+        int tail = HorizonPageBounds.PAGE_QUADS + 1;
+        var vertices = new float[(tail + 1) * 12];
+        vertices[0] = 50000; // belongs to the preceding ring
+        for (int i = tail * 12; i < vertices.length; i += 3) {
+            vertices[i] = -7000;
+            vertices[i + 1] = -80000;
+            vertices[i + 2] = 7000;
+        }
+        var pages = HorizonPageBounds.split(vertices, 1, tail + 1);
+        assertEquals(2, pages.length);
+        assertEquals(0f, pages[0].maxX());
+        assertEquals(-7000f, pages[1].minX());
+        assertFalse(pages[1].insideField(0, 0));
+        assertTrue(pages[1].insideField(7000, 0)); // altitude does not shrink the horizontal footprint
+        assertEquals(0, HorizonPageBounds.split(vertices, 1, 1).length);
+    }
+
     @Test void compressedPagesUseSidePlanesAndTheCurrentCameraInsteadOfTheFarClip() {
         Matrix4f p = new Matrix4f().perspective((float)Math.toRadians(90),1,.05f,256);
         var patch = new HorizonPageBounds(-40,-10,-7100,40,10,-7000);
