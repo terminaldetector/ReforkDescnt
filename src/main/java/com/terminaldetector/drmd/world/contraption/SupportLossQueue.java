@@ -117,26 +117,28 @@ public final class SupportLossQueue extends PersistentState {
     public static void replaced(ServerWorld world, BlockPos pos, BlockState before, BlockState after) {
         changed(world,pos);
         if (world.restoringBlockSnapshots || before.isAir() || before.isReplaceable()
-                || after.isAir() || after.isReplaceable() || !changingSupport(after)) return;
-        if (!partialMaterial(after) || !inert(after) || !inert(before)) return;
-        var old = partialMaterial(before) ? StructuralMaterials.shape(before)
-                : net.minecraft.util.shape.VoxelShapes.fullCube();
-        var next = StructuralMaterials.shape(after);
-        if (old == next || !net.minecraft.util.shape.VoxelShapes.matchesAnywhere(old, next,
-                net.minecraft.util.function.BooleanBiFunction.ONLY_FIRST)) return;
+                || after.isAir() || after.isReplaceable()) return;
+        // Draining the last water can release a formerly fixed carrier even
+        // when none of its quarter cells changed.
+        if (after.getBlock() instanceof com.terminaldetector.drmd.world.micro.CarvedBlock) {
+            if (before.getBlock()==after.getBlock() && StructuralMaterials.wet(before)
+                    && !StructuralMaterials.wet(after)) carved(world,pos);
+            return;
+        }
+        if (!StructuralMaterials.shapedSupport(after)) return;
+        boolean released = StructuralMaterials.wet(before) && !StructuralMaterials.wet(after) && inert(after);
+        if (!released) {
+            var old = StructuralMaterials.shapedSupport(before) ? StructuralMaterials.shape(before)
+                    : net.minecraft.util.shape.VoxelShapes.fullCube();
+            var next = StructuralMaterials.shape(after);
+            if (old == next || !net.minecraft.util.shape.VoxelShapes.matchesAnywhere(old, next,
+                    net.minecraft.util.function.BooleanBiFunction.ONLY_FIRST)) return;
+        }
         if (!PhysicsProfileState.expanded(world)) return;
         var queue = get(world);
         if (queue.transferring.contains(pos)) return;
-        queue.fresh(pos.toImmutable());
+        if (inert(after)) queue.fresh(pos.toImmutable());
         for (var face : FACES) queue.fresh(pos.offset(face));
-    }
-
-    private static boolean changingSupport(BlockState state) {
-        var block = state.getBlock();
-        return block instanceof net.minecraft.block.DoorBlock || block instanceof net.minecraft.block.TrapdoorBlock
-                || block instanceof net.minecraft.block.FenceGateBlock || block instanceof net.minecraft.block.SlabBlock
-                || block instanceof net.minecraft.block.StairsBlock || block instanceof net.minecraft.block.FenceBlock
-                || block instanceof net.minecraft.block.WallBlock || block instanceof net.minecraft.block.PaneBlock;
     }
 
     /** Same palette state can lose a bearing face without invoking the ordinary removal hook.
@@ -145,7 +147,7 @@ public final class SupportLossQueue extends PersistentState {
         if (!world.getServer().isOnThread()) return;
         changed(world, pos);
         if (world.restoringBlockSnapshots || !PhysicsProfileState.expanded(world)
-                || !Contacts.transferable(world, pos)) return;
+                || !Contacts.rigidSupport(world, pos)) return;
         var queue = get(world);
         if (queue.transferring.contains(pos)) return;
         queue.fresh(pos.toImmutable());

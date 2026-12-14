@@ -154,9 +154,10 @@ public final class PlanetSurfaceMesh {
                 Math.min(observedOnly ? 4096 : MAX_QUADS, terrainQuads);
         Builder b = new Builder(seed, camX, camY, camZ, scarCells, initial, observedOnly, observations);
 
-		// A detailed patch replaces one quad with nine. Reserve all original
-		// coverage first, including the outer ring and space for landmarks.
-		b.detailBudget = Math.max(0, Math.min(SurveyPatch.MAX_DETAILED, (MAX_QUADS - terrainQuads - 4096) / 8));
+        // Count extra quads, so preserving a single peak only spends three.
+        // Reserve the complete outer field and landmark allowance first.
+        b.detailBudget = Math.max(0, Math.min(SurveyPatch.MAX_DETAILED * SurveyPatch.DETAIL_COST,
+                MAX_QUADS - terrainQuads - 4096));
 
 		var patches = new ArrayList<HorizonPatch>(rings.length);
 		HorizonGrid.Bounds inner = null;
@@ -298,9 +299,12 @@ public final class PlanetSurfaceMesh {
                     // floor is exposed. Do not flatten it back to the four rim heights.
                     double depth = Math.min(Math.min(y00,y10), Math.min(y11,y01))
                             - (measured + SurfaceRelief.mean(relief));
-                    var surveyed = measured != SurfaceSection.NO_HEIGHT && (level > 0 && detailBudget > 0 || depth >= .25)
+                    boolean affordDetail = detailBudget >= SurveyPatch.DETAIL_COST;
+                    boolean summit = detailBudget >= SurveyPatch.FAN_COST && relief == 0
+                            && SurveyPatch.summit(measured,y00,y10,y11,y01,cell);
+                    var surveyed = measured != SurfaceSection.NO_HEIGHT && (level > 0 && affordDetail || depth >= .25 || summit)
                             ? observations.surveyed(x0,z0,level) : null;
-                    boolean children = detailBudget > 0 && surveyed != null && level > 0 && filtered < 0
+                    boolean children = affordDetail && surveyed != null && level > 0 && filtered < 0
                             && readChildren(x0,z0,cell,level,surveyed);
                     // A raised transition surface must not manufacture a crater in an
                     // otherwise flat cell. Only the unblended rim can establish a pit.
@@ -312,9 +316,16 @@ public final class PlanetSurfaceMesh {
                     }
                     boolean pit = surveyed != null && depth >= .25;
                     if (pit && !children) rgb = SurfaceRelief.shade(rgb, (float)Math.min(16,depth)*16);
-                    if (detailBudget > 0 && (children || pit || relief != 0 && level <= 1)) {
-                        detailBudget--;
+                    if (affordDetail && (children || pit || relief != 0 && level <= 1)) {
+                        detailBudget -= SurveyPatch.DETAIL_COST;
                         emitRelief(x0, z0, cell, y00, y10, y11, y01, measured, relief, rgb, children);
+                    } else if (summit && surveyed != null) {
+                        detailBudget -= SurveyPatch.FAN_COST;
+                        int quadrant=peakQuadrant(x0,z0,cell,level,measured,surveyed);
+                        int dx=quadrant<0 ? cell/2 : cell/4+(quadrant&1)*cell/2;
+                        int dz=quadrant<0 ? cell/2 : cell/4+(quadrant>>1)*cell/2;
+                        SurveyPatch.fan(patch,y00,y10,y11,y01,measured,(double)dx/cell,(double)dz/cell);
+                        emitSummit(x0,z0,cell,dx,dz,rgb);
 					} else {
 						int shaded = relief == 0 ? rgb : SurfaceRelief.shade(rgb, SurfaceRelief.mean(relief) * 256f);
 						quad(x0, y00, z0, x1, y10, z0, x1, y11, z1, x0, y01, z1, 0xff000000 | shaded);
@@ -322,6 +333,35 @@ public final class PlanetSurfaceMesh {
 				}
 			}
 		}
+
+        /** A sparse finer survey can still identify the winning roof. Never
+         * slide it to the parent centre at a pitch transition when the match is unique. */
+        private int peakQuadrant(int x,int z,int cell,int level,float peak,SurfaceSection parent) {
+            if (level==0 || cell!=SectionKey.cellSize(level)) return -1;
+            int material=parent.colour(SectionKey.cellInSection(x,level),SectionKey.cellInSection(z,level));
+            int selected=-1;
+            for (int i=0;i<4;i++) {
+                int a=x+(i&1)*cell/2, b=z+(i>>1)*cell/2;
+                var finer=observations.surveyed(a,b,level-1);
+                if (finer==null) continue;
+                int u=SectionKey.cellInSection(a,level-1), v=SectionKey.cellInSection(b,level-1);
+                if (finer.surfaceY(u,v)>peak) return -1;
+                if (finer.reliefY(u,v)!=peak || finer.colour(u,v)!=material) continue;
+                if (selected>=0) return -1;
+                selected=i;
+            }
+            return selected;
+        }
+
+        private void emitSummit(int x,int z,int cell,int dx,int dz,int rgb) {
+            for (int row=0;row<2;row++) for (int col=0;col<2;col++) {
+                int i=row*3+col;
+                int x0=x+(col==0?0:dx), z0=z+(row==0?0:dz);
+                int x1=x+(col==0?dx:cell), z1=z+(row==0?dz:cell);
+                quad(x0,patch[i],z0, x1,patch[i+1],z0,
+                        x1,patch[i+4],z1, x0,patch[i+3],z1, 0xff000000|rgb);
+            }
+        }
 
         /** A max-height mip conceals deep changes to any of its three lower children.
          * Recover their true centres only if all four cells are known and still agree

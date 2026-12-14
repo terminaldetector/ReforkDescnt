@@ -245,7 +245,7 @@ final class BodyLanding {
         if (substrate.getBlock() instanceof CarvedBlock) {
             if (!(world.getBlockEntity(below) instanceof CarvedBlockEntity piece)
                     || piece.getCachedState() != substrate || piece.isRemoved() || piece.thermalReadOnly()) return false;
-            if (BlockBodyEntity.supportsCarved(piece)) {
+            if (BlastStructuralCollapse.Contacts.rigidSupport(piece)) {
                 return MasonryContact.bonded(mask, piece.mask(), 0, -1, 0,
                         CarvedBlock.materialProfile(target.material()), target.material().isOf(piece.source().getBlock()));
             }

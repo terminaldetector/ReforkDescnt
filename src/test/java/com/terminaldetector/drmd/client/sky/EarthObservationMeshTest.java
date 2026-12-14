@@ -96,6 +96,20 @@ class EarthObservationMeshTest {
         assertEquals(com.terminaldetector.drmd.world.store.SurfaceRelief.shade(0x997744,384),centre.colour());
     }
 
+    @Test void aMeasuredRoofKeepsItsExactGroundLodElevationAndRim() {
+        var mesh = EarthObservationMesh.sample(-16,-16,3,-64,320,
+                (x,z) -> x==0 && z==0 ? 160.75f : 64f,(x,z) -> 0x665544);
+        var facets = new ArrayList<Patch>();
+        mesh.forEachFacet((x,z,width,depth,rgb,nw,sw,se,ne) ->
+                facets.add(new Patch(x,z,rgb,nw,sw,se,ne)));
+        assertEquals(12,facets.size());
+        var roof=facets.get(4);
+        assertEquals(160.75f,roof.southeast());
+        assertEquals(88.1875f,roof.northwest());
+        assertEquals(roof.northwest(),facets.get(3).northeast());
+        assertEquals(0x665544,roof.colour());
+    }
+
     @Test void fullCellCraterKeepsItsMeasuredFloorAndJoinedRim() {
         var mesh = EarthObservationMesh.sample(-16, -16, 3, -64, 320,
                 (x,z) -> x == 0 && z == 0 ? 40 : 80, (x,z) -> 0x888888);

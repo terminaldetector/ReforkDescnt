@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.mixin;
 
+import com.terminaldetector.drmd.world.contraption.boarding.DeckMotor;
+import com.terminaldetector.drmd.world.contraption.boarding.LivingBodyContactSystem;
 import com.terminaldetector.drmd.world.gravity.LocalSurfaceMotion;
 import com.terminaldetector.drmd.world.gravity.LocalSurfaceNavigation;
 import com.terminaldetector.drmd.world.gravity.ActorFrameMath;
@@ -19,17 +21,20 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class LocalSurfaceJumpMixin {
     @Unique private int drmd$jumpDepth;
     @Unique private Vec3d drmd$jumpUp;
+    @Unique private DeckMotor drmd$jumpDeck;
 
     @Inject(method = "jump", at = @At("HEAD"))
     private void drmd$beginJump(CallbackInfo callback) {
         drmd$jumpUp = ++drmd$jumpDepth == 1
             ? drmd$jumpFrame((LivingEntity) (Object) this) : null;
+        drmd$jumpDeck = drmd$jumpDepth==1 && drmd$jumpUp==null
+                ? LivingBodyContactSystem.jumpMotor((LivingEntity)(Object)this) : null;
     }
 
     @Inject(method = "jump", at = @At("RETURN"))
     private void drmd$endJump(CallbackInfo callback) {
         if (drmd$jumpDepth > 0) drmd$jumpDepth--;
-        if (drmd$jumpDepth == 0) drmd$jumpUp = null;
+        if (drmd$jumpDepth == 0) { drmd$jumpUp = null; drmd$jumpDeck = null; }
     }
 
     @Unique private boolean drmd$validJumpFrame(LivingEntity actor) {
@@ -46,6 +51,10 @@ public abstract class LocalSurfaceJumpMixin {
     @Redirect(method = "jump", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/entity/LivingEntity;setVelocity(DDD)V"))
     private void drmd$localJumpNormal(LivingEntity actor, double x, double y, double z) {
+        if (drmd$jumpDeck != null) {
+            actor.setVelocity(drmd$jumpDeck.jump(actor.getVelocity(),y));
+            return;
+        }
         if (!drmd$validJumpFrame(actor)) {
             actor.setVelocity(x, y, z);
             return;
@@ -60,6 +69,10 @@ public abstract class LocalSurfaceJumpMixin {
     @Redirect(method = "jump", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/entity/LivingEntity;addVelocityInternal(Lnet/minecraft/util/math/Vec3d;)V"))
     private void drmd$localJumpSprint(LivingEntity actor, Vec3d delta) {
+        if (drmd$jumpDeck != null) {
+            actor.addVelocityInternal(drmd$jumpDeck.input(delta));
+            return;
+        }
         if (!drmd$validJumpFrame(actor)) {
             actor.addVelocityInternal(delta);
             return;

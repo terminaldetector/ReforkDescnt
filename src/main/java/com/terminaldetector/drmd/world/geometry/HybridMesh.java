@@ -98,9 +98,17 @@ public final class HybridMesh {
     private Point[] cornerOffsets;
     private Point[] cornerNormals, junctionNormals;
     private int ridgeCorners, tunnelCorners, canopyTips;
-    private record Bend(int start, int axis, Point from, Point to) {}
+    private record Bend(int start, int axis, Point from, Point to, Point normalDelta) {
+        double parameter(Point grid) { return axis==1 ? grid.x : axis==4 ? grid.y : grid.z; }
+        double weight(Point grid,double t) {
+            double u=(start&1)==0?1-grid.x:grid.x;
+            double v=(start&4)==0?1-grid.y:grid.y;
+            double w=(start&2)==0?1-grid.z:grid.z;
+            return t*(1-t)*(axis==1?v*w:axis==4?u*w:u*v);
+        }
+    }
     private Bend[] bends;
-    private int bendCount;
+    private int bendCount, slopeBends;
 
     public HybridMesh(Neighbourhood neighbours) {
         this.neighbours = neighbours;
@@ -162,14 +170,31 @@ public final class HybridMesh {
             else if ((tunnelCorners & ends) == ends) roundSection(start, axis, n, m, -1);
             return;
         }
-        // Exactly four occupied neighbours on one side form a level endpoint.
-        if ((nn == 16) == (mm == 16) || dot <= 0) return;
+        if (dot<0) return;
+        // A run of successive steps can have no flat corners at all.
+        // Opposite convex/concave pairs with the same outward normal form
+        // a continuous slope. Its chord depends on the material hardness.
+        int ends=(1<<start)|(1<<end);
+        boolean slope=dot==8 && (ridgeCorners&ends)!=0 && (tunnelCorners&ends)!=0;
+        // Otherwise only merge a flat patch into a sloped one.
+        if (!slope && ((nn==16)==(mm==16))) return;
         Point a = cornerOffsets[start], b = cornerOffsets[end];
         double dx = b.x-a.x+(axis==1?1:0), dy = b.y-a.y+(axis==4?1:0), dz = b.z-a.z+(axis==2?1:0);
         double d0 = -(dx*n.x+dy*n.y+dz*n.z)/nn, d1 = (dx*m.x+dy*m.y+dz*m.z)/mm;
         if (Math.abs(d0)+Math.abs(d1)<1e-10) return;
+        Point from=n.times(d0), to=m.times(d1), normalDelta=ZERO;
+        if (slope) {
+            // C(t) = A + D*t + from*t*(1-t)*(1-2*t). At both ends
+            // T=D+from lies in the shared tangent plane. The normal
+            // n + normalDelta*t*(1-t) stays perpendicular to C'(t).
+            Point tangent=new Point(dx+from.x,dy+from.y,dz+from.z);
+            double length2=squared(tangent,ZERO);
+            if (length2<1e-12) return;
+            normalDelta=tangent.times(6*nn*d0/length2);
+            slopeBends|=1<<bendCount;
+        }
         if (bends == null) bends = new Bend[12];
-        bends[bendCount++] = new Bend(start,axis,n.times(d0),m.times(d1));
+        bends[bendCount++] = new Bend(start,axis,from,to,normalDelta);
     }
 
     /**
@@ -196,18 +221,15 @@ public final class HybridMesh {
         Point first = new Point(axis == 1 ? turn : x, axis == 4 ? turn : y, axis == 2 ? turn : z);
         Point last = new Point(axis == 1 ? -turn : x, axis == 4 ? -turn : y, axis == 2 ? -turn : z);
         if (bends == null) bends = new Bend[12];
-        bends[bendCount++] = new Bend(start,axis,first,last);
+        bends[bendCount++] = new Bend(start,axis,first,last,ZERO);
     }
 
     private Point curved(Point p, Point grid) {
         double x=p.x,y=p.y,z=p.z;
         for (int i=0;i<bendCount;i++) {
             Bend bend=bends[i];
-            double u=(bend.start&1)==0?1-grid.x:grid.x;
-            double v=(bend.start&4)==0?1-grid.y:grid.y;
-            double w=(bend.start&2)==0?1-grid.z:grid.z;
-            double t=bend.axis==1?grid.x:bend.axis==4?grid.y:grid.z;
-            double weight=t*(1-t)*(bend.axis==1?v*w:bend.axis==4?u*w:u*v);
+            double t=bend.parameter(grid);
+            double weight=bend.weight(grid,t);
             if (weight==0) continue;
             x+=weight*((1-t)*bend.from.x+t*bend.to.x);
             y+=weight*((1-t)*bend.from.y+t*bend.to.y);
@@ -281,8 +303,19 @@ public final class HybridMesh {
         if (!smoothLighting) return ZERO;
         prepareCorners();
         Point gradient = interpolate(cornerNormals, tex.x, tex.y, tex.z);
-        double length = Math.sqrt(squared(gradient, ZERO));
-        return length > 1e-12 ? gradient.times(1 / length) : ZERO;
+        double x=gradient.x,y=gradient.y,z=gradient.z;
+        for (int bits=slopeBends;bits!=0;bits&=bits-1) {
+            Bend bend=bends[Integer.numberOfTrailingZeros(bits)];
+            double w=bend.weight(tex,bend.parameter(tex));
+            if (w==0) continue;
+            x+=w*bend.normalDelta.x;
+            y+=w*bend.normalDelta.y;
+            z+=w*bend.normalDelta.z;
+        }
+        double length=Math.sqrt(x*x+y*y+z*z);
+        if (length<=1e-12) return ZERO;
+        double inv=1/length;
+        return new Point(x*inv,y*inv,z*inv);
     }
 
     /** Only the eight cells touching the vertex own its normal. Null means intact terrain.
@@ -750,6 +783,17 @@ public final class HybridMesh {
     /** Merge only a genuinely planar patch whose intermediate points lie on the same quad.
      * Coplanarity alone would replace a round end-cap boundary with its inscribed square. */
     private boolean mergePatch(int d,int plane,int u,int v,int width,int height) {
+        // The central samples of a symmetric cubic are collinear, yet its
+        // midpoint has a distinct tangent. Keep that light sample on both
+        // owners of the strip and still merge along the straight dimension.
+        if (slopeBends!=0) {
+            int cuts=(u<2 && u+width>2 ? (d<4?1:2) : 0) | (v<2 && v+height>2 ? (d<2?2:4) : 0);
+            int normalAxis=d<2?4:d<4?2:1;
+            for (int bits=cuts==0?0:slopeBends;bits!=0;bits&=bits-1) {
+                Bend bend=bends[Integer.numberOfTrailingZeros(bits)];
+                if ((bend.axis&cuts)!=0 && ((bend.start&normalAxis)==0 ? plane<4 : plane>0)) return false;
+            }
+        }
         Point a=facePoint(d,plane,u,v),b=facePoint(d,plane,u+width,v),c=facePoint(d,plane,u,v+height),e=facePoint(d,plane,u+width,v+height);
         double ux=b.x-a.x,uy=b.y-a.y,uz=b.z-a.z,vx=c.x-a.x,vy=c.y-a.y,vz=c.z-a.z;
         double nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;

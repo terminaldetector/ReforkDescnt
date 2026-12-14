@@ -1,6 +1,11 @@
 package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.physics.PhysicsProfileState;
+import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
+import com.terminaldetector.drmd.hyrender.core.EditRequest;
+import com.terminaldetector.drmd.world.micro.CarvedBlock;
+import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
+import net.minecraft.block.enums.SlabType;
 import com.terminaldetector.drmd.world.enclave.OrbitalSurveyFixture;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
@@ -175,6 +180,82 @@ public final class SupportLossGameTests {
             bodies.forEach(BlockBodyEntity::discard);
             chunks.close();
             c.complete();
+        });
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="support-wet-contact",tickLimit=400)
+    public void waterInAMissingBearingPatchNeverSuspendsAMasonryLoad(TestContext c) {
+        var world = c.getWorld();
+        var slab = c.getAbsolutePos(new BlockPos(608096,141,65000));
+        var carved = slab.east(4);
+        var retained = slab.west(4);
+        var dry = slab.west(8);
+        var area = new Box(dry).union(new Box(carved)).expand(2);
+        var chunks = new AiFixtureChunks(world,slab,1);
+        var brick = Blocks.BRICKS.getDefaultState();
+        var bottom = Blocks.STONE_SLAB.getDefaultState().with(Properties.SLAB_TYPE,SlabType.BOTTOM);
+        var wetBottom = bottom.with(Properties.WATERLOGGED,true);
+        var wetTop = wetBottom.with(Properties.SLAB_TYPE,SlabType.TOP);
+        long[] start = {-1};
+        c.runAtEveryTick(() -> {
+            try {
+                world.resetIdleTimeout();
+                c.assertTrue(c.getTick()<395,"waiting for the loaded slab fixture");
+                if (start[0]<0) {
+                    if (!chunks.entityTicking(dry,retained,slab,carved)) return;
+                    for (var at : java.util.List.of(dry,retained,slab,carved)) {
+                        world.setBlockState(at.down(),Blocks.BEDROCK.getDefaultState(),2);
+                        for (var side : Direction.Type.HORIZONTAL)
+                            world.setBlockState(at.offset(side),Blocks.BEDROCK.getDefaultState(),2);
+                        if (!at.equals(carved)) world.setBlockState(at,brick,2);
+                        world.setBlockState(at.up(),brick,2);
+                    }
+                    world.setBlockState(slab,wetTop,2);
+                    world.setBlockState(retained,wetTop,2);
+                    var initial = new CellSnapshot(0x00ff_ffff_ffff_ffffL,9,90);
+                    c.assertTrue(CarvedBlock.restoreRigid(world,carved,brick,initial),"real partial bearing");
+                    world.setBlockState(carved,CarvedBlock.withFluid(world.getBlockState(carved),
+                            Blocks.WATER.getDefaultState().getFluidState()),2);
+                    start[0] = world.getTime();
+                    return;
+                }
+                long elapsed = world.getTime()-start[0];
+                if (elapsed==6) {
+                    c.assertTrue(BodySpatialIndex.query(world,area).isEmpty()
+                            && world.getBlockState(slab.up())==brick && world.getBlockState(carved.up())==brick,
+                            "waterlogged upper face and the last eight patches initially hold both loads");
+                    world.setBlockState(slab,wetBottom,2);
+                    world.setBlockState(dry,bottom,2);
+                    var edge = (CarvedBlockEntity)world.getBlockEntity(carved);
+                    c.assertTrue(edge!=null && !edge.transferableRigid()
+                            && edge.submit(new EditRequest(91,9,0x00ff_0000_0000_0000L,0)),
+                            "take away the final bearing patches without draining the carrier");
+                }
+                if (elapsed<18) return;
+                var bodies = BodySpatialIndex.query(world,area).stream().filter(BlockBodyEntity::physicsGravity).toList();
+                c.assertTrue(bodies.size()==3 && bodies.stream().allMatch(body ->
+                        body.cells().size()==1 && body.cells().getFirst().state()==brick),
+                        "only the three disconnected bricks transfer once, bodies="+bodies.size());
+                for (var at : java.util.List.of(dry,slab,carved)) {
+                    c.assertTrue(world.getBlockState(at.up()).isAir() && bodies.stream().anyMatch(body ->
+                            Math.abs(body.physicsCentre().x-(at.getX()+.5))<.5 && body.physicsCentre().y<at.getY()+1.4),
+                            "the load falls into the actual gap above "+at);
+                }
+                c.assertTrue(world.getBlockState(dry)==bottom && world.getBlockState(slab)==wetBottom
+                        && world.getBlockState(retained)==wetTop && world.getBlockState(retained.up())==brick
+                        && world.getBlockEntity(carved) instanceof CarvedBlockEntity piece
+                        && piece.mask()==0xffff_ffff_ffffL && !piece.transferableRigid()
+                        && world.getFluidState(carved).isStill() && world.getFluidState(slab).isStill(),
+                        "all supports, water and the uncut top-supported control remain in the world");
+                System.out.println("SUPPORT_WET_CONTACT_PASS bodies=3 retained=1 wetMask=48/64");
+                bodies.forEach(BlockBodyEntity::discard);
+                chunks.close();
+                c.complete();
+            } catch (Throwable failure) {
+                for (var body : BodySpatialIndex.query(world,area)) body.discard();
+                chunks.close();
+                throw failure;
+            }
         });
     }
 

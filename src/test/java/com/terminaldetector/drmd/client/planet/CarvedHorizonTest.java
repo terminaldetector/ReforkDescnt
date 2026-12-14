@@ -59,6 +59,58 @@ class CarvedHorizonTest {
         assertEquals(2, mesh(true).quads);
     }
 
+    @Test void measuredRoofSurvivesCornerSmoothingThenFallsWithTheBuilding() {
+        long key=SectionKey.of(0,0,0);
+        var tile = new SurfaceSection();
+        for (int z=0;z<3;z++) for (int x=0;x<3;x++) tile.set(x,z,64,MATERIAL);
+        tile.set(1,1,161,0x665544,1,0L);
+        state.acceptSection(key,tile.toBytes());
+        var tower=mesh(true);
+        assertEquals(12,tower.quads,"one measured roof needs three extra faces");
+        assertEquals(160.75,vertex(tower,24,24));
+        assertEquals(88.1875,vertex(tower,16,16));
+        assertEquals(88.1875,vertex(tower,16,24),"the boundary stays on the adjacent edge");
+        assertEquals(0x665544,colourAt(tower,16,16));
+
+        tile.set(1,1,85,0x224488,2,0L);
+        state.acceptSection(key,tile.toBytes());
+        var broken=PlanetSurfaceMesh.build(17,0,EYE,0,0,350,Set.of(),List.of(),true,tower,new long[]{key});
+        assertEquals(84.5,vertex(broken,24,24));
+        assertEquals(0x224488,colourAt(broken,16,16));
+        assertArrayEquals(mesh(true).positions,broken.positions);
+
+        tile.set(1,1,64,MATERIAL);
+        state.acceptSection(key,tile.toBytes());
+        var cleared=PlanetSurfaceMesh.build(17,0,EYE,0,0,350,Set.of(),List.of(),true,broken,new long[]{key});
+        assertEquals(9,cleared.quads);
+        assertArrayEquals(mesh(true).positions,cleared.positions);
+    }
+
+    @Test void aSignedCoarsePeakIsRetainedWithoutPromotingItIntoUnknownFineCells() {
+        var ring=mesh(true).patches.stream().filter(p -> p.pitch()==32).findFirst().orElseThrow();
+        int x=ring.inner().minX()-64;
+        int u=SectionKey.cellInSection(x,1);
+        var tile = new SurfaceSection();
+        for (int v=0;v<3;v++) for (int a=u-1;a<=u+1;a++) tile.set(a,v,70,MATERIAL);
+        tile.set(u,1,190,0x339944);
+        state.acceptSection(SectionKey.of(1,SectionKey.sectionOf(x,1),0),tile.toBytes());
+        var coarse=mesh(true);
+        assertEquals(190,vertex(coarse,x+16,48));
+        assertEquals(100,vertex(coarse,x,32));
+        assertEquals(SurfaceSection.NO_HEIGHT,state.observedHeight(x+16,48,0));
+
+        // One measured child is enough to pin the same roof in the parent,
+        // without inventing samples in the other three quadrants.
+        var fine=new SurfaceSection();
+        fine.set(SectionKey.cellInSection(x+16,0),2,190,0x339944);
+        state.acceptSection(SectionKey.of(0,SectionKey.sectionOf(x+16,0),0),fine.toBytes());
+        tile.set(u-1,0,71,MATERIAL);
+        state.acceptSection(SectionKey.of(1,SectionKey.sectionOf(x,1),0),tile.toBytes());
+        var pinned=mesh(true);
+        assertEquals(190,vertex(pinned,x+24,40));
+        assertEquals(SurfaceSection.NO_HEIGHT,state.observedHeight(x+8,40,0));
+    }
+
     @Test void aFlatExcavationKeepsItsFloorWhenAllFourRimCornersAreHigher() {
         var tile = new SurfaceSection();
         for (int z=0;z<3;z++) for (int x=0;x<3;x++) tile.set(x,z,80,MATERIAL);

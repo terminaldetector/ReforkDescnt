@@ -177,14 +177,14 @@ public final class BlastStructuralCollapse {
         private final Map<BlockState,List<Box>> shapes=new HashMap<>();
         // The full-cell path shares one sentinel. Split a cut once per observation, not per seam.
         private static final CellSnapshot[] WHOLE = { null };
-        private record Cut(CellSnapshot shape, BlockState material, CellSnapshot[] parts) {
-            static Cut of(CellSnapshot shape, BlockState material) {
+        private record Cut(CellSnapshot shape, BlockState material, CellSnapshot[] parts, boolean movable) {
+            static Cut of(CellSnapshot shape, BlockState material, boolean movable) {
                 var masks = MaskIslands.components(shape.mask());
                 var parts = new CellSnapshot[masks.length];
                 for (int i = 0; i < masks.length; i++)
                     parts[i] = masks[i] == shape.mask() ? shape
                             : new CellSnapshot(masks[i], shape.revision(), shape.lastOperation());
-                return new Cut(shape, material, parts);
+                return new Cut(shape, material, parts, movable);
             }
         }
         private final Map<BlockPos,Cut> cuts = new HashMap<>();
@@ -202,14 +202,26 @@ public final class BlastStructuralCollapse {
             return cell != null && BlockBodyEntity.supportsCarved(cell);
         }
 
+        /** Water makes a rigid cut immovable, but does not fill any bearing
+         * patch. Unknown and curved carriers have no trustworthy lattice here. */
+        static boolean rigidSupport(CarvedBlockEntity cell) {
+            return cell != null && cell.authoredRigid() && !cell.organic() && !cell.thermalReadOnly()
+                    && cell.thermal() == null && CarvedBlock.rigidMaterial(cell.source())
+                    && cell.mask() != 0 && cell.mask() != -1L;
+        }
+
+        static boolean rigidSupport(ServerWorld world, BlockPos pos) {
+            return rigidSupport(loaded(world,pos));
+        }
+
         /** A missing block entity is unknown even when the block palette is available.
          * Unsupported geometry remains a static anchor. Never retain a world or BE in a job. */
         boolean observe(ServerWorld world, BlockPos pos, BlockState state) {
             if (!(state.getBlock() instanceof CarvedBlock)) return true;
             var cell = loaded(world, pos);
             if (cell == null || cell.getCachedState() != state) return false;
-            if (BlockBodyEntity.supportsCarved(cell))
-                cuts.put(pos.toImmutable(), Cut.of(cell.geometry(), cell.source()));
+            if (rigidSupport(cell))
+                cuts.put(pos.toImmutable(), Cut.of(cell.geometry(), cell.source(), BlockBodyEntity.supportsCarved(cell)));
             return true;
         }
 
@@ -229,14 +241,17 @@ public final class BlastStructuralCollapse {
         }
 
         boolean movable(BlockPos pos, BlockState state) {
-            return state.getBlock() instanceof CarvedBlock ? cuts.containsKey(pos) : inert(state);
+            if (!(state.getBlock() instanceof CarvedBlock)) return inert(state);
+            var cut = cuts.get(pos);
+            return cut != null && cut.movable();
         }
 
         boolean current(ServerWorld world) {
             for (var e : cuts.entrySet()) {
                 var cell = loaded(world, e.getKey());
-                if (cell == null || cell.geometry() != e.getValue().shape()
-                        || !BlockBodyEntity.supportsCarved(cell)) return false;
+                var cut = e.getValue();
+                if (!rigidSupport(cell) || cell.geometry() != cut.shape() || cell.source() != cut.material()
+                        || BlockBodyEntity.supportsCarved(cell) != cut.movable()) return false;
             }
             return true;
         }
@@ -265,7 +280,7 @@ public final class BlastStructuralCollapse {
             if (patches == 0) return false;
             boolean same = material.getBlock() == OrganicMaterials.materialSource(other).getBlock();
             var profile = CarvedBlock.materialProfile(material);
-            if (!partialMaterial(other)) return MasonryContact.holds(Integer.bitCount(patches)/16.0, 1, profile, same);
+            if (!StructuralMaterials.shapedSupport(other)) return MasonryContact.holds(Integer.bitCount(patches)/16.0, 1, profile, same);
             double area = 0, footprint = 0;
             for (Box box : shape(other)) {
                 // Only rectangles whose normal extent reaches the shared plane can carry load.
@@ -281,7 +296,7 @@ public final class BlastStructuralCollapse {
         }
 
         boolean touching(BlockState first,BlockState second,int dx,int dy,int dz) {
-            if(!partialMaterial(first)&&!partialMaterial(second))return true;
+            if(!StructuralMaterials.shapedSupport(first)&&!StructuralMaterials.shapedSupport(second))return true;
             for(var a:shape(first))for(var b:shape(second)) {
                 double x=overlap(a.minX,a.maxX,b.minX+dx,b.maxX+dx);
                 double y=overlap(a.minY,a.maxY,b.minY+dy,b.maxY+dy);
@@ -293,7 +308,7 @@ public final class BlastStructuralCollapse {
             return false;
         }
         private List<Box> shape(BlockState state) {
-            return partialMaterial(state)?shapes.computeIfAbsent(state,s->StructuralMaterials.shape(s).getBoundingBoxes()):FULL;
+            return StructuralMaterials.shapedSupport(state)?shapes.computeIfAbsent(state,s->StructuralMaterials.shape(s).getBoundingBoxes()):FULL;
         }
         private static double overlap(double a0,double a1,double b0,double b1) {
             return Math.min(a1,b1)-Math.max(a0,b0);

@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.mixin;
 
+import com.terminaldetector.drmd.world.contraption.boarding.LivingBodyContactSystem;
 import com.terminaldetector.drmd.world.gravity.LocalSurfaceNavigation;
 import com.terminaldetector.drmd.world.gravity.LocalSurfaceMotion;
 import net.minecraft.entity.Entity;
@@ -21,7 +22,9 @@ public abstract class LocalSurfaceInputMixin {
     @Shadow protected abstract float getVelocityMultiplier();
     @Redirect(method="updateVelocity",at=@At(value="INVOKE",target="Lnet/minecraft/entity/Entity;movementInputToVelocity(Lnet/minecraft/util/math/Vec3d;FF)Lnet/minecraft/util/math/Vec3d;"))
     private Vec3d localAcceleration(Vec3d input,float speed,float yaw) {
-        return LocalSurfaceNavigation.input((Entity)(Object)this,movementInputToVelocity(input,speed,yaw));
+        var actor=(Entity)(Object)this;
+        var delta=LocalSurfaceNavigation.input(actor,movementInputToVelocity(input,speed,yaw));
+        return actor instanceof LivingEntity living ? LivingBodyContactSystem.steer(living,delta) : delta;
     }
     @Inject(method="getVelocityAffectingPos",at=@At("HEAD"),cancellable=true)
     private void actualSupportMaterial(CallbackInfoReturnable<BlockPos> ci){

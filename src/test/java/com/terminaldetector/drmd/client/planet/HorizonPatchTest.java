@@ -36,6 +36,14 @@ class HorizonPatchTest {
         } finally { state.clear(); }
     }
 
+    @Test void aChangedBudgetCanRestoreDetailSkippedAfterACompactPeak() {
+        var bounds = new HorizonGrid.Bounds(-128,-128,128,128);
+        var patch = new HorizonPatch(bounds,null,16,32,0,5,3,5,new HorizonPageBounds[0]);
+        assertTrue(patch.reusable(bounds,null,16,32,8,new long[0]));
+        assertFalse(patch.reusable(bounds,null,16,32,11,new long[0]),
+                "three returned faces allow the full eight-face refinement after the peak");
+    }
+
     @Test void pageBoundsRespectRingOffsetAndPartialTailDuringCameraDrift() {
         int tail = HorizonPageBounds.PAGE_QUADS + 1;
         var vertices = new float[(tail + 1) * 12];

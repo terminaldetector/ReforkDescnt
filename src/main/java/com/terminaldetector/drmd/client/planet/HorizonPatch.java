@@ -13,7 +13,9 @@ record HorizonPatch(HorizonGrid.Bounds outer, HorizonGrid.Bounds inner, int pitc
                      int budget, long[] changed) {
         if (!outer.equals(bounds) || !java.util.Objects.equals(inner, hole)
                 || pitch != cell || nextPitch != outside || budget < detailUsed
-                || (remaining == 0 && budget != detailUsed)) return false;
+                // A previous pass may have skipped a nine-face patch but still
+                // fitted a cheaper peak. Revisit that decision if headroom changed.
+                || (remaining < SurveyPatch.DETAIL_COST && budget != detailUsed + remaining)) return false;
         for (long key : changed) if (affected(key)) return false;
         return true;
     }

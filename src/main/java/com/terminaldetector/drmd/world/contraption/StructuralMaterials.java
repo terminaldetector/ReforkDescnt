@@ -76,6 +76,15 @@ final class StructuralMaterials {
                 || state.isOf(Blocks.SOUL_SOIL) || state.isOf(Blocks.SNOW_BLOCK);
     }
 
+    /** A stationary waterlogged slab or iron hatch can support a load only
+     * where its solid actually meets it. Keep eligibility for material transfer
+     * independent: fluid, machines and unsupported mechanisms stay in the world. */
+    static boolean shapedSupport(BlockState state) {
+        var block = state.getBlock();
+        return !state.hasBlockEntity() && !(block instanceof BlockEntityProvider)
+                && (block instanceof DoorBlock || block instanceof TrapdoorBlock || authoredPartial(state));
+    }
+
     static boolean authoredPartial(BlockState state) {
         // Existing ship saves may contain custom tagged forms that do not subclass vanilla stairs.
         return partial(state) || state.isIn(BlockTags.SLABS) || state.isIn(BlockTags.STAIRS)

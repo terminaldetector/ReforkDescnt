@@ -25,7 +25,7 @@ import java.util.UUID;
 import java.util.WeakHashMap;
 
 /** Native dry upright ground travel, followed by existing material contacts.
- * AI, jump and native acceleration run as usual. A hull field replaces only post-move gravity.
+ * Native AI supplies steering and jump strength. A hull field sets their basis and post-move gravity.
  * Riders, fluids and active local fields retain their original movement owner.
  * Like existing hull/player/item contact, this core collision path remains active in STANDARD;
  * PhysicsProfile controls optional destruction/conversion, not already existing hull material. */
@@ -34,13 +34,15 @@ public final class LivingBodyContactSystem {
     private static final double REACH = 4 + 512 * .05;
     private static final Map<ServerWorld, Map<UUID, Pending>> PENDING = new WeakHashMap<>();
     private static final Map<ServerWorld, Map<UUID, Support>> SUPPORTS = new WeakHashMap<>();
-    private record Support(WeakReference<LivingEntity> actor, long tick, Vec3d surfaceVelocity, int deck, int field) {}
+    private record Support(WeakReference<LivingEntity> actor, long tick, Vec3d position, DeckMotor motor,
+                           int deck, int field) {}
     private static final class Pending {
         final WeakReference<LivingEntity> actor;
         final long tick;
         final Vec3d start, moving, previousSurface;
         final double drag, gravity;
         final int deck, field;
+        final Quat frame;
         Vec3d nativeEnd;
         Pending(LivingEntity actor, Vec3d moving, double drag, Support support) {
             this.actor = new WeakReference<>(actor); tick = actor.getWorld().getTime();
@@ -48,7 +50,8 @@ public final class LivingBodyContactSystem {
             gravity = actor.getFinalGravity();
             deck = support == null ? -1 : support.deck;
             field = support == null ? -1 : support.field;
-            previousSurface = support == null ? Vec3d.ZERO : support.surfaceVelocity;
+            previousSurface = support == null ? Vec3d.ZERO : support.motor.carrier();
+            frame = support == null ? Quat.IDENTITY : support.motor.frame();
         }
     }
     private LivingBodyContactSystem() {}
@@ -73,6 +76,45 @@ public final class LivingBodyContactSystem {
             && Double.isFinite(actor.getVelocity().lengthSquared()) && actor.getVelocity().lengthSquared() <= 64
             && actor.getWidth() > 0 && actor.getWidth() <= width && actor.getHeight() > 0 && actor.getHeight() <= height;
     }
+    private static Support previous(ServerWorld world, LivingEntity actor) {
+        var supports=SUPPORTS.get(world);
+        var support=supports==null?null:supports.get(actor.getUuid());
+        return support!=null && support.actor.get()==actor && support.tick==world.getTime()-1
+                && support.position.squaredDistanceTo(actor.getPos())<1e-10 ? support : null;
+    }
+
+    /** Motion at time zero is the same physical pose on either side of the
+     * hull's tick. Reject a switched-off field or an edit that removed a deck. */
+    private static DeckMotor motor(LivingEntity actor, boolean jump) {
+        if (!(actor instanceof net.minecraft.entity.mob.MobEntity) || !(actor.getWorld() instanceof ServerWorld world)
+                || !world.getServer().isOnThread()) return null;
+        var last=previous(world,actor);
+        if (last==null || (jump ? last.deck<0 || !actor.isOnGround() : last.field<0) || !eligible(actor)) return null;
+        if (last.field>=0) {
+            var field=BodySpatialIndex.find(world,last.field).orElse(null);
+            if (field==null) return null;
+            var motion=field.boardingMotion();
+            if (motion.gravity(BoardingSystem.pure(actor.getBoundingBox().getCenter()),0).isEmpty()
+                    || motion.gravityUp(0).dot(PassengerFrame.up(last.motor.frame()))<.99999) return null;
+        }
+        if (!jump) return last.motor;
+        var deck=BodySpatialIndex.find(world,last.deck).orElse(null);
+        if (deck==null) return null;
+        var box=DynamicBodyAttachment.box(BoardingSystem.pure(actor.getPos()),actor.getWidth(),actor.getHeight());
+        var up=PassengerFrame.up(last.motor.frame());
+        for (var hit:deck.boardingMotion().query(0).contacts(box,.01))
+            if (hit.penetration()<=.2 && hit.normal().dot(up)>.6) return last.motor;
+        return null;
+    }
+
+    public static DeckMotor jumpMotor(LivingEntity actor) {return motor(actor,true);}
+
+    public static Vec3d steer(LivingEntity actor,Vec3d input) {
+        if (input.lengthSquared()==0) return input;
+        var motor=motor(actor,false);
+        return motor==null ? input : motor.input(input);
+    }
+
     private static List<BlockBodyEntity> nearby(LivingEntity actor, Vec3d delta) {
         return BodySpatialIndex.querySwept(actor.getWorld(), actor.getBoundingBox(), delta, REACH);
     }
@@ -94,9 +136,7 @@ public final class LivingBodyContactSystem {
         if (!(actor.getWorld() instanceof ServerWorld world) || !(actor instanceof net.minecraft.entity.mob.MobEntity)
             || !world.getServer().isOnThread() || !Double.isFinite(delta.lengthSquared()) || delta.lengthSquared()>64) return false;
         var bodies=nearby(actor,delta);
-        var supports=SUPPORTS.get(world);
-        var support=supports==null?null:supports.get(actor.getUuid());
-        if(support!=null&&(support.actor.get()!=actor||support.tick!=world.getTime()-1))support=null;
+        var support=previous(world,actor);
         if((bodies.isEmpty()&&support==null)||bodies.size()>MAX_BODIES||!eligible(actor))return false;
         var pending=PENDING.get(world);
         if(pending!=null&&(pending.size()>=MAX_ACTORS||pending.containsKey(actor.getUuid())))return false;
@@ -185,8 +225,10 @@ public final class LivingBodyContactSystem {
             if (after.grounded()) actor.fallDistance=0;
             if ((after.grounded() || contact.field()!=null) && supports.size()<MAX_ACTORS) {
                 Vec3d carrier=after.grounded()?BoardingSystem.mc(contact.carrier().scaled(.05)):Vec3d.ZERO;
-                supports.put(actor.getUuid(),new Support(new WeakReference<>(actor),world.getTime(),
-                        carrier,after.support(),after.gravityOwner()));
+                var frame=contact.field()==null ? Quat.IDENTITY
+                        : DeckMotor.align(p.field==after.gravityOwner()?p.frame:Quat.IDENTITY,contact.field().gravityUp(1));
+                supports.put(actor.getUuid(),new Support(new WeakReference<>(actor),world.getTime(),actor.getPos(),
+                        new DeckMotor(frame,carrier),after.support(),after.gravityOwner()));
             }
             actor.velocityModified = true; actor.velocityDirty = true;
         }

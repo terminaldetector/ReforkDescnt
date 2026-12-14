@@ -105,6 +105,37 @@ public final class LivingBodyContactGameTests {
         });
     }
 
+    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "living-body-wall-jump", tickLimit = 180)
+    public void nativeJumpLeavesAndReturnsToTheMovingWall(TestContext c) {
+        var f=new Fixture(c,512,true,true);
+        f.wall=true;
+        f.drive(r -> {
+            c.assertTrue(r.samples<60,"native jump and return are bounded: "+r.state());
+            if (!r.jumpRequested) {
+                if (r.contactSamples<6 || !r.cow.isOnGround()) return;
+                r.jumpRequested=true;
+                r.jumpAge=r.cow.age;
+                r.departureVelocity=r.cow.getVelocity();
+                r.cow.getJumpControl().setActive();
+                return;
+            }
+            int elapsed=r.cow.age-r.jumpAge;
+            if (elapsed==1) {
+                var v=r.cow.getVelocity();
+                c.assertTrue(!r.cow.isOnGround() && !r.supported() && v.x<-.3
+                        && Math.abs(v.y-r.departureVelocity.y)<.04 && Math.abs(v.z-r.departureVelocity.z)<.02,
+                        "native jump replaces only local normal speed and retains the deck's tangent once: "+r.state());
+            }
+            if (elapsed==7) c.assertTrue(r.body.worldToLocal(r.cow.getPos()).y>2.6,
+                    "normal drag preserves a real airborne arc away from the wall: "+r.state());
+            if (elapsed<8 || !r.cow.isOnGround()) return;
+            c.assertTrue(elapsed>=15 && r.supported() && r.cow.fallDistance==0 && r.maximumStep<.65,
+                    "the same live sideways deck receives the returning cow: "+r.state());
+            System.out.println("LIVING_WALL_JUMP_PASS returnTicks="+elapsed+" maxStep="+r.maximumStep);
+            r.complete();
+        });
+    }
+
     private static final class Fixture implements AutoCloseable {
         final TestContext c;
         final ServerWorld world;

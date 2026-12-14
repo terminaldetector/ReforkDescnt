@@ -102,7 +102,9 @@ public final class DynamicBodyAttachment {
         var deck=bearing(bodies,1,raw.feet,raw.frame,raw.velocity,ZERO,width,height,state.support,surfaceUp,middle);
         Vec3 carrier=deck==null?departure:deck.body.surfaceVelocity(deck.point,1);
         Vec3 relative=raw.velocity.minus(carrier);
-        Vec3 damped=new Vec3(relative.x()*drag.x(),relative.y()*drag.y(),relative.z()*drag.z());
+        Vec3 damped=field!=null && drag.x()==drag.z() && drag.x()!=drag.y()
+                ? DeckMotor.damp(relative,surfaceUp,drag.x(),drag.y())
+                : new Vec3(relative.x()*drag.x(),relative.y()*drag.y(),relative.z()*drag.z());
         var result=new State(raw.feet,carrier.plus(damped),deck!=null,deck==null?-1:deck.body.id,
                 raw.frame,field==null?-1:field.id);
         return new NativeContact(result,carrier,field);

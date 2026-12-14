@@ -167,7 +167,7 @@ final class EarthObservationMesh {
             // Averaging only the four rim vertices would fill most of that crater back in.
             float lowRim = Math.min(Math.min(nw,ne), Math.min(sw,se));
             float depth = lowRim - (heights[index] + SurfaceRelief.mean(relief));
-            if (relief == 0 && depth < .25f) {
+            if (relief == 0 && depth < .25f && !SurveyPatch.summit(heights[index],nw,ne,se,sw,CELL_SIZE)) {
                 consumer.accept(x, z, CELL_SIZE, CELL_SIZE, rgb, nw, sw, se, ne);
                 return;
             }
@@ -187,13 +187,13 @@ final class EarthObservationMesh {
                 return;
             }
             int half = CELL_SIZE / 2;
-            float n = (nw + ne) * .5f, s = (sw + se) * .5f;
-            float w = (nw + sw) * .5f, e = (ne + se) * .5f;
-            float middle = heights[index];
-            consumer.accept(x, z, half, half, SurfaceRelief.shade(rgb, walls + SurfaceRelief.units(relief, 0)), nw, w, middle, n);
-            consumer.accept(x + half, z, half, half, SurfaceRelief.shade(rgb, walls + SurfaceRelief.units(relief, 1)), n, middle, e, ne);
-            consumer.accept(x, z + half, half, half, SurfaceRelief.shade(rgb, walls + SurfaceRelief.units(relief, 2)), w, sw, s, middle);
-            consumer.accept(x + half, z + half, half, half, SurfaceRelief.shade(rgb, walls + SurfaceRelief.units(relief, 3)), middle, s, se, e);
+            SurveyPatch.fan(patch,nw,ne,se,sw,heights[index]);
+            for (int row=0;row<2;row++) for (int col=0;col<2;col++) {
+                int i=row*3+col;
+                int tint=SurfaceRelief.shade(rgb,walls+SurfaceRelief.units(relief,row*2+col));
+                consumer.accept(x+col*half,z+row*half,half,half,tint,
+                        (float)patch[i],(float)patch[i+3],(float)patch[i+4],(float)patch[i+1]);
+            }
         });
     }
 
