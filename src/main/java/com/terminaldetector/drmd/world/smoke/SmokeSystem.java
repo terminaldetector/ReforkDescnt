@@ -7,6 +7,7 @@ import net.minecraft.util.math.Vec3d;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -126,12 +127,16 @@ public final class SmokeSystem {
         private final Cloud[] cover = new Cloud[MAX_PLUMES + MAX_PUFFS];
         private boolean coverDirty;
         private int coverCount;
+        private static final int INDEX_AFTER = 8;
+        private static final int INDEX_MIN = 24;
+        private int sightQueries;
+        private final SightIntervals[] intervals = new SightIntervals[(cover.length + 63) / 64];
         private double minX, minY, minZ, maxX, maxY, maxZ;
 
         void emit(long tick, Vec3d position, Source source, float radius, float density, int lifetime, Vec3d drift) {
             if (tick != budgetTick) {
                 budgetTick = tick;
-                java.util.Arrays.fill(freshDecorations, 0, decorationCount, null);
+                Arrays.fill(freshDecorations, 0, decorationCount, null);
                 plumeBirths = puffBirths = decorationCount = 0;
             }
             boolean plume = source == Source.TNT || source == Source.REACTOR || source == Source.VOLCANO;
@@ -208,7 +213,7 @@ public final class SmokeSystem {
         boolean obscures(Vec3d from, Vec3d to) {
             if (size() == 0) return false;
             if (coverDirty) {
-                coverCount = 0;
+                coverCount = sightQueries = 0;
                 minX = minY = minZ = Double.POSITIVE_INFINITY;
                 maxX = maxY = maxZ = Double.NEGATIVE_INFINITY;
                 indexCover(plumes);
@@ -224,33 +229,104 @@ public final class SmokeSystem {
             double dz = to.z - from.z;
             double distanceSquared = dx * dx + dy * dy + dz * dz;
             if (distanceSquared <= CONTACT_RANGE_SQUARED || !Double.isFinite(distanceSquared)) return false;
+            // With just a few observers, the compact list is cheaper. Build at most
+            // once between cover changes, and only for queries reaching this envelope.
+            if (coverCount >= INDEX_MIN && sightQueries < INDEX_AFTER && ++sightQueries == INDEX_AFTER) {
+                for (int base = 0; base < coverCount; base += 64) {
+                    int word = base >>> 6;
+                    if (intervals[word] == null) intervals[word] = new SightIntervals();
+                    intervals[word].build(cover, base, Math.min(base + 64, coverCount),
+                            minX, minY, minZ, maxX, maxY, maxZ);
+                }
+            }
             double length = Math.sqrt(distanceSquared);
             double ux = dx / length;
             double uy = dy / length;
             double uz = dz / length;
             double depth = 0;
-            for (int i = 0; i < coverCount; i++) {
-                var cloud = cover[i];
-                double radius = cloud.radius;
-                if (radius <= 0) continue;
-                double x = cloud.x - from.x;
-                double y = cloud.y - from.y;
-                double z = cloud.z - from.z;
-                double along = x * ux + y * uy + z * uz;
-                if (along <= -radius || along >= length + radius) continue;
-                double lateralX = x - along * ux;
-                double lateralY = y - along * uy;
-                double lateralZ = z - along * uz;
-                double radiusSquared = radius * radius;
-                double lateralSquared = lateralX * lateralX + lateralY * lateralY + lateralZ * lateralZ;
-                if (lateralSquared >= radiusSquared) continue;
-                double halfChord = Math.sqrt(radiusSquared - lateralSquared);
-                double chord = Math.min(length, along + halfChord) - Math.max(0, along - halfChord);
-                if (chord <= 0) continue;
-                depth += cloud.effectiveDensity() * (chord / (2 * radius)) * (1 - lateralSquared / radiusSquared);
-                if (depth >= CONCEALMENT_THRESHOLD) return true;
+            for (int base = 0; base < coverCount; base += 64) {
+                long candidates = sightQueries == INDEX_AFTER
+                        ? intervals[base >>> 6].query(from, to)
+                        : -1L >>> (64 - Math.min(64, coverCount - base));
+                // Ascending bits preserve the original order of optical depth additions.
+                for (; candidates != 0; candidates &= candidates - 1) {
+                    int i = base + Long.numberOfTrailingZeros(candidates);
+                    var cloud = cover[i];
+                    double radius = cloud.radius;
+                    if (radius <= 0) continue;
+                    double x = cloud.x - from.x;
+                    double y = cloud.y - from.y;
+                    double z = cloud.z - from.z;
+                    double along = x * ux + y * uy + z * uz;
+                    if (along <= -radius || along >= length + radius) continue;
+                    double lateralX = x - along * ux;
+                    double lateralY = y - along * uy;
+                    double lateralZ = z - along * uz;
+                    double radiusSquared = radius * radius;
+                    double lateralSquared = lateralX * lateralX + lateralY * lateralY + lateralZ * lateralZ;
+                    if (lateralSquared >= radiusSquared) continue;
+                    double halfChord = Math.sqrt(radiusSquared - lateralSquared);
+                    double chord = Math.min(length, along + halfChord) - Math.max(0, along - halfChord);
+                    if (chord <= 0) continue;
+                    depth += cloud.effectiveDensity() * (chord / (2 * radius)) * (1 - lateralSquared / radiusSquared);
+                    if (depth >= CONCEALMENT_THRESHOLD) return true;
+                }
             }
             return false;
+        }
+
+        /** Three inclusive projections, one bit per cloud. A start before the
+         * ray's upper bin and an end after its lower bin are both necessary.
+         * Bin edges can only add candidates. The chord test still decides cover. */
+        private static final class SightIntervals {
+            private static final int BINS = 16;
+            private final long[] starts = new long[3 * BINS], ends = new long[3 * BINS];
+            private double x, y, z, sx, sy, sz;
+
+            private static int bin(double value, double origin, double scale) {
+                return Math.clamp((int)((value - origin) * scale), 0, BINS - 1);
+            }
+
+            private void insert(int offset, double centre, double radius, double origin, double scale, long bit) {
+                starts[offset + bin(centre - radius, origin, scale)] |= bit;
+                ends[offset + bin(centre + radius, origin, scale)] |= bit;
+            }
+
+            void build(Cloud[] clouds, int base, int limit, double minX, double minY, double minZ,
+                       double maxX, double maxY, double maxZ) {
+                Arrays.fill(starts, 0);
+                Arrays.fill(ends, 0);
+                x = minX; y = minY; z = minZ;
+                sx = BINS / Math.max(.001, maxX - x);
+                sy = BINS / Math.max(.001, maxY - y);
+                sz = BINS / Math.max(.001, maxZ - z);
+                for (int i = base; i < limit; i++) {
+                    var cloud = clouds[i];
+                    double r = cloud.radius;
+                    if (r <= 0) continue;
+                    long bit = 1L << (i - base);
+                    insert(0, cloud.x, r, x, sx, bit);
+                    insert(BINS, cloud.y, r, y, sy, bit);
+                    insert(2 * BINS, cloud.z, r, z, sz, bit);
+                }
+                for (int axis = 0; axis < 3 * BINS; axis += BINS) {
+                    for (int j = 1; j < BINS; j++) {
+                        starts[axis + j] |= starts[axis + j - 1];
+                        ends[axis + BINS - 1 - j] |= ends[axis + BINS - j];
+                    }
+                }
+            }
+
+            private long overlap(int offset, double a, double b, double origin, double scale) {
+                return starts[offset + bin(Math.max(a, b), origin, scale)]
+                        & ends[offset + bin(Math.min(a, b), origin, scale)];
+            }
+
+            long query(Vec3d a, Vec3d b) {
+                return overlap(0, a.x, b.x, x, sx)
+                        & overlap(BINS, a.y, b.y, y, sy)
+                        & overlap(2 * BINS, a.z, b.z, z, sz);
+            }
         }
 
         List<Sample> visible(Vec3d viewer) {

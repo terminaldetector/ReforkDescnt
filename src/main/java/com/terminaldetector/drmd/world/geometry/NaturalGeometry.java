@@ -73,6 +73,13 @@ public final class NaturalGeometry {
             case X -> HybridMesh.LogAxis.X;case Y -> HybridMesh.LogAxis.Y;case Z -> HybridMesh.LogAxis.Z;
         };
     }
+    /** Restrict the fluid shortcut to known terrain blocks. Trees, waterlogged
+     * cuts, moving machinery and third-party occlusion rules keep their providers. */
+    public static VoxelShape fluidBoundary(BlockState state, BlockView world, BlockPos pos) {
+        if (!GROUND.contains(state.getBlock()) || !usesLiveShape(state,world)) return null;
+        return BoundedHybridShape.fluidBoundary(HybridTerrain.snapshot(world,pos,new HybridTerrain.Data(state,-1L,true)));
+    }
+
     public static VoxelShape shape(BlockState state,BlockView world,BlockPos pos) {
         var key=HybridTerrain.snapshot(world,pos,new HybridTerrain.Data(state,-1L,true));
         return shape(key);

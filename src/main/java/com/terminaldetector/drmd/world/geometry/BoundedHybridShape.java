@@ -25,6 +25,17 @@ public final class BoundedHybridShape extends ArrayVoxelShape {
         return SHAPES.getUnchecked(neighbourhood);
     }
 
+    // Only for the two vanilla fluid face predicates. In 1.21.1 they require
+    // an extremum exactly on the unit boundary AND sample the outermost grid
+    // slice. The padded raster spans [-.5,1.5], so an occupied outer slice
+    // would itself put that extremum outside the unit block. Only the canonical
+    // full cube passes. Never substitute this result for a physics or ray query.
+    public static VoxelShape fluidBoundary(HybridMesh.Neighbourhood neighbourhood) {
+        var existing = SHAPES.getIfPresent(neighbourhood);
+        if (existing != null) return existing;
+        return new HybridMesh(neighbourhood).unwarpedFullCube() ? VoxelShapes.fullCube() : VoxelShapes.empty();
+    }
+
     private static final int MAX_CACHED_BOXES = 512;
     private static final byte[] DIRECT_DECOMPOSITION = new byte[0];
     private volatile byte[] boardingBoxes;

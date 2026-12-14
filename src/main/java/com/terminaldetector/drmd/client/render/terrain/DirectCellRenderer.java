@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.client.render.terrain;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.client.compat.OptiFineBridge;
 import com.terminaldetector.drmd.client.config.DescentConfig;
@@ -28,8 +29,7 @@ import org.joml.Matrix4fc;
 
 /** A cell has one owner for the entire lifetime of a chunk mesh. Only the BER switches by distance. */
 final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity> {
-    // Inward winding: rasterize the exit point, even when the eye is inside a cavity.
-    private static final int[] EXIT = {0,1,3,2, 4,6,7,5, 0,4,5,1, 2,3,7,6, 0,2,6,4, 1,5,7,3};
+    private final CellView view = new CellView();
     private static volatile boolean enabled;
     private static boolean atlasFailed, fallbackReported, directFrame;
 
@@ -65,9 +65,12 @@ final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity>
                 && state.getFluidState().isEmpty();
     }
 
+    private static boolean ordinaryView(Matrix4fc pose) {
+        return directFrame && CellLayer.ready() && !OffscreenWorldView.busy() && !OptiFineBridge.shadowPass()
+                && (pose.properties() & Matrix4fc.PROPERTY_TRANSLATION) != 0;
+    }
+
     private static int page(long mask, Matrix4fc pose) {
-        if (!directFrame || !CellLayer.ready() || OffscreenWorldView.busy() || OptiFineBridge.shadowPass()
-                || (pose.properties() & Matrix4fc.PROPERTY_TRANSLATION) == 0) return -1;
         float x = pose.m30() + .5f, y = pose.m31() + .5f, z = pose.m32() + .5f;
         int range = DescentConfig.voxelDirectRange;
         if (x*x + y*y + z*z > range*range) return -1;
@@ -94,9 +97,13 @@ final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity>
         // share an upload while each instance keeps its own cube_all sprite in UV0/UV1.
         var sprite = MinecraftClient.getInstance().getBlockRenderManager().getModel(data.source()).getParticleSprite();
         var pose = matrices.peek().getPositionMatrix();
-        int slot = page(data.mask(), pose);
+        boolean ordinary = ordinaryView(pose);
+        int slot = ordinary ? page(data.mask(), pose) : -1;
+        int bounds = slot < 0 ? 0x404040 : CellLayer.ATLAS.bounds(slot);
+        int faces = ordinary ? view.faces(RenderSystem.getProjectionMatrix(), RenderSystem.getModelViewMatrix(),
+                pose, bounds, slot >= 0) : CellView.ALL;
         if (slot < 0) {
-            RigidFallback.draw(data.mask(), matrices, consumers, light, overlay, sprite);
+            RigidFallback.draw(data.mask(), matrices, consumers, light, overlay, sprite, faces);
             if (!fallbackReported) {
                 DescentMod.LOGGER.info("HyRender rigid mesh fallback at {}, direct frame={}, simple pose={}",
                         entity.getPos(), directFrame, (pose.properties() & Matrix4fc.PROPERTY_TRANSLATION) != 0);
@@ -108,14 +115,17 @@ final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity>
         int width = sprite.getContents().getWidth(), height = sprite.getContents().getHeight();
         // Rasterize only the occupied extent of thin remnants. The local coordinates
         // still refer to the original block, so DDA, UVs and depth share the mesh frame.
-        int bounds = CellLayer.ATLAS.bounds(slot);
-        for (int corner : EXIT) {
-            float x = CellUploads.edge(bounds, 0, corner);
-            float y = CellUploads.edge(bounds, 1, corner);
-            float z = CellUploads.edge(bounds, 2, corner);
-            buffer.vertex(pose, x, y, z).color(slot & 63, slot >> 6, 255, 255)
-                    .texture(sprite.getMinU(), sprite.getMinV()).overlay(width, height)
-                    .light(light).normal(x, y, z);
+        for (; faces != 0; faces &= faces - 1) {
+            int first = Integer.numberOfTrailingZeros(faces) * 4;
+            for (int i = first; i < first + 4; i++) {
+                int corner = CellView.EXIT[i];
+                float x = CellUploads.edge(bounds, 0, corner);
+                float y = CellUploads.edge(bounds, 1, corner);
+                float z = CellUploads.edge(bounds, 2, corner);
+                buffer.vertex(pose.m30() + x, pose.m31() + y, pose.m32() + z).color(slot & 63, slot >> 6, 255, 255)
+                        .texture(sprite.getMinU(), sprite.getMinV()).overlay(width, height)
+                        .light(light).normal(x, y, z);
+            }
         }
     }
 

@@ -6,6 +6,8 @@ import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import net.minecraft.block.Blocks;
 import net.minecraft.test.GameTest;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.shape.VoxelShapes;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
@@ -222,6 +224,34 @@ public final class SupportLossGameTests {
                 throw failure;
             }
         });
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="fluid-boundary")
+    public void fluidBoundaryMatchesExactTerrain(TestContext c) {
+        var random=new java.util.Random(390);
+        var ground=new HybridMesh.Block(-1L,true,false,true);
+        var slab=VoxelShapes.cuboid(0,0,0,1,.5,1);
+        int checks=0,warped=0;
+        for(int i=0;i<40;i++) {
+            var blocks=new java.util.ArrayList<HybridMesh.Block>();
+            for(int j=0;j<27;j++)
+                blocks.add(i==0 || j==13 || i>1 && random.nextBoolean() ? ground : HybridMesh.Block.AIR);
+            if(i>1 && i%4==0)blocks.set(12,new HybridMesh.Block(random.nextLong(),true,false,true));
+            var key=new HybridMesh.Neighbourhood(blocks);
+            var fast=BoundedHybridShape.fluidBoundary(key);
+            var exact=BoundedHybridShape.from(new HybridMesh(key));
+            if(exact instanceof BoundedHybridShape)warped++;
+            for(var d:Direction.values())for(var other:java.util.List.of(VoxelShapes.empty(),slab,VoxelShapes.fullCube())) {
+                c.assertTrue(VoxelShapes.adjacentSidesCoverSquare(other,fast,d)==VoxelShapes.adjacentSidesCoverSquare(other,exact,d)
+                        && VoxelShapes.adjacentSidesCoverSquare(fast,other,d)==VoxelShapes.adjacentSidesCoverSquare(exact,other,d)
+                        && VoxelShapes.isSideCovered(other,fast,d)==VoxelShapes.isSideCovered(other,exact,d),
+                        "fluid contact changed for neighbourhood "+i+" direction "+d);
+                checks+=3;
+            }
+        }
+        c.assertTrue(warped>0 && warped<40,"must exercise padded and canonical shapes");
+        System.out.println("FLUID_BOUNDARY_PASS comparisons="+checks+" warped="+warped);
+        c.complete();
     }
 
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="supported-plate",tickLimit=300)

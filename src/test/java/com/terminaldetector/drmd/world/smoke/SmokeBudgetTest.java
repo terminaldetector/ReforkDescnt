@@ -129,4 +129,56 @@ class SmokeBudgetTest {
         clouds.emit(80, ORIGIN, SmokeSystem.Source.FIRE, 2, .8f, 80, Vec3d.ZERO);
         assertTrue(clouds.obscures(from, to));
     }
+
+    @Test
+    void repeatedSightQueriesMatchTheColdScanAcrossAllCloudsAndDirections() {
+        var indexed = scatteredSmoke();
+        Vec3d centre = new Vec3d(-12345.75, 523200.25, 22.5);
+        var random = new java.util.Random(39);
+        for (int i = 0; i < 512; i++) {
+            var from = centre.add(random.nextDouble(-64, 64), random.nextDouble(-32, 32), random.nextDouble(-64, 64));
+            var to = centre.add(random.nextDouble(-64, 64), random.nextDouble(-32, 32), random.nextDouble(-64, 64));
+            var cold = scatteredSmoke();
+            assertEquals(cold.obscures(from, to), indexed.obscures(from, to));
+            assertEquals(cold.obscures(to, from), indexed.obscures(to, from));
+        }
+    }
+
+    private static SmokeSystem.Clouds scatteredSmoke() {
+        var clouds = new SmokeSystem.Clouds();
+        var random = new java.util.Random(96);
+        for (int i = 0; i < 96; i++) {
+            var pos = new Vec3d(-12345.75 + random.nextDouble(-48, 48), 523200.25 + random.nextDouble(-24, 24),
+                    22.5 + random.nextDouble(-48, 48));
+            clouds.emit(i, pos, i < 24 ? SmokeSystem.Source.TNT : SmokeSystem.Source.FIRE,
+                    random.nextFloat(1, 11), random.nextFloat(.3f, 1), 90, Vec3d.ZERO);
+        }
+        return clouds;
+    }
+
+    @Test
+    void opticalDepthCrossesTheWordBoundaryAndReindexesAfterWindAndRecycling() {
+        var clouds = new SmokeSystem.Clouds();
+        for (int i = 0; i < 96; i++) {
+            boolean pair = i == 63 || i == 64;
+            var pos = pair ? ORIGIN : ORIGIN.add((i % 2 == 0 ? -1 : 1) * (20 + i), 0, 0);
+            clouds.emit(i, pos, i < 24 ? SmokeSystem.Source.TNT : SmokeSystem.Source.FIRE, 1, .4f,
+                    80, pair ? new Vec3d(12, 0, 0) : Vec3d.ZERO);
+        }
+        Vec3d a = ORIGIN.add(0, -4, 0), b = ORIGIN.add(0, 4, 0);
+        Vec3d c = a.add(12, 0, 0), d = b.add(12, 0, 0);
+        for (int i = 0; i < 20; i++) {
+            assertTrue(clouds.obscures(a, b));
+            assertFalse(clouds.obscures(c, d));
+        }
+        clouds.tick();
+        for (int i = 0; i < 20; i++) {
+            assertFalse(clouds.obscures(a, b));
+            assertTrue(clouds.obscures(c, d));
+        }
+        // Recycle the first 40 puffs, leaving only the second member of the pair.
+        for (int i = 0; i < 40; i++)
+            clouds.emit(100 + i, ORIGIN, SmokeSystem.Source.ENGINE, 2, 1, 80, Vec3d.ZERO);
+        for (int i = 0; i < 20; i++) assertFalse(clouds.obscures(c, d));
+    }
 }

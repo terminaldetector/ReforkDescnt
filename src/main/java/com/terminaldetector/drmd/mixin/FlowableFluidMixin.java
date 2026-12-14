@@ -1,6 +1,10 @@
 package com.terminaldetector.drmd.mixin;
 
 import com.terminaldetector.drmd.world.atmosphere.AtmosphereRules;
+import com.terminaldetector.drmd.world.geometry.NaturalGeometry;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import net.minecraft.util.shape.VoxelShape;
 import com.terminaldetector.drmd.world.level.PlanetCoast;
 import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
@@ -26,6 +30,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(FlowableFluid.class)
 public abstract class FlowableFluidMixin {
+    @WrapOperation(method="receivesFlow", at=@At(value="INVOKE",
+            target="Lnet/minecraft/block/BlockState;getCollisionShape(Lnet/minecraft/world/BlockView;Lnet/minecraft/util/math/BlockPos;)Lnet/minecraft/util/shape/VoxelShape;"))
+    private VoxelShape drmd$fluidBoundary(BlockState state, BlockView world, BlockPos pos, Operation<VoxelShape> original) {
+        var boundary=NaturalGeometry.fluidBoundary(state,world,pos);
+        return boundary!=null ? boundary : original.call(state,world,pos);
+    }
+
 	@Inject(method = "canFlow", at = @At("HEAD"), cancellable = true)
 	private void drmd$holdOcean(BlockView view, BlockPos source, BlockState block, Direction direction,
 								BlockPos target, BlockState dest, FluidState state, Fluid fluid,

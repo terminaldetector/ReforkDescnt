@@ -95,7 +95,7 @@ public final class HybridCellRaster {
         private static final int STRIDE=6;
         private final double[] axes=new double[25*STRIDE];
         private final Point[] p=new Point[4];
-        private int used;
+        private int used, rowEnd;
 
         boolean prepare(Point a,Point b,Point c,Point d){
             double volume=dot(minus(b,a),cross(minus(c,a),minus(d,a)));
@@ -103,15 +103,21 @@ public final class HybridCellRaster {
             p[0]=a;p[1]=b;p[2]=c;p[3]=d;
             used=0;
             axis(1,0,0);axis(0,1,0);axis(0,0,1);
+            // The six projections parallel to X are constant for the whole
+            // scanline. Reject them once, before testing the remaining axes.
             for(int i=0;i<4;i++)for(int j=i+1;j<4;j++){
                 var edge=minus(p[j],p[i]);
                 axis(0,edge.z(),-edge.y());
-                axis(-edge.z(),0,edge.x());
-                axis(edge.y(),-edge.x(),0);
             }
+            rowEnd=used;
             for(int i=0;i<4;i++)for(int j=i+1;j<4;j++)for(int k=j+1;k<4;k++){
                 var face=cross(minus(p[j],p[i]),minus(p[k],p[i]));
                 axis(face.x(),face.y(),face.z());
+            }
+            for(int i=0;i<4;i++)for(int j=i+1;j<4;j++){
+                var edge=minus(p[j],p[i]);
+                axis(-edge.z(),0,edge.x());
+                axis(edge.y(),-edge.x(),0);
             }
             return true;
         }
@@ -120,17 +126,28 @@ public final class HybridCellRaster {
         }
         void fill(BitSet result,Point a,Point b,Point c,Point d){
             if (!prepare(a,b,c,d)) return;
-            // Reject rows outside this tetrahedron, including rows covered by a sibling.
-            int ax=lower(axes[3]),bx=upper(axes[4]);
-            int ay=lower(axes[STRIDE+3]),by=upper(axes[STRIDE+4]);
-            int az=lower(axes[2*STRIDE+3]),bz=upper(axes[2*STRIDE+4]);
+            // Clip box axes once with the same tangent tolerance as covers().
+            int ax=first(0),bx=limit(0);
+            int ay=first(STRIDE),by=limit(STRIDE);
+            int az=first(2*STRIDE),bz=limit(2*STRIDE);
             for(int y=ay;y<by;y++)for(int z=az;z<bz;z++){
-                int end=index(bx,y,z);
-                for(int bit=result.nextClearBit(index(ax,y,z));bit<end;bit=result.nextClearBit(bit+1)){
-                    int x=bit & (SIZE-1);
-                    if(intersects(MIN+(x+.5)*PITCH,MIN+(y+.5)*PITCH,MIN+(z+.5)*PITCH))result.set(bit);
+                int end=index(bx,y,z),bit=result.nextClearBit(index(ax,y,z));
+                if(bit>=end)continue;
+                double cy=centre(y),cz=centre(z);
+                if(!intersects(0,cy,cz,3*STRIDE,rowEnd))continue;
+                for(;bit<end;bit=result.nextClearBit(bit+1)){
+                    if(intersects(centre(bit & (SIZE-1)),cy,cz,rowEnd,used))result.set(bit);
                 }
             }
+        }
+        private static double centre(int i){return MIN+(i+.5)*PITCH;}
+        private int first(int k){
+            int i=lower(axes[k+3]);
+            return centre(i)+PITCH*.5<=axes[k+3]+1e-12 ? i+1 : i;
+        }
+        private int limit(int k){
+            int i=upper(axes[k+4]);
+            return centre(i-1)-PITCH*.5>=axes[k+4]-1e-12 ? i-1 : i;
         }
         private void axis(double x,double y,double z){
             double scale=Math.max(Math.abs(x),Math.max(Math.abs(y),Math.abs(z)));
@@ -147,7 +164,10 @@ public final class HybridCellRaster {
             axes[used++]=PITCH*.5*(Math.abs(x)+Math.abs(y)+Math.abs(z));
         }
         boolean intersects(double x,double y,double z){
-            for(int i=0;i<used;i+=STRIDE){
+            return intersects(x,y,z,0,used);
+        }
+        boolean intersects(double x,double y,double z,int start,int end){
+            for(int i=start;i<end;i+=STRIDE){
                 double centre=axes[i]*x+axes[i+1]*y+axes[i+2]*z;
                 double radius=axes[i+5];
                 if(centre+radius<=axes[i+3]+1e-12||centre-radius>=axes[i+4]-1e-12)return false;
