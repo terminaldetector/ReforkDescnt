@@ -1,6 +1,7 @@
 {
-  "parent": "minecraft:block/cube_all",
+  "parent": "drmd:block/emissive_panel",
   "textures": {
-    "all": "drmd:block/checkpoint"
+    "all": "drmd:block/checkpoint",
+    "all_glow": "drmd:block/emissive/checkpoint"
   }
 }

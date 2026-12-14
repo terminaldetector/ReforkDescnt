@@ -1,6 +1,7 @@
 {
-  "parent": "minecraft:block/cube_all",
+  "parent": "drmd:block/emissive_panel",
   "textures": {
-    "all": "drmd:block/nav_node"
+    "all": "drmd:block/nav_node",
+    "all_glow": "drmd:block/emissive/nav_node"
   }
 }

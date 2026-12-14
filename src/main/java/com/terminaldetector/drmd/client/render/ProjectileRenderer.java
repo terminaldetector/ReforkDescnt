@@ -20,6 +20,7 @@ public class ProjectileRenderer extends EntityRenderer<ProjectileEntity> {
 	private static final Identifier TEXTURE = Identifier.of("minecraft", "textures/misc/white.png");
 	/** Packed full-bright lightmap coordinate — a shot has to read in a dark mine, not just outdoors. */
 	private static final int FULL_BRIGHT = 15728880;
+	public static final int EXHAUST_RGB = 0xff9944;
 
 	public ProjectileRenderer(EntityRendererFactory.Context ctx) {
 		super(ctx);
@@ -68,7 +69,7 @@ public class ProjectileRenderer extends EntityRenderer<ProjectileEntity> {
 			return;
 		}
 		Vec3d direction = velocity.multiply(1 / speed);
-		double length = Math.min(Math.max(0, age) * speed, MathHelper.clamp(speed * .33, .16, 2.4));
+		double length = boltLength(speed, age);
 		var entry = matrices.peek();
 		// Use the camera's location to choose the ribbon plane. The long axis stays in world space.
 		Vector3f relative = entry.getPositionMatrix().getTranslation(new Vector3f());
@@ -119,11 +120,28 @@ public class ProjectileRenderer extends EntityRenderer<ProjectileEntity> {
 		vc.vertex(m, x, y, z).color(r, g, b, a).texture(u, v).overlay(OverlayTexture.DEFAULT_UV).light(FULL_BRIGHT).normal(0, 0, 1);
 	}
 
+	/** Shared geometry for the visible glow and its world-space lighting. */
+	public static double boltLength(double speed, float age) {
+		return Math.min(Math.max(0, age) * speed, MathHelper.clamp(speed * .33, .16, 2.4));
+	}
+
+	public static Vec3d missileDirection(Vec3d velocity) {
+		return velocity.lengthSquared() > 1e-8 ? velocity.normalize() : new Vec3d(0, 0, 1);
+	}
+
+	private static float missileSize(float scale) {
+		return .59f * scale;
+	}
+
+	public static Vec3d exhaustOffset(float scale, Vec3d direction) {
+		return direction.multiply((MissileMesh.TAIL - .24) * missileSize(scale));
+	}
+
 	private void renderMissile(float scale, int argb, Vec3d velocity, MatrixStack matrices,
 							   VertexConsumerProvider consumers, int light) {
-		float size = .59f * scale;
+		float size = missileSize(scale);
 		var appearance = MissileAppearance.fromColor(argb & 0xffffff);
-		Vec3d direction = velocity.lengthSquared() > 1e-8 ? velocity.normalize() : new Vec3d(0, 0, 1);
+		Vec3d direction = missileDirection(velocity);
 
 		matrices.push();
 		orient(matrices, direction);
@@ -132,12 +150,12 @@ public class ProjectileRenderer extends EntityRenderer<ProjectileEntity> {
 
 		// Locate the exhaust behind the nozzle instead of washing out the casing.
 		matrices.push();
-		Vec3d exhaust = direction.multiply((MissileMesh.TAIL - .24) * size);
+		Vec3d exhaust = exhaustOffset(scale, direction);
 		matrices.translate(exhaust.x, exhaust.y, exhaust.z);
 		matrices.multiply(dispatcher.getRotation());
 		var entry = matrices.peek();
 		var buffer = consumers.getBuffer(ShotRenderLayers.GLOW);
-		billboard(buffer, entry, .32f * size, .32f * size, 0xffff9944, .62f);
+		billboard(buffer, entry, .32f * size, .32f * size, 0xff000000 | EXHAUST_RGB, .62f);
 		billboard(buffer, entry, .15f * size, .15f * size, 0xffffddaa, 1);
 		matrices.pop();
 	}

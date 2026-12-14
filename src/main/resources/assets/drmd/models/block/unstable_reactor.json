@@ -1,6 +1,7 @@
 {
-  "parent": "minecraft:block/cube_all",
+  "parent": "drmd:block/emissive_panel",
   "textures": {
-    "all": "drmd:block/unstable_reactor"
+    "all": "drmd:block/unstable_reactor",
+    "all_glow": "drmd:block/emissive/unstable_reactor"
   }
 }

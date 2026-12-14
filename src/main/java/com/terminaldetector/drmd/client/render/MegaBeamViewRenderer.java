@@ -3,11 +3,14 @@ package com.terminaldetector.drmd.client.render;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.config.DescentConfig;
+import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
 import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderContext;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.BufferBuilder;
+import net.minecraft.client.render.Camera;
+import net.minecraft.client.world.ClientWorld;
 import net.minecraft.client.render.BufferRenderer;
 import net.minecraft.client.render.GameRenderer;
 import net.minecraft.client.render.Tessellator;
@@ -24,7 +27,14 @@ import org.joml.Matrix4f;
 public final class MegaBeamViewRenderer {
 	private MegaBeamViewRenderer() {}
 
+	// Retain coordinates only. PS1 may draw the ribbon after the main world pass has ended.
+	public record Beam(Vec3d eye, Vec3d look, Vec3d from, Vec3d to) {}
+	private static Beam frameBeam;
+
 	public static void register() {
+		WorldRenderEvents.START.register(ctx -> {
+			if (!OffscreenWorldView.busy()) frameBeam = null;
+		});
 		WorldRenderEvents.AFTER_TRANSLUCENT.register(MegaBeamViewRenderer::render);
 		// Clear sticky flag if player stops holding without onStoppedUsing.
 		com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(client -> {
@@ -37,25 +47,41 @@ public final class MegaBeamViewRenderer {
 		});
 	}
 
-	private static void render(WorldRenderContext ctx) {
-        if(com.terminaldetector.drmd.client.portal.OffscreenWorldView.busy())return;
-		MinecraftClient mc = MinecraftClient.getInstance();
-		if (mc.player == null || mc.world == null) return;
-		if (!DescentClientState.megaBeamActive && !isHoldingMega(mc)) return;
-		if (!mc.options.getPerspective().isFirstPerson()) return;
-		if (!DescentConfig.weaponView) return;
-        if(com.terminaldetector.drmd.client.presentation.ScenePresentation.deferOverlay(ctx,MegaBeamViewRenderer::render))return;
+	private static boolean visible(MinecraftClient mc, ClientWorld world) {
+		return world != null && mc.world == world && mc.player != null && !OffscreenWorldView.busy()
+				&& (DescentClientState.megaBeamActive || isHoldingMega(mc))
+				&& mc.options.getPerspective().isFirstPerson() && DescentConfig.weaponView;
+	}
 
-		Vec3d cam = ctx.camera().getPos();
-		Vec3d look = Vec3d.fromPolar(ctx.camera().getPitch(), ctx.camera().getYaw());
-		if (DescentClientState.attitudeValid) {
-			look = com.terminaldetector.drmd.client.flight.ShipAttitudeClient.get().forward();
+	public static Beam visibleBeam(ClientWorld world, Vec3d eye) {
+		MinecraftClient mc = MinecraftClient.getInstance();
+		return visible(mc, world) ? trace(mc, mc.gameRenderer.getCamera(), eye) : null;
+	}
+
+	private static Beam trace(MinecraftClient mc, Camera camera, Vec3d cam) {
+		Vec3d look = DescentClientState.attitudeValid
+				? com.terminaldetector.drmd.client.flight.ShipAttitudeClient.get().forward()
+				: Vec3d.fromPolar(camera.getPitch(), camera.getYaw());
+		if (frameBeam != null && frameBeam.eye().equals(cam) && frameBeam.look().equals(look)) {
+			return frameBeam;
 		}
 		Vec3d from = cam.add(look.multiply(0.55));
 		Vec3d probe = from.add(look.multiply(96));
 		var hit = mc.world.raycast(new RaycastContext(from, probe,
 				RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, mc.player));
 		Vec3d to = hit.getType() == HitResult.Type.MISS ? probe : hit.getPos();
+		frameBeam = new Beam(cam, look, from, to);
+		return frameBeam;
+	}
+
+	private static void render(WorldRenderContext ctx) {
+		MinecraftClient mc = MinecraftClient.getInstance();
+		if (!visible(mc, ctx.world())) return;
+		if (com.terminaldetector.drmd.client.presentation.ScenePresentation.deferOverlay(ctx, MegaBeamViewRenderer::render)) return;
+
+		Vec3d cam = ctx.camera().getPos();
+		Beam path = trace(mc, ctx.camera(), cam);
+		Vec3d look = path.look(), from = path.from(), to = path.to();
 
 		Matrix4f mat = ctx.matrixStack().peek().getPositionMatrix();
 		RenderSystem.enableBlend();

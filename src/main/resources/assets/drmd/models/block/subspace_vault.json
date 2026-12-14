@@ -1,6 +1,7 @@
 {
-  "parent": "drmd:block/subspace_grid",
+  "parent": "drmd:block/emissive_grid",
   "textures": {
-    "all": "drmd:block/subspace_vault"
+    "all": "drmd:block/subspace_vault",
+    "all_glow": "drmd:block/emissive/subspace_vault"
   }
 }

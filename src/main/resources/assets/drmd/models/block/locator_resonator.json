@@ -1,6 +1,7 @@
 {
-  "parent": "minecraft:block/cube_all",
+  "parent": "drmd:block/emissive_panel",
   "textures": {
-    "all": "drmd:block/locator_resonator"
+    "all": "drmd:block/locator_resonator",
+    "all_glow": "drmd:block/emissive/locator_resonator"
   }
 }

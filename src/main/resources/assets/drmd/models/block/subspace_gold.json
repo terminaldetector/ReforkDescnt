@@ -1,6 +1,7 @@
 {
-  "parent": "drmd:block/subspace_grid",
+  "parent": "drmd:block/emissive_grid",
   "textures": {
-    "all": "drmd:block/subspace_gold"
+    "all": "drmd:block/subspace_gold",
+    "all_glow": "drmd:block/emissive/subspace_gold"
   }
 }

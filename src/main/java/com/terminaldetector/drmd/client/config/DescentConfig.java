@@ -21,6 +21,7 @@ import java.util.Properties;
 public final class DescentConfig {
     /** Compose optional far terrain and level-sky passes; essential near geometry stays present. */
     public static volatile boolean hybridRender=true;
+    public static volatile boolean dynamicLights=true;
     private static final VoxelLimit VOXEL_RANGE = new VoxelLimit("voxelDirectRange", 32, 8, 96);
     private static final VoxelLimit VOXEL_UPLOADS = new VoxelLimit("voxelPageBudget", 64, 1, 256);
     private static final VoxelLimit VOXEL_CACHE = new VoxelLimit("voxelCachePages", 1024, 64, 4096);
@@ -157,6 +158,7 @@ public final class DescentConfig {
 			props = readProperties(configFile);
 		} catch (NoSuchFileException e) {
 			hybridRender = true;
+            dynamicLights = true;
 			readVoxelOptions(new Properties());
 			cubismFarView = false;
             subspaceWireframe=false;
@@ -168,6 +170,7 @@ public final class DescentConfig {
 			return;
 		}
 		hybridRender=com.terminaldetector.drmd.config.ProfileDefaults.hybrid(props);
+        dynamicLights=bool(props,"dynamicLights",true);
 		readVoxelOptions(props);
 		cubismFarView = bool(props, "cubismFarView", false);
         subspaceWireframe=bool(props,"subspaceWireframe",false);
@@ -215,6 +218,7 @@ public final class DescentConfig {
 			return;
 		}
 		props.setProperty("hybridRender",Boolean.toString(hybridRender));
+        props.setProperty("dynamicLights",Boolean.toString(dynamicLights));
 		props.setProperty("voxelDirect", Boolean.toString(voxelDirect));
 		VOXEL_RANGE.write(props, voxelDirectRange);
 		VOXEL_UPLOADS.write(props, voxelPageBudget);

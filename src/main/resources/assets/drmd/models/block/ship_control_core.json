@@ -1,6 +1,7 @@
 {
-  "parent": "minecraft:block/cube_all",
+  "parent": "drmd:block/emissive_panel",
   "textures": {
-    "all": "drmd:block/ship_control_core"
+    "all": "drmd:block/ship_control_core",
+    "all_glow": "drmd:block/emissive/ship_control_core"
   }
 }

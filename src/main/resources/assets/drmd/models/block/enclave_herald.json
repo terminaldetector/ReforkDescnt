@@ -1,6 +1,7 @@
 {
-  "parent": "minecraft:block/cube_all",
+  "parent": "drmd:block/emissive_panel",
   "textures": {
-    "all": "drmd:block/enclave_herald"
+    "all": "drmd:block/enclave_herald",
+    "all_glow": "drmd:block/emissive/enclave_herald"
   }
 }

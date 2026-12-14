@@ -19,6 +19,7 @@ public class ClientWorldMixin {
     private void drmd$refreshExitTerrain(net.minecraft.util.math.BlockPos pos, net.minecraft.block.BlockState previous,
             net.minecraft.block.BlockState state, int flags, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
         com.terminaldetector.drmd.client.portal.PortalShaderBridge.blockChanged(pos);
+        com.terminaldetector.drmd.client.light.BlockLights.changed((ClientWorld)(Object)this,pos,previous,state);
     }
 
 	// require = 0 on purpose, and only here. The flight hooks are load-bearing — if one of those ever

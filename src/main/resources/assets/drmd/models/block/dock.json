@@ -1,6 +1,7 @@
 {
-  "parent": "minecraft:block/cube_all",
+  "parent": "drmd:block/emissive_panel",
   "textures": {
-    "all": "drmd:block/dock"
+    "all": "drmd:block/dock",
+    "all_glow": "drmd:block/emissive/dock"
   }
 }

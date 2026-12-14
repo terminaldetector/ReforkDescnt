@@ -1,8 +1,11 @@
 {
-  "parent": "drmd:block/babel_chassis",
+  "parent": "drmd:block/emissive_babel",
   "textures": {
     "rail": "drmd:block/babel_lift_rail",
     "screen": "drmd:block/babel_lift",
-    "top": "drmd:block/babel_lift_top"
+    "top": "drmd:block/babel_lift_top",
+    "screen_glow": "drmd:block/emissive/babel_lift",
+    "top_glow": "drmd:block/emissive/babel_lift_top",
+    "rail_glow": "drmd:block/emissive/babel_lift_rail"
   }
 }

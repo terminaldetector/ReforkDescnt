@@ -101,6 +101,7 @@ public class DescentClient {
 			});
 		});
         com.terminaldetector.drmd.client.presentation.ScenePresentation.register();
+        com.terminaldetector.drmd.client.light.SceneLights.register();
         ClientPlayNetworking.registerGlobalReceiver(ModNetworking.PhysicsProfilePayload.ID,(payload,context)->context.client().execute(()->{
             DescentClientState.physicsProfile=com.terminaldetector.drmd.physics.PhysicsProfile.parse(payload.profile());
             DescentClientState.physicsCanChange=payload.canChange();
