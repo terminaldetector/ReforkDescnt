@@ -13,6 +13,12 @@ import net.minecraft.util.TypeFilter;
 import net.minecraft.util.math.Box;
 import com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
+import com.terminaldetector.drmd.forge.event.player.PlayerBlockBreakEvents;
+import com.terminaldetector.drmd.forge.event.player.UseBlockCallback;
+import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
+import net.minecraft.util.ActionResult;
+import net.minecraft.util.Hand;
+import net.minecraft.text.Text;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.util.math.BlockPos;
@@ -56,6 +62,59 @@ public final class FragmentCarry {
     }
 
     private FragmentCarry() {}
+
+    public static void register() {
+        UseBlockCallback.EVENT.register((actor, world, hand, hit) -> {
+            if (hand != Hand.MAIN_HAND || !(actor instanceof ServerPlayerEntity player)
+                    || world != player.getServerWorld() || !liftRubble(player,hit.getBlockPos()))
+                return ActionResult.PASS;
+            return ActionResult.CONSUME;
+        });
+    }
+
+    /** A settled heap is a real carved cell. Transfer it through the same
+     * guarded assembly transaction as loss of support, without mining loot. */
+    public static boolean liftRubble(ServerPlayerEntity player, BlockPos pos) {
+        var world = player.getServerWorld();
+        if (!world.getServer().isOnThread() || !player.isSneaking() || !player.getMainHandStack().isEmpty()
+                || !player.getOffHandStack().isEmpty() || !player.isAlive() || player.hasVehicle()
+                || player.isSleeping() || player.isUsingItem() || portalCargo(player) != null
+                || DescentPlayerData.get(player).isEnabled() || !PhysicsProfileState.expanded(world)) return false;
+        var mode = player.interactionManager.getGameMode();
+        if (mode != GameMode.SURVIVAL && mode != GameMode.CREATIVE) return false;
+        double reach = Math.min(6,player.getBlockInteractionRange());
+        var eye = player.getEyePos();
+        if (eye.squaredDistanceTo(Vec3d.ofCenter(pos)) > (reach+1)*(reach+1)
+                || !WorldEditSafety.mayChange(world,pos,player)
+                || !(world.getBlockEntity(pos) instanceof CarvedBlockEntity pile) || !pile.rubble()
+                || !BodyBlockInteraction.admit(player,world.getServer().getTicks())) return false;
+        var terrain = BodyBlockInteraction.sight(player,eye,BodyBlockInteraction.viewDirection(player),reach,
+                body -> new BodyBlockInteraction.BodyPose(body.massPosition(),body.rotation()),true).terrain();
+        if (terrain == null || !terrain.getBlockPos().equals(pos)) return false;
+        var snapshot = pile.geometry();
+        var source = pile.getCachedState();
+        if (!PlayerBlockBreakEvents.BEFORE.invoker().beforeBlockBreak(world,player,pos,source,pile)
+                || !WorldEditSafety.mayChange(world,pos,player) || world.getBlockEntity(pos) != pile
+                || pile.geometry() != snapshot || !pile.rubble()) return false;
+        BlockBodyEntity body;
+        try {
+            body = BlockBodyEntity.assembleSelection(world,Map.of(pos.toImmutable(),source));
+        } catch (IllegalStateException | IllegalArgumentException refused) {
+            if (refused.getSuppressed().length != 0) throw refused;
+            return false;
+        }
+        body.setPhysicsGravity(true);
+        // Recast against the new moving grid. If the player lost sight during
+        // the callbacks, the loose body remains the sole owner and falls.
+        var grab = new BodyBlockInteraction.Edit(body.getUuid(),body.shapeRevision(),BlockPos.ORIGIN,
+                BodyBlockInteraction.CARRY);
+        if (BodyBlockInteraction.receive(player,grab)) {
+            // Only the server knows the UUID created by the terrain transfer.
+            com.terminaldetector.drmd.forge.networking.v1.ServerPlayNetworking.send(player,grab);
+            player.sendMessage(Text.translatable("drmd.rubble.lifted"),true);
+        }
+        return true;
+    }
 
     public static boolean held(UUID body) { return HOLDERS.containsKey(body) || PartGrip.held(body); }
 

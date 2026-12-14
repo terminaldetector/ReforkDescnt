@@ -109,6 +109,22 @@ class SubspaceSyncTest {
         assertFalse(SubspaceSync.hasSky(world));
     }
 
+    @Test void mirrorMapsKeepSurveyHistorySeparateFromLoadedWalls(){
+        var entry=exit.add(-32,0,27);
+        var route=new SubspaceSync.View(true,true,false,false,false,false,exit.add(-12,6,17),2);
+        for(int live=0;live<8;live++)for(int scanned=0;scanned<8;scanned++){
+            var chart=new SubspaceSync.Chart(entry,exit,null,null,null,true,live,scanned);
+            deliver(new SubspaceSync.Snapshot(world,route,exit,80,chart));
+            var current=SubspaceSync.chart(world,exit.getX(),exit.getY(),exit.getZ());
+            assertEquals(chart,current);
+            assertEquals(live==0?null:exit.add(10,0,28),current.alcove());
+            if((live|scanned)!=0)
+                assertThrows(IllegalArgumentException.class,()->new SubspaceSync.Snapshot(world,route,null,80,chart));
+        }
+        assertThrows(IllegalArgumentException.class,()->new SubspaceSync.Chart(entry,exit,null,null,null,true,8,1));
+        assertThrows(IllegalArgumentException.class,()->new SubspaceSync.Chart(entry,exit,null,null,null,true,1,-1));
+    }
+
     @Test void chartRoundTripTracksLostLandmarksAndPreservesHighAltitude() {
         var entry=exit.add(-32,0,27);
         var route=new SubspaceSync.View(true,true,false,false,false,false,exit.add(-12,6,17),2);

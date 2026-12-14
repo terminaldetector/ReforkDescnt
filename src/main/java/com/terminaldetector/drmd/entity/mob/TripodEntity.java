@@ -105,6 +105,41 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
         if(target!=null&&dataTracker!=null&&moduleWear(0)>=1&&distanceTo(target)>tripodClass().standoff)target=null;
         super.setTarget(target);
     }
+    boolean emergencyLanding(){
+        return underThrust() && tripodClass()==TripodClass.FLYING && (engineWear(-1)>=1 ^ engineWear(1)>=1);
+    }
+
+    private int nextLandingProbe;
+    private Vec3d descentGoal(Vec3d up,Vec3d slip){
+        double survivingWear=Math.min(engineWear(-1),engineWear(1));
+        var descent=slip.add(up.multiply(-.24-.06*survivingWear));
+        // High above the surface there is no useful ground correction to make.
+        if(age<nextLandingProbe)return descent;
+        var patch=TripodSupport.landingPreview(this);
+        if(!patch.known() || patch.mask()==0){nextLandingProbe=age+3;return descent;}
+        // Recheck every tick during the flare. Off-centre support steers the load
+        // away from the missing toe. Only intact actuators contribute.
+        int contacts=Integer.bitCount(patch.mask());
+        Vec3d centre=Vec3d.ZERO, deckVelocity=Vec3d.ZERO;
+        for(int i=0;i<3;i++){
+            if((patch.mask()&1<<i)==0)continue;
+            var foot=TripodSupport.foot(this,i);
+            centre=centre.add(foot.subtract(getPos()));
+            var deck=patch.leg(i).support();
+            if(deck!=null){
+                var point=foot.add(up.multiply(patch.offset(i)));
+                deckVelocity=deckVelocity.add(deck.surfaceVelocityAt(point).multiply(.05));
+            }
+        }
+        deckVelocity=deckVelocity.multiply(1.0/contacts);
+        double normal=deckVelocity.dotProduct(up);
+        var tangent=deckVelocity.subtract(up.multiply(normal));
+        if(tangent.lengthSquared()>.04)tangent=tangent.normalize().multiply(.2);
+        if(contacts<3) tangent=tangent.add(centre.normalize().multiply(.11));
+        double sink=contacts>=2?.14+.055*survivingWear:.2;
+        return tangent.add(up.multiply(Math.clamp(normal,-.06,.06)-sink));
+    }
+
     private void updateFlight(){
         if(GravyPhysics.controls(this))return;
         boolean flying=tripodClass()==TripodClass.FLYING;
@@ -114,7 +149,7 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
         if(lift!=underThrust()){
             dataTracker.set(LIFT,lift);
             setNoGravity(lift);
-            if(!lift)hoverY=Double.NaN;
+            if(!lift){hoverY=Double.NaN;nextLandingProbe=0;}
         }
         if(!lift)return;
         getNavigation().stop();
@@ -140,8 +175,16 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
             hoverY=enemy.getPos().dotProduct(up)+7;
         }
         if(horizontalCollision&&Math.abs(up.y)>.9)hoverY=Math.max(hoverY,altitude+2);
-        double climb=left&&right?Math.clamp((hoverY-altitude)*.12,-.36,.32)*authority:-.24;
-        goal=goal.add(up.multiply(climb));
+        double climb=Math.clamp((hoverY-altitude)*.12,-.36,.32)*authority;
+        // A weak nacelle drops on its own side, even under wall or ceiling gravity.
+        double yaw=Math.toRadians(bodyYaw);
+        var starboard=ActorFrameMath.toWorld(new Vec3d(Math.cos(yaw),0,Math.sin(yaw)),up);
+        var slip=starboard.multiply(.075*(engineWear(1)-engineWear(-1)));
+        if(left&&right)goal=goal.add(up.multiply(climb)).add(slip);
+        else {
+            stopWalking();
+            goal=descentGoal(up,slip);
+        }
         var correction=goal.subtract(getVelocity()).multiply(.32);
         if(ActorFrames.active(this)){
             var field=com.terminaldetector.drmd.world.gravity.GravityFields.sample(getWorld(),getPos());
@@ -235,6 +278,8 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
         return (float)Math.clamp((.5*(bearing(1)+bearing(2))-bearing(0))/(1.5*tripodClass().footRadius()),-.32,.32);
     }
     public float tiltZ(){
+        // TripodParts and the rendered chassis read this same signed roll.
+        if(underThrust()&&!isStowed())return .18f*(engineWear(1)-engineWear(-1));
         return (float)Math.clamp((bearing(2)-bearing(1))/(Math.sqrt(3)*tripodClass().footRadius()),-.32,.32);
     }
     @Override protected EntityDimensions getBaseDimensions(EntityPose pose) {
@@ -310,7 +355,8 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
             int dz=(int)Math.round((sin*delta.x-cos*delta.z)*256);
             dataTracker.set(STRIDE.get(i),(dx&65535)|(dz<<16));
             boolean planted=(mask & (1<<i))!=0;
-            double y=gait.inStep(i)?gait.offset(i):planted?sample.offset(i):underThrust()?getHeight()*.135:isOnGround()?-getHeight()*.075:0;
+            double retraction=emergencyLanding()?Math.max(0,footOffset(i)-getHeight()*.023):getHeight()*.135;
+            double y=gait.inStep(i)?gait.offset(i):planted?sample.offset(i):underThrust()?retraction:isOnGround()?-getHeight()*.075:0;
             Vec3d n=planted?ActorFrameMath.toLocal(sample.normal(i),up):Vec3d.ZERO;
             int packed=((int)Math.round(y*256)&0xffff)|(((int)Math.round(n.x*127)&255)<<16)|(((int)Math.round(n.z*127)&255)<<24);
             dataTracker.set(FOOT.get(i),packed);
@@ -518,7 +564,7 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
         if(getTarget()!=null&&moduleWear(0)>=1&&distanceTo(getTarget())>tripodClass().standoff){
             setTarget(null);getNavigation().stop();chargeTimer=0;
         }
-        if(deploying||isStowed()||hasVehicle()||GravyPhysics.controls(this)){chargeTimer=0;dataTracker.set(CHARGE,0f);return;}
+        if(deploying||isStowed()||hasVehicle()||emergencyLanding()||GravyPhysics.controls(this)){chargeTimer=0;dataTracker.set(CHARGE,0f);return;}
 		if (wreckReplaced && isDead()) setInvisible(true);
 		float dt = 1f / 20f;
 		if (lanceCooldown > 0) lanceCooldown -= dt;
@@ -637,7 +683,7 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
 		@Override
 		public boolean canStart() {
 			LivingEntity t = tripod.getTarget();
-			return t != null && t.isAlive() && !tripod.isStowed() && !tripod.hasVehicle() && !tripod.deploying
+			return t != null && t.isAlive() && !tripod.isStowed() && !tripod.hasVehicle() && !tripod.deploying && !tripod.emergencyLanding()
                 && !GravyPhysics.controls(tripod);
 		}
 

@@ -46,50 +46,61 @@ public final class SupporterGameTests {
         c.assertTrue(SupporterService.action(pilot,9) && (SupporterService.flags(pilot)&101)==69,
                 "cache order deploys a guide distinct from objective and exit orders");
         c.assertTrue(SupporterService.action(pilot,5),"release the cache route");
-        // Consume planned hops near all three landmarks without changing pilot position.
-        // The guide must continue under open sky instead of accepting daylight as the goal.
+        c.assertTrue(chart.liveWalls()==7 && chart.scannedWalls()==0 && chart.alcove().equals(gate.add(10,0,28)),
+                "all three real walls are available and no survey is granted by entry");
+        c.assertTrue(SupporterService.action(pilot,10),"a guide can be called from the mirror chart");
+        c.assertTrue(SupporterService.action(pilot,5),"release the mirror route");
+        // Three searches plus one replan exhaust the per-world tick budget.
         for(var order:SupporterRoute.Order.values()) {
-            var target=switch(order){
-                case EXIT -> gate.south(2);
-                case OBJECTIVE -> energy;
-                case CACHE -> cache;
-            };
-            var at=Vec3d.ofCenter(switch(order){
-                case EXIT -> gate.south(6);
-                case OBJECTIVE -> energy.east(4);
-                case CACHE -> cache.west(4);
-            });
-            var route=new SupporterRoute(c.getWorld(),at,pilot,order);
-            int hops=0;
-            // Shut the sightline after the last hop was planned. The old approach
-            // remains occupiable, but the pilot can no longer see the energy node.
-            var wall=energy.east();
-            var original=c.getWorld().getBlockState(wall);
-            var obscured=Vec3d.ofCenter(energy.east(2));
-            boolean changed=false;
-            try {
-                for(int i=0;i<12 && !route.done() && !route.failed();i++) {
-                    if(order==SupporterRoute.Order.OBJECTIVE && !changed && at.equals(obscured)){
-                        c.assertTrue(original.isAir() && c.getWorld().setBlockState(wall,Blocks.BEDROCK.getDefaultState(),2),
-                                "late obstruction between energy panel and last waypoint");
-                        changed=true;
-                    }
-                    var next=route.next(at);
-                    if(next!=null){at=next;hops++;}
-                }
-                if(order==SupporterRoute.Order.OBJECTIVE)
-                    c.assertTrue(changed && !at.equals(obscured),"guide finds a visible side after the sightline closes");
-            } finally {
-                if(changed)c.getWorld().setBlockState(wall,original,2);
-            }
-            c.assertTrue(route.expedition() && route.done() && hops>1 && !route.trailOnly()
-                    && at.squaredDistanceTo(Vec3d.ofCenter(target))<=(order==SupporterRoute.Order.OBJECTIVE?4:1),
-                    "expedition guide reaches "+target+" from the room, at "+at+" hops="+hops);
+            if(order!=SupporterRoute.Order.MIRRORS) checkRoute(c,pilot,gate,energy,order);
         }
         c.assertTrue(before.equals(SubspaceSystem.view(pilot)) && stock==c.getWorld().getBlockEntity(cache)
                         && !((SubspaceCache.Storage)stock).isEmpty(),
                 "showing the cache must not change the mission or take shared supplies");
         System.out.println("SUPPORTER_EXPEDITION_PASS route=objective,return autoDeploy=true cacheRoute=true blockedApproachRerouted=true");
+    }
+
+    static void checkRoute(TestContext c,ServerPlayerEntity pilot,BlockPos gate,BlockPos energy,SupporterRoute.Order order) {
+        var chart=SubspaceSystem.chart(pilot);
+        var cache=chart.cache();
+        var target=switch(order){
+            case EXIT -> gate.south(2);
+            case OBJECTIVE -> energy;
+            case CACHE -> cache;
+            case MIRRORS -> chart.alcove();
+        };
+        var at=Vec3d.ofCenter(switch(order){
+            case EXIT -> gate.south(6);
+            case OBJECTIVE -> energy.east(4);
+            case CACHE -> cache.west(4);
+            case MIRRORS -> chart.alcove().north(6);
+        });
+        var route=new SupporterRoute(c.getWorld(),at,pilot,order);
+        int hops=0;
+        // Shut the sightline after the last hop was planned. The old approach
+        // remains occupiable, but the pilot can no longer see the energy node.
+        var wall=energy.east();
+        var original=c.getWorld().getBlockState(wall);
+        var obscured=Vec3d.ofCenter(energy.east(2));
+        boolean changed=false;
+        try {
+            for(int i=0;i<12 && !route.done() && !route.failed();i++) {
+                if(order==SupporterRoute.Order.OBJECTIVE && !changed && at.equals(obscured)){
+                    c.assertTrue(original.isAir() && c.getWorld().setBlockState(wall,Blocks.BEDROCK.getDefaultState(),2),
+                            "late obstruction between energy panel and last waypoint");
+                    changed=true;
+                }
+                var next=route.next(at);
+                if(next!=null){at=next;hops++;}
+            }
+            if(order==SupporterRoute.Order.OBJECTIVE)
+                c.assertTrue(changed && !at.equals(obscured),"guide finds a visible side after the sightline closes");
+        } finally {
+            if(changed)c.getWorld().setBlockState(wall,original,2);
+        }
+        c.assertTrue(route.expedition() && route.done() && hops>1 && !route.trailOnly()
+                && at.squaredDistanceTo(Vec3d.ofCenter(target))<=(order==SupporterRoute.Order.OBJECTIVE?4:1),
+                "expedition guide reaches "+target+" from the room, at "+at+" hops="+hops);
     }
 
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "supporter-orders", tickLimit = 560)

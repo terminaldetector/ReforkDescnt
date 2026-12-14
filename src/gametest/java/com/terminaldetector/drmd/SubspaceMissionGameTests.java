@@ -128,6 +128,9 @@ public final class SubspaceMissionGameTests {
                         return;
                     }
                     if(logins==1){
+                        SupporterGameTests.checkRoute(c,player,EXIT,ENERGY,
+                                com.terminaldetector.drmd.entity.SupporterRoute.Order.MIRRORS);
+                        System.out.println("SUPPORTER_MIRROR_PASS afterReconnect=true");
                         var flight=DescentPlayerData.get(player);
                         c.assertTrue(flight.hasSavedFlightMode() && SubspaceSystem.freeFlightInside(player)
                                 && player.hasNoGravity() && SubspaceSystem.view(player).objective()==3,

@@ -24,7 +24,24 @@ public final class BodyEditClient {
  private static net.minecraft.client.network.ClientPlayerEntity owner;
  private static int lastMine=-100,lastPlace=-100;
  private BodyEditClient(){}
- public static void register(){ClientTickEvents.END_CLIENT_TICK.register(c->{
+ public static void register(){
+  ClientPlayNetworking.registerGlobalReceiver(BodyBlockInteraction.Edit.ID,(edit,ctx)->{
+   var c=ctx.client();
+   if(edit.action()!=BodyBlockInteraction.CARRY || c.player==null || c.player!=ctx.player())return;
+   // Adopt the server-created rubble body without waiting for a second click.
+   // A short click or late acknowledgement must release the exact grip.
+   if(!eligible(c)||!c.isWindowFocused()||!emptyHand(c)||c.options.attackKey.isPressed()
+       ||!c.options.useKey.isPressed()||gripping
+       ||(carrying!=null&&!carrying.body().equals(edit.body()))){
+    ClientPlayNetworking.send(new BodyBlockInteraction.Edit(edit.body(),edit.revision(),edit.local(),BodyBlockInteraction.RELEASE));
+    return;
+   }
+   owner=c.player;
+   stop();
+   carrying=edit;
+   lastCarry=lastTurn=owner.age-3;
+  });
+  ClientTickEvents.END_CLIENT_TICK.register(c->{
   if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;precisionHeld=gripping=false;}
   if(!c.options.attackKey.isPressed())precisionHeld=false;
   if(gripping){

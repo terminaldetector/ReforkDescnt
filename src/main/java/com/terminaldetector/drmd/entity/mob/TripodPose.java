@@ -16,7 +16,14 @@ public record TripodPose(Vec3d hip,Vec3d knee,Vec3d ankle,double yaw) {
         var shift=folded||broken?Vec3d.ZERO:actor.footTravel(i,fraction).multiply(100./actor.getHeight());
         double lift=folded?0:broken?23:shift.y;
         double hipY=57+actor.heave(fraction);
-        var hip=new Vec3d(11.5*sx,hipY,11.5*sz);
+        double hipX=11.5*sx;
+        if(!folded&&actor.underThrust()){
+            // Rotate the hip socket about the same 69% carriage pivot as the side pods.
+            double roll=actor.tiltZ(),c=Math.cos(roll),s=Math.sin(roll);
+            hipY=69-12*c-hipX*s;
+            hipX=hipX*c-12*s;
+        }
+        var hip=new Vec3d(hipX,hipY,11.5*sz);
         if(!folded&&broken)radius=13;
         var ankle=new Vec3d(sx*radius+shift.x,3+lift,sz*radius+shift.z);
         double dx=ankle.x-hip.x,dz=ankle.z-hip.z;

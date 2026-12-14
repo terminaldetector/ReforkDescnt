@@ -87,6 +87,36 @@ public final class CitadelMountGameTests {
         c.complete();
     }
 
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="citadel-service-bed",tickLimit=180)
+    public void aCapturedFactoryRechargesOnlyOverAnIntactPoweredBed(TestContext c) {
+        var world=c.getWorld();var player=c.createMockCreativeServerPlayerInWorld();
+        var origin=Vec3d.ofCenter(c.getAbsolutePos(new BlockPos(1,130,1)));
+        var turn=new Quat(0,Math.sin(.45),0,Math.cos(.45));
+        var body=BlockBodyEntity.createLocal(world,CitadelWing.cells(1),origin,turn,Vec3d.ZERO,Vec3d.ZERO);
+        try {
+            var state=new OrbitalStationState();state.started=true;
+            var data=DescentPlayerData.get(player);data.setEnabled(true);
+            data.setEnergyMax(100);data.setShieldMax(100);data.setEnergy(85);data.setShield(95);
+            player.setPosition(body.localToWorld(new Vec3d(54.5,5.01,-10.5)));
+            c.assertTrue(!state.serviceDock(player,body),"unclaimed production cannot supply a boarder");
+            state.access(player,body,1,()->{});
+            var tag=new NbtCompound();state.write(tag);
+            var restored=new OrbitalStationState();restored.read(tag);
+            c.assertTrue(restored.serviceDock(player,body)&&data.getEnergy()==95&&data.getShield()==100,
+                "the saved owner recharges on the turned line without overcharging");
+            var air=net.minecraft.block.Blocks.AIR.getDefaultState();
+            c.assertTrue(body.setLocalBlock(new BlockPos(54,7,-9),air),"disconnect the first crane");
+            restored.rememberPanel(1,body);
+            c.assertTrue(!restored.serviceDock(player,body)&&data.getEnergy()==95,"only its own live line can feed a bed");
+            player.setPosition(body.localToWorld(new Vec3d(64.5,5.01,11.5)));
+            c.assertTrue(restored.serviceDock(player,body)&&data.getEnergy()==100,"other line remains available");
+            data.setEnergy(50);
+            c.assertTrue(body.setLocalBlock(new BlockPos(64,4,11),air)&&!restored.serviceDock(player,body),
+                "missing glass pad prevents charging in empty space");
+        } finally {player.discard();body.discard();}
+        c.complete();
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="citadel-passage",tickLimit=180)
     public void archiveBypassAndWallSwitchFollowPhysicalHatches(TestContext c) {
         var world=c.getWorld();

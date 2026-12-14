@@ -97,8 +97,17 @@ public final class TripodSupport {
         return sample(actor,null);
     }
     static Sample sample(TripodEntity actor,Vec3d[] points) {
+        return sample(actor,points,false);
+    }
+
+    /** Candidate contacts only. A powered descent never sets a planted foot or an on-ground flag. */
+    static Sample landingPreview(TripodEntity actor) {
+        return actor.emergencyLanding() ? sample(actor,null,true) : AIR;
+    }
+
+    private static Sample sample(TripodEntity actor,Vec3d[] points,boolean preview) {
         if (!(actor.getWorld() instanceof ServerWorld world) || !world.getServer().isOnThread()) return UNKNOWN;
-        if (!actor.isAlive() || actor.hasVehicle() || actor.noClip || actor.hasNoGravity()) return AIR;
+        if (!actor.isAlive() || actor.hasVehicle() || actor.noClip || actor.hasNoGravity()&&!preview) return AIR;
         var up = up(actor);
         var field = GravityFields.sample(world, actor.getPos());
         if (field != null && field.strength() >= .05f) {

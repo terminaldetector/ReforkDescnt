@@ -27,6 +27,7 @@ public final class WireMapScreen extends Screen {
     private final ClientWorld source;
     private final WireMapSurvey survey=new WireMapSurvey();
     private final WireMapRenderer renderer=new WireMapRenderer();
+    private Tab mirrors;
     private final Tab[] tabs=new Tab[3];
     private float yaw=35,pitch=30,zoom=1;
     private int mode,slice=ALL;
@@ -54,9 +55,23 @@ public final class WireMapScreen extends Screen {
         addDrawableChild(new Tab(159,height-26,22,Text.literal("+"),b->scale(1),-1));
         addDrawableChild(new Tab(width-58,height-26,23,Text.literal("Y−"),b->cut(-1),-2));
         addDrawableChild(new Tab(width-32,height-26,24,Text.literal("Y+"),b->cut(1),-2));
+        mirrors=addDrawableChild(new Tab(184,height-26,Math.max(1,Math.min(82,width-245)),label("mirrors",0),b->{
+            if(!mirrors.active || !mirrors.visible || client.world!=source || client.player==null
+                    || client.player.currentScreenHandler!=parent.getScreenHandler()
+                    || !parent.getScreenHandler().getCursorStack().isEmpty())return;
+            com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking.send(
+                    new com.terminaldetector.drmd.network.ModNetworking.ActionPayload("guide10"));
+            close();
+        },-1));
+        mirrors.setTooltip(Tooltip.of(label("mirrors.hint")));
         refresh();
     }
     private void refresh(){
+        var pilot=client.player;
+        var chart=SubspaceSync.chart(source.getRegistryKey().getValue(),pilot.getX(),pilot.getY(),pilot.getZ());
+        mirrors.visible=chart!=null && chart.alcove()!=null && mirrors.getWidth()>=48;
+        mirrors.active=mirrors.visible && parent.getScreenHandler().getCursorStack().isEmpty();
+        if(mirrors.visible)mirrors.setMessage(label("mirrors",Integer.bitCount(chart.scannedWalls())));
         var bag=client.player.getInventory();
         for(int i=1;i<3;i++){
             boolean available=bag.count(i==1?ModItems.SURVEY_MAP_MODULE:ModItems.TACTICAL_MAP_MODULE)>0;
@@ -175,6 +190,10 @@ public final class WireMapScreen extends Screen {
             var mark=renderer.hovered(mx,my);
             if(mark!=null){
                 var pos=mark==Landmark.INTEL && intel!=null?intel.pos():chart==null?null:mark.at(chart);
+                if(mark==Landmark.MIRRORS && chart!=null){
+                    ctx.drawTooltip(textRenderer,label("mirrors.hint"),mx,my);
+                    return;
+                }
                 if(pos!=null)ctx.drawTooltip(textRenderer,label("chart.position",mark.code,pos.getX(),pos.getY(),pos.getZ(),
                         Math.round(pilot.getPos().distanceTo(mark==Landmark.INTEL?WireMapRenderer.destination(pos):Vec3d.ofCenter(pos)))),mx,my);
                 return;

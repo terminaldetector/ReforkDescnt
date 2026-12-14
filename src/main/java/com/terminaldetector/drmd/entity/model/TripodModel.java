@@ -165,7 +165,9 @@ public final class TripodModel extends EntityModel<TripodEntity> {
             if(!hip.visible)return;
             damage=actor.legDamage(index);
             var pose=TripodPose.solve(actor,index,fraction);
+            hip.pivotX=(float)pose.hip().x;
             hip.pivotY=FLOOR-(float)pose.hip().y;
+            hip.pivotZ=(float)pose.hip().z;
             hip.yaw=(float)pose.yaw();
             var thighAxis=pose.knee().subtract(pose.hip());
             var shinAxis=pose.ankle().subtract(pose.knee());

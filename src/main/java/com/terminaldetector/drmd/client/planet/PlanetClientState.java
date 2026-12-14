@@ -161,8 +161,9 @@ public final class PlanetClientState {
 		// A retransmission renews the backing slot even when the decoded resident
 		// copy survived eviction. Keep packet order aligned without a redundant build.
 		observed.put(key, section);
+		// An unchanged packet can still restore an atlas slot evicted by distant flight.
+		survey.receive(key, section, unchanged);
 		if (unchanged) return;
-		survey.receive(key, section);
 		long evicted = recent.received(key, section);
         if (EarthSurfaceWindow.contains(key)) earthRevision++;
         if (!fullRefresh) {

@@ -83,7 +83,9 @@ public final class BodyBlockInteraction {
     private static boolean creative(ServerPlayerEntity p){return p.interactionManager.getGameMode()==GameMode.CREATIVE;}
     public static void register() {
         PartGrip.register();
+        FragmentCarry.register();
         PayloadTypeRegistry.playC2S().register(Edit.ID,Edit.CODEC);
+        PayloadTypeRegistry.playS2C().register(Edit.ID,Edit.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(Edit.ID,(e,c)->c.server().execute(()->receive(c.player(),e)));
         PayloadTypeRegistry.playC2S().register(Precision.ID, Precision.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(Precision.ID,(e,c)->c.server().execute(()->receivePrecision(c.player(),e)));

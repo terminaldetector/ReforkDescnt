@@ -330,6 +330,20 @@ public final class CitadelWing {
         }
     }
 
+    // The service volume is the two-block gap between each glass bed and its
+    // crane. Sample in the moving assembly's frame so a banking dock works too.
+    static boolean onServiceBed(BlockBodyEntity body,net.minecraft.util.math.Vec3d centre,int lines) {
+        var cell=BlockPos.ofFloored(body.worldToLocal(centre));
+        if(cell.getY()<5||cell.getY()>6||Math.abs(cell.getZ())!=11)return false;
+        int lane=cell.getZ()<0?1:2;
+        if((lines&lane)==0)return false;
+        int x=cell.getX();
+        if(x<53||x>75||(x-53)%10>2)return false;
+        var pad=new BlockPos(x,4,cell.getZ());
+        return body.getLocalBlock(pad).isOf(Blocks.CYAN_STAINED_GLASS)&&body.localCut(pad)==null
+                &&body.getLocalBlock(pad.down()).isOf(Blocks.DARK_PRISMARINE)&&body.localCut(pad.down())==null;
+    }
+
     private void factory() {
         // Separate overhead rail loops carry crane grips above the two assembly lines.
         for (int s : new int[]{-1,1}) {

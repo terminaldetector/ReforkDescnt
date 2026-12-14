@@ -30,6 +30,73 @@ class PlanetSurveyTilesTest {
         assertEquals(0x0f800f7f, data.getInt(4 * 32 * 40));
     }
 
+    @Test void unchangedSurveyReturnsAfterFlyingAcrossAnAtlasPeriod() {
+        var client = PlanetClientState.INSTANCE;
+        client.clear();
+        try {
+            var surface = new SurfaceSection();
+            surface.set(0,0,78,0x99bbaa);
+            byte[] data = surface.toBytes();
+            long home = SectionKey.of(0,0,0);
+            client.acceptSection(home,data);
+            assertEquals(0,client.survey().poll().x());
+            client.acceptSection(SectionKey.of(0,16,0),data);
+            assertEquals(16,client.survey().poll().x());
+            int before = client.observationRevision();
+            client.acceptSection(home,data);
+            assertEquals(0,client.survey().poll().x());
+            assertEquals(before,client.observationRevision());
+            client.acceptSection(home,data);
+            assertNull(client.survey().poll(), "a resident copy needs no duplicate upload");
+        } finally {
+            client.clear();
+        }
+    }
+
+    @Test void sameMaterialCutsSurviveBothOrbitalTextureScales() {
+        var ground = new SurfaceSection();
+        ground.set(0, 0, 72, 0x808080, 0, 0x0100_0100_0100_0100L);
+        var bytes = new PlanetSurveyTiles.Tile(0, 0, 0, ground).encode(buffer());
+        assertEquals(0x606060ff, bytes.getInt(0));
+        assertEquals(0x60606010, bytes.getInt(32*32*4));
+        assertEquals(0, bytes.getInt(4), "unknown terrain stays transparent");
+    }
+
+    @Test void craterWallAcrossZeroRelightsItsNeighbourOnRepairAndAtlasEviction() {
+        var source = new PlanetSurveyTiles();
+        var floor = new SurfaceSection();
+        floor.set(31, 0, 48, 0x808080);
+        source.receive(SectionKey.of(0,-1,0),floor);
+        assertEquals(0x808080ff, source.poll().encode(buffer()).getInt(31*4));
+
+        var wall = new SurfaceSection();
+        wall.set(0, 0, 64, 0x808080);
+        long east = SectionKey.of(0,0,0);
+        source.receive(east, wall);
+        assertEquals(0x707070ff, westernEdge(source));
+        var repaired = new SurfaceSection();
+        repaired.set(0, 0, 48, 0x808080);
+        source.receive(east, repaired);
+        assertEquals(0x808080ff, westernEdge(source));
+        source.receive(east, wall);
+        assertEquals(0x707070ff, westernEdge(source));
+
+        source.receive(SectionKey.of(0,16,0), wall);
+        assertEquals(0x808080ff, westernEdge(source), "unrelated modulo neighbour cannot darken the rim");
+    }
+
+    private static int westernEdge(PlanetSurveyTiles source) {
+        int colour = 0;
+        for (var tile = source.poll(); tile != null; tile = source.poll()) {
+            if (tile.x() == -1) colour = tile.encode(buffer()).getInt(31*4);
+        }
+        return colour;
+    }
+
+    private static ByteBuffer buffer() {
+        return ByteBuffer.allocate(PlanetSurveyTiles.WIDTH * PlanetSurveyTiles.HEIGHT * 4);
+    }
+
     @Test void burstsCoalesceAndReloadOnlyReplaysCurrentWorld() {
         var source = new PlanetSurveyTiles();
         var section = new SurfaceSection();

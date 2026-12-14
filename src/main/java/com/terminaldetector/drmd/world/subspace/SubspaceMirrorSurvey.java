@@ -45,13 +45,35 @@ final class SubspaceMirrorSurvey {
             if(state==null)return Integer.valueOf(0);
             if(state.isAir())return null;
             int wall=face(pos.getX()-origin.getX(),pos.getY()-origin.getY(),pos.getZ()-origin.getZ());
-            if(wall==0 || !(player.getServerWorld().getBlockEntity(pos) instanceof MirrorBlockEntity mirror)
-                    || mirror.isRemoved())return 0;
-            var side=wall==WEST?Direction.EAST:wall==EAST?Direction.WEST:Direction.NORTH;
-            if(MirrorCubeBlock.reflects(state,side))return wall;
-            return state.isOf(ModWorldBlocks.MIRROR) && state.get(MirrorBlock.FACING)==side ? wall:0;
+            return wall!=0 && reflective(player.getServerWorld(),pos,state,wall)?wall:0;
         },ignored->0);
     }
+
+    private static boolean reflective(net.minecraft.server.world.ServerWorld world, BlockPos pos,
+                                      net.minecraft.block.BlockState state,int wall) {
+        var side=wall==WEST?Direction.EAST:wall==EAST?Direction.WEST:Direction.NORTH;
+        return (MirrorCubeBlock.reflects(state,side) || state.isOf(ModWorldBlocks.MIRROR)
+                && state.get(MirrorBlock.FACING)==side)
+                && world.getBlockEntity(pos) instanceof MirrorBlockEntity mirror && !mirror.isRemoved();
+    }
+
+    // Centre first. A hole in the middle does not retire a whole 5x5 wall.
+    static int live(net.minecraft.server.world.ServerWorld world,BlockPos origin) {
+        var access=WorldAccess.of(world);
+        int live=0;
+        for(int wall=WEST;wall<=BACK;wall<<=1) {
+            for(int i=0;i<25;i++){
+                int j=(12+i)%25;
+                int lateral=j%5-2;
+                BlockPos pos=origin.add(wall==WEST?7:wall==EAST?13:10+lateral,j/5-2,wall==BACK?31:28+lateral);
+                var state=access.readIfLoaded(pos).orElse(null);
+                if(state!=null && reflective(world,pos,state,wall)){live|=wall;break;}
+            }
+        }
+        return live;
+    }
+
+    int scanned(UUID pilot){return walls.getOrDefault(pilot,0);}
 
     boolean record(UUID pilot,int wall) {
         if(wall!=WEST && wall!=EAST && wall!=BACK)throw new IllegalArgumentException("unknown mirror wall");

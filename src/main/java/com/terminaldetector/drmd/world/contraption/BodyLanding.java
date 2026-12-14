@@ -172,6 +172,15 @@ final class BodyLanding {
         }
     }
 
+    // Loose grains settle under gravity once placed. Keep their canonical
+    // support footprint, material and receipt even when carried upside down.
+    // Unmarked carved masonry still uses its exact authored rotation.
+    private static Destination landingDestination(BlockBodyEntity body, Grid grid, BlockBodyEntity.Cell cell) {
+        if (body.cells().size() == 1 && cell.cut() != null && intactPile(body,cell.cut().mask()))
+            return new Destination(grid.at(cell.pos()),cell.state(),cell.cut());
+        return grid.destination(cell);
+    }
+
     /** Extra rules for an empty-hand placement. Ordinary release always keeps the moving actor. */
     static boolean maySetDown(ServerPlayerEntity player, BlockBodyEntity body) {
         if (!FragmentCarry.candidate(body)) return false;
@@ -188,7 +197,7 @@ final class BodyLanding {
                     || !cell.state().isFullCube(net.minecraft.world.EmptyBlockView.INSTANCE,BlockPos.ORIGIN)))
                 return false;
             Destination target;
-            try { target = grid.destination(cell); }
+            try { target = landingDestination(body,grid,cell); }
             catch (IllegalArgumentException cannotTurn) { return false; }
             var pos = target.pos();
             if (player.getEyePos().squaredDistanceTo(Vec3d.ofCenter(pos)) > reach*reach
@@ -411,7 +420,7 @@ final class BodyLanding {
         var grid = Grid.nearest(body);
         var targets = new ArrayList<Destination>(body.cells().size());
         for (var cell : body.cells()) {
-            var target = grid.destination(cell);
+            var target = landingDestination(body,grid,cell);
             var p = target.pos();
             if (world.isOutOfHeightLimit(p) || !world.getWorldBorder().contains(p)
                     || access.readIfLoaded(p).filter(BlockState::isAir).isEmpty())
@@ -422,7 +431,9 @@ final class BodyLanding {
             targets.add(target);
         }
 
-        place(body, world, access, targets, false);
+        var first = targets.getFirst();
+        boolean loose = targets.size()==1 && first.cut()!=null && intactPile(body,first.cut().mask());
+        place(body, world, access, targets, loose);
     }
 
     private static void place(BlockBodyEntity body, ServerWorld world, WorldAccess access,

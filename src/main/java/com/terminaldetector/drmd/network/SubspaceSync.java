@@ -21,9 +21,16 @@ public final class SubspaceSync {
     private static final Map<ServerPlayerEntity,Snapshot> SENT = new WeakHashMap<>();
     private static volatile Snapshot client;
     /** Unloaded or damaged landmarks are omitted. Both shortcut ends travel together. */
-    public record Chart(BlockPos entry,BlockPos exit,BlockPos cache,BlockPos near,BlockPos far,boolean returnOpen) {
+    public record Chart(BlockPos entry,BlockPos exit,BlockPos cache,BlockPos near,BlockPos far,boolean returnOpen,
+                        int liveWalls,int scannedWalls) {
+        public Chart(BlockPos entry,BlockPos exit,BlockPos cache,BlockPos near,BlockPos far,boolean returnOpen) {
+            this(entry,exit,cache,near,far,returnOpen,0,0);
+        }
+        /** The pilot flies into the pocket, never into the reflective blocks. */
+        public BlockPos alcove(){return liveWalls==0?null:exit.add(10,0,28);}
+
         public Chart {
-            if (entry==null || exit==null || entry.equals(exit) || (near==null)!=(far==null)
+            if (((liveWalls|scannedWalls)&~7)!=0 || entry==null || exit==null || entry.equals(exit) || (near==null)!=(far==null)
                     || near!=null && near.equals(far) || !local(exit,cache) || !local(exit,near) || !local(exit,far))
                 throw new IllegalArgumentException("Invalid expedition landmarks");
         }
@@ -46,11 +53,11 @@ public final class SubspaceSync {
         public Snapshot {
             if (!SubspacePhase.valid(phase) || insideOrigin==null && chart==null && phase!=0
                     || chart!=null && (!view.available || (insideOrigin==null
-                        ? !chart.returnOpen || chart.cache!=null || chart.near!=null
+                        ? chart.liveWalls!=0 || chart.scannedWalls!=0 || !chart.returnOpen || chart.cache!=null || chart.near!=null
                         : !chart.exit.equals(insideOrigin))))
                 throw new IllegalArgumentException("Invalid expedition sky or chart");
         }
-        public static final Id<Snapshot> ID=new Id<>(Identifier.of("drmd","subspace_route_v4"));
+        public static final Id<Snapshot> ID=new Id<>(Identifier.of("drmd","subspace_route_v5"));
         public static final PacketCodec<RegistryByteBuf,Snapshot> CODEC=PacketCodec.of((s,b)->{
             b.writeIdentifier(s.world);
             View v=s.view;
@@ -66,6 +73,7 @@ public final class SubspaceSync {
                 var c=s.chart;
                 write(b,c.entry);
                 b.writeByte((c.returnOpen?1:0)|(c.cache!=null?2:0)|(c.near!=null?4:0));
+                b.writeByte(c.liveWalls | c.scannedWalls<<3);
                 if (c.cache!=null) write(b,c.cache);
                 if (c.near!=null) {write(b,c.near);write(b,c.far);}
             }
@@ -81,8 +89,9 @@ public final class SubspaceSync {
                 var entry=read(b);
                 int flags=b.readUnsignedByte();
                 if (flags>7) throw new IllegalArgumentException("Invalid chart flags");
+                int walls=b.readUnsignedByte();
                 chart=new Chart(entry,origin,(flags&2)!=0?read(b):null,(flags&4)!=0?read(b):null,
-                        (flags&4)!=0?read(b):null,(flags&1)!=0);
+                        (flags&4)!=0?read(b):null,(flags&1)!=0,walls&7,walls>>>3);
             }
             return new Snapshot(world,new View((mask&1)!=0,(mask&2)!=0,(mask&4)!=0,(mask&8)!=0,
                     (mask&16)!=0,(mask&32)!=0,pos,goal),(mask&64)!=0?origin:null,phase,chart);

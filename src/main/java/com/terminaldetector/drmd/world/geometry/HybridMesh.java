@@ -254,9 +254,31 @@ public final class HybridMesh {
      * Engineered anchors and thermal cells pin their interface; bore projection stays authoritative. */
     private Point logVertex(Point p,int x,int y,int z) {
         Point best=null;double distance=Double.POSITIVE_INFINITY;boolean pinned=false;
+        LogAxis axis=LogAxis.NONE;
+        int ox=0, oy=0, oz=0;
+        boolean parallel=true, spanX=false, spanY=false, spanZ=false;
         for(int dy=y==0?-1:0;dy<=(y==4?1:0);dy++)for(int dz=z==0?-1:0;dz<=(z==4?1:0);dz++)for(int dx=x==0?-1:0;dx<=(x==4?1:0);dx++) {
             var block=neighbours.at(dx,dy,dz);pinned|=block.anchor||!block.bores.isEmpty();
             if(block.logAxis==LogAxis.NONE)continue;
+            if(axis==LogAxis.NONE) {
+                axis=block.logAxis;
+                ox=dx; oy=dy; oz=dz;
+            }
+            parallel &= axis==block.logAxis && block.mask==MicroGrid.FULL;
+            spanX |= dx!=ox;
+            spanY |= dy!=oy;
+            spanZ |= dz!=oz;
+            // Continue each straight side all the way to the centres of its
+            // adjoining logs. Adjusting only the seam leaves a notch one
+            // quarter-voxel to either side of the joint.
+            if (parallel && !pinned) {
+                if (!spanX && axis!=LogAxis.X && x!=2)
+                    spanX = joined(axis, dx+(p.x>dx+.5?1:-1),dy,dz);
+                if (!spanY && axis!=LogAxis.Y && y!=2)
+                    spanY = joined(axis,dx,dy+(p.y>dy+.5?1:-1),dz);
+                if (!spanZ && axis!=LogAxis.Z && z!=2)
+                    spanZ = joined(axis,dx,dy,dz+(p.z>dz+.5?1:-1));
+            }
             double a,b;
             if(block.logAxis==LogAxis.X){a=p.y-dy-.5;b=p.z-dz-.5;}
             else if(block.logAxis==LogAxis.Y){a=p.x-dx-.5;b=p.z-dz-.5;}
@@ -269,8 +291,40 @@ public final class HybridMesh {
             double d=squared(candidate,p);
             if(best==null||d<distance-1e-12||Math.abs(d-distance)<=1e-12&&before(candidate,best)) {best=candidate;distance=d;}
         }
-        return best==null?null:pinned?p:best;
+        if (best==null || pinned) return best==null ? null : p;
+        // Parallel logs in a large trunk share a cross-section. Selecting
+        // the nearest individual cylinder biases every joint toward the
+        // negative world axis. Preserve the shared plane and contract only
+        // the remaining transverse coordinate, like a capsule's straight side.
+        if (parallel && (spanX && axis!=LogAxis.X || spanY && axis!=LogAxis.Y || spanZ && axis!=LogAxis.Z)) {
+            return new Point(spanX || axis==LogAxis.X ? p.x : ox+.5+.75*(p.x-ox-.5),
+                    spanY || axis==LogAxis.Y ? p.y : oy+.5+.75*(p.y-oy-.5),
+                    spanZ || axis==LogAxis.Z ? p.z : oz+.5+.75*(p.z-oz-.5));
+        }
+        return best;
     }
+
+    private boolean joined(LogAxis axis,int x,int y,int z) {
+        Block block=neighbours.at(x,y,z);
+        return block.logAxis==axis && block.mask==MicroGrid.FULL && block.bores.isEmpty() && !block.anchor;
+    }
+
+    /** The radial normal is evaluated on the same warped quarter lattice as
+     * collision. Flat interfaces and cut surfaces use the geometric normal.
+     * At a trunk join the shared coordinate is on the plane, with zero radial
+     * contribution, so both owners return the same outward vector. */
+    private Point barkNormal(Point grid, Point pos) {
+        if (self.mask!=MicroGrid.FULL || !self.bores.isEmpty() || grid.equals(pos)) return ZERO;
+        double x=self.logAxis==LogAxis.X || grid.x==pos.x ? 0 : pos.x-.5;
+        double y=self.logAxis==LogAxis.Y || grid.y==pos.y ? 0 : pos.y-.5;
+        double z=self.logAxis==LogAxis.Z || grid.z==pos.z ? 0 : pos.z-.5;
+        double length=x*x+y*y+z*z;
+        // Perpendicular branches can own a vertex on a different cylinder.
+        // Only use this log's radial gradient on its actual outer arc.
+        if (Math.abs(length-.375*.375)>1e-12) return ZERO;
+        return new Point(x/.375,y/.375,z/.375);
+    }
+
     private static double squared(Point a,Point b){double x=a.x-b.x,y=a.y-b.y,z=a.z-b.z;return x*x+y*y+z*z;}
     private static boolean before(Point a,Point b) {
         return a.x<b.x-1e-12||Math.abs(a.x-b.x)<=1e-12&&(a.y<b.y-1e-12||Math.abs(a.y-b.y)<=1e-12&&a.z<b.z);
@@ -464,9 +518,15 @@ public final class HybridMesh {
         int x=d<4?u:plane, y=d<2?plane:v, z=d<2?v:d<4?plane:u;
         int key=index(x,y,z);
         if (self.rigid) return RIGID_VERTICES[key];
-        if (shared!=null && shared[key]!=null) return shared[key];
         Point tex=LATTICE[key];
-        Vertex vertex=new Vertex(vertex(x,y,z),tex,smoothNormal(tex));
+        // End grain shares positions with bark but has a sharp shading rim.
+        // Do not let the first emitted face choose the other's normal.
+        if (self.logAxis!=LogAxis.NONE && self.logAxis==(d<2?LogAxis.Y:d<4?LogAxis.Z:LogAxis.X))
+            return new Vertex(vertex(x,y,z),tex,ZERO);
+        if (shared!=null && shared[key]!=null) return shared[key];
+        Point position=vertex(x,y,z);
+        Point normal=self.logAxis==LogAxis.NONE?smoothNormal(tex):barkNormal(tex,position);
+        Vertex vertex=new Vertex(position,tex,normal);
         if (shared!=null) shared[key]=vertex;
         return vertex;
     }

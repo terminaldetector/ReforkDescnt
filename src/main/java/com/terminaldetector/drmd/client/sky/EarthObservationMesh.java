@@ -76,18 +76,23 @@ final class EarthObservationMesh {
         forEachPatch((x, z, rgb, nw, sw, se, ne) -> {
             int index = (z - originZ) / CELL_SIZE * cells + (x - originX) / CELL_SIZE;
             long relief = details == null ? 0 : details[index];
-            if (relief == 0) {
+            // A deep excavation can replace the entire chunk top, leaving no micro-relief.
+            // Averaging only the four rim vertices would fill most of that crater back in.
+            float lowRim = Math.min(Math.min(nw,ne), Math.min(sw,se));
+            float depth = lowRim - (heights[index] + SurfaceRelief.mean(relief));
+            if (relief == 0 && depth < .25f) {
                 consumer.accept(x, z, CELL_SIZE, rgb, nw, sw, se, ne);
                 return;
             }
+            float walls = depth < .25f ? 0f : Math.min(CELL_SIZE, depth) * 16f;
             int half = CELL_SIZE / 2;
             float n = (nw + ne) * .5f, s = (sw + se) * .5f;
             float w = (nw + sw) * .5f, e = (ne + se) * .5f;
             float middle = heights[index];
-            consumer.accept(x, z, half, SurfaceRelief.shade(rgb, SurfaceRelief.units(relief, 0)), nw, w, middle, n);
-            consumer.accept(x + half, z, half, SurfaceRelief.shade(rgb, SurfaceRelief.units(relief, 1)), n, middle, e, ne);
-            consumer.accept(x, z + half, half, SurfaceRelief.shade(rgb, SurfaceRelief.units(relief, 2)), w, sw, s, middle);
-            consumer.accept(x + half, z + half, half, SurfaceRelief.shade(rgb, SurfaceRelief.units(relief, 3)), middle, s, se, e);
+            consumer.accept(x, z, half, SurfaceRelief.shade(rgb, walls + SurfaceRelief.units(relief, 0)), nw, w, middle, n);
+            consumer.accept(x + half, z, half, SurfaceRelief.shade(rgb, walls + SurfaceRelief.units(relief, 1)), n, middle, e, ne);
+            consumer.accept(x, z + half, half, SurfaceRelief.shade(rgb, walls + SurfaceRelief.units(relief, 2)), w, sw, s, middle);
+            consumer.accept(x + half, z + half, half, SurfaceRelief.shade(rgb, walls + SurfaceRelief.units(relief, 3)), middle, s, se, e);
         });
     }
 

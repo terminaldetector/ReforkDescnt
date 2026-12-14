@@ -74,6 +74,20 @@ class EarthObservationMeshTest {
         assertEquals((pieces.get(4).northwest() + pieces.get(4).southwest()) / 2, pieces.get(1).southeast());
     }
 
+    @Test void fullCellCraterKeepsItsMeasuredFloorAndJoinedRim() {
+        var mesh = EarthObservationMesh.sample(-16, -16, 3, -64, 320,
+                (x,z) -> x == 0 && z == 0 ? 40 : 80, (x,z) -> 0x888888);
+        var facets = new ArrayList<Patch>();
+        mesh.forEachFacet((x,z,size,rgb,nw,sw,se,ne) -> facets.add(new Patch(x,z,rgb,nw,sw,se,ne)));
+        assertEquals(12, facets.size(), "only the crater needs four facets");
+        Patch west = facets.get(3), floor = facets.get(4);
+        assertEquals(40, floor.southeast());
+        assertEquals(70, floor.northwest());
+        assertEquals(west.northeast(), floor.northwest());
+        assertEquals((west.northeast()+west.southeast())/2, floor.southwest());
+        assertTrue(floor.colour() < west.colour(), "a stone-on-stone crater is visible");
+    }
+
     private static List<Patch> patches(EarthObservationMesh mesh) {
         List<Patch> output = new ArrayList<>();
         mesh.forEachPatch((x, z, colour, nw, sw, se, ne) -> output.add(new Patch(x, z, colour, nw, sw, se, ne)));

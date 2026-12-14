@@ -559,7 +559,8 @@ public final class SubspaceSystem extends PersistentState {
                     || s.variant<0 && world.getBlockEntity(cache) instanceof net.minecraft.block.entity.BarrelBlockEntity);
         var pair=shortcut(world);
         return new SubspaceSync.Chart(s.entry,s.exit,present?cache:null,pair.isEmpty()?null:pair.getFirst(),
-                pair.isEmpty()?null:pair.getLast(),s.openPair(world));
+                pair.isEmpty()?null:pair.getLast(),s.openPair(world),
+                s.variant<0?0:SubspaceMirrorSurvey.live(world,s.exit),s.mirrors.scanned(player.getUuid()));
     }
 
     private void sync(ServerPlayerEntity player){

@@ -3,6 +3,8 @@ package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
 import com.terminaldetector.drmd.hyrender.core.RubblePile;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
+import com.terminaldetector.drmd.world.contraption.BodyBlockInteraction;
+import com.terminaldetector.drmd.world.contraption.FragmentCarry;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import net.minecraft.nbt.NbtCompound;
@@ -28,6 +30,61 @@ public final class RubbleGameTests {
         var body = BlockBodyEntity.createLocal(world, List.of(cell), Vec3d.of(at).add(0, height, 0));
         body.setPhysicsGravity(true);
         return body;
+    }
+
+    @GameTest(templateName=ForgeGameTests.EMPTY_STRUCTURE, batchId="hyrender-rubble-carry", tickLimit=300)
+    public void emptyHandsLiftOnlyLooseMaterialAndRestoreItsReceipt(TestContext c) {
+        var world = c.getWorld();
+        var at = c.getAbsolutePos(new BlockPos(608032,141,65000));
+        var chunks = new AiFixtureChunks(world,at,1);
+        var material = Blocks.BRICKS.getDefaultState();
+        var cut = new CellSnapshot(RubblePile.combine(0,0xffffL),23,92);
+        c.runAtEveryTick(() -> {
+            if (!chunks.entityTicking(at)) return;
+            var player = c.createMockCreativeServerPlayerInWorld();
+            var area = new Box(at).expand(1);
+            try {
+                player.changeGameMode(net.minecraft.world.GameMode.SURVIVAL);
+                DescentPlayerData.get(player).setEnabled(false);
+                player.setSneaking(true);
+                player.setStackInHand(net.minecraft.util.Hand.MAIN_HAND,net.minecraft.item.ItemStack.EMPTY);
+                player.setStackInHand(net.minecraft.util.Hand.OFF_HAND,net.minecraft.item.ItemStack.EMPTY);
+                player.setPosition(Vec3d.of(at).add(.5,.125+player.getY()-player.getEyeY(),-2));
+                player.setYaw(0);
+                player.setPitch(0);
+                world.setBlockState(at.down(),Blocks.BEDROCK.getDefaultState(),2);
+                c.assertTrue(CarvedBlock.restoreRigid(world,at,material,cut),"real rigid owner");
+                c.assertTrue(!FragmentCarry.liftRubble(player,at),"a matching carved shape alone is not loose");
+                var original = (CarvedBlockEntity)world.getBlockEntity(at);
+                c.assertTrue(original.markRubble(world,cut),"loose provenance admitted");
+                player.setYaw(180);
+                c.assertTrue(!FragmentCarry.liftRubble(player,at),"cannot lift behind the player's back");
+                player.setYaw(0);
+                c.assertTrue(FragmentCarry.liftRubble(player,at),"real line of sight lifts the sleeping pile");
+                var bodies = world.getEntitiesByClass(BlockBodyEntity.class,area,Entity::isAlive);
+                c.assertTrue(world.getBlockState(at).isAir() && bodies.size()==1,"one physical owner");
+                var body = bodies.getFirst();
+                c.assertTrue(FragmentCarry.held(body.getUuid()) && cut.equals(body.localCut(BlockPos.ORIGIN)),
+                        "grip takes the original material and receipt");
+                var land = new BodyBlockInteraction.Edit(body.getUuid(),body.shapeRevision(),
+                        BlockPos.ORIGIN,BodyBlockInteraction.SET_DOWN);
+                c.assertTrue(BodyBlockInteraction.receive(player,land),"supported crouch release");
+                c.assertTrue(body.isRemoved() && world.getBlockEntity(at) instanceof CarvedBlockEntity pile
+                        && pile.rubble() && cut.equals(pile.geometry()) && pile.source()==material
+                        && world.getEntitiesByClass(ItemEntity.class,area,Entity::isAlive).isEmpty(),
+                        "settled pile stays reusable without duplicate loot");
+                System.out.println("HYRENDER_RUBBLE_CARRY_PASS volume=16/64 receipt=true drops=0");
+            } finally {
+                for (var body : world.getEntitiesByClass(BlockBodyEntity.class,area,Entity::isAlive)) {
+                    BodyBlockInteraction.receive(player,new BodyBlockInteraction.Edit(body.getUuid(),
+                            body.shapeRevision(),BlockPos.ORIGIN,BodyBlockInteraction.RELEASE));
+                    body.discard();
+                }
+                player.discard();
+                chunks.close();
+            }
+            c.complete();
+        });
     }
 
     @GameTest(templateName=ForgeGameTests.EMPTY_STRUCTURE, batchId="hyrender-rubble-resettle", tickLimit=1650)

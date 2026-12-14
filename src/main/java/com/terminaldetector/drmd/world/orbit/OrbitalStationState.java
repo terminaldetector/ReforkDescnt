@@ -6,6 +6,9 @@ import com.terminaldetector.drmd.world.contraption.BodyJointRegistry;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import net.minecraft.nbt.NbtCompound;
 import com.terminaldetector.drmd.entity.ModEntities;
+import com.terminaldetector.drmd.DescentPlayerData;
+import com.terminaldetector.drmd.energy.EnergySystem;
+import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.GameMode;
@@ -144,6 +147,7 @@ final class OrbitalStationState {
             owners[wing]=actor;
             notice(player,"claim",label(wing));
             notice(player,"service."+wing);
+            if(wing==1)notice(player,"dock_hint");
             return;
         }
         // Keep emergency gravity and local diagnostics available even with the machines down.
@@ -170,6 +174,22 @@ final class OrbitalStationState {
                 }
             }
         }
+    }
+
+    /** Capturing production makes its six existing machine beds service the
+     * owner's suit. The arm on a failed line cannot borrow the other line's feed. */
+    boolean serviceDock(ServerPlayerEntity player,BlockBodyEntity workshop) {
+        if(!player.getUuid().equals(owners[1])||!player.isAlive()||player.isSpectator()||player.hasVehicle()
+                ||player.getWorld()!=workshop.getWorld()||workshop.isRemoved()
+                ||!online(0)||!online(1)||circuits(1)==0)return false;
+        var data=DescentPlayerData.get(player);
+        if(!data.isEnabled()||!CitadelWing.onServiceBed(workshop,player.getBoundingBox().getCenter(),circuits(1)))return false;
+        boolean energy=data.getEnergy()<data.getEnergyMax();
+        boolean shield=data.getShield()<data.getShieldMax();
+        if(!energy&&!shield)return false;
+        if(energy)EnergySystem.add(data,10f);
+        if(shield)data.setShield(Math.min(data.getShieldMax(),data.getShield()+10f));
+        return true;
     }
 
     private static void service(ServerPlayerEntity player,int lines) {
@@ -234,6 +254,15 @@ final class OrbitalStationState {
             if(indicatorDirty[i] || (previousIndicator&(1<<i))!=(lost&(1<<i))) {
                 CitadelWing.indicate(body,active,circuits(i));
                 indicatorDirty[i]=false;
+            }
+            if(i==1&&active&&owners[1]!=null&&world.getTime()%10==0&&!body.boardingMotionPaused()) {
+                var pilot=world.getServer().getPlayerManager().getPlayer(owners[1]);
+                if(pilot!=null&&serviceDock(pilot,body)) {
+                    var data=DescentPlayerData.get(pilot);
+                    ModNetworking.syncPlayer(pilot,data);
+                    pilot.sendMessage(Text.translatable("citadel.drmd.dock_charge",
+                            Math.round(data.getEnergy()),Math.round(data.getShield())),true);
+                }
             }
             if(!active || owners[i]!=null || owners[1]!=null || circuits(1)==0
                     ||!online(1)||!gridOnline()||(deployed&(1<<i))!=0

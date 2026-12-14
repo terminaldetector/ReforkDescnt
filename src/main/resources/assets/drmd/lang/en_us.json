@@ -1,4 +1,11 @@
 {
+  "drmd.map.mirrors": "M  %s/3",
+  "drmd.map.mirrors.hint": "Call the guide to the mirrors. Scan amber walls with the calibrator. Green walls are complete.",
+  "message.drmd.supporter.mirrors": "Follow the blue lights to the mirror alcove.",
+  "message.drmd.supporter.mirrors_arrived": "The alcove is nearby. Aim the calibrator at each wall and hold Use for 3 seconds.",
+  "drmd.rubble.lifted": "Rubble lifted. Hold Use to carry, release to drop.",
+  "citadel.drmd.dock_hint": "Hover over the cyan glass of a working assembly line in 6DoF to recharge. Only the workshop owner has access.",
+  "citadel.drmd.dock_charge": "Citadel dock · energy %s · shield %s",
   "message.drmd.calibrator.mirror_hint": "Inside the mirror alcove, aim at each of its three walls and hold Use for 3 s. Only your sky changes.",
   "message.drmd.calibrator.mirror_scan": "Calibrating mirror %s%%",
   "message.drmd.calibrator.mirror_done": "Walls %s/3 · Sky phase %s/100",

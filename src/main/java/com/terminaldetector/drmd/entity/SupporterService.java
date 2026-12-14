@@ -38,15 +38,15 @@ public final class SupporterService {
 
     public static boolean action(ServerPlayerEntity owner,int action){
         var world=owner.getServerWorld();
-        if(!world.getServer().isOnThread()||!owner.isAlive()||owner.isSpectator()||action<0||action>9)return false;
+        if(!world.getServer().isOnThread()||!owner.isAlive()||owner.isSpectator()||action<0||action>10)return false;
         var bot=active(owner);
-        boolean expedition=(action==2||action==8||action==9)&&SubspaceSystem.insideOrigin(owner)!=null
+        boolean expedition=(action==2||action>=8)&&SubspaceSystem.insideOrigin(owner)!=null
                 || action==8 && SubspaceSystem.guidedGate(owner,true)!=null;
-        if((action==8||action==9)&&!expedition)return false;
-        if(action==9){
+        if(action>=8&&!expedition)return false;
+        if(action==9||action==10){
             var chart=SubspaceSystem.chart(owner);
-            if(chart==null||chart.cache()==null){
-                report(owner,"cache_lost");
+            if(chart==null||(action==9?chart.cache():chart.alcove())==null){
+                report(owner,action==9?"cache_lost":"unavailable");
                 return false;
             }
         }

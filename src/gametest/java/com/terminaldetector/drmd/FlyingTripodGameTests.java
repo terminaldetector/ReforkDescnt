@@ -89,6 +89,8 @@ public final class FlyingTripodGameTests {
                     roundTrip(single);
                     hit(single,-1);hit(dual,1);
                     c.assertTrue(single.engineWear(1)==0&&dual.engineWear(-1)==0,"independent port and starboard");
+                    c.assertTrue(single.tiltZ()<-.1 && dual.tiltZ()>.1,
+                        "opposite failures bank the physical chassis towards opposite pods");
                     hit(dual,-1);failed=world.getTime();
                     return;
                 }
@@ -99,6 +101,9 @@ public final class FlyingTripodGameTests {
                     &&single.getVelocity().y>-.32&&single.getY()>at.getY()+.25)controlledTicks++;
                 if(elapsed==8){
                     c.assertTrue(single.getY()>dual.getY()+.1,"partial lift retards the fall");
+                    c.assertTrue(single.underThrust() && single.supportMask()==0
+                        && single.footOffset(0)<.1 && single.footOffset(1)<.1 && single.footOffset(2)<.1,
+                        "the remaining engine lowers all intact legs before contact without planting in the air");
                     roundTrip(single);roundTrip(dual);
                 }
                 if(elapsed<25||!single.isOnGround()||!dual.isOnGround()||single.underThrust())return;

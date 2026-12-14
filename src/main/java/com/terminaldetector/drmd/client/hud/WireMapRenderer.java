@@ -56,7 +56,7 @@ public final class WireMapRenderer {
     /** Small local markers. Only A and B form a link. No line crosses the void between them. */
     public enum Landmark {
         RETURN("R",0xff68ffd1), CACHE("C",0xffffdc72), A("A",0xffcf9bff), B("B",0xffcf9bff),
-        INTEL("?",0xffbaf980);
+        MIRRORS("M",0xff7adeff), INTEL("?",0xffbaf980);
         public final String code;
         public final int color;
         Landmark(String code,int color){this.code=code;this.color=color;}
@@ -66,6 +66,7 @@ public final class WireMapRenderer {
                 case CACHE -> chart.cache();
                 case A -> chart.far()!=null?chart.near():null;
                 case B -> chart.near()!=null?chart.far():null;
+                case MIRRORS -> chart.alcove();
                 case INTEL -> null; // A historical report is never sourced from the live chart.
             };
         }
@@ -153,6 +154,8 @@ public final class WireMapRenderer {
             }
             Vec3d aim=DescentClientState.attitudeValid ? ShipAttitudeClient.get().forward() : mc.player.getRotationVec(delta);
             if(waypoint!=null)view.waypoint(pilot,waypoint.target().subtract(origin),waypoint);
+            if(chart!=null && chart.alcove()!=null)
+                view.mirrorWalls(chart,Vec3d.ofCenter(chart.alcove()).subtract(origin));
             if(chart!=null && width>=64 && height>=48)for(var mark:MARKS) {
                 var pos=mark.at(chart);
                 if(pos!=null)view.landmark(mark,Vec3d.ofCenter(pos).subtract(origin),pilot,pins);
@@ -358,6 +361,24 @@ public final class WireMapRenderer {
                 if(helper)line(px-1,py,px+1,py,2,color);
             }
         }
+        // Three inner planes of the real 5x5 walls. Keep the open approach
+        // visible in top view and cut each outline at the active Y slice.
+        void mirrorWalls(SubspaceSync.Chart chart,Vec3d centre){
+            float x=(float)centre.x,y=(float)centre.y,z=(float)centre.z;
+            float lo=y-2.5f,hi=Math.min(slice,y+2.5f);
+            if(hi<lo)return;
+            for(int wall=1;wall<=4;wall<<=1){
+                if((chart.liveWalls()&wall)==0)continue;
+                int color=(chart.scannedWalls()&wall)!=0?0xff87efae:0xffffb661;
+                float ax=x+(wall==2?2.5f:-2.5f),bx=x+(wall==1?-2.5f:2.5f);
+                float az=z+(wall==4?2.5f:-2.5f),bz=z+2.5f;
+                world(ax,lo,az,bx,lo,bz,1.5f,color);
+                world(ax,hi,az,bx,hi,bz,1.5f,color);
+                world(ax,lo,az,ax,hi,az,1,color);
+                world(bx,lo,bz,bx,hi,bz,1,color);
+            }
+        }
+
         void landmark(Landmark mark,Vec3d pos,Vec3d pilot,List<Pin> pins){
             float x=(float)pos.x,y=(float)pos.y,z=(float)pos.z;
             boolean report=mark==Landmark.INTEL;
@@ -372,7 +393,7 @@ public final class WireMapRenderer {
                 tx=ray.x;ty=ray.y;
                 if(!nearGoal(tx,ty))arrow(ray,1,mark.color);
             } else if(local) {
-                if(mark!=Landmark.CACHE && !report){
+                if(mark!=Landmark.CACHE && mark!=Landmark.MIRRORS && !report){
                     float r=(float)PortalPanelBlock.HALF_SPAN;
                     float roof=Math.min(slice,y+r);
                     int tint=0xb0000000|(mark.color&0xffffff);

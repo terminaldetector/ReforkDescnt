@@ -98,7 +98,7 @@ public final class SupporterRoute {
     private FacilityReactorFight.Facility mission;
     private final BlockPos gate;
     private final boolean inbound;
-    public enum Order { EXIT, OBJECTIVE, CACHE }
+    public enum Order { EXIT, OBJECTIVE, CACHE, MIRRORS }
     private final Order orderType;
     private final java.util.List<BlockPos> shortcuts;
     private BlockPos destination;
@@ -153,6 +153,7 @@ public final class SupporterRoute {
 
     public boolean expedition(){return gate!=null;}
     public boolean objective(){return orderType==Order.OBJECTIVE;}
+    public boolean mirrors(){return orderType==Order.MIRRORS;}
     public boolean cache(){return orderType==Order.CACHE;}
     boolean cachePresent(){
         var original=cacheStorage==null?null:cacheStorage.get();
@@ -197,6 +198,10 @@ public final class SupporterRoute {
 
     // Approach from the room side. The pilot, not the guide, must cross the return plane.
     private BlockPos target(){
+        if(mirrors()){
+            var chart=SubspaceSystem.chart(owner);
+            return chart==null?null:chart.alcove();
+        }
         if(cache()){
             if(cacheStorage!=null)return cachePresent()?destination:null;
             var chart=SubspaceSystem.chart(owner);
@@ -318,7 +323,7 @@ public final class SupporterRoute {
     // Only candidates within interaction distance need a ray. Test from the pilot's
     // prospective eye, not from the drone's current location on the other side of the room.
     private boolean visibleApproach(BlockPos feet) {
-        if(feet.getSquaredDistance(destination)>(returnGate||inbound||cache()?1:4))return false;
+        if(feet.getSquaredDistance(destination)>(returnGate||inbound||cache()||mirrors()?1:4))return false;
         var mark=returnGate||inbound?gate:destination;
         var eye=Vec3d.ofBottomCenter(feet).add(0,owner.getEyeHeight(owner.getPose()),0);
         var end=waypoint(mark);
