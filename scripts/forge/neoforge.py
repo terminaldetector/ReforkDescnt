@@ -205,6 +205,21 @@ def compile_mod(work, *, shaft_probe=False):
                     cp((work/'compile.cp').read_text().splitlines()), '-d', classes, '@'+str(sources)], check=True)
 
 
+def resource_bytes(name, data):
+    # NeoForge 21.1 rejects the Forge face metadata key, even on inherited
+    # models. Preserve the light values and the original Forge resources.
+    if name.startswith('assets/') and '/models/' in name and name.endswith('.json') and b'"forge_data"' in data:
+        model = json.loads(data)
+        for element in model.get('elements', []):
+            for node in (element, *element.get('faces', {}).values()):
+                if 'forge_data' in node:
+                    if 'neoforge_data' in node:
+                        raise ValueError(f'Conflicting face metadata in {name}')
+                    node['neoforge_data'] = node.pop('forge_data')
+        return json.dumps(model, indent=2).encode() + b'\n'
+    return data
+
+
 def package(forge, work, resources, target, version):
     if (work/'classes/com/terminaldetector/drmd/forge/compat/CreateShaftProbe.class').exists():
         raise ValueError('Recompile without the dedicated server test fixture before packaging')
@@ -226,7 +241,8 @@ def package(forge, work, resources, target, version):
         for root in (resources, Path('src/neoforge/resources')):
             for path in sorted(root.rglob('*')):
                 if path.is_file() and path.name != 'mods.toml':
-                    jar.write(path, path.relative_to(root).as_posix())
+                    name = path.relative_to(root).as_posix()
+                    jar.writestr(name, resource_bytes(name, path.read_bytes()))
         for name in ['META-INF/neoforge.mods.toml', 'drmd.mixins.json', 'META-INF/accesstransformer.cfg',
                      'assets/drmd/blockstates/create_load_coupling.json',
                      'assets/drmd/models/item/create_load_coupling.json',
