@@ -38,7 +38,14 @@ public class MouseMixin {
 		}
 	}
 
-	@Redirect(
+    @Inject(method="onMouseScroll",at=@At("HEAD"),cancellable=true)
+    private void drmd$cycleWeapon(long window,double dx,double dy,CallbackInfo ci){
+        var client=MinecraftClient.getInstance();
+        if(window==client.getWindow().getHandle()
+                && com.terminaldetector.drmd.client.input.DroneCombatInput.scroll(client,dy))ci.cancel();
+    }
+
+    @Redirect(
 			method = "updateMouse",
 			at = @At(
 					value = "INVOKE",

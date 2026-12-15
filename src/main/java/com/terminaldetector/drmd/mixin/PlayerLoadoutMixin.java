@@ -47,8 +47,15 @@ public abstract class PlayerLoadoutMixin extends AbstractRecipeScreenHandler<Cra
         if (fromHull) {
             moved=insertItem(stack,9,45,false);
         } else if (stack.getItem() instanceof AcceleratorModuleItem || DroneArsenal.supported(stack)) {
-            int start=stack.getItem() instanceof AcceleratorModuleItem?4:0;
-            for(int i=start;i<(start==4?5:4);i++){
+            boolean engine=stack.getItem() instanceof AcceleratorModuleItem;
+            int preferred=DroneArsenal.sector(stack);
+            if(!engine && preferred==com.terminaldetector.drmd.inventory.FlightRack.MINE)return;
+            int[] order=engine ? new int[]{4} : switch(preferred){
+                case 0 -> new int[]{0,5};
+                case 1 -> new int[]{1,6};
+                default -> new int[]{preferred};
+            };
+            for(int i:order){
                 var target=slots.get(drmd$first+i);
                 if(target.hasStack() || !target.canInsert(stack))continue;
                 target.setStack(stack.split(1));

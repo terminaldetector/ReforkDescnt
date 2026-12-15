@@ -2,6 +2,9 @@ package com.terminaldetector.drmd.inventory;
 import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
+import com.terminaldetector.drmd.weapon.projectile.GuidedMissileControl;
+import com.terminaldetector.drmd.world.portal.gun.PortalProjectorItem;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.util.Hand;
@@ -10,35 +13,105 @@ import java.util.*;
 public final class DroneArsenal {
  public static final int MODULE_MODIFIER=1<<4;
  private DroneArsenal(){}
- public static boolean supported(ItemStack stack){return stack.getItem() instanceof DescentWeaponItem
-  || stack.getItem() instanceof com.terminaldetector.drmd.world.engineer.EngineerTools.MiningLaserItem
-  || stack.getItem() instanceof com.terminaldetector.drmd.world.engineer.EngineerTools.TunnelLaserItem
-  || stack.getItem() instanceof com.terminaldetector.drmd.world.engineer.EngineerTools.RepairLaserItem
-  || stack.getItem() instanceof com.terminaldetector.drmd.world.bombardment.BombardmentItems.BombBayItem bomb&&bomb.programmable();}
-
+ public static int sector(ItemStack stack){return FlightRack.sector(stack);}
+ public static boolean supported(ItemStack stack){return sector(stack)>=0;}
+ public static boolean exclusive(ItemStack stack){return FlightRack.exclusive(stack);}
  private static final Map<UUID,Controls> STATES=new HashMap<>();
  private static final class Controls {
-  int mask,edges,moduleEdges;long received;final Hold[] holds=new Hold[4];
-  final ItemStack[] edgeStacks=new ItemStack[4];
+  int mask,edges,moduleEdges;long received;
+  final int[] lastCycles={-1,-1,-1,-1,-1,-1,-1};
+  int lastMine=-1;
+  final Hold[] holds=new Hold[DroneSlot.COUNT];
+  final ItemStack[] edgeStacks=new ItemStack[DroneSlot.COUNT];
  }
  private static final class Hold {ItemStack stack;int age,max;Hold(ItemStack s,int max){stack=s;this.max=max;}}
- public static ItemStack weapon(net.minecraft.entity.player.PlayerEntity p,int channel){
-  if(channel<0 || channel>3 || (channel==3 && !hasRightWeapon(p)))return ItemStack.EMPTY;
-  if(DescentPlayerData.get(p).isEnabled()){
-   var s=DroneLoadout.of(p).getStack(channel);if(supported(s))return s;
-  }
-  return channel<2 && supported(p.getMainHandStack())?p.getMainHandStack():ItemStack.EMPTY;
+ public static ItemStack weapon(PlayerEntity p,int channel){
+  return weapon(p,channel,DescentPlayerData.get(p).isEnabled());
  }
- public static boolean hasRightWeapon(net.minecraft.entity.player.PlayerEntity player){
-  return player != null && player.getVehicle() instanceof PyroShipEntity ship && ship.isSolGlider();
+ public static ItemStack weapon(PlayerEntity p,int channel,boolean flying){
+  if(channel<0 || channel==4 || channel>=DroneSlot.COUNT)return ItemStack.EMPTY;
+  var hand=p.getMainHandStack();
+  if(flying){
+   var rack=DroneLoadout.of(p);
+   var socket=rack.getStack(channel);
+   if(channel>=5 && !rack.getStack(channel-5).isEmpty() && (exclusive(socket)||exclusive(rack.getStack(channel-5))))return ItemStack.EMPTY;
+   if(supported(socket))return socket;
+   if(channel<2 && !rack.getStack(channel+5).isEmpty())return ItemStack.EMPTY;
+   // A cassette already in the backpack is a usable upper bay. Never
+   // render a dummy mount after the last stack has been consumed.
+   if(channel==FlightRack.UPPER && socket.isEmpty()){
+    if(sector(hand)==FlightRack.UPPER)return hand;
+    return FlightRack.first(p,FlightRack.UPPER);
+   }
+   if(channel==FlightRack.LOWER && sector(hand)==FlightRack.LOWER)return hand;
+  }
+  if(channel>=2 || hand.getItem() instanceof PortalProjectorItem)return ItemStack.EMPTY;
+  return supported(hand)?hand:ItemStack.EMPTY;
+ }
+ public static boolean hasRightWeapon(PlayerEntity player){
+  return player!=null && (DescentPlayerData.get(player).isEnabled()
+    || player.getVehicle() instanceof PyroShipEntity ship && ship.isSolGlider());
+ }
+ private static boolean canMix(ServerPlayerEntity p){
+  return DescentPlayerData.get(p).isEnabled() && p.isAlive() && !p.isSpectator()
+    && !com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p) && !DroneLoadout.menuOpen(p)
+    && p.currentScreenHandler==p.playerScreenHandler && p.currentScreenHandler.getCursorStack().isEmpty()
+    && !p.isUsingItem();
+ }
+ public static void cycle(ServerPlayerEntity p,int bank){
+  if(bank<0||bank==4||bank>=DroneSlot.COUNT||!canMix(p))return;
+  if(bank>=5 && p.getVehicle() instanceof PyroShipEntity ship && !ship.isSolGlider())return;
+  var s=STATES.computeIfAbsent(p.getUuid(),id->new Controls());
+  int tick=p.getServerWorld().getServer().getTicks();
+  if(s.lastCycles[bank]==tick)return;
+  s.lastCycles[bank]=tick;
+  var rack=DroneLoadout.of(p);
+  var old=rack.getStack(bank);
+  if(!old.isEmpty()&&!supported(old))return;
+  int slot=FlightRack.next(p,bank,weapon(p,bank));
+  if(slot<0)return;
+  var spare=p.getInventory().getStack(slot);
+  for(int i=0;i<s.holds.length;i++){
+   var hold=s.holds[i];
+   if(hold!=null && (i==bank||hold.stack==spare||hold.stack==old))stop(p,s,i);
+  }
+  if(!FlightRack.equip(rack,bank,p.getInventory(),slot))return;
+  int bit=1<<bank;
+  s.edges&=~bit;s.moduleEdges&=~bit;s.edgeStacks[bank]=null;
+  if(isGuided(old))GuidedMissileControl.release(p);
+  p.playerScreenHandler.sendContentUpdates();
+  com.terminaldetector.drmd.network.ModNetworking.syncPlayer(p,DescentPlayerData.get(p));
+ }
+ private static boolean isGuided(ItemStack stack){
+  return stack.getItem() instanceof DescentWeaponItem item && "guided".equals(item.getDef().behavior);
+ }
+ public static void mine(ServerPlayerEntity p){
+  if(!canMix(p))return;
+  var s=STATES.computeIfAbsent(p.getUuid(),id->new Controls());
+  int tick=p.getServerWorld().getServer().getTicks();
+  if(s.lastMine==tick)return;
+  s.lastMine=tick;
+  var selected=p.getMainHandStack();
+  if(sector(selected)!=FlightRack.MINE){
+   var rack=DroneLoadout.of(p);
+   for(int i=0;i<rack.size();i++)if(i!=4 && sector(rack.getStack(i))==FlightRack.MINE){selected=rack.getStack(i);break;}
+   if(sector(selected)!=FlightRack.MINE)selected=FlightRack.first(p,FlightRack.MINE);
+  }
+  if(selected.isEmpty()){
+   p.sendMessage(net.minecraft.text.Text.translatable("message.drmd.no_mine"),true);return;
+  }
+  final ItemStack stack=selected;
+  if(!p.getItemCooldownManager().isCoolingDown(stack.getItem()))
+   withHand(p,stack,()->stack.getItem().use(p.getWorld(),p,Hand.MAIN_HAND));
  }
  public static void receive(ServerPlayerEntity p,int mask){
   var s=STATES.computeIfAbsent(p.getUuid(),id->new Controls());
    s.received=p.getWorld().getTime();
    if(com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p)||!p.isAlive()||p.isSpectator()||DroneLoadout.menuOpen(p)||p.currentScreenHandler!=p.playerScreenHandler){s.mask=0;clearEdges(s);return;}
-   int banks = hasRightWeapon(p) ? 4 : 3;
-   int next=mask & ((1 << banks) - 1),rising=next&~s.mask;
+   int banks = hasRightWeapon(p) ? DroneSlot.COUNT : 3;
+   int next=(banks==3?mask&3:FlightRack.expand(mask)),rising=next&~s.mask;
    for(int i=0;i<banks;i++){
+    if(i==4)continue;
     int bit=1<<i;var selected=weapon(p,i);
     if((s.edges&bit)!=0 && s.edgeStacks[i]!=selected){s.edges&=~bit;s.moduleEdges&=~bit;s.edgeStacks[i]=null;}
     if((rising&bit)!=0 && !selected.isEmpty() && (s.edges&bit)==0){
@@ -84,10 +157,10 @@ public final class DroneArsenal {
    if(p.isAlive() && java.util.Arrays.stream(state.holds).anyMatch(java.util.Objects::nonNull))com.terminaldetector.drmd.network.ModNetworking.weaponLoad(p,0);
     state.mask=0;clearEdges(state);java.util.Arrays.fill(state.holds,null);return;
   }
-   int banks = hasRightWeapon(p) ? 4 : 3;
-   if(banks == 3 && ((state.mask & 8) != 0 || state.holds[3] != null || (state.edges & 8) != 0)){
-     if (state.holds[3] != null) com.terminaldetector.drmd.network.ModNetworking.weaponLoad(p,0);
-     state.mask&=7;state.edges&=7;state.edgeStacks[3]=null;state.holds[3]=null;
+   int banks = hasRightWeapon(p) ? DroneSlot.COUNT : 3;
+   if(banks == 3){
+    for(int i=3;i<DroneSlot.COUNT;i++)if(state.holds[i]!=null)stop(p,state,i);
+    state.mask&=3;state.edges&=3;state.moduleEdges&=3;
    }
    int taps=state.edges,modules=state.moduleEdges;state.edges=state.moduleEdges=0;
    for(int i=0;i<banks;i++){
@@ -109,7 +182,16 @@ public final class DroneArsenal {
     if(hold==null || (state.mask&requested&bit)==0 || hold.stack!=weapon(p,i))continue;
     for(int j=0;j<banks;j++)if(j!=i && weapon(p,j)==hold.stack)requested&=~(1<<j);
    }
-   for(int i=1;i<banks;i++)if((requested&1)!=0 && weapon(p,i)==weapon(p,0))requested&=~(1<<i);
+   // The same physical fallback stack may appear in several sockets.
+   // Resolve once before any of them can consume a stack or mutate the hand.
+   for(int i=0;i<banks;i++)if((requested&(1<<i))!=0){
+    var active=weapon(p,i);
+    if(active.isEmpty()){requested&=~(1<<i);continue;}
+    for(int j=i+1;j<banks;j++)if((requested&(1<<j))!=0){
+     var other=weapon(p,j);
+     if(other==active || (j==FlightRack.partner(i) && active.getItem()==other.getItem()))requested&=~(1<<j);
+    }
+   }
    int heldMask=state.mask&requested;
    // Finish genuinely released/replaced charges first, so their real stop
    // cooldown is visible before a new bank tries to start another use.
@@ -130,14 +212,27 @@ public final class DroneArsenal {
      if(hold.age>=hold.max)stop(p,state,i);
      continue;
    }
+   // Only a fresh edge can release an active Guided link; this is
+   // allowed during cooldown, and never consumes a second round.
+   if(isGuided(selected) && ((taps&(1<<i))==0 || GuidedMissileControl.release(p)))continue;
    if(p.getItemCooldownManager().isCoolingDown(selected.getItem()))continue;
+   if(selected.getItem() instanceof com.terminaldetector.drmd.world.bombardment.BombardmentItems.BombBayItem bay
+       && !bay.programmable() && (taps & (1<<i))==0)continue;
+   if(selected.getItem() instanceof PortalProjectorItem){
+     if((taps&(1<<i))!=0){
+      int side=(modules&(1<<i))!=0?2:1;
+      withHand(p,selected,()->PortalProjectorItem.trigger(p,side,p.isSneaking() && side==2));
+     }
+     continue;
+   }
    if((modules&taps&(1<<i))!=0 && selected.getItem() instanceof DescentWeaponItem item && item.gravityMode()!=null){
      withHand(p,selected,()->item.useHeldModule(p));
      continue;
    }
    int max=selected.getMaxUseTime(p);
-   final int bank=i;
+   final int bank=FlightRack.trigger(i);
    withHand(p,selected,()->{if(selected.getItem() instanceof com.terminaldetector.drmd.world.bombardment.BombardmentItems.BombBayItem bomb&&bomb.programmable())bomb.useBank(p.getWorld(),p,Hand.MAIN_HAND,bank);else selected.getItem().use(p.getWorld(),p,Hand.MAIN_HAND);});
+    if(selected.isEmpty() && p.getVehicle() instanceof PyroShipEntity ship)ship.syncLoadout();
     if(max>0 && p.isUsingItem()){
      state.holds[i]=new Hold(selected,max);p.clearActiveItem();
      if(!held)stop(p,state,i); // Already released: one real age-zero charged tap.

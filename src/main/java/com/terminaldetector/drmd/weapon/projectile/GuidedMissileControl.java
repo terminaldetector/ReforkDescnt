@@ -115,28 +115,47 @@ public final class GuidedMissileControl {
         session.send(Phase.OPEN);
     }
 
+    /** A new press on a linked bank disengages it, even during the item's cooldown. */
+    public static boolean release(ServerPlayerEntity pilot) {
+        Session session = SESSIONS.get(pilot.getUuid());
+        if (session == null || session.pilot != pilot) return false;
+        Phase closed = session.closed();
+        SESSIONS.remove(pilot.getUuid());
+        session.send(closed == null ? Phase.RELEASED : closed);
+        return closed == null;
+    }
+
     private static void receive(ServerPlayerEntity pilot, Input input) {
         Session session = SESSIONS.get(pilot.getUuid());
         if (session == null || session.pilot != pilot || pilot.isSpectator() || !pilot.isAlive()
                 || pilot.getWorld() != session.world || !session.projectile.isAlive()) return;
         if (!session.commands.accept(input, session.world.getTime())) return;
-        if (input.release) {
-            SESSIONS.remove(pilot.getUuid());
-            session.send(Phase.RELEASED);
-        }
+        if (input.release) release(pilot);
     }
 
     public static Vec3d steer(ProjectileEntity projectile, Vec3d velocity, float degreesPerSecond) {
         Session session = SESSIONS.get(projectile.getOwnerUuid());
         if (session == null || session.projectile != projectile) return velocity;
-        if (!session.pilotPresent() || session.timedOut() || !session.inRange()) return velocity;
+        if (!session.pilotPresent() || session.timedOut() || !session.inRange() || session.interrupted()) return velocity;
+        var pilot = session.pilot;
+        var data = DescentPlayerData.get(pilot);
+        return session.commands.apply(session.attitude, velocity, data.shipForward(pilot), data.shipUp(pilot), degreesPerSecond);
+    }
 
-        Input command = session.commands.take();
-        if (velocity.lengthSquared() < 1e-8) return velocity;
-        session.attitude.setForwardUp(velocity,session.attitude.up());
-        if (command == null || (command.yaw == 0 && command.pitch == 0)) return velocity;
-        turn(session.attitude, command.yaw, command.pitch, degreesPerSecond);
-        return session.attitude.forward().multiply(velocity.length());
+    /** Share the pilot's 6DoF view, including roll, without taking the mouse from the ship.
+     * Transport the pilot's up vector along the remaining arc to avoid a roll flip at the poles. */
+    private static void follow(ShipAttitude view, Vec3d desired, Vec3d up, float degreesPerSecond) {
+        if (!(degreesPerSecond > 0) || !Float.isFinite(degreesPerSecond) || !(desired.lengthSquared() > 1e-8)) return;
+        Vec3d start = view.forward(), end = desired.normalize();
+        Vec3d axis = start.crossProduct(end);
+        double angle = Math.toDegrees(Math.atan2(axis.length(), start.dotProduct(end)));
+        double step = degreesPerSecond / 20.0;
+        if (angle <= step) {
+            view.setForwardUp(end, up);
+            return;
+        }
+        if (axis.lengthSquared() < 1e-8) axis = view.up();
+        view.setForwardUp(ShipAttitude.rotate(start, axis, step), ShipAttitude.rotate(up, axis, step - angle));
     }
 
     /** A single axis-angle turn, with diagonal input sharing the same angular budget. */
@@ -171,6 +190,7 @@ public final class GuidedMissileControl {
         private long lastReceived;
         private long lastTurn = Long.MIN_VALUE;
         private Input pending;
+        private boolean manual;
 
         Commands(UUID token, long launchedAt) {
             this.token = token;
@@ -185,7 +205,11 @@ public final class GuidedMissileControl {
             sequence = command.sequence;
             lastReceived = tick;
             pending = command.release ? null : command;
-            if (!command.release) lastTurn = tick;
+            if (!command.release) {
+                lastTurn = tick;
+                // A heartbeat carries zeroes. Only a real, accepted camera turn transfers control.
+                if (command.yaw != 0 || command.pitch != 0) manual = true;
+            }
             return true;
         }
 
@@ -195,8 +219,37 @@ public final class GuidedMissileControl {
             return command;
         }
 
+        Vec3d apply(ShipAttitude view, Vec3d velocity, Vec3d forward, Vec3d up, float rate) {
+            Input command = take();
+            if (!(velocity.lengthSquared() >= 1e-8)) return velocity;
+            view.setForwardUp(velocity, view.up());
+            if (!manual) follow(view, forward, up, rate);
+            else if (command != null && (command.yaw != 0 || command.pitch != 0))
+                turn(view, command.yaw, command.pitch, rate);
+            else return velocity;
+            return view.forward().multiply(velocity.length());
+        }
+
         private static boolean validAxis(float value) {
             return Float.isFinite(value) && value >= -1 && value <= 1;
+        }
+    }
+
+    /** Compare successive readings so a hit after regeneration also interrupts the link. */
+    static final class Vitals {
+        private float health, shield;
+        private boolean interrupted;
+
+        Vitals(float health, float shield) {
+            this.health = health;
+            this.shield = shield;
+        }
+
+        boolean update(float health, float shield) {
+            interrupted |= health < this.health || shield < this.shield;
+            this.health = health;
+            this.shield = shield;
+            return interrupted;
         }
     }
 
@@ -207,12 +260,14 @@ public final class GuidedMissileControl {
         private final ProjectileEntity projectile;
         private final ShipAttitude attitude = new ShipAttitude();
         private final Commands commands;
+        private final Vitals vitals;
 
         Session(ServerPlayerEntity pilot, ProjectileEntity projectile) {
             this.pilot = pilot;
             this.world = pilot.getServerWorld();
             this.projectile = projectile;
             commands = new Commands(token, world.getTime());
+            vitals = new Vitals(pilot.getHealth(), DescentPlayerData.get(pilot).getShield());
             Vec3d forward = projectile.getVelocity();
             if (forward.lengthSquared() < 1e-8) forward = DescentPlayerData.get(pilot).shipForward(pilot);
             attitude.setForwardUp(forward, DescentPlayerData.get(pilot).shipUp(pilot));
@@ -227,6 +282,10 @@ public final class GuidedMissileControl {
             return world.getTime() - commands.lastReceived > LINK_TIMEOUT;
         }
 
+        boolean interrupted() {
+            return vitals.update(pilot.getHealth(), DescentPlayerData.get(pilot).getShield());
+        }
+
         boolean inRange() {
             int viewDistance = Math.min(pilot.getViewDistance(), world.getServer().getPlayerManager().getViewDistance());
             int range = Math.min(MAX_LINK_DISTANCE, Math.max(1, viewDistance - 1) * 16);
@@ -236,6 +295,7 @@ public final class GuidedMissileControl {
         Phase closed() {
             if (!pilotPresent() || timedOut() || !inRange()) return Phase.LOST;
             if (!projectile.isAlive()) return Phase.FINISHED;
+            if (interrupted()) return Phase.RELEASED;
             var access = WorldAccess.of(world);
             if (projectile.getWorld() != world
                     || !access.isVolumeAvailable(access.cubeAt(BlockPos.ofFloored(projectile.getPos())))) return Phase.LOST;

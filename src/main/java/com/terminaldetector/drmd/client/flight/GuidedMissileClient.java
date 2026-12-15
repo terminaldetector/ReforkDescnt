@@ -2,6 +2,10 @@ package com.terminaldetector.drmd.client.flight;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.DescentMod;
+import com.terminaldetector.drmd.client.DescentClientState;
+import com.terminaldetector.drmd.client.config.DescentConfig;
+import com.terminaldetector.drmd.client.hud.FlightPalette;
+import com.terminaldetector.drmd.client.hud.TerrainMap3d;
 import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
 import com.terminaldetector.drmd.client.portal.PortalShaderBridge;
 import com.terminaldetector.drmd.weapon.projectile.GuidedMissileControl;
@@ -72,7 +76,14 @@ public final class GuidedMissileClient {
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> reset());
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> reset());
         ClientPlayNetworking.registerGlobalReceiver(State.ID, (state, context) -> accept(context.client(), state));
-        HudRenderCallback.EVENT.register((draw, tick) -> drawHud(draw));
+        HudRenderCallback.EVENT.register((draw, tick) -> {
+            // The flight HUD draws this in the ordnance card's own scaled coordinates.
+            if (link != null && (!DescentClientState.enabled || !DescentConfig.hud)) {
+                int width = Math.min(140, draw.getScaledWindowWidth() / 2 - 22);
+                drawInstrument(draw, draw.getScaledWindowWidth() - 8 - width, 20, width,
+                        draw.getScaledWindowHeight() - 76);
+            }
+        });
     }
 
     public static boolean isCameraProjectile(int id) {
@@ -82,11 +93,15 @@ public final class GuidedMissileClient {
     /** True only while the pilot has explicitly transferred their mouse look to this link. */
     public static boolean mouse(double mouseX, double mouseY) {
         var client = MinecraftClient.getInstance();
-        if (link == null || !link.steering || !link.isCurrent(client) || client.currentScreen != null
-                || !client.isWindowFocused() || client.options.hudHidden) return false;
+        if (link == null || !link.steering || !link.isCurrent(client) || !manualAvailable(client)) return false;
         link.yaw = MathHelper.clamp(link.yaw - mouseX * MOUSE_GAIN, -1, 1);
         link.pitch = MathHelper.clamp(link.pitch - mouseY * MOUSE_GAIN, -1, 1);
         return true;
+    }
+
+    private static boolean manualAvailable(MinecraftClient mc) {
+        return hasFrame && videoShader != null && video != null && !link.panelHidden && !TerrainMap3d.isOpen()
+                && mc.currentScreen == null && mc.isWindowFocused() && !mc.options.hudHidden && DescentCamera.ownsView();
     }
 
     private static void accept(MinecraftClient client, State state) {
@@ -126,7 +141,7 @@ public final class GuidedMissileClient {
             clearLink();
             return;
         }
-        if (link.steering && (!hasFrame || client.currentScreen != null || !client.isWindowFocused() || client.options.hudHidden)) {
+        if (link.steering && !manualAvailable(client)) {
             release();
             return;
         }
@@ -140,7 +155,7 @@ public final class GuidedMissileClient {
             release();
             return;
         }
-        if (pressed && client.currentScreen == null && client.isWindowFocused() && !client.options.hudHidden && hasFrame) {
+        if (pressed && manualAvailable(client)) {
             link.steering = true;
         }
         if (++link.ticksSinceInput >= GuidedMissileControl.LINK_TIMEOUT / 4 || link.yaw != 0 || link.pitch != 0) {
@@ -177,10 +192,12 @@ public final class GuidedMissileClient {
         deleteVideo();
     }
 
-    public static boolean wantsVideo() { return link != null; }
+    public static boolean wantsVideo() {
+        return link != null && !link.panelHidden && !link.videoFailed && !TerrainMap3d.isOpen();
+    }
 
     public static void capture(OffscreenWorldView.Frame context, boolean shaderPack) {
-        if (link == null || OffscreenWorldView.busy()) return;
+        if (!wantsVideo() || OffscreenWorldView.busy()) return;
         var mc = MinecraftClient.getInstance();
         if (!link.isCurrent(mc) || mc.options.hudHidden || mc.isPaused() || mc.currentScreen != null) return;
         long now = System.nanoTime();
@@ -228,8 +245,9 @@ public final class GuidedMissileClient {
             nextFrame = now + Math.max(period, (finished - now) * 3);
         } catch (RuntimeException failure) {
             DescentMod.LOGGER.warn("Could not render the guided missile camera", failure);
-            if (ClientPlayNetworking.canSend(Input.ID)) release();
-            else clearLink();
+            // Shared input never needs video. A broken secondary renderer cannot cancel the shot.
+            if (link != null) link.videoFailed = true;
+            PortalShaderBridge.releaseGuided();
             deleteVideo();
             mc.getFramebuffer().beginWrite(true);
         } finally {
@@ -246,39 +264,76 @@ public final class GuidedMissileClient {
         return video;
     }
 
-    private static void drawHud(DrawContext draw) {
+    /** Dock the preview in a side column. Return the height used, including both labels. */
+    public static int drawInstrument(DrawContext draw, int left, int top, int panelWidth, int available) {
+        if (link == null) return 0;
         var mc = MinecraftClient.getInstance();
-        if (link == null || !link.isCurrent(mc) || mc.options.hudHidden || mc.currentScreen != null
-                || draw.getScaledWindowWidth() < 150 || draw.getScaledWindowHeight() < 120) return;
-        int y = 16;
-        int heightBudget = Math.max(45, draw.getScaledWindowHeight() / 2 - y - 57);
-        int width = Math.min(Math.min(192, draw.getScaledWindowWidth() - 24),
-                heightBudget * VIDEO_WIDTH / VIDEO_HEIGHT);
-        int height = width * VIDEO_HEIGHT / VIDEO_WIDTH;
-        int x = (draw.getScaledWindowWidth() - width) / 2;
-        int signalColor = link.steering ? 0xFFB3D991 : 0xFFCED5C4;
-        draw.fill(x - 2, y - 12, x + width + 2, y + height + 25, 0xE5111617);
-        draw.fill(x - 2, y - 12, x + width + 2, y - 11, signalColor);
-        draw.drawTextWithShadow(mc.textRenderer, Text.translatable(terrainVideo ? "hud.drmd.guided_terrain" : "hud.drmd.guided_camera"), x + 2, y - 10, signalColor);
-        if (hasFrame && video != null && videoShader != null) {
+        if (!link.isCurrent(mc) || mc.options.hudHidden || mc.currentScreen != null
+                || TerrainMap3d.isOpen()) return 0;
+        Panel panel = Panel.fit(panelWidth, available);
+        link.panelHidden = panel == null;
+        var colors = FlightPalette.current();
+        if (panel == null || link.videoFailed) {
+            if (available < 14 || panelWidth < 78) return 0;
+            draw.fill(left, top, left + panelWidth, top + 14, colors.background());
+            label(draw, mc, Text.translatable("hud.drmd.guided_follow"), left + 3, top + 3, panelWidth - 6, colors.secondary());
+            return 14;
+        }
+        int width = panel.width, height = panel.height;
+        int x = left + (panelWidth - width) / 2;
+        int y = top + 13;
+        int signalColor = link.steering ? colors.primary() : colors.secondary();
+        draw.fill(left, top, left + panelWidth, top + panel.total(), colors.background());
+        draw.fill(left, top, left + panelWidth, top + 1, signalColor);
+        boolean ready = hasFrame && video != null && videoShader != null;
+        var action = !ready ? Text.translatable("hud.drmd.guided_follow") : Text.translatable(
+                link.steering ? "hud.drmd.guided_release" : "hud.drmd.guided_steer", controlKey.getBoundKeyLocalizedText());
+        label(draw, mc, action, left + 3, top + 3, panelWidth - 6, signalColor);
+        if (ready) {
             draw.draw();
             drawVideo(draw, x, y, width, height);
             int centerX = x + width / 2;
             int centerY = y + height / 2;
             draw.fill(centerX - 4, centerY, centerX + 5, centerY + 1, signalColor);
             draw.fill(centerX, centerY - 4, centerX + 1, centerY + 5, signalColor);
+            if (terrainVideo && height >= 48)
+                label(draw, mc, Text.translatable("hud.drmd.guided_terrain"), x + 2, y + height - 10, width - 4, signalColor);
         } else {
             draw.fill(x, y, x + width, y + height, 0xFF1A2121);
-            draw.drawTextWithShadow(mc.textRenderer, Text.translatable("hud.drmd.guided_wait"), x + 3, y + 4, signalColor);
+            label(draw, mc, Text.translatable("hud.drmd.guided_wait"), x + 3, y + height / 2 - 4, width - 6, signalColor);
         }
 
-        int distance = (int) Math.round(link.state.position().distanceTo(mc.player.getPos()));
-        String life = String.format(Locale.ROOT, "%.1f", link.state.lifeTicks() / 20.0);
-        draw.drawTextWithShadow(mc.textRenderer, Text.translatable("hud.drmd.guided_range", distance, life),
-                x + 2, y + height + 2, 0xFFDDE0D7);
-        String action = link.steering ? "hud.drmd.guided_release" : "hud.drmd.guided_steer";
-        draw.drawTextWithShadow(mc.textRenderer, Text.translatable(action, controlKey.getBoundKeyLocalizedText()),
-                x + 2, y + height + 13, signalColor);
+        if (panel.footer) {
+            int distance = (int) Math.round(link.state.position().distanceTo(mc.player.getPos()));
+            String life = String.format(Locale.ROOT, "%.1f", link.state.lifeTicks() / 20.0);
+            label(draw, mc, Text.translatable("hud.drmd.guided_range", distance, life),
+                    left + 3, y + height + 2, panelWidth - 6, colors.text());
+        }
+        return panel.total();
+    }
+
+    static record Panel(int width, int height, boolean footer) {
+        static Panel fit(int width, int available) {
+            if (width < 78 || available < 47) return null;
+            boolean footer = available >= 70;
+            int h = Math.min(available - (footer ? 25 : 15), (width - 4) * VIDEO_HEIGHT / VIDEO_WIDTH);
+            return new Panel(h * VIDEO_WIDTH / VIDEO_HEIGHT, h, footer);
+        }
+
+        int total() { return height + (footer ? 25 : 15); }
+    }
+
+    private static void label(DrawContext draw, MinecraftClient mc, Text text, int x, int y, int width, int color) {
+        int size = mc.textRenderer.getWidth(text);
+        float scale = size <= width ? 1 : width / (float) size;
+        draw.getMatrices().push();
+        try {
+            draw.getMatrices().translate(x, y, 0);
+            draw.getMatrices().scale(scale, scale, 1);
+            draw.drawTextWithShadow(mc.textRenderer, text, 0, 0, color);
+        } finally {
+            draw.getMatrices().pop();
+        }
     }
 
     private static void drawVideo(DrawContext draw, int x, int y, int width, int height) {
@@ -332,6 +387,7 @@ public final class GuidedMissileClient {
         private int ticksWithoutState;
         private int ticksSinceInput;
         private boolean steering;
+        private boolean panelHidden, videoFailed;
         private double yaw;
         private double pitch;
 

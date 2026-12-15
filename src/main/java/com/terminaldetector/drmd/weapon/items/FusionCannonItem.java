@@ -37,7 +37,8 @@ public class FusionCannonItem extends DescentWeaponItem {
 
 	private static final float BASE_DAMAGE = 45f;
 	private static final float CHARGED_DAMAGE = 195f;
-	private static final float BASE_COST = 25f;
+	public static final float BASE_COST = 25f;
+	public static final int TAP_COOLDOWN = 8;
 	private static final float CHARGED_COST = 70f;
 
 	public FusionCannonItem(WeaponDef def, Settings settings) {
@@ -140,7 +141,7 @@ public class FusionCannonItem extends DescentWeaponItem {
 			world.playSound(null, player.getX(), player.getY(), player.getZ(),
 					SoundEvents.ENTITY_GENERIC_EXPLODE, SoundCategory.PLAYERS, volume, pitch);
 		}
-		player.getItemCooldownManager().set(this, Math.round(MathHelper.lerp(charge, 8f, 26f)));
+		player.getItemCooldownManager().set(this, Math.round(MathHelper.lerp(charge, (float) TAP_COOLDOWN, 26f)));
 		DescentWeaponItem.NbtWrite.lastFire(stack, world.getTime());
 	}
 }

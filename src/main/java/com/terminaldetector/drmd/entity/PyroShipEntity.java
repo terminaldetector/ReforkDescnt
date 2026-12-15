@@ -6,6 +6,7 @@ import com.terminaldetector.drmd.flight.CrashDamage;
 import com.terminaldetector.drmd.flight.FlightSystem;
 import com.terminaldetector.drmd.flight.GliderParking;
 import com.terminaldetector.drmd.flight.ShipAttitude;
+import com.terminaldetector.drmd.inventory.DroneArsenal;
 import com.terminaldetector.drmd.inventory.DroneInventory;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
 import com.terminaldetector.drmd.physics.OrientationFrame;
@@ -105,12 +106,12 @@ public class PyroShipEntity extends VehicleEntity {
 	 *  {@link #getAfterburnerTier()} — not just a low tier; a bare hull has nothing to burn. */
 	private ItemStack propulsionModule = ItemStack.EMPTY;
 
-	// Four weapon hardpoints. A DefaultedList backs it (not a bare array) purely so NBT persistence
-	// can reuse vanilla's own Inventories.writeNbt/readNbt rather than hand-rolling ItemStack<->NBT
-	// encoding — this is not a vanilla Inventory, nothing here implements that interface or exposes
-	// a scrollable inventory UI, it is four fixed, individually-addressed hardpoints.
+    // Keep the four historical ordinals intact in the entity save and LOADOUT tracker.
+    // The two independent starboard sockets follow them in the same list.
+    private static final int ORIGINAL_SLOTS = ShipWeaponSlot.values().length;
+    private static final int RIGHT_SLOTS = 2;
 	private final DefaultedList<ItemStack> weaponSlots =
-			DefaultedList.ofSize(ShipWeaponSlot.values().length, ItemStack.EMPTY);
+			DefaultedList.ofSize(ORIGINAL_SLOTS + RIGHT_SLOTS, ItemStack.EMPTY);
 
 	public UUID getOwnerUuid() { return ownerUuid; }
 	public void setOwnerUuid(UUID ownerUuid) { this.ownerUuid = ownerUuid; }
@@ -143,6 +144,15 @@ public class PyroShipEntity extends VehicleEntity {
 		weaponSlots.set(slot.ordinal(), stack);syncLoadout();
 	}
 
+    public ItemStack getRightModule(int bank) {
+        return weaponSlots.get(ORIGINAL_SLOTS + java.util.Objects.checkIndex(bank, RIGHT_SLOTS));
+    }
+
+    public void setRightModule(int bank, ItemStack stack) {
+        weaponSlots.set(ORIGINAL_SLOTS + java.util.Objects.checkIndex(bank, RIGHT_SLOTS), stack);
+        syncLoadout();
+    }
+
 	public PyroShipEntity(EntityType<? extends PyroShipEntity> type, World world) {
 		super(type, world);
 		this.setNoGravity(true);
@@ -165,14 +175,18 @@ public class PyroShipEntity extends VehicleEntity {
         var frame = OrientationFrame.decode(data.shipForward(owner), data.shipUp(owner)).orElse(Quat.IDENTITY);
         dataTracker.set(SOL_FRAME, packFrame(frame));
         var modules = DefaultedList.ofSize(weaponSlots.size(), ItemStack.EMPTY);
-        for (int i = 0; i < 3; i++) {
-            var stack = data.droneLoadout().getStack(i);
-            if (!stack.isEmpty()) modules.set(DroneInventory.ORDER[i].ordinal(), new ItemStack(stack.getItem()));
+        var loadout = data.droneLoadout();
+        for (int i = 0; i < loadout.size(); i++) {
+            if (i == 4) continue;
+            var stack = loadout.getStack(i);
+            if (!stack.isEmpty() && DroneArsenal.supported(stack))
+                modules.set(i < ORIGINAL_SLOTS ? DroneInventory.ORDER[i].ordinal() : i - 1, new ItemStack(stack.getItem()));
         }
         var silhouette = new NbtCompound();
         Inventories.writeNbt(silhouette, modules, getWorld().getRegistryManager());
-        var engine = data.droneLoadout().getStack(4);
-        if (!engine.isEmpty()) silhouette.put("Propulsion", new ItemStack(engine.getItem()).encode(getWorld().getRegistryManager()));
+        var engine = loadout.getStack(4);
+        if (engine.getItem() instanceof com.terminaldetector.drmd.flight.AcceleratorModuleItem)
+            silhouette.put("Propulsion", new ItemStack(engine.getItem()).encode(getWorld().getRegistryManager()));
         dataTracker.set(LOADOUT, silhouette);
     }
 
@@ -241,8 +255,10 @@ public class PyroShipEntity extends VehicleEntity {
         ItemStack hull = new ItemStack(asItem());
         hull.set(DataComponentTypes.CUSTOM_NAME, getCustomName());
         if (!propulsionModule.isEmpty() || weaponSlots.stream().anyMatch(stack -> !stack.isEmpty())) {
-            var equipment = new java.util.ArrayList<>(weaponSlots);
+            // The dropped hull format has always carried propulsion at index 4.
+            var equipment = new java.util.ArrayList<>(weaponSlots.subList(0, ORIGINAL_SLOTS));
             equipment.add(propulsionModule);
+            equipment.addAll(weaponSlots.subList(ORIGINAL_SLOTS, weaponSlots.size()));
             hull.set(DataComponentTypes.CONTAINER, ContainerComponent.fromStacks(equipment));
         }
         dropStack(hull);
@@ -251,8 +267,9 @@ public class PyroShipEntity extends VehicleEntity {
     void restoreEquipment(ContainerComponent container) {
         var equipment = DefaultedList.ofSize(weaponSlots.size() + 1, ItemStack.EMPTY);
         container.copyTo(equipment);
-        for (int i = 0; i < weaponSlots.size(); i++) weaponSlots.set(i, equipment.get(i));
-        propulsionModule = equipment.get(weaponSlots.size());
+        for (int i = 0; i < weaponSlots.size(); i++)
+            weaponSlots.set(i, equipment.get(i < ORIGINAL_SLOTS ? i : i + 1));
+        propulsionModule = equipment.get(ORIGINAL_SLOTS);
         syncLoadout();
     }
 
@@ -508,6 +525,7 @@ public class PyroShipEntity extends VehicleEntity {
 		if (nbt.contains("accel")) accel = nbt.getFloat("accel");
 		if (nbt.contains("drag")) drag = nbt.getFloat("drag");
 		if (nbt.contains("maxSpeed")) maxSpeed = nbt.getFloat("maxSpeed");
+        weaponSlots.clear();
 		if (nbt.contains("weapons")) {
 			Inventories.readNbt(nbt.getCompound("weapons"), weaponSlots, getWorld().getRegistryManager());
 		}

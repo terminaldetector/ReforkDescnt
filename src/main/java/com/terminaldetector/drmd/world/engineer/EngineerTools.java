@@ -1,5 +1,7 @@
 package com.terminaldetector.drmd.world.engineer;
 
+import com.terminaldetector.drmd.DescentPlayerData;
+import com.terminaldetector.drmd.energy.ModuleEnergy;
 import com.terminaldetector.drmd.weapon.core.WeaponCore;
 
 import com.terminaldetector.drmd.weapon.fx.WeaponFx;
@@ -178,6 +180,8 @@ public final class EngineerTools {
 
 		private final Profile profile;
 
+		public float pulseCost() { return profile == Profile.MINING ? 1f : 2f; }
+
 		public MiningLaserItem(Settings settings) { this(settings, Profile.MINING); }
 
 		public MiningLaserItem(Settings settings, Profile profile) {
@@ -201,7 +205,7 @@ public final class EngineerTools {
 		@Override
 		public void usageTick(World world, LivingEntity user, ItemStack stack, int remainingUseTicks) {
 			if (!(world instanceof ServerWorld sw) || !(user instanceof PlayerEntity player)
-					|| remainingUseTicks % 4 != 0 || !player.isAlive() || player.isSpectator()
+					|| remainingUseTicks % ModuleEnergy.MINING_INTERVAL != 0 || !player.isAlive() || player.isSpectator()
 					|| !player.getAbilities().allowModifyWorld) return;
 			boolean extended = player.isSneaking();
 			double range = extended ? profile.extendedRange : profile.range;
@@ -213,9 +217,14 @@ public final class EngineerTools {
 			if (eye.squaredDistanceTo(end) < 1e-12) return;
 			var hit = world.raycast(new RaycastContext(eye, end, RaycastContext.ShapeType.OUTLINE,
 					RaycastContext.FluidHandling.NONE, player));
-            var pulse = TunnelCarving.held(sw, player, eye, direction, hit,
-                    extended ? profile.wideRadius : profile.radius, extended ? profile.extendedDepth : profile.depth);
-            WeaponFx.beamColdDrill(sw, eye, pulse.surface(), profile == Profile.PILOT, pulse.changes() > 0);
+			var data = DescentPlayerData.get(player);
+			var axis = direction;
+			ModuleEnergy.activate(data, data.isEnabled() ? pulseCost() : 0, () -> {
+				var pulse = TunnelCarving.held(sw, player, eye, axis, hit,
+						extended ? profile.wideRadius : profile.radius, extended ? profile.extendedDepth : profile.depth);
+				WeaponFx.beamColdDrill(sw, eye, pulse.surface(), profile == Profile.PILOT, pulse.changes() > 0);
+				return pulse.changes() > 0;
+			});
         }
 
         @Override
@@ -266,7 +275,7 @@ public final class EngineerTools {
 		@Override
 		public void usageTick(World world, LivingEntity user, ItemStack stack, int remainingUseTicks) {
 			if (!(world instanceof ServerWorld sw) || !(user instanceof PlayerEntity player)
-					|| remainingUseTicks % 3 != 0) return;
+					|| remainingUseTicks % ModuleEnergy.TUNNEL_INTERVAL != 0) return;
 			if (!player.isAlive() || player.isSpectator() || !player.getAbilities().allowModifyWorld) {
 				ThermalDrillCut.stop(sw, player);
 				return;
@@ -286,15 +295,20 @@ public final class EngineerTools {
 			BlockHitResult hit = world.raycast(new RaycastContext(eye, end, RaycastContext.ShapeType.OUTLINE,
 					RaycastContext.FluidHandling.NONE, player));
 			boolean wide = player.isSneaking();
-			var pulse = ThermalDrillCut.pulseHeld(sw, hit, eye, dir, player, wide ? 3 : 2, wide ? 5 : 3);
-			WeaponFx.beamDrill(sw, eye, pulse.beamEnd(), true, pulse.materialContact());
-			if (pulse.changes() > 0) {
-				player.sendMessage(Text.literal("§6Tunnel bore §f" + pulse.changes() + " §7blocks"), true);
-			}
-			if (pulse.materialContact()) {
-				world.playSound(null, BlockPos.ofFloored(pulse.beamEnd()), SoundEvents.BLOCK_BEACON_AMBIENT,
-						SoundCategory.BLOCKS, 0.45f, 0.55f + world.getRandom().nextFloat() * 0.25f);
-			}
+			var data = DescentPlayerData.get(player);
+			var axis = dir;
+			ModuleEnergy.activate(data, data.isEnabled() ? ModuleEnergy.TUNNEL_PULSE : 0, () -> {
+				var pulse = ThermalDrillCut.pulseHeld(sw, hit, eye, axis, player, wide ? 3 : 2, wide ? 5 : 3);
+				WeaponFx.beamDrill(sw, eye, pulse.beamEnd(), true, pulse.materialContact());
+				if (pulse.changes() > 0) {
+					player.sendMessage(Text.literal("§6Tunnel bore §f" + pulse.changes() + " §7blocks"), true);
+				}
+				if (pulse.materialContact()) {
+					world.playSound(null, BlockPos.ofFloored(pulse.beamEnd()), SoundEvents.BLOCK_BEACON_AMBIENT,
+							SoundCategory.BLOCKS, 0.45f, 0.55f + world.getRandom().nextFloat() * 0.25f);
+				}
+				return pulse.changes() > 0;
+			});
 		}
 
 		@Override

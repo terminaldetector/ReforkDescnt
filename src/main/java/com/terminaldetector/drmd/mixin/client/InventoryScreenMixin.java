@@ -138,6 +138,23 @@ public abstract class InventoryScreenMixin extends AbstractInventoryScreen<Playe
         if(drmd$panel!=null)drmd$panel.hint(context,mouseX,mouseY);
     }
 
+    // Capture a drag only if it began on the hull with an empty cursor. A drag that
+    // started at a real slot stays with HandledScreen even when it crosses the hull.
+    @Inject(method="mouseClicked",at=@At("HEAD"),cancellable=true)
+    private void drmd$startInspection(double mx,double my,int button,CallbackInfoReturnable<Boolean> ci){
+        if(drmd$panel!=null && drmd$panel.beginInspection(mx,my,button))ci.setReturnValue(true);
+    }
+
+    @Override public boolean mouseDragged(double mx,double my,int button,double dx,double dy){
+        if(drmd$panel!=null && drmd$panel.dragInspection(button,dx,dy))return true;
+        return super.mouseDragged(mx,my,button,dx,dy);
+    }
+
+    @Inject(method="mouseReleased",at=@At("HEAD"),cancellable=true)
+    private void drmd$endInspection(double mx,double my,int button,CallbackInfoReturnable<Boolean> ci){
+        if(drmd$panel!=null && drmd$panel.endInspection(button))ci.setReturnValue(true);
+    }
+
     @Inject(method="isClickOutsideBounds",at=@At("HEAD"),cancellable=true)
     private void drmd$insidePanel(double mx,double my,int left,int top,int button,CallbackInfoReturnable<Boolean> ci){
         if(drmd$panel!=null && (drmd$panel.contains(mx,my) || drmd$map.visible && mx>=x && mx<x+176 && my>=drmd$map.getY() && my<y))ci.setReturnValue(false);

@@ -3,20 +3,24 @@ package com.terminaldetector.drmd.client.render;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.hud.TerrainMap3d;
 import com.terminaldetector.drmd.client.input.DroneCombatInput;
+import com.terminaldetector.drmd.inventory.DroneArsenal;
 import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
+import com.terminaldetector.drmd.world.bombardment.BombardmentItems.BombBayItem;
+import com.terminaldetector.drmd.world.portal.gun.PortalProjectorItem;
+import com.terminaldetector.drmd.world.portal.mirror.PortalGunItem;
+import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderContext;
 import com.terminaldetector.drmd.workshop.ClusterModule;
 import com.terminaldetector.drmd.workshop.ConstructionRegistry;
 import com.terminaldetector.drmd.workshop.HybridWeaponModels;
 import com.terminaldetector.drmd.workshop.WeaponClusters;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.render.BufferBuilder;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.math.RotationAxis;
 import net.minecraft.util.math.Vec3d;
-
-import java.util.List;
 
 /**
  * First-person Sol side mounts and the authored Workshop construction view.
@@ -32,79 +36,139 @@ public final class WeaponViewRenderer {
                 && com.terminaldetector.drmd.client.flight.DescentCamera.ownsView();
     }
 
-    public static boolean replacesVanillaHand(MinecraftClient mc) {
-        if (!visible(mc)) return false;
-        var selected=com.terminaldetector.drmd.client.input.DroneCombatInput.primary(mc).getItem();
-        if(selected instanceof com.terminaldetector.drmd.world.bombardment.BombardmentItems.BombBayItem bomb&&bomb.programmable())return true;
-        if(engineerPrimary(selected))return true;
-        if(!(selected instanceof DescentWeaponItem weapon))return false;
-        return style(weapon) != null || ConstructionRegistry.getModules(weapon.getDef().id).stream()
-                .anyMatch(m->m.colorA>0 && m.scaleX>0 && m.scaleY>0 && m.scaleZ>0);
-    }
+    /** The right pair follows the engine in storage, so the six physical mounts use
+     * their own compact order here. Only resolve real stacks accepted by the input path.
+     * In particular a hotbar fallback can appear in more than one logical button. */
+    static final class Mounts {
+        private static final int RIGHT = 4;
+        private static final int[] BANK = {0, 1, 2, 3, 5, 6};
+        private final ItemStack[] sockets = {ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY,
+                ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY};
+        private int toolButtons, workshop, builtins;
 
-    /** Same three supported engineering emitters admitted by the real primary socket. */
-    private static boolean engineerPrimary(net.minecraft.item.Item item){
-        return item instanceof com.terminaldetector.drmd.world.engineer.EngineerTools.MiningLaserItem
-            || item instanceof com.terminaldetector.drmd.world.engineer.EngineerTools.TunnelLaserItem
-            || item instanceof com.terminaldetector.drmd.world.engineer.EngineerTools.RepairLaserItem;
-    }
-
-    // Only cache a built-in silhouette. A user layout can change between frames.
-    private static String cachedId;
-    private static SolSideMounts.Style cachedStyle;
-
-    private static SolSideMounts.Style style(DescentWeaponItem item) {
-        String id = item.getDef().id;
-        if (ConstructionRegistry.hasOverride(id)) return null;
-        if (!id.equals(cachedId)) {
-            var modules = ConstructionRegistry.getModules(id);
-            cachedStyle = standardLayout(modules) ? SolSideMounts.Style.of(modules) : null;
-            cachedId = id;
-        }
-        return cachedStyle;
-    }
-
-    static SolSideMounts.Style mounts(MinecraftClient mc) {
-        return visible(mc) && DroneCombatInput.primary(mc).getItem() instanceof DescentWeaponItem weapon
-                ? style(weapon) : null;
-    }
-
-    public static boolean standardMounts(MinecraftClient mc) { return mounts(mc) != null; }
-
-    private static boolean standardLayout(List<ClusterModule> modules) {
-        if (modules.isEmpty()) return false;
-        for (var module : modules) {
-            if (HybridWeaponModels.contains(module.model)) return false;
-            switch (module.model) {
-                case "barrel", "nosegun", "strider", "gravy" -> { }
-                default -> { return false; }
+        Mounts(MinecraftClient mc) {
+            var hand = mc.player.getMainHandStack();
+            for (int i = 0; i < BANK.length; ++i) {
+                int bank = BANK[i];
+                ItemStack stack = DroneCombatInput.weapon(mc, bank);
+                if (stack.isEmpty()) continue;
+                int sector = DroneArsenal.sector(stack);
+                if (sector < 0 || sector > 3) continue;
+                if (sector == 3 && (!(stack.getItem() instanceof BombBayItem bay) || !bay.getOrdnance().cluster)) continue;
+                // The trigger row and physical side are independent of projectile type.
+                // Only an unmounted hotbar fallback can be offered for both triggers.
+                int mount = sector < 2 && i != 2 && i != 3 ? i : sector;
+                if (i == 1 && stack == hand && sockets[0] == hand) {
+                    if (sector == 0) continue;
+                    sockets[0] = ItemStack.EMPTY;
+                }
+                if (mount == i || sockets[mount].isEmpty()) {
+                    if (mount == 2 && sockets[mount] != stack) toolButtons = 0;
+                    sockets[mount] = stack;
+                }
+                if (mount == 2 && stack == sockets[2]) toolButtons |= 1 << bank;
+            }
+            if (hand.getItem() instanceof PortalProjectorItem || hand.getItem() instanceof PortalGunItem)
+                sockets[2] = hand;
+            for (int i = 0; i < 2; ++i) {
+                // One wide installation spans both fairings but remains one inventory item.
+                if (DroneArsenal.exclusive(sockets[i])) sockets[RIGHT + i] = sockets[i];
+                else if (DroneArsenal.exclusive(sockets[RIGHT + i])) sockets[i] = sockets[RIGHT + i];
+            }
+            for (int i = 0; i < sockets.length; ++i) {
+                var stack = sockets[i];
+                if (stack.isEmpty()) continue;
+                if (stack.getItem() instanceof DescentWeaponItem gun && ConstructionRegistry.hasOverride(gun.getDef().id))
+                    workshop |= 1 << i;
+                else builtins |= 1 << i;
             }
         }
-        return true;
+
+        private boolean pressed(MinecraftClient mc) {
+            var tool = sockets[2];
+            if (mc.player.isUsingItem() && mc.player.getActiveItem().getItem() == tool.getItem()) return true;
+            if (tool == mc.player.getMainHandStack() && (tool.getItem() instanceof PortalProjectorItem
+                    || tool.getItem() instanceof PortalGunItem))
+                return mc.options.attackKey.isPressed() || mc.options.useKey.isPressed();
+            for (int i : BANK)
+                if ((toolButtons & (1 << i)) != 0 && DroneCombatInput.held(mc, i)) return true;
+            return false;
+        }
+
+        boolean hasBuiltin() { return builtins != 0; }
+
+        void draw(MinecraftClient mc, BufferBuilder buffer, float delta) {
+            for (int offset = 0; offset <= RIGHT; offset += RIGHT) {
+                int side = offset == 0 ? -1 : 1;
+                for (int row = 1; row >= 0; --row) {
+                    int index = offset + row;
+                    if ((builtins & (1 << index)) == 0) continue;
+                    var stack = sockets[index];
+                    if (DroneArsenal.sector(stack) == 1)
+                        SolRocketPods.draw(mc, buffer, stack, delta, side, row == 1);
+                    else SolSideMounts.draw(mc, buffer, stack, delta, side, row == 1);
+                }
+            }
+            if ((builtins & 4) != 0) SolToolDeck.draw(mc, buffer, sockets[2], pressed(mc), delta);
+            if ((builtins & 8) != 0) SolToolDeck.cassette(mc, buffer, sockets[3], delta);
+        }
     }
 
-	public static void register() {
+    static Mounts mounts(MinecraftClient mc) {
+        if (!visible(mc) || mc.player.isUsingSpyglass() || mc.getWindow().getScaledWidth() < 270
+                || mc.getWindow().getScaledHeight() < 120) return null;
+        return new Mounts(mc);
+    }
+
+    public static boolean replacesVanillaHand(MinecraftClient mc) {
+        if (mc.player == null || mc.player.getMainHandStack().isEmpty()) return false;
+        var hand = mc.player.getMainHandStack().getItem();
+        var rig = mounts(mc);
+        if (rig != null) for (var stack : rig.sockets) if (stack.getItem() == hand) return true;
+        return false;
+    }
+
+    public static boolean standardMounts(MinecraftClient mc) {
+        var rig = mounts(mc);
+        return rig != null && (rig.builtins & 0x33) != 0;
+    }
+
+    public static boolean hasCassette(MinecraftClient mc) {
+        var rig = mounts(mc);
+        return rig != null && !rig.sockets[3].isEmpty();
+    }
+
+    public static void register() {
         WorldRenderEvents.AFTER_TRANSLUCENT.register(WeaponViewRenderer::render);
     }
-    private static void render(com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderContext context) {
-            if(com.terminaldetector.drmd.client.portal.OffscreenWorldView.busy())return;
-			MinecraftClient mc = MinecraftClient.getInstance();
-            if(!replacesVanillaHand(mc))return;
 
-			ItemStack stack = com.terminaldetector.drmd.client.input.DroneCombatInput.primary(mc);
-            var wep=stack.getItem() instanceof DescentWeaponItem weapon?weapon:null;
-            boolean cluster=stack.getItem() instanceof com.terminaldetector.drmd.world.bombardment.BombardmentItems.BombBayItem bomb&&bomb.programmable();
-            boolean engineer=engineerPrimary(stack.getItem());
-            if(wep==null&&!cluster&&!engineer)return;
-            // Batched with the instruments in CockpitRenderer's fixed lens.
-            if (wep != null && style(wep) != null) return;
-			List<ClusterModule> modules = wep==null?List.of():ConstructionRegistry.getModules(wep.getDef().id);
-            if (modules.isEmpty()&&!cluster&&!engineer) return;
+    private static void render(WorldRenderContext context) {
+        if (com.terminaldetector.drmd.client.portal.OffscreenWorldView.busy()) return;
+        var mc = MinecraftClient.getInstance();
+        var rig = mounts(mc);
+        if (rig == null || rig.workshop == 0 || context.matrixStack() == null || context.consumers() == null) return;
+        if (com.terminaldetector.drmd.client.presentation.ScenePresentation.deferOverlay(context, WeaponViewRenderer::render)) return;
+        for (int i = 0; i < rig.sockets.length; ++i) {
+            if ((rig.workshop & (1 << i)) == 0) continue;
+            var stack = rig.sockets[i];
+            int side = 0;
+            if (i < 2 || i >= Mounts.RIGHT) {
+                if (stack.getItem() == rig.sockets[i ^ Mounts.RIGHT].getItem()) {
+                    if (i >= Mounts.RIGHT) continue;
+                } else side = i < 2 ? -1 : 1;
+            }
+            drawWorkshop(context, mc, stack, side);
+        }
+    }
 
-			MatrixStack matrices = context.matrixStack();
-			VertexConsumerProvider consumers = context.consumers();
-			if (matrices == null || consumers == null) return;
-            if(com.terminaldetector.drmd.client.presentation.ScenePresentation.deferOverlay(context,WeaponViewRenderer::render))return;
+    private static void drawWorkshop(WorldRenderContext context, MinecraftClient mc, ItemStack stack, int side) {
+            var weapon = (DescentWeaponItem) stack.getItem();
+            var modules = ConstructionRegistry.getModules(weapon.getDef().id);
+            // Keep asymmetrical user creations visible. For a paired layout use only
+            // the actual side in a mixed group, with centre modules kept in place.
+            boolean split = side != 0 && modules.stream().anyMatch(m -> m.posRgt * side > 0);
+            MatrixStack matrices = context.matrixStack();
+            VertexConsumerProvider consumers = context.consumers();
 
 			matrices.push();
 			// Camera-relative: origin at eye, looking down -Z in view space via camera transform already applied.
@@ -130,31 +194,11 @@ public final class WeaponViewRenderer {
 			}
 			Vec3d rr = right;
 			Vec3d uu = up;
-            if(engineer){
-                if (TerrainMap3d.isOpen()) { matrices.pop(); return; }
-                // An empty hand does not contain the installed tool. Draw its actual
-                // registered baked item model from the same selected primary stack,
-                // on the existing overlay path and physical camera/ship basis.
-                var anchor=cam.add(look.multiply(.8)).add(rr.multiply(.45)).add(uu.multiply(-.3));
-                matrices.push();
-                matrices.translate(anchor.x-cam.x,anchor.y-cam.y,anchor.z-cam.z);
-                ModelOrientation.applyBasis(matrices,180f,look,up);
-                matrices.scale(.20f,.20f,.20f);
-                int light=net.minecraft.client.render.WorldRenderer.getLightmapCoordinates(mc.world,mc.player.getBlockPos());
-                mc.getItemRenderer().renderItem(stack,net.minecraft.client.render.model.json.ModelTransformationMode.FIXED,
-                    light,net.minecraft.client.render.OverlayTexture.DEFAULT_UV,matrices,consumers,mc.world,mc.player.getId());
-                matrices.pop();matrices.pop();return;
-            }
-            if(cluster){
-                // Same primary bank and actual muzzle offsets as WeaponCore launch. No hand/equip/bob transform.
-                float scale=.18f;var anchor=cam.add(look.multiply(com.terminaldetector.drmd.world.bombardment.BombardmentItems.BombBayItem.FORWARD_MUZZLE-.57f*scale)).add(up.multiply(com.terminaldetector.drmd.world.bombardment.BombardmentItems.BombBayItem.FORWARD_HEIGHT));
-                matrices.push();matrices.translate(anchor.x-cam.x,anchor.y-cam.y,anchor.z-cam.z);ModelOrientation.applyBasis(matrices,180f,look.negate(),up);matrices.scale(scale,scale,scale);drawMissilePod(matrices,consumers,0xff6b6546);matrices.pop();matrices.pop();return;
-            }
-
 			float time = (mc.player.age + context.tickCounter().getTickDelta(false)) / 20f;
 
 			for (ClusterModule m : modules) {
-                if (com.terminaldetector.drmd.workshop.HybridWeaponModels.contains(m.model)) {
+                if (split && m.posRgt * side < 0) continue;
+                if (HybridWeaponModels.contains(m.model)) {
                     Vec3d anchor = cam.add(look.multiply(m.posFwd / 16f))
                             .add(rr.multiply(m.posRgt / 16f)).add(uu.multiply(m.posUp / 16f));
                     matrices.push();

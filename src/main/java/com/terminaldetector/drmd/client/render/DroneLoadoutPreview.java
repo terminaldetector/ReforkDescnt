@@ -2,9 +2,6 @@ package com.terminaldetector.drmd.client.render;
 
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.entity.model.PyroShipModel;
-import com.terminaldetector.drmd.inventory.DroneArsenal;
-import com.terminaldetector.drmd.inventory.DroneInventory;
-import net.minecraft.screen.PlayerScreenHandler;
 import com.terminaldetector.drmd.inventory.DroneSlot;
 import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
 import com.terminaldetector.drmd.workshop.ClusterModule;
@@ -30,29 +27,27 @@ import java.util.List;
 public final class DroneLoadoutPreview {
     private static final Identifier HULL_TEXTURE = Identifier.of(DescentMod.MOD_ID, "textures/entity/pyro_ship.png");
     private static final int LIGHT = LightmapTextureManager.MAX_LIGHT_COORDINATE, MAX_FACES = 32_768;
-    private static final double YAW = 145, PITCH = 22;
+    private static final double DEFAULT_YAW = 145, DEFAULT_PITCH = 22;
     private record Vertex(DronePreviewProjection.Point point, float u, float v, int colour) {}
     private record Face(List<Vertex> vertices, boolean textured, double depth) {}
     private record Mesh(List<Face> faces, DronePreviewProjection.Bounds bounds) {}
 
     private final List<Face> bareHull;
-    private final PlayerScreenHandler solEquipment;
+    private final ItemStack[] solEquipment;
     private final ItemStack[] capturedMounts = new ItemStack[DroneSlot.COUNT];
-    private final int mountCount;
     private ItemStack previous = ItemStack.EMPTY;
     private int previousBank = -1;
     private long previousLayout;
+    private double yaw = DEFAULT_YAW, pitch = DEFAULT_PITCH;
+    private List<Face> geometry;
     private Mesh mesh;
     private boolean itemInspection;
 
     public DroneLoadoutPreview() { this(null); }
 
-    public DroneLoadoutPreview(PlayerScreenHandler solEquipment) { this(solEquipment, true); }
-
-    /** Both Sol modes read synchronized menu slots. Only a mounted Sol has a right weapon socket. */
-    public DroneLoadoutPreview(PlayerScreenHandler solEquipment, boolean rightWeapon) {
+    /** The panel refreshes these read-only references from the actual slots before drawing. */
+    public DroneLoadoutPreview(ItemStack[] solEquipment) {
         this.solEquipment = solEquipment;
-        mountCount = rightWeapon ? DroneInventory.ORDER.length : 3;
         if (solEquipment != null) {
             bareHull = List.of();
             return;
@@ -71,6 +66,19 @@ public final class DroneLoadoutPreview {
         bareHull = collector.finish();
     }
 
+    public void orbit(double dx, double dy) {
+        if (!Double.isFinite(dx) || !Double.isFinite(dy) || (dx == 0 && dy == 0)) return;
+        yaw = Math.IEEEremainder(yaw + dx * 2.4, 360);
+        pitch = Math.clamp(pitch + dy * 1.8, -88, 88);
+        mesh = null;
+    }
+
+    public void resetView() {
+        yaw = DEFAULT_YAW;
+        pitch = DEFAULT_PITCH;
+        mesh = null;
+    }
+
     public void draw(DrawContext context, ItemStack selected, int bank, int x, int y, int width, int height) {
         if (width <= 8 || height <= 8) return;
         // Vanilla ScreenHandler owns these stacks; no code here sets/removes/uses an inventory item.
@@ -78,11 +86,13 @@ public final class DroneLoadoutPreview {
                 ? ConstructionRegistry.getModules(weapon.getDef().id) : List.of();
         if (!ConstructionValidation.valid(modules)) modules = List.of();
         long stamp = fingerprint(modules);
-        if (mesh == null || previousBank != bank || previousLayout != stamp || mountsChanged()
-                || !ItemStack.areItemsAndComponentsEqual(previous, selected)) {
+        // A Sol always shows the full equipment set. Hover only selects a legacy Pyro layout.
+        if (geometry == null || mountsChanged() || (solEquipment == null && (previousBank != bank
+                || previousLayout != stamp || !ItemStack.areItemsAndComponentsEqual(previous, selected)))) {
             previous = selected.copy(); previousBank = bank; previousLayout = stamp;
             rebuild(selected, bank, modules);
         }
+        if (mesh == null) project();
         var fit = DronePreviewProjection.fit(mesh.bounds, width, height, 4);
         context.draw();
         context.enableScissor(x, y, x + width, y + height);
@@ -111,8 +121,7 @@ public final class DroneLoadoutPreview {
                 // Real component-aware item model, not a substitute mesh or invented physical mount.
                 context.getMatrices().push();
                 try {
-                    context.getMatrices().translate(x + width - 36, y + height - 36, 150);
-                    context.getMatrices().scale(2, 2, 2);
+                    context.getMatrices().translate(x + width - 18, y + height - 18, 150);
                     context.drawItem(selected, 0, 0);
                     context.draw();
                 } finally { context.getMatrices().pop(); }
@@ -131,14 +140,14 @@ public final class DroneLoadoutPreview {
         if (solEquipment != null) {
             var collector = new Collector(false, true);
             var matrices = new MatrixStack();
-            int first = DroneSlot.first(solEquipment);
             for (int i = 0; i < capturedMounts.length; i++)
-                capturedMounts[i] = solEquipment.getSlot(first + i).getStack().copy();
+                capturedMounts[i] = solEquipment[i].copy();
             SolGliderModel.draw(matrices, layer -> collector, LIGHT, false, capturedMounts[4]);
-            for (int i = 0; i < mountCount; i++)
-                SolGliderModel.drawModule(matrices, layer -> collector, LIGHT, DroneInventory.ORDER[i], capturedMounts[i]);
+            for (int i = 0; i < capturedMounts.length; i++)
+                if (i != 4) SolGliderModel.drawModule(matrices, layer -> collector, LIGHT, i, capturedMounts[i]);
             faces.addAll(collector.finish());
-            itemInspection = !selected.isEmpty() && (bank >= mountCount || !DroneArsenal.supported(selected));
+            // A legacy reserve item is still in its real slot, never on the hull.
+            itemInspection = false;
         } else if (supported) {
             Collector collector = new Collector(false, false);
             MatrixStack matrices = new MatrixStack();
@@ -165,12 +174,18 @@ public final class DroneLoadoutPreview {
                 itemInspection = true;
             }
         }
-        List<Face> projected = new ArrayList<>(faces.size());
+        geometry = List.copyOf(faces);
+        mesh = null;
+    }
+
+    // Reuse the captured hull through every mouse sample, projecting once per rendered frame.
+    private void project() {
+        List<Face> projected = new ArrayList<>(geometry.size());
         double minX = Double.POSITIVE_INFINITY, minY = minX, maxX = -minX, maxY = -minX;
-        for (Face face : faces) {
+        for (Face face : geometry) {
             List<Vertex> vertices = new ArrayList<>(4); double depth = 0;
             for (Vertex vertex : face.vertices) {
-                var p = DronePreviewProjection.orbit(vertex.point, YAW, PITCH);
+                var p = DronePreviewProjection.orbit(vertex.point, yaw, pitch);
                 minX = Math.min(minX, p.x()); minY = Math.min(minY, p.y());
                 maxX = Math.max(maxX, p.x()); maxY = Math.max(maxY, p.y()); depth += p.z();
                 vertices.add(new Vertex(p, vertex.u, vertex.v, vertex.colour));
@@ -184,7 +199,7 @@ public final class DroneLoadoutPreview {
     private boolean mountsChanged() {
         if (solEquipment == null) return false;
         for (int i = 0; i < capturedMounts.length; i++) {
-            if (!ItemStack.areItemsAndComponentsEqual(capturedMounts[i], solEquipment.getSlot(DroneSlot.first(solEquipment)+i).getStack())) return true;
+            if (!ItemStack.areItemsAndComponentsEqual(capturedMounts[i], solEquipment[i])) return true;
         }
         return false;
     }

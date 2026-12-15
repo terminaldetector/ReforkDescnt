@@ -33,6 +33,7 @@ public final class DescentKeybinds {
 	public static KeyBinding settings;
     public static KeyBinding auxiliary;
     public static KeyBinding solRightWeapon;
+    public static KeyBinding mine;
     public static KeyBinding turretLeft,turretRight,bridge;
 
 	private static boolean dashQueued;
@@ -41,7 +42,8 @@ public final class DescentKeybinds {
 
 	/** Call on disconnect so the next join sees a clean false→true edge. */
 	public static void resetSession() {
-		wasEnabled = false;
+		DroneCombatInput.reset();
+        wasEnabled = false;
 		dashQueued = false;
 		hookQueued = false;
 		lastForward = lastStrafe = lastVertical = 0;
@@ -79,8 +81,9 @@ public final class DescentKeybinds {
 	private DescentKeybinds() {}
 
 	public static void register() {
-		solRightWeapon=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.sol_right_weapon",InputUtil.Type.KEYSYM,GLFW.GLFW_KEY_UNKNOWN,"key.category.drmd"));
-		auxiliary=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.auxiliary",InputUtil.Type.KEYSYM,GLFW.GLFW_KEY_B,"key.category.drmd"));
+		solRightWeapon=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.sol_right_weapon",InputUtil.Type.MOUSE,GLFW.GLFW_MOUSE_BUTTON_4,"key.category.drmd"));
+		auxiliary=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.auxiliary",InputUtil.Type.MOUSE,GLFW.GLFW_MOUSE_BUTTON_MIDDLE,"key.category.drmd"));
+        mine=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.flight_mine",InputUtil.Type.KEYSYM,GLFW.GLFW_KEY_C,"key.category.drmd"));
         bridge=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.bridge",InputUtil.Type.KEYSYM,GLFW.GLFW_KEY_K,"key.category.drmd"));
         turretLeft=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.turret_left",InputUtil.Type.KEYSYM,GLFW.GLFW_KEY_LEFT,"key.category.drmd"));
         turretRight=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.turret_right",InputUtil.Type.KEYSYM,GLFW.GLFW_KEY_RIGHT,"key.category.drmd"));

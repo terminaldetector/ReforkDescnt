@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.weapon.items;
 
 import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.energy.EnergySystem;
+import com.terminaldetector.drmd.energy.ModuleEnergy;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.entity.ShipWeaponSlot;
 import com.terminaldetector.drmd.physics.PhysicsTarget;
@@ -117,7 +118,7 @@ public class DescentWeaponItem extends Item {
 		long last = 0L;
 		var custom = stack.get(net.minecraft.component.DataComponentTypes.CUSTOM_DATA);
 		if (custom != null) last = custom.copyNbt().getLong("lastFire");
-		int cdTicks = Math.max(1, (int) (def.fireRate * 20));
+		int cdTicks = ModuleEnergy.cooldownTicks(def);
 		if (last <= now && now - last < cdTicks) return TypedActionResult.fail(stack);
 
 		if (module && user instanceof ServerPlayerEntity player) {
@@ -177,7 +178,7 @@ public class DescentWeaponItem extends Item {
 			return;
 		}
 		int used = 72000 - remainingUseTicks;
-		if (used % 2 != 0) return;
+		if (used % ModuleEnergy.BEAM_INTERVAL != 0) return;
 		DescentPlayerData data = DescentPlayerData.get(player);
 		if (!com.terminaldetector.drmd.weapon.core.MegaBeamFire.tick(player, data)) {
 			player.stopUsingItem();
@@ -198,12 +199,14 @@ public class DescentWeaponItem extends Item {
 	protected boolean fire(World world, PlayerEntity user, DescentPlayerData data, ItemStack stack) {
 		var mode=gravityMode();
 		if (mode!=null) return fireGravity(user,data,mode);
-		return switch (def.behavior) {
-			// Lasers (5)
+		// These two own their billing (sustained pulse and full capacitor dump).
+		if ("mega_laser".equals(def.behavior)) return fireMegaLaser(user, data);
+		if ("reactor".equals(def.behavior)) return fireReactor(user, data);
+		return ModuleEnergy.activate(data, ModuleEnergy.tapCost(def, stack), () -> switch (def.behavior) {
+			// Lasers
 			case "laser" -> fireLaser(user, data, stack);
 			case "laser_pulse" -> fireLaserPulse(user, data);
 			case "quad_laser" -> fireQuadLaser(user, data);
-			case "mega_laser" -> fireMegaLaser(user, data);
 			case "laser_prism" -> fireLaserPrism(user, data);
 			// Blasters
 			case "spread", "flak" -> fireSpread(user, data);
@@ -232,14 +235,13 @@ public class DescentWeaponItem extends Item {
 			case "beam" -> fireBeam(user, data);
 			case "shockwave" -> fireShockwave(user, data);
 			case "telefrag" -> fireTelefrag(user, data);
-			case "reactor" -> fireReactor(user, data);
 			case "whiplash" -> fireWhiplash(user, data);
 			case "darklance" -> fireDarklance(user, data);
 			case "frag" -> fireFrag(user, data);
 			case "rail" -> fireRail(user, data);
 			case "heavy", "basic" -> fireBasic(user, data);
 			default -> fireBasic(user, data);
-		};
+		});
 	}
 
 	protected boolean consumeEnergy(DescentPlayerData data, float cost) {
@@ -248,7 +250,6 @@ public class DescentWeaponItem extends Item {
 	}
 
 	protected boolean fireBasic(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost)) return false;
 		// Single-barrel weapons (mg/heavy/basic): primary muzzle only
 		// Vulcan: all construction muzzles
 		if ("vulcan".equals(def.behavior) || "gatling".equals(def.behavior)) {
@@ -283,7 +284,6 @@ public class DescentWeaponItem extends Item {
 	}
 
 	protected boolean firePlasma(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost)) return false;
 		Vec3d aimPoint = DescentLaserFire.resolveAimPoint(user);
 		// Prefer construction muzzles 1+2 (SideLeft/SideRight); fallback dual offset
 		var muzzles = WeaponCore.allMuzzles(user, def.id);
@@ -349,7 +349,6 @@ public class DescentWeaponItem extends Item {
 	}
 
 	protected boolean fireFrag(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost)) return false;
 		WeaponCore.FireConfig cfg = baseCfg(user);
 		cfg.directDamage = def.damage;
 		cfg.splashDamage = def.splashDamage;
@@ -414,20 +413,15 @@ public class DescentWeaponItem extends Item {
 	 * converging on the reticle. Level 1–4 on the stack (powerup / {@code /d6 laserlevel}).
 	 */
 	protected boolean fireLaser(PlayerEntity user, DescentPlayerData data, ItemStack stack) {
-		int level = DescentLaserFire.levelOf(stack);
-		float cost = DescentLaserFire.primaryEnergy(level);
-		if (!consumeEnergy(data, cost)) return false;
 		return DescentLaserFire.firePrimary(user, def.id, stack);
 	}
 
 	protected boolean fireLaserPulse(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost > 0 ? def.energyCost : 2.5f)) return false;
 		return DescentLaserFire.firePulse(user, def.id);
 	}
 
 	/** Quad laser — four module banks, Descent bolt projectiles with convergence. */
 	protected boolean fireQuadLaser(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost)) return false;
 		float splash = Math.max(def.splashDamage, 40f);
 		float splashR = Math.max(def.splashRadius, 140f);
 		return DescentLaserFire.fireQuad(user, def.id, def.damage, splash, splashR);
@@ -439,7 +433,6 @@ public class DescentWeaponItem extends Item {
 	}
 
 	protected boolean fireLaserPrism(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost > 0 ? def.energyCost : 6f)) return false;
 		return DescentLaserFire.firePrism(user, def.id);
 	}
 
@@ -452,7 +445,6 @@ public class DescentWeaponItem extends Item {
 	 * it, so it is a weapon against ships rather than against walls.
 	 */
 	protected boolean fireGauss(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost)) return false;
 		Vec3d aim = WeaponCore.aimDir(user);
 		var muzzles = WeaponCore.allMuzzles(user, def.id);
 		Vec3d origin = muzzles.isEmpty() ? WeaponCore.muzzle(user, 0.7f, 0f, -0.1f) : muzzles.get(0);
@@ -472,7 +464,6 @@ public class DescentWeaponItem extends Item {
 	 * spread is deterministic, so it is aimed rather than sprayed.
 	 */
 	protected boolean fireHelix(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost)) return false;
 		Vec3d aim = WeaponCore.aimDir(user);
 		var muzzles = WeaponCore.allMuzzles(user, def.id);
 		Vec3d origin = muzzles.isEmpty() ? WeaponCore.muzzle(user, 0.7f, 0f, -0.1f) : muzzles.get(0);
@@ -514,7 +505,6 @@ public class DescentWeaponItem extends Item {
 	 * grows one — noted rather than pretended.
 	 */
 	protected boolean firePhoenix(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost)) return false;
 		Vec3d aim = WeaponCore.aimDir(user);
 		var muzzles = WeaponCore.allMuzzles(user, def.id);
 		for (int i = 0; i < 2; i++) {
@@ -543,7 +533,6 @@ public class DescentWeaponItem extends Item {
 	 * ship's own supply rather than ammunition, and firing it flat is what empties you.
 	 */
 	protected boolean fireOmega(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost)) return false;
 		if (!(user instanceof net.minecraft.entity.LivingEntity living)) return false;
 		Vec3d aim = WeaponCore.aimDir(user);
 		var muzzles = WeaponCore.allMuzzles(user, def.id);
@@ -588,7 +577,6 @@ public class DescentWeaponItem extends Item {
 	}
 
 	protected boolean fireSpread(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost)) return false;
 		Vec3d aim = WeaponCore.aimDir(user);
 		var muzzles = WeaponCore.allMuzzles(user, def.id);
 		Vec3d origin = muzzles.isEmpty() ? WeaponCore.muzzle(user, 0.7f, 0f, -0.1f) : muzzles.get(0);
@@ -613,21 +601,16 @@ public class DescentWeaponItem extends Item {
 
 	protected boolean fireDescentRocket(PlayerEntity user, DescentPlayerData data) {
 		var kind = DescentRocketFire.Kind.fromBehavior(def.behavior);
-		float cost = def.energyCost > 0 ? def.energyCost : kind.energy;
-		if (!consumeEnergy(data, cost)) return false;
 		return DescentRocketFire.fire(user, kind);
 	}
 
 	protected boolean fireAirMine(PlayerEntity user, DescentPlayerData data) {
 		var kind = DescentMineFire.Kind.fromBehavior(def.behavior);
-		float cost = def.energyCost > 0 ? def.energyCost : kind.energy;
-		if (!consumeEnergy(data, cost)) return false;
 		return DescentMineFire.fire(user, kind);
 	}
 
 	/** Unique large beam projectile — fat energy lance, not hitscan. */
 	protected boolean fireBeamLance(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost)) return false;
 		WeaponCore.FireConfig cfg = baseCfg(user);
 		cfg.speed = def.speed > 0 ? def.speed : 2800f;
 		cfg.directDamage = Math.max(def.damage, 160f);
@@ -646,7 +629,6 @@ public class DescentWeaponItem extends Item {
 	}
 
 	protected boolean fireBeam(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost)) return false;
 		float splash = Math.max(def.splashDamage, 18f);
 		float splashR = (float) com.terminaldetector.drmd.DescentMod.su(Math.max(def.splashRadius, 90f));
 		WeaponCore.hitscan(user, user.getEyePos(), WeaponCore.aimDir(user), 4000f, def.damage, DamageClass.ENERGY, ctx -> {
@@ -662,7 +644,6 @@ public class DescentWeaponItem extends Item {
 	}
 
 	protected boolean fireShockwave(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost)) return false;
 		if (user.getWorld() instanceof net.minecraft.server.world.ServerWorld sw) {
 			WeaponCore.splashDamage(user, sw, user.getPos(), def.splashDamage, def.splashRadius > 20 ? (float)com.terminaldetector.drmd.DescentMod.su(def.splashRadius) : def.splashRadius, DamageClass.ENERGY);
 		}
@@ -670,7 +651,6 @@ public class DescentWeaponItem extends Item {
 	}
 
 	protected boolean fireWarp(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost)) return false;
 		Vec3d dest = user.getPos().add(WeaponCore.aimDir(user).multiply(com.terminaldetector.drmd.DescentMod.su(700)));
 		user.requestTeleport(dest.x, dest.y, dest.z);
 		if (user.getWorld() instanceof net.minecraft.server.world.ServerWorld sw) {
@@ -680,7 +660,6 @@ public class DescentWeaponItem extends Item {
 	}
 
 	protected boolean fireTelefrag(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost)) return false;
 		LivingEntity target = findLookTarget(user, com.terminaldetector.drmd.DescentMod.su(4000));
 		if (target == null) return false;
 		user.requestTeleport(target.getX(), target.getY(), target.getZ());
@@ -797,7 +776,6 @@ public class DescentWeaponItem extends Item {
 	}
 
 	protected boolean fireWhiplash(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost)) return false;
 		LivingEntity target = findLookTarget(user, com.terminaldetector.drmd.DescentMod.su(1500));
 		if (target == null) {
 			// Zip forward
@@ -815,7 +793,6 @@ public class DescentWeaponItem extends Item {
 	}
 
 	protected boolean fireDarklance(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost)) return false;
 		Vec3d start = user.getEyePos();
 		Vec3d dir = WeaponCore.aimDir(user);
 		int hits = 0;
@@ -848,7 +825,6 @@ public class DescentWeaponItem extends Item {
 	}
 
 	protected boolean fireBfg(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost)) return false;
 		WeaponCore.FireConfig cfg = baseCfg(user);
 		cfg.speed = def.speed;
 		cfg.directDamage = def.damage;
@@ -875,7 +851,6 @@ public class DescentWeaponItem extends Item {
 	}
 
 	protected boolean fireRail(PlayerEntity user, DescentPlayerData data) {
-		if (!consumeEnergy(data, def.energyCost)) return false;
 		WeaponCore.FireConfig cfg = baseCfg(user);
 		cfg.speed = def.speed;
 		cfg.directDamage = def.damage;

@@ -14,12 +14,16 @@ import net.minecraft.server.network.ServerPlayerEntity;
 
 /** Appended after vanilla's offhand. The server always writes through to the current hull. */
 public final class DroneSlot extends Slot {
-    public static final int COUNT = 5;
+    public static final int COUNT = 7;
+    // Keep the original indices for the two left mounts, chin, roof and propulsion.
+    // The matching mounts on the right are independent slots appended to the end.
+    private static final int[] X = {185, 185, 239, 239, 185, 293, 293};
+    private static final int[] Y = {34, 13, 57, -16, -16, 34, 13};
     private final PlayerEntity owner;
     private final Property support;
 
     public DroneSlot(PlayerEntity owner, Inventory inventory, int bank, Property support) {
-        super(inventory, bank, 186 + 26 * bank, 47);
+        super(inventory, bank, X[bank], Y[bank]);
         this.owner = owner;
         this.support = support;
     }
@@ -37,7 +41,8 @@ public final class DroneSlot extends Slot {
     @Override public boolean canInsert(ItemStack stack) {
         if (!canTakeItems(owner)) return false;
         if (getIndex()==4) return stack.getItem() instanceof AcceleratorModuleItem;
-        return (getIndex()==3 && !DroneArsenal.hasRightWeapon(owner)) || DroneArsenal.supported(stack);
+        if (getIndex()>=5 && owner.getVehicle() instanceof PyroShipEntity ship && !ship.isSolGlider()) return false;
+        return FlightRack.accepts(inventory,getIndex(),stack);
     }
 
     public static Property status(PlayerEntity owner) {

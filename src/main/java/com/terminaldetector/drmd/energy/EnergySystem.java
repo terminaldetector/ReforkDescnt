@@ -15,9 +15,13 @@ public final class EnergySystem {
 
 	private EnergySystem() {}
 
+	public static float regenPerSecond(float allocation) {
+		return ENERGY_REGEN_BASE * (0.5f + allocation);
+	}
+
 	public static void regenTick(PlayerEntity player, DescentPlayerData data) {
 		float dt = 1f / 20f;
-		float rate = ENERGY_REGEN_BASE * (0.5f + data.getAllocWeapons());
+		float rate = regenPerSecond(data.getAllocWeapons());
 		float next = Math.min(data.getEnergyMax(), data.getEnergy() + rate * dt);
 		data.setEnergy(next);
 	}
@@ -30,8 +34,9 @@ public final class EnergySystem {
 	}
 
 	public static boolean tryConsume(DescentPlayerData data, String channel, float amount) {
-		if (amount <= 0) return true;
-		if (data.getEnergy() < amount) return false;
+		if (!Float.isFinite(amount) || amount < 0) return false;
+		if (amount == 0) return true;
+		if (!Float.isFinite(data.getEnergy()) || data.getEnergy() < amount) return false;
 		data.setEnergy(data.getEnergy() - amount);
 		return true;
 	}

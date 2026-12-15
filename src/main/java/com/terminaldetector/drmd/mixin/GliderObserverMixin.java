@@ -3,8 +3,10 @@ package com.terminaldetector.drmd.mixin;
 import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
+import com.terminaldetector.drmd.entity.SolHardpoints;
 import com.terminaldetector.drmd.flight.GliderObserver;
 import com.terminaldetector.drmd.flight.ShipAttitude;
+import com.terminaldetector.drmd.inventory.DroneLoadout;
 import com.terminaldetector.drmd.physics.OrientationFrame;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import net.minecraft.entity.data.DataTracker;
@@ -29,8 +31,12 @@ public abstract class GliderObserverMixin implements GliderObserver {
             DataTracker.registerData(PlayerEntity.class, TrackedDataHandlerRegistry.ITEM_STACK),
             DataTracker.registerData(PlayerEntity.class, TrackedDataHandlerRegistry.ITEM_STACK),
             DataTracker.registerData(PlayerEntity.class, TrackedDataHandlerRegistry.ITEM_STACK),
+            DataTracker.registerData(PlayerEntity.class, TrackedDataHandlerRegistry.ITEM_STACK),
+            DataTracker.registerData(PlayerEntity.class, TrackedDataHandlerRegistry.ITEM_STACK),
+            DataTracker.registerData(PlayerEntity.class, TrackedDataHandlerRegistry.ITEM_STACK),
             DataTracker.registerData(PlayerEntity.class, TrackedDataHandlerRegistry.ITEM_STACK));
     @Unique private long drmd$lastFrame;
+    @Unique private boolean drmd$mountedModules;
     @Unique private int drmd$receivedAt;
     @Unique private Quat drmd$from, drmd$to;
 
@@ -43,11 +49,15 @@ public abstract class GliderObserverMixin implements GliderObserver {
     @Override public void drmd$publishGlider(DescentPlayerData pilot) {
         var player = (PlayerEntity)(Object)this;
         var tracker = player.getDataTracker();
-        boolean show = pilot.isEnabled() && !pilot.isGliderParked() && player.isAlive()
-                && !player.isSpectator() && !player.hasVehicle() && !player.isInvisible() && !player.isSleeping()
+        boolean visible = pilot.isEnabled() && player.isAlive()
+                && !player.isSpectator() && !player.isInvisible() && !player.isSleeping()
                 && player instanceof net.minecraft.server.network.ServerPlayerEntity serverPilot
                 && !com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(serverPilot);
-        if (!show && tracker.get(DRMD_FRAME) == 0) return;
+        boolean show = visible && !pilot.isGliderParked() && !player.hasVehicle();
+        boolean mounted = visible && player.getVehicle() instanceof PyroShipEntity ship
+                && ship.isSolGlider() && ship.getFirstPassenger() == player;
+        if (!show && !mounted && !drmd$mountedModules && tracker.get(DRMD_FRAME) == 0) return;
+        drmd$mountedModules = mounted;
         long frame = 0;
         if (show) {
             Quat rotation = pilot.shipOrientation();
@@ -58,9 +68,13 @@ public abstract class GliderObserverMixin implements GliderObserver {
             frame = PyroShipEntity.packFrame(rotation);
         }
         if (tracker.get(DRMD_FRAME) != frame) tracker.set(DRMD_FRAME, frame);
+        var rack = mounted ? DroneLoadout.of(player) : pilot.droneLoadout();
         for (int i = 0; i < DRMD_MODULES.size(); i++) {
             var key = DRMD_MODULES.get(i);
-            ItemStack equipment = show ? pilot.droneLoadout().getStack(i == 3 ? 4 : i) : ItemStack.EMPTY;
+            // Mounted inventory already travels with the hull. Only temporary fallback
+            // equipment needs a pilot silhouette there. Never send components or cargo.
+            ItemStack equipment = show || (mounted && i < 4 && rack.getStack(i).isEmpty())
+                    ? SolHardpoints.displayed(player, rack, i) : ItemStack.EMPTY;
             if (tracker.get(key).getItem() != equipment.getItem())
                 tracker.set(key, equipment.isEmpty() ? ItemStack.EMPTY : new ItemStack(equipment.getItem()));
         }
@@ -92,7 +106,7 @@ public abstract class GliderObserverMixin implements GliderObserver {
     }
 
     @Override public ItemStack drmd$module(int index) {
-        if (index < 0 || index == 3 || index > 4) return ItemStack.EMPTY;
-        return ((PlayerEntity)(Object)this).getDataTracker().get(DRMD_MODULES.get(index == 4 ? 3 : index));
+        if (index < 0 || index >= DRMD_MODULES.size()) return ItemStack.EMPTY;
+        return ((PlayerEntity)(Object)this).getDataTracker().get(DRMD_MODULES.get(index));
     }
 }

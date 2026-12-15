@@ -21,7 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class DescentPlayerData {
     public final com.terminaldetector.drmd.inventory.FlightCargo cargo = new com.terminaldetector.drmd.inventory.FlightCargo();
 	private net.minecraft.inventory.SimpleInventory droneLoadout;
-    public net.minecraft.inventory.SimpleInventory droneLoadout(){if(droneLoadout==null)droneLoadout=new net.minecraft.inventory.SimpleInventory(5);return droneLoadout;}
+    public net.minecraft.inventory.SimpleInventory droneLoadout(){if(droneLoadout==null)droneLoadout=new net.minecraft.inventory.SimpleInventory(com.terminaldetector.drmd.inventory.DroneSlot.COUNT);return droneLoadout;}
 	private static final Map<UUID, DescentPlayerData> STORE = new ConcurrentHashMap<>();
     private static final Map<UUID, DescentPlayerData> CLIENT_STORE = new ConcurrentHashMap<>();
 

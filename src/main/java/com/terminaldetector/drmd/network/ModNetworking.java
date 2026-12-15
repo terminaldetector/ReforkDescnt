@@ -733,7 +733,10 @@ public final class ModNetworking {
 				case "alwaysrun" -> data.setAlwaysRun(!data.isAlwaysRun());
 				case "flightassist" -> data.setFlightAssist(!data.isFlightAssist());
 				case "radar" -> data.setRadarEnabled(!data.isRadarEnabled());
-				case "rocket_next" -> data.setRocketSubmode(data.getRocketSubmode() + 1);
+				case "sector_0", "sector_1", "sector_2", "sector_3", "sector_5", "sector_6" ->
+                    com.terminaldetector.drmd.inventory.DroneArsenal.cycle(player, payload.action().charAt(7)-'0');
+                case "flight_mine" -> com.terminaldetector.drmd.inventory.DroneArsenal.mine(player);
+                case "rocket_next" -> data.setRocketSubmode(data.getRocketSubmode() + 1);
 				case "reset_roll" -> {
 					data.levelShipAttitude(player);
 					data.setRoll(0);
@@ -894,6 +897,14 @@ public final class ModNetworking {
 		if (held.isEmpty() || !(held.getItem() instanceof com.terminaldetector.drmd.weapon.items.DescentWeaponItem)) {
 			player.sendMessage(net.minecraft.text.Text.literal("§7Hold a weapon to equip it."), true);
 			return;
+		}
+		if (ship.isSolGlider()) {
+			var rack = new com.terminaldetector.drmd.inventory.DroneInventory(ship);
+			int socket = java.util.Arrays.asList(com.terminaldetector.drmd.inventory.DroneInventory.ORDER).indexOf(slot);
+			if (!com.terminaldetector.drmd.inventory.FlightRack.accepts(rack, socket, held)) {
+				player.sendMessage(net.minecraft.text.Text.translatable("container.drmd.drone_inventory.exclusive"), true);
+				return;
+			}
 		}
 		net.minecraft.item.ItemStack previous = ship.getWeaponSlot(slot);
 		ship.setWeaponSlot(slot, held.copy());

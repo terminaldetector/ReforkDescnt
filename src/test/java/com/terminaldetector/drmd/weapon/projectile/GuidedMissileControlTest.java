@@ -16,6 +16,68 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GuidedMissileControlTest {
     @Test
+    void followsTheCockpitFromLaunchIncludingRollAndVerticalFlight() {
+        var token = UUID.randomUUID();
+        var commands = new Commands(token, 0);
+        var view = new ShipAttitude();
+        var pilot = new ShipAttitude();
+        pilot.pitchLocal(90);
+        pilot.rollLocal(60);
+        var velocity = new Vec3d(0, 0, 12);
+        for (int tick = 0; tick < 9; tick++) {
+            if (tick == 4) assertTrue(commands.accept(new Input(token, 0, false, 0, 0), tick));
+            var previous = velocity;
+            velocity = commands.apply(view, velocity, pilot.forward(), pilot.up(), 200);
+            assertEquals(12, velocity.length(), 1e-8);
+            assertEquals(Math.cos(Math.toRadians(10)), velocity.normalize().dotProduct(previous.normalize()), 1e-8);
+            assertEquals(0, view.up().dotProduct(view.forward()), 1e-8);
+        }
+        assertEquals(1, view.forward().dotProduct(pilot.forward()), 1e-8);
+        assertEquals(1, view.up().dotProduct(pilot.up()), 1e-8);
+    }
+
+    @Test
+    void oppositeAimHasABoundedTurnAndCannotStartMotionFromRest() {
+        var commands = new Commands(UUID.randomUUID(), 0);
+        var view = new ShipAttitude();
+        var reverse = new Vec3d(0, 0, -1);
+        var up = view.up();
+        assertSame(Vec3d.ZERO, commands.apply(view, Vec3d.ZERO, reverse, up, 200));
+        var velocity = view.forward();
+        for (int tick = 0; tick < 18; tick++) velocity = commands.apply(view, velocity, reverse, up, 200);
+        assertEquals(-1, velocity.z, 1e-8);
+        assertEquals(1, view.up().y, 1e-8);
+    }
+
+    @Test
+    void onlyAnAcceptedManualTurnUnlinksThePilotAndAHeartbeatCannotRelink() {
+        var token = UUID.randomUUID();
+        var commands = new Commands(token, 0);
+        var view = new ShipAttitude();
+        var pilot = new ShipAttitude();
+        pilot.yawLocal(50);
+        assertFalse(commands.accept(new Input(UUID.randomUUID(), 0, false, -1, 0), 1));
+        var velocity = commands.apply(view, view.forward(), pilot.forward(), pilot.up(), 200);
+        assertEquals(Math.sin(Math.toRadians(10)), velocity.x, 1e-8);
+        assertTrue(commands.accept(new Input(token, 0, false, -1, 0), 2));
+        velocity = commands.apply(view, velocity, pilot.forward(), pilot.up(), 200);
+        assertEquals(0, velocity.x, 1e-8);
+        assertSame(velocity, commands.apply(view, velocity, pilot.forward(), pilot.up(), 200));
+        assertTrue(commands.accept(new Input(token, 1, false, 0, 0), 3));
+        assertSame(velocity, commands.apply(view, velocity, pilot.forward(), pilot.up(), 200));
+    }
+
+    @Test
+    void shieldOrHealthLossEndsControlEvenIfAlreadyHealedByTickEnd() {
+        var vitals = new GuidedMissileControl.Vitals(18, 50);
+        assertFalse(vitals.update(18, 50));
+        assertFalse(vitals.update(20, 70));
+        assertTrue(vitals.update(20, 69));
+        assertTrue(vitals.update(20, 71));
+        assertTrue(new GuidedMissileControl.Vitals(20, 0).update(19, 0));
+    }
+
+    @Test
     void turnsThroughVerticalWithoutChangingLocalUpConvention() {
         var attitude = new ShipAttitude();
         Vec3d initialRight = attitude.right();

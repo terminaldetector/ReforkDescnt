@@ -1,22 +1,25 @@
 package com.terminaldetector.drmd.client.render;
 
-import com.terminaldetector.drmd.entity.ShipWeaponSlot;
 import com.terminaldetector.drmd.entity.SolHardpoints;
 import com.terminaldetector.drmd.flight.AcceleratorModuleItem;
 import com.terminaldetector.drmd.flight.AfterburnerTiers;
 import com.terminaldetector.drmd.inventory.DroneArsenal;
 import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
-import com.terminaldetector.drmd.weapon.registry.ArsenalCatalog;
+import com.terminaldetector.drmd.weapon.projectile.MissileAppearance;
 import com.terminaldetector.drmd.world.bombardment.BombardmentItems;
+import com.terminaldetector.drmd.world.engineer.EngineerTools;
+import com.terminaldetector.drmd.world.portal.gun.PortalProjectorItem;
 import net.minecraft.client.render.LightmapTextureManager;
 import net.minecraft.client.render.OverlayTexture;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.Identifier;
 
 import java.util.Arrays;
+import java.util.IdentityHashMap;
 
 /** Original faceted Sol airframe. The world and inventory draw the same material groups and mounts. */
 public final class SolGliderModel {
@@ -41,6 +44,9 @@ public final class SolGliderModel {
     private static final Surface[] PULSE = load("module_pulse");
     private static final Surface[] TUBE = load("module_tube");
     private static final Surface[] TOOL = load("module_tool");
+    private record Module(Surface[] mesh, int copies, float width, float height) {}
+    // Only the item type is shared with observers. Keep the same silhouette in the menu and world.
+    private static final IdentityHashMap<Item, Module> MODULES = new IdentityHashMap<>();
 
     private SolGliderModel() {}
 
@@ -82,25 +88,71 @@ public final class SolGliderModel {
         emit(matrices, consumers, light, distant ? DISTANT_HULL : HULL, grade, lights);
     }
 
-    public static void drawModule(MatrixStack matrices, VertexConsumerProvider consumers, int light,
-                                  ShipWeaponSlot slot, ItemStack stack) {
-        if (stack.isEmpty() || !DroneArsenal.supported(stack)) return;
-        Surface[] module = TOOL;
-        if (stack.getItem() instanceof DescentWeaponItem weapon) {
-            var entry = ArsenalCatalog.get(weapon.getDef().id);
-            module = entry == null ? PULSE : switch (entry.family()) {
-                case ROCKET, MINE, ORDNANCE -> TUBE;
-                case DRILL, BUILD -> TOOL;
-                default -> PULSE;
-            };
-        } else if (stack.getItem() instanceof BombardmentItems.BombBayItem) {
-            module = TUBE;
+    private static Surface[] accent(Surface[] mesh, int rgb) {
+        var result = mesh.clone();
+        for (int i = 0; i < result.length; i++) {
+            var surface = result[i];
+            boolean lens = surface.lamp == Lamp.FIXED || surface.face.group().equals("payload");
+            if (lens || surface.face.material().startsWith("coat_ochre_"))
+                result[i] = new Surface(surface.face, 0xff000000 | rgb, lens ? Lamp.FIXED : Lamp.NONE, 0, 0);
         }
-        var mount = SolHardpoints.mount(slot);
+        return result;
+    }
+
+    private static Module module(ItemStack stack) {
+        var item = stack.getItem();
+        var cached = MODULES.get(item);
+        if (cached != null) return cached;
+        Module profile;
+        var rocket = SolRocketPods.profile(stack);
+        if (rocket != null) {
+            profile = rocket == MissileAppearance.DUAL
+                    ? new Module(accent(TUBE, rocket.rgb()), 2, .55f, .78f)
+                    : new Module(accent(TUBE, rocket.rgb()), 1, rocket.width(), Math.min(1, rocket.width()));
+        } else if (item instanceof BombardmentItems.BombBayItem) {
+            profile = new Module(accent(TUBE, 0xffba55), 3, .40f, .78f);
+        } else if (item instanceof PortalProjectorItem) {
+            profile = new Module(accent(TOOL, 0x51d4ff), 2, .62f, .96f);
+        } else if (item instanceof DescentWeaponItem weapon) {
+            if (weapon.gravityMode() != null) profile = new Module(accent(TOOL, 0xcf79fe), 2, .66f, 1);
+            else if ("mine".equals(weapon.getDef().category)) profile = new Module(TUBE, 1, 1, 1);
+            else profile = new Module(PULSE, 1, 1, 1);
+        } else if (item instanceof EngineerTools.TunnelLaserItem) {
+            profile = new Module(TOOL, 1, 1.27f, 1.10f);
+        } else if (item instanceof EngineerTools.RepairLaserItem) {
+            profile = new Module(accent(TOOL, 0x96ffad), 1, .8f, .8f);
+        } else profile = new Module(TOOL, 1, 1, 1);
+        MODULES.put(item, profile);
+        return profile;
+    }
+
+    public static void drawModule(MatrixStack matrices, VertexConsumerProvider consumers, int light,
+                                  int bank, ItemStack stack) {
+        drawModule(matrices, consumers, light, bank, stack, 0);
+    }
+
+    static void drawModule(MatrixStack matrices, VertexConsumerProvider consumers, int light,
+                           int bank, ItemStack stack, float cooldown) {
+        if (stack.isEmpty() || !DroneArsenal.supported(stack)) return;
+        var profile = module(stack);
+        var mount = SolHardpoints.mount(bank);
+        // The preview and remote models stay at rest. Slide the local travelling section
+        // back along its rail for the first third of the real item's cooldown.
+        double kick = cooldown > .66f ? .055 * Math.sin((1 - cooldown) * Math.PI / .34) : 0;
+        drawPack(matrices, consumers, light, profile, mount.x, mount.y, mount.z + kick);
+    }
+
+    private static void drawPack(MatrixStack matrices, VertexConsumerProvider consumers, int light,
+                                 Module module, double x, double y, double z) {
         matrices.push();
         try {
-            matrices.translate(mount.x, mount.y, mount.z);
-            emit(matrices, consumers, light, module, 0, Lights.PREVIEW);
+            matrices.translate(x, y, z);
+            matrices.scale(module.width, module.height, 1);
+            matrices.translate(-.125 * (module.copies - 1), 0, 0);
+            for (int i = 0; i < module.copies; i++) {
+                if (i > 0) matrices.translate(.25, 0, 0);
+                emit(matrices, consumers, light, module.mesh, 0, Lights.PREVIEW);
+            }
         } finally {
             matrices.pop();
         }

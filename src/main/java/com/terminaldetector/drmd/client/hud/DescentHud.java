@@ -1,6 +1,9 @@
 package com.terminaldetector.drmd.client.hud;
 
 import com.terminaldetector.drmd.client.DescentClientState;
+import com.terminaldetector.drmd.client.input.DroneCombatInput;
+import com.terminaldetector.drmd.client.input.DescentKeybinds;
+import com.terminaldetector.drmd.inventory.FlightRack;
 import com.terminaldetector.drmd.client.flight.DescentCamera;
 import com.terminaldetector.drmd.client.planet.PendingImpactMap;
 import com.terminaldetector.drmd.client.planet.PlanetClientState;
@@ -110,7 +113,8 @@ public final class DescentHud {
 		try {
 			ctx.getMatrices().scale(scale, scale, 1f);
 			int top = renderReactorSyncStrip(ctx, mc, sw) ? 22 : SIDE_MARGIN;
-			top = InfrastructureNavigation.draw(ctx, mc, top, tickDelta, sw);
+			if (WeaponViewRenderer.hasCassette(mc)) top = Math.max(top, Math.round(sh * .075f));
+            top = InfrastructureNavigation.draw(ctx, mc, top, tickDelta, sw);
 			maybeCombatLog(mc);
 			if (chart) {
 				if (width > TerrainMap3d.PANEL_W + (COLUMN + SIDE_MARGIN) * scale * 2) {
@@ -178,7 +182,11 @@ public final class DescentHud {
 		// Full specifications are useful when selecting a module. Under way the
 		// persistent binding, type and available resource already identify it.
 		boolean detail = now - lastSelection < 80 || DescentClientState.speed < 2;
-		if (detail && (held instanceof DescentWeaponItem || held instanceof BombardmentItems.BombBayItem)
+		int camera = com.terminaldetector.drmd.client.flight.GuidedMissileClient.drawInstrument(
+				ctx, rx, right, COLUMN, (int)(sh * .83f) - right);
+		if (camera > 0) {
+			right += camera + 4;
+		} else if (detail && (held instanceof DescentWeaponItem || held instanceof BombardmentItems.BombBayItem)
 				&& right + 58 <= sh * .83f) {
 			drawOrdnanceCard(ctx, mc, rx, right, COLUMN);
 			right += 62;
@@ -588,55 +596,64 @@ public final class DescentHud {
         return mc.options.useKey.isPressed()?1:0;
     }
     private static ItemStack shownArmament(MinecraftClient mc){
-        return com.terminaldetector.drmd.client.input.DroneCombatInput.weapon(mc,activeBank(mc));
+        int bank=activeBank(mc);
+        var stack=DroneCombatInput.weapon(mc,bank);
+        return stack.isEmpty() && bank<2 ? DroneCombatInput.weapon(mc,bank+5) : stack;
     }
 	private static String bindingLabel(MinecraftClient mc, net.minecraft.client.option.KeyBinding binding) {
 		return switch (binding.getBoundKeyTranslationKey()) {
 			case "key.mouse.left" -> Text.translatable("hud.drmd.key_left").getString();
 			case "key.mouse.right" -> Text.translatable("hud.drmd.key_right").getString();
-			case "key.mouse.middle" -> Text.translatable("hud.drmd.key_middle").getString();
+			case "key.mouse.middle" -> "MB3";
+            case "key.mouse.4" -> "MB4";
 			default -> clip(mc, binding.getBoundKeyLocalizedText().getString(), 22);
 		};
 	}
 
-	private static int drawWeapons(DrawContext ctx, MinecraftClient mc, int x, int y, int w) {
-		int banks = com.terminaldetector.drmd.inventory.DroneArsenal.hasRightWeapon(mc.player) ? 4 : 3;
-		int active = activeBank(mc);
-		var input = com.terminaldetector.drmd.client.input.DroneCombatInput.primary(mc);
-		boolean shared = !input.isEmpty() && input == com.terminaldetector.drmd.client.input.DroneCombatInput.weapon(mc,1);
-		int visible = 0;
-		for (int i = shared ? 1 : 0; i < banks; i++)
-			if (!com.terminaldetector.drmd.client.input.DroneCombatInput.weapon(mc, i).isEmpty()) visible++;
-		updateReserves(mc);
-		boolean first = rockets + mines > 0, second = bombs + orbs > 0;
-		if (visible == 0 && !first && !second) return y;
-		int h = 7 + 11 * (visible + (first ? 1 : 0) + (second ? 1 : 0));
-		panel(ctx, x, y, w, h);
-		int row = y + 5;
-		for (int bank = 0; bank < banks; bank++) {
-			var stack = com.terminaldetector.drmd.client.input.DroneCombatInput.weapon(mc, bank);
-			if (stack.isEmpty() || shared && bank == 1) continue;
-			var binding = switch (bank) {
-				case 0 -> mc.options.attackKey;
-				case 1 -> mc.options.useKey;
-				case 2 -> com.terminaldetector.drmd.client.input.DescentKeybinds.auxiliary;
-				default -> com.terminaldetector.drmd.client.input.DescentKeybinds.solRightWeapon;
-			};
-			String key = bindingLabel(mc, binding);
-			if (shared && bank == 0) key += "/" + bindingLabel(mc, mc.options.useKey);
-			String resource = armamentResource(stack);
-			int start = x + 10 + mc.textRenderer.getWidth(key);
-			boolean highlighted = active == bank || shared && bank == 0 && active == 1;
-			int color = highlighted ? colors.primary() : colors.text();
-			if (highlighted) ctx.fill(x, row, x+2, row+8, colors.primary());
-			line(ctx, mc, x + 5, row, key, colors.muted());
-			line(ctx, mc, start, row, clip(mc, armamentName(stack), x + w - start - 10 - mc.textRenderer.getWidth(resource)), color);
-			right(ctx, mc, x+w-5, row, resource, color);
-			row += 11;
-		}
+    private static final int[] RACK_ORDER={0,5,1,6,2,3};
+    private static int drawWeapons(DrawContext ctx, MinecraftClient mc, int x, int y, int w) {
+        int active=activeBank(mc), count=0;
+        var rows=new ItemStack[RACK_ORDER.length];
+        int visible=0;
+        for(int i=0;i<rows.length;i++){
+            var stack=rows[i]=DroneCombatInput.weapon(mc,RACK_ORDER[i]);
+            if(stack.isEmpty())continue;
+            int j=0;
+            while(j<i && rows[j]!=stack)j++;
+            if(j==i){visible|=1<<i;count++;}
+        }
+        updateReserves(mc);
+        boolean first=rockets+mines>0,second=bombs+orbs>0;
+        if(count==0&&!first&&!second)return y;
+        int h=7+11*(count+(first?1:0)+(second?1:0));
+        panel(ctx,x,y,w,h);
+        int row=y+5;
+        for(int i=0;i<rows.length;i++){
+            if((visible&(1<<i))==0)continue;
+            int socket=RACK_ORDER[i],bank=FlightRack.trigger(socket);
+            var stack=rows[i];
+            var binding=switch(bank){
+                case 0 -> mc.options.attackKey;
+                case 1 -> mc.options.useKey;
+                case 2 -> DescentKeybinds.auxiliary;
+                default -> DescentKeybinds.solRightWeapon;
+            };
+            String key=bindingLabel(mc,binding);
+            if(bank<2 && (socket>=5 || (visible&(1<<(i+1)))!=0))key+=socket>=5?" R":" L";
+            else if(socket==0 && rows[0]==rows[2])key+="/"+bindingLabel(mc,mc.options.useKey);
+            String resource=armamentResource(stack);
+            int start=x+10+mc.textRenderer.getWidth(key);
+            boolean highlighted=DroneCombatInput.held(mc,socket)||active==bank;
+            int color=highlighted?colors.primary():colors.text();
+            if(highlighted)ctx.fill(x,row,x+2,row+8,colors.primary());
+            line(ctx,mc,x+5,row,key,colors.muted());
+            line(ctx,mc,start,row,clip(mc,armamentName(stack),Math.max(8,x+w-start-10-mc.textRenderer.getWidth(resource))),color);
+            right(ctx,mc,x+w-5,row,resource,color);
+            row+=11;
+        }
 		if (first) {
 			line(ctx,mc,x+5,row,"RKT " + rockets, colors.muted());
-			right(ctx,mc,x+w-5,row,"MINE " + mines, colors.muted());
+			right(ctx,mc,x+w-5,row,bindingLabel(mc,DescentKeybinds.mine)+" MINE " + mines, colors.muted());
 			row += 11;
 		}
 		if (second) {
@@ -688,8 +705,9 @@ public final class DescentHud {
 			line(ctx, mc, x + 4, y + 15, clip(mc,def.category.toUpperCase(Locale.ROOT) + " · " + def.dmgClass.name(),w-8), colors.text());
 			line(ctx, mc, x + 4, y + 26, String.format(Locale.ROOT, "DAMAGE: %.0f", def.damage), colors.text());
 			line(ctx, mc, x + 4, y + 36, String.format(Locale.ROOT, "RADIUS: %.0fm", com.terminaldetector.drmd.weapon.core.WeaponCore.radiusBlocks(def.splashRadius)), colors.text());
-			line(ctx, mc, x + 4, y + 46, String.format(Locale.ROOT, "ENERGY: %.0f", def.energyCost),
-					def.energyCost > DescentClientState.energy ? colors.alert() : colors.text());
+			float cost = com.terminaldetector.drmd.energy.ModuleEnergy.module(held).burst();
+			line(ctx, mc, x + 4, y + 46, String.format(Locale.ROOT, "ENERGY: %.1f", cost),
+					cost > DescentClientState.energy ? colors.alert() : colors.text());
 			ctx.drawItem(held, x + w - 20, y + h - 22);
 		}
 	}

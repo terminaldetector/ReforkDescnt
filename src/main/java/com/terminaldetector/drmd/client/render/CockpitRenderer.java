@@ -42,7 +42,8 @@ public final class CockpitRenderer {
         if (!DescentCamera.ownsView(context.camera())) return;
         boolean console = visible(mc);
         var mounts = WeaponViewRenderer.mounts(mc);
-        if (!console && mounts == null) return;
+        boolean equipment = mounts != null && mounts.hasBuiltin();
+        if (!console && !equipment) return;
         if (com.terminaldetector.drmd.client.presentation.ScenePresentation.deferOverlay(context, CockpitRenderer::render)) return;
         int width = mc.getWindow().getScaledWidth(), height = mc.getWindow().getScaledHeight();
         if (width < 270 || height < 120) return;
@@ -74,7 +75,7 @@ public final class CockpitRenderer {
             RenderSystem.setShaderColor(1,1,1,1);
             RenderSystem.setShader(GameRenderer::getPositionColorProgram);
             var buffer = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
-            if (mounts != null) SolSideMounts.draw(mc, buffer, mounts);
+            if (equipment) mounts.draw(mc, buffer, context.tickCounter().getTickDelta(false));
             if (console) {
                 var mesh = new SolConsoleMesh(buffer, h, recess / unit, Math.min(25 / unit, 45),
                         MathHelper.clamp(DescentConfig.cockpitOpacity, .2f, 1f));
