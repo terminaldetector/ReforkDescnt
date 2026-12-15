@@ -19,7 +19,7 @@ import java.lang.reflect.Field;
 
 /** DH projects to a different near/far interval from the native scene. Its own
  * depth is sampled in place, only after a verified copy to this camera's target. */
-final class DhAirPerspective {
+public final class DhAirPerspective {
     private static ShaderProgram shader;
     private static Projection layout;
     private static float a,b,invX,invY;
@@ -54,6 +54,20 @@ final class DhAirPerspective {
         }
     }
 
+    private static float clipSpan() {
+        var caps = GL.getCapabilities();
+        boolean zero = (caps.OpenGL45 || caps.GL_ARB_clip_control)
+                && GL11.glGetInteger(GL45.GL_CLIP_DEPTH_MODE) == GL45.GL_ZERO_TO_ONE;
+        return zero ? 1f : 2f;
+    }
+
+    /** Pass only the current verified DH projection. A zero numerator means
+     * unknown layout, so the cloud pass then leaves all occupied pixels alone. */
+    public static void setCloudDepth(ShaderProgram cloud, boolean verified) {
+        boolean valid = verified && available;
+        cloud.getUniform("CloudDepth").set(valid ? a : 0f, valid ? b : 0f, clipSpan());
+    }
+
     static void register() {
         CoreShaderRegistrationCallback.EVENT.register(ctx -> ctx.register(
                 Identifier.of("drmd","dh_air"), VertexFormats.POSITION, value -> shader=value));
@@ -66,15 +80,12 @@ final class DhAirPerspective {
             var main=client.getFramebuffer();
             try (var state=new OffscreenGlState()) {
                 if (state.drawFramebuffer()!=main.fbo || !state.coversTarget(main.textureWidth,main.textureHeight)) return;
-                var caps=GL.getCapabilities();
-                boolean zero=(caps.OpenGL45 || caps.GL_ARB_clip_control)
-                        && GL11.glGetInteger(GL45.GL_CLIP_DEPTH_MODE)==GL45.GL_ZERO_TO_ONE;
                 var colour=RegionalCloudRenderer.ambient(ctx.world());
                 state.plainSampler(0);
                 shader.addSampler("DhTerrainDepth",depth.texture());
                 shader.getUniform("Projection").set(a,b,invX,invY);
                 shader.getUniform("Target").set((float)main.textureWidth,(float)main.textureHeight,
-                        depth.farDepth(),zero?1f:2f);
+                        depth.farDepth(),clipSpan());
                 shader.getUniform("Air").set((float)colour.x,(float)colour.y,(float)colour.z,strength);
                 RenderSystem.enableDepthTest();
                 RenderSystem.depthFunc(GL11.GL_LEQUAL);

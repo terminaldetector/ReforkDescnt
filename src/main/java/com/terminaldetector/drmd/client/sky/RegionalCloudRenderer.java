@@ -31,7 +31,7 @@ import org.lwjgl.opengl.GL11;
 import java.util.ArrayList;
 import java.util.Comparator;
 
-/** One sky-depth batch of closed cloud volumes and a small local rain batch.
+/** One depth-clipped batch of closed cloud volumes and a small local rain batch.
  * No cloud entities, terrain generation or screen-sized auxiliary buffers. */
 public final class RegionalCloudRenderer {
     private static final ArrayList<StormFront> VISIBLE = new ArrayList<>();
@@ -437,18 +437,25 @@ public final class RegionalCloudRenderer {
         double flakes = (tick % 80 + partial) * .2 + up.dotProduct(eye);
         var out = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
         int count = (int)(112 * local.rain());
-        var width = x.multiply(.022 + snow*.067);
         for (int i=0; i<count; i++) {
             double dx = wrap(i * 3.83 - ax), dz = wrap(i * 7.79 - az);
             boolean ice = ((i * 37) % 113) < snow * 113;
             if (ice) dx = wrap(dx + .4*Math.sin(i+flakes*.392699));
             double y = wrap(i * 5.29 - (ice ? flakes : time));
             var top = x.multiply(dx).add(z.multiply(dz)).add(up.multiply(y));
-            var bottom = top.add(fall);
-            vertex(out, top, .9, ice ? .67 : .05);
-            vertex(out, top.add(width), .9, ice ? .67 : .05);
-            vertex(out, bottom.add(width), .9, .48);
-            vertex(out, bottom, .9, .48);
+            // A very close streak used to fill the cockpit during a roll. Keep
+            // the ribbon edge-on to the fall and its projected width bounded.
+            double distance = top.length();
+            double fade = RegionalCloudProfile.ramp(.95, 2.65, distance)
+                    * (1 - RegionalCloudProfile.ramp(7, 8, distance));
+            if (fade <= 0) continue;
+            var ribbon = fall.crossProduct(top).normalize();
+            var width = ribbon.multiply(Math.min(ice ? .067 : .018, distance * (ice ? .009 : .003)));
+            var bottom = top.add(fall.multiply(ice ? 1 : .48));
+            vertex(out, top, .9, fade * (ice ? .64 : .03));
+            vertex(out, top.add(width), .9, fade * (ice ? .64 : .03));
+            vertex(out, bottom.add(width), .9, fade * (ice ? .54 : .32));
+            vertex(out, bottom, .9, fade * (ice ? .54 : .32));
         }
         var mesh = out.endNullable();
         if (mesh == null) return;

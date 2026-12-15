@@ -1,11 +1,14 @@
 #version 150
 uniform sampler2D DhTerrainDepth;
 uniform vec3 DhTarget;
+uniform vec3 CloudDepth;
+uniform mat4 ProjMat;
 uniform vec4 City;
 in vec2 front;
 in vec4 light;
 in vec3 district;
 uniform vec3 EyeOffset;
+uniform vec3 PlanetAnchor;
 flat in vec3 origin;
 flat in vec3 extent;
 in vec3 segment;
@@ -42,15 +45,34 @@ vec3 reflectedCity(vec2 xz) {
                   + vec3(.12,.64,.97) * exp(-dot(cool,cool)*.68));
 }
 
+// Native blocks use the game's projection, not the DH near/far pair.
+// The vertex shader retains the original clip W past the native far plane.
+float nativeDepth(float forward) {
+    if (ProjMat[2][3] != -1. || ProjMat[3][2] >= 0.) return 1.;
+    float ndc = ProjMat[3][2] / max(.05,forward) - ProjMat[2][2];
+    return clamp(1. + (ndc - 1.) / CloudDepth.z, 0., 1.);
+}
+
 void main() {
     float footprint = length(fwidth(front));
+    if (front.x > 0. && gl_FrontFacing) discard;
+    float limit = 1.;
     // Composited DH has its own depth range and may use reversed Z.
     if (DhTarget.z >= 0.0) {
         ivec2 size = textureSize(DhTerrainDepth, 0);
         if (any(lessThanEqual(size, ivec2(0)))) discard;
         ivec2 pixel = clamp(ivec2(gl_FragCoord.xy * vec2(size) / DhTarget.xy), ivec2(0), size - 1);
-        if (texelFetch(DhTerrainDepth, pixel, 0).r != DhTarget.z) discard;
+        float z = texelFetch(DhTerrainDepth, pixel, 0).r;
+        if (z != DhTarget.z) {
+            if (CloudDepth.y == 0.) discard;
+            float obstacle = CloudDepth.y / (CloudDepth.x + (z - 1.) * CloudDepth.z + 1.);
+            if (!(obstacle > 0.)) discard;
+            // Clip the interval to terrain, including a ridge *inside* a cloud.
+            limit = min(1.,obstacle * gl_FragCoord.w);
+            if (front.x < 0. && limit < 1.) discard;
+        }
     }
+    gl_FragDepth = nativeDepth(1. / gl_FragCoord.w);
     // Fair-weather cirrus and molecular haze share one cap, with a filtered
     // transition from high-frequency wind streaks to orbital-scale cloud bands.
     if (front.x < -1024.0) {
@@ -80,15 +102,16 @@ void main() {
     // Only the back of the box emits. Intersect the view ray with the unit
     // sphere in scaled local space. Closest approach avoids cancellation
     // between squared distances in the orbital view.
-    if (gl_FrontFacing) discard;
     float toExit = length(segment);
     vec3 ray = segment / max(toExit, .00001);
     float t = -dot(origin,ray);
     vec3 closest = origin + t * ray;
     float halfChord = sqrt(max(0.,1. - dot(closest,closest)));
     float start = max(-t,-halfChord);
-    float path = halfChord - start;
+    float path = min(halfChord, limit * toExit - t) - start;
     if (path <= .00001) discard;
+    // A short inset prevents a cockpit model being covered when inside fog.
+    gl_FragDepth = nativeDepth((t + start + min(.2*path, 4./length(ray*extent))) / (toExit * gl_FragCoord.w));
     float mid = start + .5 * path;
     vec3 samplePoint = closest + mid*ray;
     vec3 local = samplePoint * extent;
@@ -116,5 +139,11 @@ void main() {
         vec2 pos = mix(eye,district.xz,clamp((t+start+.14*path)/toExit,0.,1.));
         lit += reflectedCity(pos)*(.81-.64*top);
     }
-    fragColor = vec4(lit,alpha);
+    // Blend remote, grazing banks into scattered skylight before small lobes
+    // become sub-pixel. Leave the cloud layer intact for downward orbital views.
+    vec3 view = district - (City.xyz + EyeOffset);
+    float grazing = 1. - smoothstep(.015, .24, abs(dot(normalize(view),normalize(PlanetAnchor + EyeOffset))));
+    float mist = grazing*smoothstep(2200.,13800.,distanceToFront);
+    vec3 air = mix(vec3(.055,.09,.16),vec3(.69,.79,.9),light.r);
+    fragColor = vec4(mix(lit,air,mist*.65),alpha*(1.-mist*.55));
 }

@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.client.cloud;
 
 import com.terminaldetector.drmd.client.planet.DhTerrainCoverage;
+import com.terminaldetector.drmd.client.planet.DhAirPerspective;
 import com.terminaldetector.drmd.client.render.OffscreenGlState;
 import com.terminaldetector.drmd.forge.client.rendering.v1.CoreShaderRegistrationCallback;
 import com.terminaldetector.drmd.world.compat.DistantHorizonsCompat;
@@ -13,7 +14,7 @@ import net.minecraft.util.Identifier;
 import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
 
-/** Cloud depth belongs to the sky. Reuse only the verified DH depth of this camera and this frame. */
+/** Clip weather by native geometry and the verified DH depth of this camera and frame. */
 public final class RegionalCloudShader {
     private static ShaderProgram program;
 
@@ -41,7 +42,9 @@ public final class RegionalCloudShader {
         var city = program.getUniform("City");
         var offset = program.getUniform("EyeOffset");
         var anchorUp = program.getUniform("PlanetAnchor");
-        if (target == null || city == null || offset == null || anchorUp == null) return;
+        if (target == null || city == null || offset == null || anchorUp == null
+                || program.getUniform("CloudDepth") == null) return;
+        DhAirPerspective.setCloudDepth(program, depth != null);
         offset.set((float)(eye.x-anchor.x), (float)(eye.y-anchor.y), (float)(eye.z-anchor.z));
         anchorUp.set((float)anchor.x, (float)(anchor.y-earthCentre), (float)anchor.z);
         city.set((float)(anchor.x - TechCity.CENTER_X), (float)(anchor.y - TechCity.DECK_Y),
