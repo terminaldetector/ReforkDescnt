@@ -46,7 +46,12 @@ final class MeridianView {
                     program=shader;
                     failed=false;
                 }));
-        WorldRenderEvents.AFTER_TRANSLUCENT.registerFirst(MeridianView::draw);
+        WorldRenderEvents.AFTER_ENTITIES.registerFirst(ctx -> {
+            if (RegionalCloudRenderer.beforeClouds(ctx)) draw(ctx);
+        });
+        WorldRenderEvents.AFTER_TRANSLUCENT.registerFirst(ctx -> {
+            if (!RegionalCloudRenderer.beforeClouds(ctx)) draw(ctx);
+        });
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> release());
         ClientPlayConnectionEvents.DISCONNECT.register((handler,client) -> client.execute(MeridianView::release));
     }

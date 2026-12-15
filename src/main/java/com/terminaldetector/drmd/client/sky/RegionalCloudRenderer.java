@@ -63,6 +63,7 @@ public final class RegionalCloudRenderer {
         });
         ClientTickEvents.END_CLIENT_TICK.register(RegionalCloudRenderer::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> release());
+        WorldRenderEvents.AFTER_ENTITIES.register(RegionalCloudRenderer::draw);
     }
 
     private static void release() {
@@ -137,7 +138,18 @@ public final class RegionalCloudRenderer {
         painted = true;
     }
 
-    static void draw(WorldRenderContext ctx) {
+    // Above the tallest landmark the two meshes have to participate in the
+    // atmospheric depth test. Near the ground they still need the late pass
+    // after DH's double fade. Never defer weather past DH's terrain depth.
+    static boolean beforeClouds(WorldRenderContext ctx) {
+        if (!active(ctx.world()) || !DescentConfig.cloudPolicy.enabled()
+                || MinecraftClient.getInstance().options.getCloudRenderMode().getValue() == CloudRenderMode.OFF)
+            return false;
+        var eye = ctx.camera().getPos();
+        return -PlanetScale.of(ctx.world()).depth(eye.x, eye.y, eye.z) > RegionalWeather.BASE + 24;
+    }
+
+    private static void draw(WorldRenderContext ctx) {
         var world = ctx.world();
         if (!active(world) || source != world || DescentClientState.lostEarth() || DescentClientState.isVoidEnding()
                 || Ps1SkyBackground.protectedView(ctx.camera(), false)) return;

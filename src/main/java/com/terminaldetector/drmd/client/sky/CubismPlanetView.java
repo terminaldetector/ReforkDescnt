@@ -9,7 +9,6 @@ import com.terminaldetector.drmd.client.planet.PlanetClientState;
 import com.terminaldetector.drmd.diag.DiagProblems;
 import com.terminaldetector.drmd.forge.client.rendering.v1.CoreShaderRegistrationCallback;
 import com.terminaldetector.drmd.world.level.PlanetScale;
-import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.gl.ShaderProgram;
 import net.minecraft.client.gl.VertexBuffer;
 import net.minecraft.client.render.Tessellator;
@@ -49,9 +48,6 @@ final class CubismPlanetView {
 
     static void register() {
         CubismRingView.register();
-        // registerFirst prepends each callback. The two landmark depth passes
-        // must finish before weather, but the cockpit must remain in front.
-        WorldRenderEvents.AFTER_TRANSLUCENT.registerFirst(RegionalCloudRenderer::draw);
         CubismStationView.register();
         MeridianView.register();
         CoreShaderRegistrationCallback.EVENT.register(ctx -> ctx.register(
