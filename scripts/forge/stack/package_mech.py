@@ -1,4 +1,4 @@
-"""Build a Sol 75/76 release with the Sol 74 offline dependencies and matching client settings.
+"""Build a Sol 75/76/77 release with the Sol 74 offline dependencies and matching client settings.
 Run at the repository root with the Sol 74 ZIP, production JAR and gallery output directory.
 """
 from hashlib import sha256
@@ -24,9 +24,24 @@ def package(base, jar, output):
         version = next(line.split(": ", 1)[1] for line in mod.read("META-INF/MANIFEST.MF")
                        .decode().splitlines() if line.startswith("Implementation-Version: "))
         sol = version.rsplit("-neoforge.", 1)[-1]
-        if mod.testzip() or sol not in ("75", "76") or jar.name != f"drmd-6dof-{version}.jar":
+        if mod.testzip() or sol not in ("75", "76", "77") or jar.name != f"drmd-6dof-{version}.jar":
             raise ValueError("Expected the matching versioned NeoForge JAR")
-        if sol == "76":
+        if sol == "77":
+            for cls in ("world/portal/gun/PortalFlight", "world/portal/gun/PortalShotFx",
+                        "world/portal/mirror/PortalNetwork", "world/portal/mirror/PortalRouterBlock",
+                        "world/portal/mirror/PortalTileBlock", "world/portal/mirror/MirrorPanelBlock",
+                        "world/reactor/ReactorCycle", "client/screen/BestiaryScreen", "client/portal/PortalMosaic",
+                        "mixin/PortalThrownMixin", "mixin/PortalPersistentMixin",
+                        "world/portal/PortalBeamPlan", "world/warp/CombatWarpModuleItem", "world/physics/BlastBarrel",
+                        "world/enclave/CyberGolems", "client/render/CyberGolemRenderer", "mixin/GravityCreeperMixin",
+                        "physics/GravityImpact", "physics/GravityMobMotion", "world/contraption/GravityBlockPull"):
+                mod.getinfo("com/terminaldetector/drmd/" + cls + ".class")
+            for channel in ("blue", "orange"):
+                for state in ("", "linked_"):
+                    name = "assets/drmd/textures/block/portal_panel_" + state + channel + ".png"
+                    mod.getinfo(name)
+                    mod.getinfo(name + ".mcmeta")
+        if sol in ("76", "77"):
             mod.getinfo("com/terminaldetector/drmd/world/geometry/PanelContour.class")
             mod.getinfo("com/terminaldetector/drmd/world/contraption/mech/MechPlating$Drum.class")
         for name in ("client/sky/CubismRingView", "client/screen/MechHangarScreen",
@@ -41,17 +56,19 @@ def package(base, jar, output):
         raise ValueError("Unexpected mod in profile")
     if b'vanillaFadeMode = "NONE"' not in files["config/DistantHorizons.toml"]:
         raise ValueError("Double fade would overwrite the city")
-    notes = f"SOL{sol}_HALO.md"
+    feature = "Portals" if sol == "77" else "Halo"
+    title = "Порталы, гравизахват и киберголемы" if sol == "77" else "Ореол и механоиды"
+    notes = f"SOL{sol}_{feature.upper()}.md"
     gallery = f"Sol{sol}-Gallery.html"
-    guide = files["README-RU.txt"].decode("utf-8-sig").replace("Sol 74 · Дальний рельеф", f"Sol {sol} · Ореол и механоиды")
+    guide = files["README-RU.txt"].decode("utf-8-sig").replace("Sol 74 · Дальний рельеф", f"Sol {sol} · {title}")
     guide = guide.replace("с Sol 71–73.5", f"с Sol 71–{int(sol)-1}")
-    files["README-RU.txt"] = (guide + f"\nИнструкции для ангара и карты Ореола в {notes}.\n").encode("utf-8-sig")
+    files["README-RU.txt"] = (guide + f"\nОбновления и управление см. в {notes}.\n").encode("utf-8-sig")
     files[notes] = Path(notes).read_bytes()
     files[gallery] = (output / gallery).read_bytes()
     for image in sorted(output.glob(f"Sol{sol}-*.png")):
         files["screenshots/" + image.name] = image.read_bytes()
     files["SHA256SUMS.txt"] = sums(files)
-    out = output / f"Ungravity-Sol{sol}-NeoForge-1.21.1-Halo-Offline.zip"
+    out = output / f"Ungravity-Sol{sol}-NeoForge-1.21.1-{feature}-Offline.zip"
     with ZipFile(out, "w", compression=ZIP_DEFLATED) as archive:
         for name, data in files.items():
             archive.writestr(name, data, compress_type=ZIP_STORED if name.endswith((".jar", ".png")) else ZIP_DEFLATED)

@@ -1,6 +1,6 @@
 """Create the standalone offline gallery from in-game PNGs.
 
-python3 scripts/forge/stack/gallery_mech.py screenshots-folder output-folder [75|76]
+python3 scripts/forge/stack/gallery_mech.py screenshots-folder output-folder [75|76|77]
 """
 from base64 import b64encode
 from html import escape
@@ -28,6 +28,23 @@ CARDS76 = [
     ('citadel-04', 'Citadel', 'Цитадель', 'Лазер в центре станции обращён к Земле. Ближние блоки и дальняя модель используют одну ось.'),
     ('sectors', 'Ring', 'Сектора', 'Четыре дуги по 78° и четыре равных разрыва по 12°. Цитадель отмечена первым номером.'),
     ('course', 'Course', 'Навигация', 'Курс к причалу с внутренней стороны пояса.'),
+]
+
+CARDS77 = [
+    ('contact', 'Pair', 'Первая пара', 'Слева видна корова перед синим входом. Справа та же корова видна с обратной стороны через оранжевый вход.'),
+    ('far', 'Range', 'После перелёта', 'Синий и оранжевый проёмы перенесены к другой стене, в 2 500 блоках от первой.'),
+    ('ceiling-full', 'Ceiling', '2 040 блоков', 'Вид снизу на портал под обсидиановым потолком. Выстрел сделан с Y 162, центр установлен на Y 2 203. Второй конец пары вне зоны отрисовки.'),
+    ('static', 'Static', 'Зеркальная стена', 'Две стационарные панели по бокам и листовое зеркало посередине.'),
+    ('tile', 'Tiles', 'Панно', 'Две поверхности из плиток 1×1. У каждой стороны этой пары девять ячеек.'),
+    ('reactor', 'Core', 'Реактор', 'Станционный вариант. На торцах установлены стабилизаторы, за кольцом катушек стоят излучатели.'),
+    ('guards', 'Guards', 'Киберголемы', 'Слева направо — разведчик, страж и Шейп-Архонт. Для общего снимка трёх вариантов ИИ отключён. По краям стоят две энергобочки.'),
+    ('query4', 'Grip', 'Захват', 'Бочка извлечена из блочной сетки и удерживается перед игроком. Маркер PULL_OK в чате подтверждает, что на исходном месте остался воздух.'),
+    ('immediate', 'Throw', 'После броска', 'Второе нажатие отправило бочку к стене. Справа от проёма видно повреждение кладки.'),
+    ('actual-grip', 'Creeper', 'Крипер в захвате', 'Крипер оторвался от пола и наклонился в сторону. Кадр снят в творческом режиме.'),
+    ('actual-release', 'Landing', 'После освобождения', 'В творческом режиме крипер долетел до стены и остался жив.'),
+    ('survival-release', 'Survival', 'Выживание', 'Тот же участок в режиме выживания на лёгкой сложности. Для проверки крипера поставили в десяти блоках от игрока и отключили ходьбу. В захвате он остаётся спокоен.'),
+    ('survival-final', 'Impact', 'После удара', 'У стены повреждены светящиеся колонны, в полу появилась выемка. Сервер больше не находит крипера по его метке.'),
+    ('bestiary3', 'Bestiary', 'Бестиарий', 'Модель и сведения о встрече в инвентаре Ungravity. В каталоге 33 записи. Фильтры над списком переключают категории.'),
 ]
 
 HEADER = """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ungravity · Sol 75</title><style>
@@ -58,8 +75,13 @@ window.onkeydown=e=>{if(e.key==='ArrowRight')show(n+1);if(e.key==='ArrowLeft')sh
 
 
 def gallery(game, output, sol="75"):
-    cards = {"75": CARDS, "76": CARDS76}[sol]
+    cards = {"75": CARDS, "76": CARDS76, "77": CARDS77}[sol]
     header = HEADER.replace("Sol 75", f"Sol {sol}").replace("SOL 75", f"SOL {sol}")
+    footer = FOOTER
+    if sol == "77":
+        header = header.replace("Ореол и механоиды", "Порталы, гравизахват и киберголемы")
+        footer = footer.replace("Для карты нажмите Ctrl + Tab + H в полёте. Ангар открывается ПКМ в творческом режиме.",
+                                "Для выбора входа и выхода стационарной пары нажмите ПКМ пустой рукой по каждой панели.")
     output.mkdir(parents=True, exist_ok=True)
     buttons, frames = [], []
     for i, (name, slug, title, description) in enumerate(cards):
@@ -73,7 +95,7 @@ def gallery(game, output, sol="75"):
             f'<figure{hidden}><img alt="{title}" src="data:image/png;base64,{b64encode(png).decode()}">'
             f'<figcaption><b>{i+1:02d} / {len(cards):02d}</b>{escape(description)}</figcaption></figure>'
         )
-    page = [header, *buttons, "</nav>", *frames, FOOTER]
+    page = [header, *buttons, "</nav>", *frames, footer]
     (output / f"Sol{sol}-Gallery.html").write_text("\n".join(page), encoding="utf-8")
 
 
