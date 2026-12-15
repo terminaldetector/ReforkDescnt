@@ -24,6 +24,8 @@ final class InfrastructureRoute {
     private static final int MOUTH = NODES.length * ZONES.length;
     private static final int APPROACH_Y = 124;
     private static final double REACHED = 6;
+    private static final int LANE_INSET = 512;
+    private static final int RIM_PASS = EarthHalo.WIDTH/2 + 128;
 
     // Ten degrees at the equator, 11.25 degrees on a meridian. Even on Extreme
     // the straight segments between beacons clear the surface by over 2 km.
@@ -60,6 +62,7 @@ final class InfrastructureRoute {
     private final double[] costs;
     private final int goal;
     private final int approach;
+    private int dockEntry = -1;
 
     /** All physical junctions are separate from the workshop or bay they lead to.
      * The cargo trunk terminates at L2, the pilot trunk exits at the far pole. */
@@ -125,31 +128,40 @@ final class InfrastructureRoute {
         solve();
     }
 
-    /** Descend along a meridian or travel above the ring itself. Flying to the
-     * neighbouring sector must not require returning to the lunar transfer axis. */
+    static BlockPos ringPort(PlanetScale scale, int sector) {
+        return sector == 0 ? EarthHalo.worldPos(scale, 0, 0, CitadelPier.DECK+5, CitadelPier.BERTH)
+                : EarthHalo.approach(scale, sector);
+    }
+
+    /** The lane is on the Earth-facing side. Its chords curve away from the
+     * stations, and each port's final leg runs along its local deck normal. */
     private void connectHalo(int pole, int radius, int equator) {
         int belt = pole + 1, count = EarthHalo.SECTORS * BELT_STEPS;
+        int laneRadius = radius-LANE_INSET;
         for (var target : Transfer.values()) {
             int sector = target.sector;
             if (sector < 0) continue;
-            Vec3d dock = sector == 0 ? new Vec3d(radius+.5, equator+CitadelPier.DECK+5.5, CitadelPier.BERTH+.5)
-                    : Vec3d.ofCenter(EarthHalo.approach(scale, sector));
-            stops[target.ordinal()] = new Stop(null, null, dock, target);
+            BlockPos dock = ringPort(scale, sector);
+            stops[target.ordinal()] = new Stop(null, null, Vec3d.ofCenter(dock), target);
             int holding = belt + sector * BELT_STEPS;
-            stops[holding] = new Stop(null, null, new Vec3d(dock.x, equator+512.5, dock.z), Transfer.HALO);
+            if (target.ordinal()==goal) dockEntry=holding;
+            int tangent = EarthHalo.centerX(scale,sector)/radius * dock.getZ()
+                    - EarthHalo.centerZ(scale,sector)/radius * dock.getX();
+            Vec3d entry = Vec3d.ofCenter(EarthHalo.worldPos(scale,sector,0,LANE_INSET,tangent));
+            stops[holding] = new Stop(null, null, entry, Transfer.HALO);
             connect(holding, target.ordinal());
             for (int i=1; i<BELT_STEPS; i++) {
                 double angle = (sector*BELT_STEPS+i) * (2*Math.PI/count);
-                stops[holding+i] = new Stop(null, null, new Vec3d(radius*Math.cos(angle)+.5,
-                        equator+512.5, radius*Math.sin(angle)+.5), Transfer.HALO);
+                stops[holding+i] = new Stop(null, null, new Vec3d(laneRadius*Math.cos(angle)+.5,
+                        equator+.5, laneRadius*Math.sin(angle)+.5), Transfer.HALO);
             }
             int last = pole;
             for (int i=1; i<POLE_STEPS; i++) {
                 int waypoint = belt + count + sector*(POLE_STEPS-1) + i-1;
                 double angle = i * (Math.PI / (2*POLE_STEPS));
                 double radial = Math.sin(angle);
-                stops[waypoint] = new Stop(null, null, new Vec3d(dock.x*radial,
-                        equator + radius*Math.cos(angle)+.5, dock.z*radial), Transfer.HALO);
+                stops[waypoint] = new Stop(null, null, new Vec3d((entry.x-.5)*radial+.5,
+                        equator + radius*Math.cos(angle)+.5, (entry.z-.5)*radial+.5), Transfer.HALO);
                 connect(last, waypoint);
                 last = waypoint;
             }
@@ -229,7 +241,7 @@ final class InfrastructureRoute {
             if (player.y<LunarTransferRoute.LAUNCH_Y-REACHED
                     && scale.depth(player.x,player.y,player.z)>-ContinuumAltitudeProfile.END_START)
                 return leg(player,approach);
-            return closestPassage(player);
+            return aroundRim(player,closestPassage(player));
         }
         Vec3d entry = stops[approach].point;
         double dx = player.x-entry.x, dz = player.z-entry.z;
@@ -238,6 +250,27 @@ final class InfrastructureRoute {
                 && !insideOtherShaft(player))) return leg(player, approach);
 
         return closestPassage(player);
+    }
+
+    /** A pilot outside the cylinder must first pass the nearer axial rim,
+     * then move inboard before descending into the equatorial lane. */
+    private Leg aroundRim(Vec3d player, Leg direct) {
+        int radius = EarthHalo.radius(scale);
+        double lane = radius-LANE_INSET;
+        double r2 = player.x*player.x + player.z*player.z;
+        if (r2 <= (lane+REACHED)*(lane+REACHED)) return direct;
+        double equator = EarthHalo.deckY(scale)+.5;
+        double y = player.y-equator;
+        boolean clear = Math.abs(y)>=RIM_PASS-REACHED;
+        if (!clear && r2<=(double)radius*radius) return direct;
+        if (clear && Math.copySign(1,y)*(direct.next.point.y-equator)>=RIM_PASS) return direct;
+        double bypassY=equator+Math.copySign(RIM_PASS,y);
+        double ratio=lane/Math.sqrt(r2);
+        var inner = new Vec3d(player.x*ratio,bypassY,player.z*ratio);
+        var via = clear ? inner : new Vec3d(player.x,bypassY,player.z);
+        double distance=player.distanceTo(via);
+        double remaining=distance+via.distanceTo(inner)+closestPassage(inner).remaining;
+        return new Leg(new Stop(null,null,via,Transfer.HALO),distance,remaining,false);
     }
 
     private Leg closestPassage(Vec3d player) {
@@ -257,6 +290,13 @@ final class InfrastructureRoute {
             exit = costs[edge.a]+t*length <= costs[edge.b]+(1-t)*length ? edge.a : edge.b;
         }
         if (next[exit]>=0 && player.squaredDistanceTo(stops[exit].point)<=REACHED*REACHED) exit=next[exit];
+        if (exit==goal && dockEntry>=0) {
+            // Approaching from the side would clip a docking frame. Join the
+            // open centre line before flying the last radial segment.
+            Vec3d dock=stops[goal].point, entry=stops[dockEntry].point;
+            double side=dock.x==entry.x ? player.x-dock.x : player.z-dock.z;
+            if (Math.hypot(side,player.y-dock.y)>REACHED) exit=dockEntry;
+        }
         return leg(player, exit);
     }
 

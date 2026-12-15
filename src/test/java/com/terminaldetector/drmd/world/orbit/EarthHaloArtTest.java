@@ -16,8 +16,8 @@ class EarthHaloArtTest {
             for (var scale: PlanetScale.values()) {
                 var approach=EarthHalo.approach(scale,i);
                 assertTrue(EarthHalo.deck(scale,approach.getX(),approach.getZ()));
-                assertNull(HaloWorks.at(i,0,approach.getY()-EarthHalo.deckY(scale),
-                        approach.getZ()-EarthHalo.centerZ(scale,i)));
+                assertEquals(EarthHalo.worldPos(scale,i,0,12,184),approach);
+                assertNull(HaloWorks.at(i,0,12,184));
             }
         }
         assertTrue(HaloWorks.towerTop(1,1,-1)>HaloWorks.towerTop(1,-1,1));
@@ -37,7 +37,8 @@ class EarthHaloArtTest {
                 assertEquals(i,EarthHalo.sector(a));
                 assertEquals(i,EarthHalo.sector(a-2*Math.PI));
                 double limit=EarthHalo.halfArc(i);
-                assertTrue(limit<Math.PI/4);
+                assertEquals(78.0,Math.toDegrees(limit*2),1e-9);
+                assertEquals(12.0,Math.toDegrees(Math.PI/2-limit*2),1e-9);
                 for(int side:new int[]{-1,1}) {
                     double inside=a+side*(limit-.002), outside=a+side*(limit+.002);
                     assertTrue(EarthHalo.deck(scale,(int)Math.round(radius*Math.cos(inside)),(int)Math.round(radius*Math.sin(inside))));
@@ -47,6 +48,49 @@ class EarthHaloArtTest {
         }
         assertTrue(HaloWorks.parts(2).stream().anyMatch(p -> p.skin()==HaloWorks.Skin.AMBER));
         assertTrue(HaloWorks.parts(3).stream().anyMatch(p -> p.skin()==HaloWorks.Skin.RADIATOR));
+    }
+
+    @Test void localUpPointsToEarthAndTangentsFollowTheNextArc() {
+        int[] x={1,0,-1,0}, z={0,1,0,-1};
+        for(var scale:PlanetScale.values()) for(int i=0;i<4;i++) {
+            int radius=EarthHalo.radius(scale);
+            var pos=EarthHalo.worldPos(scale,i,37,124,-85);
+            assertEquals(37,pos.getY()-scale.earthCenterY());
+            assertEquals(radius-124,pos.getX()*x[i]+pos.getZ()*z[i]);
+            int next=(i+1)%4;
+            assertEquals(-85,pos.getX()*x[next]+pos.getZ()*z[next]);
+            var top=EarthHalo.worldPos(scale,i,0,254,0);
+            assertEquals(radius-254,Math.hypot(top.getX(),top.getZ()),1e-9);
+            if (i==0) assertTrue(EarthHalo.reserve(scale,top.getX(),top.getY(),top.getZ()));
+        }
+    }
+
+    @Test void cylindricalBeltHasExactlyOneThousandRowsAndNoHorizontalSkirt() {
+        for(var scale:PlanetScale.values()) for(int i=0;i<4;i++) {
+            int x=EarthHalo.centerX(scale,i),z=EarthHalo.centerZ(scale,i),y=EarthHalo.deckY(scale);
+            for(int u=-501;u<=501;u++) {
+                boolean inside=u>=-500 && u<500;
+                assertEquals(inside,EarthHalo.deck(scale,x,y+u,z));
+                if (inside) {
+                    assertTrue(EarthHalo.candidate(scale,x,y+u,z));
+                    assertTrue(EarthHalo.reserve(scale,x,y+u,z));
+                }
+            }
+            for(int h:new int[]{-400,400}) {
+                var old=EarthHalo.worldPos(scale,i,0,h,0);
+                assertFalse(EarthHalo.candidate(scale,old.getX(),y,old.getZ()));
+                assertFalse(EarthHalo.reserve(scale,old.getX(),y,old.getZ()));
+            }
+            // Away from a station test a non-cardinal radius, where the flat
+            // station projection and a true cylindrical surface diverge.
+            int radius=EarthHalo.radius(scale),v=radius/3;
+            int outward=(int)Math.ceil(Math.sqrt((double)radius*radius-(double)v*v));
+            var curved=EarthHalo.worldPos(scale,i,0,radius-outward,v);
+            assertTrue(EarthHalo.deck(scale,curved.getX(),y,curved.getZ()));
+            assertFalse(EarthHalo.deck(scale,curved.getX(),y+500,curved.getZ()));
+            assertTrue(EarthHalo.deck(scale,curved.getX(),y-500,curved.getZ()));
+            assertTrue(EarthHalo.deck(scale,curved.getX(),y+499,curved.getZ()));
+        }
     }
 
     @Test void liftConnectsToFourDistinctWings() {
@@ -63,7 +107,11 @@ class EarthHaloArtTest {
         }
         assertEquals(EnumSet.of(HaloWorks.Skin.FABRICATION,HaloWorks.Skin.GARDEN,
                 HaloWorks.Skin.ARCHIVE,HaloWorks.Skin.POWER),wings);
-        for(int x=-191;x<=-62;x++) assertNull(HaloWorks.at(0,x,102,0));
+        for(int h=205;h<=255;h++) assertNull(HaloWorks.at(0,0,h,0));
+        for(int h=CitadelPier.DECK+5;h<=272;h++) {
+            assertEquals(CitadelPier.Part.OPEN,CitadelPier.sample(CitadelPier.BERTH,h,0));
+            assertNull(HaloWorks.at(0,0,h,CitadelPier.BERTH));
+        }
     }
 
     @Test void farMeshAndIndexedBlocksAgreeAcrossInterpolationBoundaries() {
@@ -76,7 +124,8 @@ class EarthHaloArtTest {
                         var expected=parts.stream().filter(b -> b.contains(x,h,z)).reduce((a,b)->b).orElseThrow();
                         assertSame(expected,HaloWorks.at(i,x,h,z));
                         for(var scale:PlanetScale.values()) {
-                            int wx=x+EarthHalo.centerX(scale,i),wy=h+EarthHalo.deckY(scale),wz=z+EarthHalo.centerZ(scale,i);
+                            var pos=EarthHalo.worldPos(scale,i,x,h,z);
+                            int wx=pos.getX(),wy=pos.getY(),wz=pos.getZ();
                             for(int a=wx&~3;a<=wx+3;a+=4) for(int b=wy&~7;b<=wy+7;b+=8)
                                 for(int c=wz&~3;c<=wz+3;c+=4) {
                                     assertTrue(EarthHalo.candidate(scale,a,b,c));

@@ -91,8 +91,8 @@ class InfrastructureRouteTest {
             var yard=new InfrastructureRoute(scale,Transfer.CITADEL,site);
             var tower=new InfrastructureRoute(scale,Transfer.BABEL,site);
             var moon=new InfrastructureRoute(scale,Transfer.FAR,site);
-            var expected=new Vec3d(EarthHalo.radius(scale)+.5,
-                    EarthHalo.deckY(scale)+CitadelPier.DECK+5.5,CitadelPier.BERTH+.5);
+            var expected=new Vec3d(EarthHalo.radius(scale)-CitadelPier.DECK-5+.5,
+                    EarthHalo.deckY(scale)+.5,CitadelPier.BERTH+.5);
             assertEquals(expected,yard.destination().point());
             assertEquals(site.x()+BabelComplex.LAUNCH_PAD+.5,tower.destination().point().x);
             assertEquals(site.z()+.5,tower.destination().point().z);
@@ -124,12 +124,13 @@ class InfrastructureRouteTest {
             double angle=i*Math.PI/2;
             assertEquals(EarthHalo.radius(scale)*Math.cos(angle),EarthHalo.centerX(scale,i),1e-6);
             assertEquals(EarthHalo.radius(scale)*Math.sin(angle),EarthHalo.centerZ(scale,i),1e-6);
-            if (i==0) {
-                assertEquals(CitadelPier.BERTH+.5,p.z);
-                assertEquals(EarthHalo.deckY(scale)+CitadelPier.DECK+5.5,p.y);
-            } else {
-                assertEquals(Vec3d.ofCenter(EarthHalo.approach(scale,i)),p);
-            }
+            assertEquals(Math.toRadians(39),EarthHalo.halfArc(i),1e-9);
+            assertEquals(EarthHalo.deckY(scale)+.5,p.y);
+            double radial=(p.x-.5)*Math.cos(angle)+(p.z-.5)*Math.sin(angle);
+            double tangent=(p.z-.5)*Math.cos(angle)-(p.x-.5)*Math.sin(angle);
+            assertEquals(i==0 ? CitadelPier.DECK+5 : 12,EarthHalo.radius(scale)-radial,1e-6);
+            assertEquals(i==0 ? CitadelPier.BERTH : 184,tangent,1e-6);
+            if (i!=0) assertEquals(Vec3d.ofCenter(EarthHalo.approach(scale,i)),p);
         }
     }
 
@@ -160,7 +161,9 @@ class InfrastructureRouteTest {
                         var step=target.guide(at);
                         int chords=0;
                         while (step.next()!=target.destination() && chords<=12) {
-                            assertEquals(EarthHalo.deckY(scale)+512.5,step.next().point().y);
+                            var fix=step.next().point();
+                            assertEquals(EarthHalo.deckY(scale)+.5,fix.y);
+                            assertEquals(EarthHalo.radius(scale)-512,Math.hypot(fix.x,fix.z),2.0);
                             step=target.guide(step.next().point());
                             chords++;
                         }
@@ -173,14 +176,57 @@ class InfrastructureRouteTest {
         }
     }
 
+    @Test void outerArrivalsClearBothAxialRimsBeforeTurningInToPort() {
+        for (var scale:PlanetScale.values()) for (var target:Transfer.values()) {
+            if (target.sector<0) continue;
+            var route=new InfrastructureRoute(scale,target);
+            for (int side:new int[]{-1,1}) {
+                var start=Vec3d.ofCenter(EarthHalo.worldPos(scale,target.sector,side*28,-384,146));
+                var first=route.guide(start);
+                var lip=first.next().point();
+                assertEquals(start.x,lip.x);
+                assertEquals(start.z,lip.z);
+                assertTrue((lip.y-EarthHalo.deckY(scale))*side > EarthHalo.WIDTH/2+16);
+                var across=route.guide(lip);
+                assertTrue(across.remaining()<first.remaining());
+                var inside=across.next().point();
+                assertEquals(lip.y,inside.y);
+                assertTrue(Math.hypot(inside.x,inside.z)<EarthHalo.radius(scale)-300);
+                for (int n=0;n<=128;n++) {
+                    outsideRing(scale,start.lerp(lip,n/128.0));
+                    outsideRing(scale,lip.lerp(inside,n/128.0));
+                }
+                fly(scale,route,inside);
+            }
+        }
+    }
+
+    private static void outsideRing(PlanetScale scale,Vec3d p) {
+        assertFalse(EarthHalo.candidate(scale,(int)Math.floor(p.x),(int)Math.floor(p.y),(int)Math.floor(p.z)));
+    }
+
+    private static void clearLeg(PlanetScale scale,Vec3d a,Vec3d b) {
+        var delta=b.subtract(a);
+        var origin=a.subtract(0,scale.earthCenterY(),0);
+        var closest=a.lerp(b,Math.clamp(-origin.dotProduct(delta)/delta.lengthSquared(),0,1));
+        assertTrue(-scale.depth(closest.x,closest.y,closest.z)>=2000);
+        // A straight chord stays inside the cylinder if both endpoints do.
+        // Only the last, radial, leg may enter the station's bounding volume.
+        double ra=Math.hypot(a.x,a.z), rb=Math.hypot(b.x,b.z);
+        if (Math.max(ra,rb)<=EarthHalo.radius(scale)-300) return;
+        var dock=ra>rb?a:b;
+        var entry=ra>rb?b:a;
+        int sector=EarthHalo.sector(Math.atan2(dock.z,dock.x));
+        assertEquals(Vec3d.ofCenter(InfrastructureRoute.ringPort(scale,sector)),dock);
+        assertEquals(Vec3d.ofCenter(EarthHalo.worldPos(scale,sector,0,512,
+                sector==0?CitadelPier.BERTH:184)),entry);
+    }
+
     private static void fly(PlanetScale scale, InfrastructureRoute route, Vec3d at) {
         var leg = route.guide(at);
         for (int n=0; n<26 && !leg.arrived(); n++) {
             var next = leg.next().point();
-            for (int k=0; k<=16; k++) {
-                var p = at.lerp(next,k/16.);
-                assertTrue(-scale.depth(p.x,p.y,p.z)>=2000);
-            }
+            clearLeg(scale,at,next);
             at = next;
             var previous = leg;
             leg = route.guide(at);

@@ -28,7 +28,7 @@ public final class HaloWorks {
 
     private final List<Part> parts;
     private final Part[][] cells = new Part[24*24*16][];
-    // Include a 4x8x4 interpolation margin around each physical part, even
+    // Include a 8x4x4 local interpolation margin around each physical part, even
     // when it protrudes past the 192-block station footprint.
     private final boolean[] reserved = new boolean[26*26*18];
     private static int reserveCell(int x,int h,int z) {
@@ -53,8 +53,8 @@ public final class HaloWorks {
         }
         parts=List.copyOf(design);
         for (Part b : parts) {
-            for (int x=(b.x0-4)&~15; x<=b.x1+4; x+=16) for (int z=(b.z0-4)&~15; z<=b.z1+4; z+=16)
-                for (int h=(b.h0-8)&~15; h<=b.h1+8; h+=16) reserved[reserveCell(x,h,z)]=true;
+            for (int x=(b.x0-8)&~15; x<=b.x1+8; x+=16) for (int z=(b.z0-4)&~15; z<=b.z1+4; z+=16)
+                for (int h=(b.h0-4)&~15; h<=b.h1+4; h+=16) reserved[reserveCell(x,h,z)]=true;
             for (int x=b.x0&~15; x<=b.x1; x+=16) for (int z=b.z0&~15; z<=b.z1; z+=16)
                 for (int h=b.h0&~15; h<=b.h1; h+=16) {
                     int i=cell(x,h,z);
@@ -87,10 +87,7 @@ public final class HaloWorks {
         int[] roofs={157,149,171,161};
         for (int side=0;side<4;side++) {
             int cap=roofs[side];
-            // The shorter west tower leaves the core's existing line of sight unobstructed.
-            if (side==2) {
-                for(int v=-24;v<=24;v+=48) arm(p,side,109,81,v-4,139,124,v+4,Skin.FRAME);
-            } else arm(p,side,109,113,-15,139,124,15,Skin.FRAME);
+            arm(p,side,109,113,-15,139,124,15,Skin.FRAME);
             arm(p,side,98,125,-22,150,127,22,Skin.TEAL);
             arm(p,side,29,WALK,-7,91,WALK+12,7,Skin.WALKWAY);
             arm(p,side,92,WALK,-28,156,cap,28,labs[side]);

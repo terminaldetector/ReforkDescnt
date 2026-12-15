@@ -48,7 +48,10 @@ public final class RigidFallback {
             float padU = .5f / sprite.getContents().getWidth();
             float padV = .5f / sprite.getContents().getHeight();
             Direction dir = DIRECTIONS[face.direction()];
-            pose.transformNormal(dir.getOffsetX(), dir.getOffsetY(), dir.getOffsetZ(), scratch);
+            var n = face.vertices().getFirst().normal();
+            if (n.x()==0 && n.y()==0 && n.z()==0)
+                pose.transformNormal(dir.getOffsetX(), dir.getOffsetY(), dir.getOffsetZ(), scratch);
+            else pose.transformNormal((float)n.x(), (float)n.y(), (float)n.z(), scratch);
             float nx = scratch.x, ny = scratch.y, nz = scratch.z;
             for (int j = 0; j < 4; j++) {
                 var vertex = face.vertices().get(j);

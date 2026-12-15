@@ -103,7 +103,7 @@ public final class HybridMesh {
     private final Neighbourhood neighbours;
     private final Block self;
     private final boolean thermal, axisAware, mixedAxes, fracture, shoreline, partialFrame;
-    private final boolean smoothLighting;
+    private final boolean smoothLighting, panel;
     private Point[] vertices;
     private Point[] cornerOffsets, reliefOffsets;
     private Point[] cornerNormals, junctionNormals, sculptNormals;
@@ -123,6 +123,18 @@ public final class HybridMesh {
     private int bendCount, slopeBends;
 
     public HybridMesh(Neighbourhood neighbours) {
+        this(neighbours,false);
+    }
+
+    /** Only the client requests faceted armour. The authoritative masks,
+     * collision cells and the terrain renderer keep their precise lattice. */
+    public List<Face> bodyFaces() {
+        return self.rigid && self.mask!=MicroGrid.FULL && self.mask!=0
+                ? new HybridMesh(neighbours,true).faces() : faces();
+    }
+
+    private HybridMesh(Neighbourhood neighbours,boolean panel) {
+        this.panel = panel;
         this.neighbours = neighbours;
         self = neighbours.at(0,0,0);
         if (self.rigid) {
@@ -789,11 +801,12 @@ public final class HybridMesh {
     }
 
     public Point vertex(int x,int y,int z) {
-        if (self.rigid) return LATTICE[index(x,y,z)];
+        if (self.rigid && !panel) return LATTICE[index(x,y,z)];
         if (vertices == null) vertices = new Point[125];
         int index = index(x,y,z);
         Point point = vertices[index];
         if (point != null) return point;
+        if (panel) return vertices[index]=PanelContour.project(neighbours,LATTICE[index],x,y,z);
         prepareCorners();
         if (partialFrame && frameContact(x,y,z)) return vertices[index]=LATTICE[index];
         if (sphere!=null) {
@@ -835,7 +848,7 @@ public final class HybridMesh {
         if (!self.rigid) prepareCorners();
         // A flat seabed still has one surface quad. Only a displaced bank
         // needs the nonlinear merge test for its intermediate water contacts.
-        boolean featureAware=axisAware||thermal||fracture||bendCount!=0||capped()||reliefOffsets!=null
+        boolean featureAware=panel||axisAware||thermal||fracture||bendCount!=0||capped()||reliefOffsets!=null
                 || shoreline && !unwarpedFullCube();
         List<Face> out=new ArrayList<>();
         Vertex[] shared=null;
@@ -850,7 +863,7 @@ public final class HybridMesh {
                 int plane=slice+(d&1);
                 int visible=QuarterFaces.slice(exposed,d,slice);
                 if (visible==0) continue;
-                if (self.rigid) {
+                if (self.rigid && !panel) {
                     while (visible!=0) {
                         int first=Integer.numberOfTrailingZeros(visible);
                         int rect=QuarterFaces.rectangle(visible);
@@ -895,7 +908,7 @@ public final class HybridMesh {
     private Vertex faceVertex(int d,int plane,int u,int v,Vertex[] shared) {
         int x=d<4?u:plane, y=d<2?plane:v, z=d<2?v:d<4?plane:u;
         int key=index(x,y,z);
-        if (self.rigid) return RIGID_VERTICES[key];
+        if (self.rigid && !panel) return RIGID_VERTICES[key];
         if (sphere!=null) {
             if (self.mask==MicroGrid.FULL) return sphere[key];
             Point position=vertex(x,y,z);
@@ -911,6 +924,7 @@ public final class HybridMesh {
             return new Vertex(vertex(x,y,z),tex,ZERO);
         if (shared!=null && shared[key]!=null) return shared[key];
         Point position=vertex(x,y,z);
+        if (panel) return shared[key]=new Vertex(position,tex,ZERO);
         Point normal=junctionNormals==null ? null : junctionNormals[key];
         if (normal==null) normal=self.logAxis==LogAxis.NONE?smoothNormal(tex):barkNormal(tex,position);
         Vertex vertex=new Vertex(position,tex,normal);
@@ -923,11 +937,33 @@ public final class HybridMesh {
         var b=faceVertex(d,plane,u+width,v,shared);
         var c=faceVertex(d,plane,u,v+height,shared);
         var e=faceVertex(d,plane,u+width,v+height,shared);
-        return new Face(d,switch(d) {
+        List<Vertex> corners=switch(d) {
             case 1 -> List.of(a,c,e,b);
             case 2,5 -> List.of(e,b,a,c);
             default -> List.of(c,a,b,e);
-        });
+        };
+        if (panel) {
+            // Cross the diagonals once at bake time. This gives the area-weighted
+            // normal of both triangles even on a slightly twisted quarter quad.
+            var p=corners.get(0).position;
+            var q=corners.get(1).position;
+            var r=corners.get(2).position;
+            var s=corners.get(3).position;
+            double ax=r.x-p.x, ay=r.y-p.y, az=r.z-p.z;
+            double bx=s.x-q.x, by=s.y-q.y, bz=s.z-q.z;
+            double nx=ay*bz-az*by, ny=az*bx-ax*bz, nz=ax*by-ay*bx;
+            double length=Math.sqrt(nx*nx+ny*ny+nz*nz);
+            if (length>1e-10) {
+                var n=new Point(nx/length,ny/length,nz/length);
+                corners=List.of(facet(corners.get(0),n),facet(corners.get(1),n),
+                        facet(corners.get(2),n),facet(corners.get(3),n));
+            }
+        }
+        return new Face(d,corners);
+    }
+
+    private static Vertex facet(Vertex v,Point normal) {
+        return new Vertex(v.position,v.texturePosition,normal);
     }
 
     /** Merge only a genuinely planar patch whose intermediate points lie on the same quad.

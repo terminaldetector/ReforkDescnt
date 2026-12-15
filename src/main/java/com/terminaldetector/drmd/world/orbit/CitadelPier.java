@@ -7,10 +7,10 @@ public final class CitadelPier {
     public enum Part { OPEN, FRAME, DECK, LIGHT, RAIL, GLASS, DOCK, BENCH, SMITH }
     private CitadelPier() {}
 
-    // One full 4×8×4 density interpolation step beyond each built surface.
+    // One full density step beyond each surface. Both local deck axes can be world Y.
     static boolean reserve(int u,int h,int v) {
-        return u>=START-4 && u<=END+4 && h>=DECK-26 && h<=DECK+36
-                && v<=(u<BERTH-36 ? 12 : HALF+4);
+        return u>=START-8 && u<=END+8 && h>=DECK-22 && h<=DECK+32
+                && v<=(u<BERTH-40 ? 15 : HALF+8);
     }
 
     static Part sample(int u,int h,int v) {

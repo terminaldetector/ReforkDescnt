@@ -388,7 +388,7 @@ final class InfrastructureNavigation {
                 // bottom line for the player's altitude, including at 320×240.
                 ringY=bodyTop+(height-12)/2;
                 radius=Math.min(viewWidth/2-16,height/2-23);
-                for (int i=0;i<arcs.length;i++) arcs[i]=Arc.of(i,radius);
+                for (int i=0;i<arcs.length;i++) arcs[i]=Arc.of(menuScale,i,radius);
             }
             int slot=0;
             for (var target:Transfer.values()) {
@@ -498,8 +498,8 @@ final class InfrastructureNavigation {
 
         // Top-down XZ projection. Preserve the physical gaps and longitude of
         // each sector, even when none of the corresponding chunks are loaded.
-        private record Arc(int[] x, int[] z, int labelX, int labelZ) {
-            static Arc of(int sector,int radius) {
+        private record Arc(int[] x, int[] z, int labelX, int labelZ, int portX, int portZ) {
+            static Arc of(PlanetScale scale,int sector,int radius) {
                 double centre = sector * 2*Math.PI / EarthHalo.SECTORS;
                 double half = EarthHalo.halfArc(sector);
                 int steps = 2*(int)Math.ceil(half*radius);
@@ -509,8 +509,11 @@ final class InfrastructureNavigation {
                     x[i] = (int)Math.round(radius*Math.cos(angle));
                     z[i] = (int)Math.round(radius*Math.sin(angle));
                 }
+                var port = InfrastructureRoute.ringPort(scale,sector);
+                double factor=(double)radius/EarthHalo.radius(scale);
                 return new Arc(x,z,(int)Math.round((radius+10)*Math.cos(centre)),
-                        (int)Math.round((radius+10)*Math.sin(centre)));
+                        (int)Math.round((radius+10)*Math.sin(centre)),
+                        (int)Math.round((port.getX()+.5)*factor),(int)Math.round((port.getZ()+.5)*factor));
             }
         }
 
@@ -568,8 +571,16 @@ final class InfrastructureNavigation {
                     int px=cx+arc.x[j], py=cy+arc.z[j];
                     ctx.fill(px-size,py-size,px+size+1,py+size+1,color);
                 }
-                int mid=arc.x.length/2;
-                int x=cx+arc.x[mid], y=cy+arc.z[mid];
+                int x=cx+arc.portX, y=cy+arc.portZ;
+                // Mark the Earth-facing side and the actual berth, including
+                // its tangential offset from the station's centre.
+                int nx=Integer.signum(cx-x), ny=Integer.signum(cy-y);
+                if (Math.abs(x-cx)>Math.abs(y-cy)) ny=0; else nx=0;
+                for (int n=0;n<4;n++) {
+                    int px=x+nx*(5+n), py=y+ny*(5+n);
+                    int dx=Math.abs(ny)*(3-n), dy=Math.abs(nx)*(3-n);
+                    ctx.fill(px-dx,py-dy,px+dx+1,py+dy+1,color);
+                }
                 ctx.fill(x-3,y-3,x+4,y+4,0xff07121b);
                 ctx.drawBorder(x-3,y-3,7,7,color);
                 if (focus || sectors[i].marked) ctx.fill(x-1,y-1,x+2,y+2,color);

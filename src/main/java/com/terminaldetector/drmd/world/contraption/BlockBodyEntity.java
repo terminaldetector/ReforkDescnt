@@ -117,6 +117,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     public boolean visibleFace(BlockPos pos,Direction face){return (faceMasks.getOrDefault(pos,63)&(1<<face.getId()))!=0;}
     private record Surface(HybridMesh mesh, boolean visible, List<HybridMesh.Face> clientFaces) {}
     private Map<BlockPos,Surface> surfaces=Map.of();
+    private boolean contourPanels;
     public HybridMesh surface(Cell cell) {
         var surface = surfaces.get(cell.pos());
         return surface == null ? null : surface.mesh();
@@ -427,6 +428,10 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     }
     /** Preserve unaffected surface meshes; rebuild only changed blocks and their 26 neighbours. */
     private void rebuildGeometry(Set<BlockPos> dirty) {
+        // One bounded shape bake, never a per-frame neighbourhood scan.
+        // Fall back as one unit so adjacent panels cannot disagree at a seam.
+        boolean contour=getWorld().isClient && cuts.size()<=512;
+        if (contour!=contourPanels) { dirty=null; contourPanels=contour; }
         var meshes=new HashMap<>(surfaces);
         var occupied=new HashSet<BlockPos>();for(var cell:cells)occupied.add(cell.pos());
         meshes.keySet().removeIf(p->!occupied.contains(p));
@@ -440,7 +445,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             }
             var geometry = cell.cut()==null ? new HybridTerrain.Data(source, MicroGrid.FULL, true) : cutGeometry(cell.pos());
             var mesh = new HybridMesh(HybridTerrain.snapshot(localTerrain, cell.pos(), geometry));
-            var faces = mesh.faces();
+            var faces = contour && cell.cut()!=null ? mesh.bodyFaces() : mesh.faces();
             meshes.put(cell.pos(), new Surface(mesh, !faces.isEmpty(), getWorld().isClient ? faces : List.of()));
         }
         // Map.copyOf uses a compact open-addressed table. Regular BlockPos grids have many

@@ -22,7 +22,7 @@ public final class MechChassis {
     private final Map<Character, BlockState> palette;
 
     public static List<BlockBodyEntity.Cell> build(int model, boolean create) {
-        MechChassis hull = new MechChassis(create);
+        MechChassis hull = new MechChassis(create, model == 1);
         switch (model) {
             case 0 -> hull.swift();
             case 1 -> hull.walker();
@@ -33,12 +33,12 @@ public final class MechChassis {
         return List.copyOf(hull.cells);
     }
 
-    private MechChassis(boolean create) {
+    private MechChassis(boolean create, boolean walker) {
         palette = Map.of(
-            'A', material(create, Blocks.IRON_BLOCK, "andesite_casing"),
-            '#', material(create, Blocks.DARK_PRISMARINE, "industrial_iron_block"),
-            '+', material(create, Blocks.OXIDIZED_COPPER, "brass_casing"),
-            'G', material(create, Blocks.CYAN_STAINED_GLASS, "framed_glass"),
+            'A', material(create, walker ? Blocks.POLISHED_ANDESITE : Blocks.IRON_BLOCK, "andesite_casing"),
+            '#', material(create, walker ? Blocks.NETHERITE_BLOCK : Blocks.DARK_PRISMARINE, "industrial_iron_block"),
+            '+', material(create, walker ? Blocks.WAXED_COPPER_BLOCK : Blocks.OXIDIZED_COPPER, "brass_casing"),
+            'G', material(create, walker ? Blocks.TINTED_GLASS : Blocks.CYAN_STAINED_GLASS, "framed_glass"),
             '*', Blocks.SEA_LANTERN.getDefaultState(),
             'T', ModWorldBlocks.SHIP_THRUSTER.getDefaultState(),
             'C', ModWorldBlocks.SHIP_CONTROL_CORE.getDefaultState(),
@@ -103,56 +103,44 @@ public final class MechChassis {
         layer(4, 0, "B");
     }
 
-    // Шагомер. Split greaves, knee lights, underslung arms and a walk-in cockpit.
+    // Шагомер. A stepped windscreen over the forward camera. The aft deck climbs
+    // to the pilot station between the two shoulder bridges. Legs live in MechPlating.
     private void walker() {
-        layer(0, -2,
-            ".###...###.",
-            ".###...###.",
-            ".###...###.",
-            "..##...##..");
-        layer(1, -2,
-            "..+.....+..",
-            ".AAA...AAA.",
-            "..##...##..");
-        layer(2, -1,
-            "..A.....A..",
-            "..#.....#..",
-            "..+.....+..");
-        layer(3, -2,
-            "..*.....*..",
-            ".+A.....A+.",
-            "..#.....#..");
-        layer(4, -1,
-            "+.##...##.+",
-            "#.AA...AA.#",
-            "..#.....#..");
-        layer(5, -1,
-            "A.T#+++#T.A",
-            "#.#######.#",
-            "...AAAAA...",
-            "....AAA....",
-            "....+#+....");
-        layer(6, -3,
-            ".....V.....",
-            "...*AAA*...",
-            "+..#####..+",
-            "AA.+.C.+.AA",
-            ".T.A...A.T.",
-            "...+...+...");
-        layer(7, -2,
-            "...+GGG+...",
-            "AAAG...GAAA",
-            "A##A...A##A",
-            ".+AA...AA+.",
-            "...*...*...");
-        layer(8, -2,
-            "....+++....",
-            ".+*AAAAA*+.",
-            ".AAA###AAA.",
-            "..#A+++A#..",
-            "..T.....T..");
-        layer(9, 0, "D");
-        layer(10, 0, "B");
+        layer(9, -2,
+            "###",
+            "A###A",
+            "+#####+",
+            "A#####A",
+            "T###T",
+            "A#A",
+            "###");
+        layer(10, -4,
+            "V",
+            "#A#",
+            "+###+",
+            "T#.C.#T",
+            "A#...#A",
+            "T#...#T",
+            "#...#");
+        layer(11, -3,
+            "GGG",
+            "A...A",
+            "#...#",
+            "+#...#+",
+            "#...#",
+            "*...*");
+        layer(12, -2,
+            "GGG",
+            "A...A",
+            "##.##",
+            "#...#");
+        layer(13, -2,
+            "###",
+            "A#A",
+            "#+#",
+            "###");
+        layer(14, 0, "D");
+        layer(15, 0, "B");
     }
 
     // Атлас. Four wide landing pads, twin cargo rails and a three-wide aft loading ramp.

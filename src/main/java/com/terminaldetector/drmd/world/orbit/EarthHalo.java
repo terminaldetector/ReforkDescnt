@@ -20,19 +20,27 @@ public final class EarthHalo {
     private static final double STEP = Math.PI * 2 / SECTORS;
     private static final int[] X = {1,0,-1,0};
     private static final int[] Z = {0,1,0,-1};
-    private static final double MAIN_COS = Math.cos(halfArc(0)), LINK_COS = Math.cos(halfArc(1));
+    private static final double HALF_ARC = Math.toRadians(39), ARC_COS = Math.cos(HALF_ARC);
 
     private EarthHalo() {}
     public static int radius(PlanetScale scale) { return scale.earthRadius() + 4096; }
     public static int deckY(PlanetScale scale) { return scale.earthCenterY(); }
-    public static double halfArc(int sector) { return Math.toRadians(sector == 0 ? 42 : 38); }
+    public static double halfArc(int sector) { return HALF_ARC; }
     public static int sector(double angle) { return Math.floorMod((int)Math.floor(angle / STEP + .5), SECTORS); }
     public static int centerX(PlanetScale scale, int sector) { return radius(scale) * X[sector]; }
     public static int centerZ(PlanetScale scale, int sector) { return radius(scale) * Z[sector]; }
 
+    /** The four stations retain an exact rectilinear grid. Local +X is global
+     * +Y, local up points inwards, local +Z follows the next arc. */
+    public static BlockPos worldPos(PlanetScale scale,int sector,int dx,int h,int dz) {
+        int radial=radius(scale)-h;
+        return new BlockPos(X[sector]*radial-Z[sector]*dz,deckY(scale)+dx,
+                Z[sector]*radial+X[sector]*dz);
+    }
+
     /** Clear approach on the axial apron, including after a ruined tower breaks apart. */
     public static BlockPos approach(PlanetScale scale, int sector) {
-        return new BlockPos(centerX(scale,sector),deckY(scale)+12,centerZ(scale,sector)+184);
+        return worldPos(scale,sector,0,12,184);
     }
 
     /** Equivalent to sector(atan2(z,x)) without trigonometry on each block. */
@@ -42,34 +50,48 @@ public final class EarthHalo {
         return x<z && x<=-z ? 2 : 3;
     }
 
-    private static boolean annulus(PlanetScale scale, int x, int z, int margin) {
-        long r2 = (long)x*x + (long)z*z;
-        long a = radius(scale) - HALF - margin, b = radius(scale) + HALF + margin;
-        return r2 >= a*a && r2 < b*b;
+    private static int outward(int s,int x,int z) { return X[s]*x+Z[s]*z; }
+    private static int tangent(int s,int x,int z) { return X[s]*z-Z[s]*x; }
+    private static double range(int x,int z) { return Math.sqrt((double)x*x+(double)z*z); }
+
+    /** Radial bounds include the full interpolation fringe. Only the four
+     * short, flat station footprints extend far above the curved deck. */
+    public static boolean candidate(PlanetScale scale,int x,int y,int z) {
+        int u=y-deckY(scale);
+        if (u < -HALF-16 || u >= HALF+16) return false;
+        int r=radius(scale);
+        long rr=(long)x*x+(long)z*z;
+        if (rr>=(long)(r-56)*(r-56) && rr<(long)(r+57)*(r+57)) return true;
+        if (Math.abs(u)>312 || Math.min(Math.abs(x),Math.abs(z))>312) return false;
+        int h=r-Math.max(Math.abs(x),Math.abs(z));
+        return h>=-96 && h<=272;
     }
 
-    /** Include the outer interpolation fringe so it gets refined back to vacuum. */
-    public static boolean candidate(PlanetScale scale, int x, int y, int z) {
-        int h = y - deckY(scale);
-        return h >= -96 && h <= 272 && annulus(scale,x,z,16);
-    }
-
-    /** Reserve one extra lattice step on each side. Tall volumes only at the four hubs. */
-    public static boolean reserve(PlanetScale scale, int x, int y, int z) {
-        int h = y - deckY(scale);
-        if (h < -88 || h > 264 || !annulus(scale,x,z,8)) return false;
-        if (h >= -20 && h <= 24) return true;
-        int s = wedge(x,z);
-        int rx=x-centerX(scale,s), rz=z-centerZ(scale,s);
-        if (HaloWorks.reserve(s,rx,h,rz)) return true;
-        int dx=Math.abs(rx), dz=Math.abs(rz);
-        if (s == 0) {
-            if (citadelEnvelope(dx,h,dz)) return true;
-        } else if (h <= 200 && h >= -48 && dx <= 132 && dz <= 132) return true;
-        // Each wreck fits the middle 37 cells of its 64-block tile. Even the
-        // expanded interpolation footprint cannot reach the adjacent tile.
-        int key = wreckKey(x,z);
-        return (key & 3) == 0 && Math.abs(h - wreckHeight(key)) <= 16;
+    /** NOISE cells are 4×8×4 in world coordinates. Station-local X now takes
+     * the eight-block step. Preserve that margin for wings and both pier axes. */
+    public static boolean reserve(PlanetScale scale,int x,int y,int z) {
+        int u=y-deckY(scale);
+        if (u < -HALF-8 || u >= HALF+8) return false;
+        int s=wedge(x,z), a=outward(s,x,z), v=tangent(s,x,z), r=radius(scale);
+        int h=r-a;
+        if (Math.abs(u)<=304 && Math.abs(v)<=304 && h>=-88 && h<=264) {
+            if (HaloWorks.reserve(s,u,h,v)) return true;
+            int dx=Math.abs(u),dz=Math.abs(v);
+            if (s==0) {
+                if (citadelEnvelope(dx,h,dz)) return true;
+            } else if (h<=200 && h>=-48 && dx<=132 && dz<=132) return true;
+        }
+        long rr=(long)x*x+(long)z*z;
+        if (rr<(long)(r-48)*(r-48) || rr>=(long)(r+49)*(r+49)) return false;
+        double radial=Math.sqrt(rr);
+        h=r-(int)radial;
+        // Keep just enough stock for diagonal end faces. Between the arcs
+        // only those cells with a physical shard need to enter SURFACE.
+        if (h>=-20 && h<=24 && a+12>=radial*ARC_COS) return true;
+        if (reserveWreck(u,h,v)) return true;
+        // On the 45-degree chart seam an adjacent interpolation vertex
+        // can lie in the other sector, which reverses the tangent coordinate.
+        return a-Math.abs(v)<=8 && reserveWreck(u,h,-v);
     }
 
     /** Keep a full interpolation cell around every HaloCitadel feature.
@@ -81,7 +103,6 @@ public final class EarthHalo {
         if (CitadelPier.reserve(u,h,v)) return true;
         if (u <= 50) return true; // central tower, observation deck and antenna
         if (h > 120) return false;
-        if (u <= 70 && v <= 15) return true; // reactor bus
         if (Math.abs(u-124) <= 30 && v <= 30) return true; // four docks
         if (h > 84) return false;
         // Concourses, their diagonal struts and the wider radial galleries.
@@ -89,7 +110,7 @@ public final class EarthHalo {
     }
 
     private static boolean arc(int s, int x, int z, double radius) {
-        return x*X[s] + z*Z[s] >= radius * (s == 0 ? MAIN_COS : LINK_COS);
+        return outward(s,x,z)>=radius*ARC_COS;
     }
 
     private static int mix(int x, int z, int salt) {
@@ -99,28 +120,38 @@ public final class EarthHalo {
         return v ^ (v >>> 15);
     }
 
-    private static boolean intact(int s, int radial, int along) {
-        int r = Math.abs(radial);
+    private static boolean intact(int s, int u, int along) {
+        int r = Math.abs(u);
         if (r <= 36 || r >= HALF - 12) return true;
         // Broad cross-braces survive the torn-out bays of the three links.
-        if ((along & 127) < 12 || (radial & 63) < 6) return true;
-        int damage = mix(radial >> 6, along >> 7, s) & 15;
+        if ((along & 127) < 12 || (u & 63) < 6) return true;
+        int damage = mix(u >> 6, along >> 7, s) & 15;
         return damage >= (s == 0 ? 2 : 10);
     }
 
-    public static boolean deck(PlanetScale scale, int x, int z) {
-        if (!annulus(scale,x,z,0)) return false;
-        int s = wedge(x,z);
-        if (Math.abs(x-centerX(scale,s)) <= 192 && Math.abs(z-centerZ(scale,s)) <= 192) return true;
-        double r = Math.sqrt((double)x*x + (double)z*z);
-        return arc(s,x,z,r) && intact(s,(int)r-radius(scale),(int)Math.floor(z*X[s] - x*Z[s]));
+    /** Projection of the centre lane onto XZ, including its approach corridor. */
+    public static boolean deck(PlanetScale scale,int x,int z) {
+        double r=range(x,z);
+        return Math.abs(r-radius(scale))<=16 && arc(wedge(x,z),x,z,r);
+    }
+
+    /** Is this block on the actual h=0 surface, including the flat station aprons? */
+    public static boolean deck(PlanetScale scale,int x,int y,int z) {
+        int u=y-deckY(scale);
+        if (u < -HALF || u >= HALF) return false;
+        int s=wedge(x,z),v=tangent(s,x,z);
+        if (Math.abs(u)<=192 && Math.abs(v)<=192) return outward(s,x,z)==radius(scale);
+        double r=range(x,z);
+        return (int)r==radius(scale) && arc(s,x,z,r) && intact(s,u,v);
     }
 
     /** Called only inside candidate(). AIR removes the NOISE reservation. */
-    public static BlockState sample(PlanetScale scale, int x, int y, int z) {
-        int h = y - deckY(scale), s = wedge(x,z);
-        int dx = x-centerX(scale,s), dz = z-centerZ(scale,s);
-        int distance = Math.max(Math.abs(dx),Math.abs(dz));
+    public static BlockState sample(PlanetScale scale,int x,int y,int z) {
+        int dx=y-deckY(scale);
+        if (dx < -HALF || dx >= HALF) return Blocks.AIR.getDefaultState();
+        int s=wedge(x,z), dz=tangent(s,x,z);
+        int h=radius(scale)-outward(s,x,z);
+        int distance=Math.max(Math.abs(dx),Math.abs(dz));
         if (distance<192 && h>0) {
             var part=HaloWorks.at(s,dx,h,dz);
             if (part!=null) return furnish(part,dx,h,dz).getDefaultState();
@@ -142,18 +173,20 @@ public final class EarthHalo {
                     return (h == -40 ? Blocks.SEA_LANTERN : Blocks.DARK_PRISMARINE).getDefaultState();
             }
             if (h <= 0 && h >= -12) {
-                if (distance >= 80 && serviceNode(x,h,z)) return serviceBlock(h);
+                if (distance >= 80 && serviceNode(dx,h,dz)) return serviceBlock(h);
                 return (h == 0 ? (distance % 32 == 0 ? Blocks.WAXED_CUT_COPPER : Blocks.SMOOTH_STONE)
                         : Blocks.DEEPSLATE_TILES).getDefaultState();
             }
             return Blocks.AIR.getDefaultState();
         }
-        if (h < -56 || h > 56 || !annulus(scale,x,z,0)) return Blocks.AIR.getDefaultState();
-        double r = Math.sqrt((double)x*x + (double)z*z);
-        int u = (int)r-radius(scale), v = (int)Math.floor(z*X[s]-x*Z[s]);
-        if (!arc(s,x,z,r) || !intact(s,u,v)) return wreck(x,h,z).getDefaultState();
-        if (serviceNode(x,h,z)) return serviceBlock(h);
-        return structure(u,h,v).getDefaultState();
+        // Outside a rigid hub use the true cylindrical normal. The tangent
+        // chart stays continuous at the transition into the flat apron.
+        double r=range(x,z);
+        h=radius(scale)-(int)r;
+        if (h < -56 || h > 56) return Blocks.AIR.getDefaultState();
+        if (!arc(s,x,z,r) || !intact(s,dx,dz)) return wreck(dx,h,dz).getDefaultState();
+        if (serviceNode(dx,h,dz)) return serviceBlock(h);
+        return structure(dx,h,dz).getDefaultState();
     }
 
     // Powered service lights are ordinary breakable world machinery. They
@@ -287,6 +320,10 @@ public final class EarthHalo {
 
     /** Fragment coordinates shared across cube boundaries. One sparse cracked
      * girder or plate per selected 64² patch, no generated entities or timers. */
+    private static boolean reserveWreck(int u,int h,int v) {
+        int key=wreckKey(u,v);
+        return (key&3)==0 && Math.abs(h-wreckHeight(key))<=16;
+    }
     private static int wreckKey(int x, int z) { return mix(x >> 6,z >> 6,17); }
     private static int wreckHeight(int key) { return ((key >>> 6) & 63)-32; }
     private static Block wreck(int x, int h, int z) {
@@ -310,7 +347,7 @@ public final class EarthHalo {
             return 0;
         }
         for (int i=0; i<SECTORS; i++) {
-            BlockPos pos = approach(scale,i);
+            BlockPos pos = i==0 ? worldPos(scale,0,0,CitadelPier.DECK+5,CitadelPier.BERTH) : approach(scale,i);
             String kind = i == 0 ? "действующий" : "разрушенный";
             var label = Text.translatable("hud.drmd.route.sector."+i).append(
                     " · " + kind + " сектор " + (i+1) + " · подход XYZ "

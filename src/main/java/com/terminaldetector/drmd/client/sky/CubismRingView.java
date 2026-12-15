@@ -51,10 +51,12 @@ final class CubismRingView {
         if (!(distance > earth - 20)) return;
         // The two tangent lengths bound every visible segment. Skip all GL work at the north
         // pole while the equator is still entirely hidden behind the Earth.
-        double edge = radius + EarthHalo.WIDTH * .5;
+        // The width now spans the polar axis. The Citadel's keel reaches 76
+        // blocks outboard. Keep the tangent bound conservative at both rims.
+        double edge = radius + 80, halfWidth = EarthHalo.WIDTH * .5;
         double reach = Math.sqrt(Math.max(0, distance*distance - earth*earth)) +
-                Math.sqrt(Math.max(0, edge*edge + 256*256 - earth*earth));
-        if (Math.abs(y) > reach + 256) return;
+                Math.sqrt(Math.max(0, edge*edge + halfWidth*halfWidth - earth*earth));
+        if (Math.abs(y) > reach + halfWidth) return;
 
         try (var state = new OffscreenGlState()) {
             if (uploaded != scale) {
@@ -86,7 +88,7 @@ final class CubismRingView {
             pass.set(0);
             mesh.bind();
             try {
-                if (Math.hypot(Math.hypot(eye.x,eye.z)-radius,y)<16384
+                if (Math.hypot(Math.hypot(eye.x-.5,eye.z-.5)-radius,Math.max(0,Math.abs(y)-halfWidth))<16384
                         && main.fbo==state.drawFramebuffer() && state.coversTarget(w,h)) {
                     state.plainSampler(0);
                     int depth=HorizonSurfaceDepth.capture(state,w,h,program,() -> mesh.draw(view,projection,program));
@@ -113,40 +115,61 @@ final class CubismRingView {
     private static final int STEEL = 0x04445865, SHELL = 0x04929f9f, LAMP = 0x0540adb4;
     private static final int PAD = 0x0d3d4d53, GALLERY = 0x0e637981, CROWN = 0x0f6b797d;
     private static final int PLATING = 0x08333e49, TRIM = 0x08a76337;
+    private static final int END = 0x11576b72, WRECK = 0x12576b72;
 
     private static void build(BufferBuilder b, PlanetScale scale) {
         double r = EarthHalo.radius(scale), w = EarthHalo.WIDTH * .5;
-        double deck = EarthHalo.deckY(scale) - scale.earthCenterY();
+        double face = r-.5, back = r+12.5, lip = r-16.5;
+        double sectorAngle = Math.PI * 2 / EarthHalo.SECTORS;
+        // Keep the inward chord error below a tenth of a block on smaller planets.
+        double maxArc = Math.min(384,Math.sqrt(.8*r))/r;
         for (int i=0; i<EarthHalo.SECTORS; ++i) {
-            double angle = i * (Math.PI * 2 / EarthHalo.SECTORS);
+            double angle = i * sectorAngle;
             double half = EarthHalo.halfArc(i);
-            int count = (int)Math.ceil(half * 2 * r / 384);
+            int count = (int)Math.ceil(half * 2 / maxArc);
             for (int step=0; step<count; ++step) {
                 double a = angle - half + step * 2 * half / count;
                 double z = angle - half + (step+1) * 2 * half / count;
                 double ax = Math.cos(a), az = Math.sin(a), bx = Math.cos(z), bz = Math.sin(z);
                 int surface = i==0 ? MAIN : AUX;
-                strip(b,ax,az,bx,bz,r-w,deck+1,r+w,deck+1,surface);
-                strip(b,ax,az,bx,bz,r-w,deck-12,r+w,deck-12,surface+0x05000000);
+                strip(b,ax,az,bx,bz,face,-w,face,w,surface);
+                strip(b,ax,az,bx,bz,back,-w,back,w,surface+0x05000000);
                 for (int side=-1; side<=1; side+=2) {
-                    double outer=r+side*w, inner=outer-side*12;
-                    strip(b,ax,az,bx,bz,outer,deck-12,outer,deck+17,EDGE);
-                    strip(b,ax,az,bx,bz,inner,deck+1,inner,deck+17,EDGE);
-                    strip(b,ax,az,bx,bz,outer,deck+17,inner,deck+17,EDGE);
+                    double outer=side*w, inner=side*(w-12);
+                    strip(b,ax,az,bx,bz,back,outer,lip,outer,EDGE);
+                    strip(b,ax,az,bx,bz,face,inner,lip,inner,EDGE);
+                    strip(b,ax,az,bx,bz,lip,outer,lip,inner,EDGE);
                 }
             }
-        }
-        for (int i=0; i<EarthHalo.SECTORS; ++i) {
-            double x=EarthHalo.centerX(scale,i), z=EarthHalo.centerZ(scale,i);
-            if (i==0) citadel(b,x+.5,deck,z+.5);
+            for(int side=-1;side<=1;side+=2) {
+                double x=Math.cos(angle+side*half),z=Math.sin(angle+side*half);
+                cap(b,x,z,face,back,-w,w);
+                cap(b,x,z,lip,face,-w,-w+12);
+                cap(b,x,z,lip,face,w-12,w);
+            }
+            // The shader retains sparse pieces of wreckage in the open gap.
+            double gap=sectorAngle-half-EarthHalo.halfArc((i+1)%EarthHalo.SECTORS);
+            int samples=(int)Math.ceil(gap/maxArc);
+            for(int step=0;step<samples;step++) {
+                double a=angle+half+gap*step/samples, end=angle+half+gap*(step+1)/samples;
+                strip(b,Math.cos(a),Math.sin(a),Math.cos(end),Math.sin(end),r+.5,-w,r+.5,w,WRECK);
+            }
+            var station=new Station(b,EarthHalo.centerX(scale,i)/r,EarthHalo.centerZ(scale,i)/r,r);
+            if (i==0) citadel(station,.5,0,.5);
             else {
-                octagon(b,x+.5,z+.5,0,20,deck-40,deck-12,STEEL);
-                if (HaloWorks.ruined(i)) ruin(b,x+.5,deck,z+.5,i);
+                octagon(station,.5,.5,0,20,-40,-12,STEEL);
+                if (HaloWorks.ruined(i)) ruin(station,.5,0,.5,i);
             }
             for (var p : HaloWorks.parts(i))
-                cuboid(b,x+p.x0(),x+p.x1()+1,z+p.z0(),z+p.z1()+1,
-                        deck+p.h0(),deck+p.h1()+1,material(p.skin()));
+                cuboid(station,p.x0(),p.x1()+1,p.z0(),p.z1()+1,p.h0(),p.h1()+1,material(p.skin()));
         }
+    }
+
+    private static void cap(BufferBuilder b,double ax,double az,double inner,double outer,double lo,double hi) {
+        point(b,ax*inner,lo,az*inner,END);
+        point(b,ax*outer,lo,az*outer,END);
+        point(b,ax*outer,hi,az*outer,END);
+        point(b,ax*inner,hi,az*inner,END);
     }
 
     private static void strip(BufferBuilder b, double ax,double az,double bx,double bz,
@@ -176,7 +199,7 @@ final class CubismRingView {
         };
     }
 
-    private static void ruin(BufferBuilder b,double x,double y,double z,int sector) {
+    private static void ruin(Station b,double x,double y,double z,int sector) {
         // Truncate each facet on the same break plane as the 3D blocks. The
         // axial well and the tower mouths remain open from above.
         for (int face=0;face<8;face++) {
@@ -200,17 +223,17 @@ final class CubismRingView {
         }
     }
 
-    private static void citadel(BufferBuilder b, double x, double y, double z) {
+    private static void citadel(Station b, double x, double y, double z) {
         octagon(b,x,z,0,23,y-76,y,STEEL);
         octagon(b,x,z,0,28,y,y+193,SHELL);
         octagon(b,x,z,0,42,y+193,y+205,CROWN);
         for (int side=-1;side<=1;side+=2) {
             // The twin masts have marker lights every ten blocks.
             for(int k=214;k<=244;k+=10) {
-                box(b,x,z+side*13,2,2,y+k-9,y+k,PLATING);
-                box(b,x,z+side*13,2,2,y+k,y+k+1,LAMP);
+                box(b,x,z+side*32,2,2,y+k-9,y+k,PLATING);
+                box(b,x,z+side*32,2,2,y+k,y+k+1,LAMP);
             }
-            octagon(b,x+side*124,z,0,22,y,y+(side<0?81:113),STEEL);
+            octagon(b,x+side*124,z,0,22,y,y+113,STEEL);
             octagon(b,x,z+side*124,0,22,y,y+113,STEEL);
         }
         for (int axis=0;axis<2;axis++) for (int side=-1;side<=1;side+=2) {
@@ -247,7 +270,7 @@ final class CubismRingView {
 
     private static final double[] U={1,.4,-.4,-1,-1,-.4,.4,1}, V={.4,1,1,.4,-.4,-1,-1,-.4};
 
-    private static void octagon(BufferBuilder b,double x,double z,int inner,int outer,double lo,double hi,int color) {
+    private static void octagon(Station b,double x,double z,int inner,int outer,double lo,double hi,int color) {
         double[] u=U,v=V;
         for(int i=0;i<8;i++){
             int j=(i+1)&7;
@@ -265,11 +288,11 @@ final class CubismRingView {
         }
     }
 
-    private static void box(BufferBuilder b,double x,double z,int w,int d,double bottom,double top,int color) {
+    private static void box(Station b,double x,double z,int w,int d,double bottom,double top,int color) {
         cuboid(b,x-w,x+w,z-d,z+d,bottom,top,color);
     }
 
-    private static void cuboid(BufferBuilder b,double x0,double x1,double z0,double z1,
+    private static void cuboid(Station b,double x0,double x1,double z0,double z1,
                                double bottom,double top,int color) {
         for (int side=0;side<2;side++) {
             double a=side==0?x0:x1,c=side==0?z0:z1,h=side==0?bottom:top;
@@ -282,7 +305,16 @@ final class CubismRingView {
         }
     }
 
+    /** The local station has polar X, inward height and tangential Z. The
+     * half-block offsets map inclusive HaloWorks cells to the same world faces. */
+    private record Station(BufferBuilder buffer,double ax,double az,double radius) {}
+
+    private static void point(Station s,double dx,double h,double dz,int color) {
+        double r=s.radius+.5-h, tangent=dz-.5;
+        point(s.buffer,s.ax*r-s.az*tangent,dx,s.az*r+s.ax*tangent,color);
+    }
+
     private static void point(BufferBuilder b, double x,double y,double z,int color) {
-        b.vertex((float)x,(float)y,(float)z).color(color);
+        b.vertex((float)(x+.5),(float)y,(float)(z+.5)).color(color);
     }
 }

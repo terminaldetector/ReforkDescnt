@@ -10,13 +10,22 @@ uniform sampler2D HorizonDepth;
 uniform int SurfacePass;
 out vec4 fragColor;
 
+uint haloHash(int x, int z, int salt) {
+    uint k = uint(x) * 0x5bd1e995u + uint(z) * 0x9e3779b9u + uint(salt) * 0x45d9f3bu;
+    k ^= k >> 16u;
+    k *= 0x7feb352du;
+    return k ^ (k >> 15u);
+}
+
 // Same 64 x 128 damage cells, surviving trusses and angular chart as EarthHalo.intact.
 bool breached(int u, int v, int sector) {
     if (abs(u) <= 36 || float(abs(u)) >= Dimensions.z - 12.0 || (v & 127) < 12 || (u & 63) < 6) return false;
-    uint k = uint(u >> 6) * 0x5bd1e995u + uint(v >> 7) * 0x9e3779b9u + uint(sector) * 0x45d9f3bu;
-    k ^= k >> 16u;
-    k *= 0x7feb352du;
-    return int((k ^ (k >> 15u)) & 15u) < (sector == 0 ? 2 : 10);
+    return int(haloHash(u >> 6, v >> 7, sector) & 15u) < (sector == 0 ? 2 : 10);
+}
+
+// Local station frame: across the belt, up toward Earth, along the tangent.
+vec3 stationVector(vec3 world, vec2 axis, vec2 tangent) {
+    return vec3(world.y, -dot(world.xz,axis), dot(world.xz,tangent));
 }
 
 // Details below one pixel dissolve into their parent plate rather than
@@ -43,7 +52,7 @@ float octagon(vec2 p) {
 
 // Project the standing spindle and docks onto the apron. The shadow shifts
 // along the sun's path; contact darkening remains under the concourses.
-float apronShade(vec2 q,float direct) {
+float apronShade(vec2 q,float direct,vec3 sun) {
     vec2 a=abs(q);
     float r=octagon(q);
     vec2 dock=vec2(max(a.x,a.y)-124.0,min(a.x,a.y));
@@ -52,8 +61,8 @@ float apronShade(vec2 q,float direct) {
     gallery=min(gallery,dock.y);
     float shade=(.51+.49*smoothstep(0.0,21.0,base))*
                 (.70+.30*smoothstep(6.0,21.0,gallery));
-    if (EarthSun.y<=.035 || direct<=.01) return shade;
-    vec2 ray=EarthSun.xz/max(.12,EarthSun.y);
+    if (sun.y<=.035 || direct<=.01) return shade;
+    vec2 ray=sun.xz/max(.12,sun.y);
     vec2 shift=q+ray*64.0;
     float above=min(abs(octagon(shift)-147.0),
                     min(abs(shift.x),abs(shift.y))+max(0.0,max(abs(shift.x),abs(shift.y))-176.0));
@@ -67,7 +76,7 @@ float apronShade(vec2 q,float direct) {
 
 // Machined octagonal apron. Copper expansion joints follow the physical
 // square plates, with the cardinal lanes continuing under the four piers.
-vec3 apron(vec2 q,int sector,float aa,float fine,float direct,inout vec3 glow) {
+vec3 apron(vec2 q,int sector,float aa,float fine,float direct,vec3 sun,inout vec3 glow) {
     vec2 a=abs(q);
     float edge=max(a.x,a.y),lane=min(a.x,a.y),r=octagon(q);
     float tile=noiseCell(q/vec2(32.0,16.0));
@@ -82,7 +91,7 @@ vec3 apron(vec2 q,int sector,float aa,float fine,float direct,inout vec3 glow) {
         c=mix(c,vec3(.12,.19,.21),band(lane,8.0,aa));
         glow+=vec3(.11,.64,.64)*band(lane-6.0,1.25,aa)*fine;
         glow+=vec3(.95,.49,.12)*band(moat,1.7,aa)*band(seam(edge,16.0),4.0,aa)*fine;
-        c*=apronShade(q,direct);
+        c*=apronShade(q,direct,sun);
     }
     c=mix(c,vec3(.47,.53,.52),band(joint,2.0,aa));
     c=mix(c,vec3(.075,.13,.16),smoothstep(176.0,180.0,edge));
@@ -118,12 +127,12 @@ vec3 beltPlate(vec2 uv,vec3 base,float aa,float fine,float detail,inout vec3 glo
     return c;
 }
 
-vec3 station(vec3 p,vec3 n,int kind,vec3 body,float aa,float fine,inout vec3 glow) {
+vec3 station(vec3 p,vec3 n,int sector,int kind,vec3 body,float aa,float fine,inout vec3 glow) {
     if (kind==5) {
         glow+=vec3(.27,.72,.71);
         return body*.65;
     }
-    vec2 local=abs(p.xz-vec2(Dimensions.y+.5,.5));
+    vec2 local=abs(p.xz-.5);
     float u=max(local.x,local.y),v=min(local.x,local.y);
     float along=abs(n.x)>abs(n.z) ? p.z : p.x;
     float face=abs(n.y);
@@ -131,7 +140,7 @@ vec3 station(vec3 p,vec3 n,int kind,vec3 body,float aa,float fine,inout vec3 glo
         // Luminous glass over recessed machinery; the station's west wing
         // has warm optical cells, broken remnants on the other arcs stay cold.
         float joint=band(seam(along,8.0),.8,aa)*fine;
-        if (p.x>0.0 && p.x<Dimensions.y-55.0 && u<192.0 && v<28.0) {
+        if (sector==0 && p.x< -55.0 && u<192.0 && v<28.0) {
             float core=band(p.y-102.5,4.0,2.0);
             glow+=mix(vec3(.64,.12,.035),vec3(1.0,.57,.18),core)*(1.0-.65*joint);
         } else glow+=vec3(.05,.20,.25)*(1.0-joint);
@@ -183,6 +192,36 @@ vec3 station(vec3 p,vec3 n,int kind,vec3 body,float aa,float fine,inout vec3 glo
     return body;
 }
 
+// One intersection with the tilted scrap plate in a 64 x 64 world tile.
+// The strip between two arc ends is only a sampling domain. Empty pixels
+// never write depth, even when viewed from the outside of the belt.
+int wreck(ivec2 tile, vec2 uv, vec2 tangent, vec2 radial, float radius,
+          inout vec3 point, inout vec3 normal, inout float range) {
+    uint k=haloHash(tile.x,tile.y,17);
+    if ((k&3u)!=0u) discard;
+    vec2 q=uv-vec2(tile)*64.0-32.5;
+    vec3 ray=eyeRay/range;
+    vec2 rate=vec2(ray.y,dot(ray.xz,tangent));
+    bool turn=(k&4u)!=0u;
+    if (turn) { q=q.yx; rate=rate.yx; }
+    float slope=(k&8u)==0u ? 1.0/3.0 : -1.0/3.0;
+    float h=float((k>>6u)&63u)-32.0 + slope*q.x;
+    float speed=-dot(ray.xz,radial)-slope*rate.x;
+    if (abs(speed)<.025) discard;
+    float travel=(h-(Dimensions.y+.5-radius))/speed;
+    q+=travel*rate;
+    ivec2 index=ivec2(floor(q+.5));
+    if (range+travel<=0.0 || abs(index.x)>11+int((k>>12u)&7u) ||
+            abs(index.y)>3+int((k>>16u)&7u)) discard;
+    bool rib=abs(index.y)<=1;
+    if (!rib && ((index.x+index.y+int(k&7u))&7)==0) discard;
+    point+=ray*travel;
+    range+=travel;
+    vec3 along=turn ? vec3(tangent.x,0.0,tangent.y) : vec3(0,1,0);
+    normal=-sign(speed)*normalize(vec3(-radial.x,0.0,-radial.y)-slope*along);
+    return !rib ? 1 : index.x==0 ? 3 : 2;
+}
+
 void main() {
     vec3 point = EarthEye + eyeRay;
     float distance2 = max(dot(eyeRay, eyeRay), 0.0001);
@@ -204,40 +243,56 @@ void main() {
     int kind=int(material.a*255.0+.5);
     bool deck=kind==1 || kind==2 || kind==6 || kind==7;
     bool bottom=kind==6 || kind==7;
-    bool hub=false, wall=false;
-    vec2 uv=vec2(0.0),offset=vec2(0.0);
-    int sector=0;
-    if (deck || kind==3) {
-        if (deck && (bottom ? EarthEye.y>=-12.0 : EarthEye.y<=1.0)) discard;
-        vec2 cell=floor(point.xz);
-        // Four cardinal arcs. Match EarthHalo's integer axes even at the
-        // largest radius, without trigonometric drift across a truss seam.
-        sector=abs(point.x)>=abs(point.z) ? (point.x>=0.0?0:2) : (point.z>=0.0?1:3);
-        vec2 axis=sector==0 ? vec2(1,0) : sector==1 ? vec2(0,1) : sector==2 ? vec2(-1,0) : vec2(0,-1);
-        offset=point.xz-round(axis*Dimensions.y)-.5;
-        hub=max(abs(offset.x),abs(offset.y))<=192.5;
-        uv=vec2(length(point.xz)-Dimensions.y,dot(point.xz,vec2(-axis.y,axis.x)));
-        int u=int(length(cell))-int(Dimensions.y);
-        int v=int(floor(dot(cell,vec2(-axis.y,axis.x))));
-        if (kind==3) {
-            if (point.y>1.0 && point.y<14.0 && (v&63)>=5) discard;
-        } else if (!hub && footprint<96.0 && breached(u,v,sector)) {
-            // Trace to the first inner wall of this torn bay. At grazing angles
-            // a thirteen-block section of girder is visible through the opening.
-            vec2 slope = vec2(dot(eyeRay.xz,normalize(point.xz)),dot(eyeRay.xz,vec2(-axis.y,axis.x)))
-                         / max(abs(eyeRay.y),.00001);
-            vec2 spanUV = vec2(64.0,128.0);
-            vec2 opening = mod(uv,spanUV);
-            vec2 toWall = mix(opening-vec2(6.0,12.0),spanUV-opening,step(vec2(0.0),slope));
-            vec2 travel = max(toWall,vec2(0.0))/max(abs(slope),vec2(.00001));
-            float depth = min(travel.x,travel.y);
-            if (depth > 13.0) discard;
-            range += depth*range/max(abs(eyeRay.y),.00001);
-            vec2 side = travel.x < travel.y ? normalize(point.xz) : vec2(-axis.y,axis.x);
-            normal = vec3(side.x,0.0,side.y) * -sign(dot(eyeRay.xz,side));
+    // Four +/-39 degree arcs. The generator addresses integer block origins;
+    // the smooth cylinder and its texture chart run through block centres.
+    vec3 cell=floor(point);
+    int sector=cell.x>cell.z && cell.x>=-cell.z ? 0 : cell.z>=cell.x && cell.z> -cell.x ? 1 :
+               cell.x<cell.z && cell.x<=-cell.z ? 2 : 3;
+    vec2 axis=sector==0 ? vec2(1,0) : sector==1 ? vec2(0,1) : sector==2 ? vec2(-1,0) : vec2(0,-1);
+    vec2 tangent=vec2(-axis.y,axis.x);
+    int u=int(cell.y), v=int(dot(cell.xz,tangent));
+    bool hub=max(abs(u),abs(v))<=192;
+    vec2 relative=point.xz-.5;
+    vec2 uv=vec2(point.y,dot(relative,tangent)+.5);
+    float radius=length(relative);
+    vec2 radial=relative/radius;
+    float height=Dimensions.y+.5-radius;
+    bool wall=false;
+    int scrap=0;
+    if (deck) {
+        // Facing depends on the local radial direction, including on the far
+        // side of the cylinder when the eye is above or below its 1000-block rim.
+        float incidence=dot(eyeRay.xz,radial);
+        if (bottom ? incidence>=0.0 : incidence<=0.0) discard;
+        normal=vec3(radial.x,0.0,radial.y)*(bottom ? 1.0 : -1.0);
+        if (!hub && footprint<96.0 && breached(u,v,sector)) {
+            // Follow the ray to a bay wall. Test its actual radial depth against
+            // both skins of the 13-block deck, even at grazing angles.
+            vec3 ray=eyeRay/range;
+            vec2 rate=vec2(ray.y,dot(ray.xz,tangent));
+            vec2 origin=vec2(u>>6,v>>7)*vec2(64.0,128.0);
+            vec2 lo=origin+vec2(6.0,12.0), hi=origin+vec2(64.0,128.0);
+            lo.x=max(lo.x,u<0 ? 13.0-Dimensions.z : 37.0);
+            hi.x=min(hi.x,u<0 ? -36.0 : Dimensions.z-12.0);
+            vec2 travel=abs(mix(lo,hi,step(vec2(0.0),rate))-uv)/max(abs(rate),vec2(.00001));
+            float advance=min(travel.x,travel.y);
+            vec2 hit=relative+ray.xz*advance;
+            float hitRadius=length(hit);
+            float depth=(hitRadius-radius)*(bottom ? -1.0 : 1.0);
+            if (depth<0.0 || depth>13.0 || dot(hit,axis)<.77714596*hitRadius) discard;
+            range+=advance;
+            point+=ray*advance;
+            height=Dimensions.y+.5-hitRadius;
+            normal=travel.x<travel.y ? vec3(0.0,-sign(rate.x),0.0) :
+                   -sign(rate.y)*vec3(tangent.x,0.0,tangent.y);
             wall=true;
-            point+=eyeRay*depth/max(abs(eyeRay.y),.00001);
         }
+    } else if (kind==3) {
+        int h=int(Dimensions.y)-int(length(cell.xz));
+        if (h>0 && h<14 && (v&63)>=5) discard;
+    } else if (kind==18) {
+        if (footprint>=48.0) discard;
+        scrap=wreck(ivec2(u>>6,v>>6),uv,tangent,radial,radius,point,normal,range);
     }
     // Skip all material work in the private depth pass and on hidden faces.
     if (SurfacePass==1) {
@@ -256,16 +311,24 @@ void main() {
     float detail=1.0-smoothstep(8.0,65.0,footprint);
     vec3 glow=vec3(0.0),body=material.rgb;
     if (wall) {
-        body=mix(vec3(.11,.18,.19),vec3(.52,.27,.11),band(abs(point.y+5.5)-4.5,.9,aa));
+        body=mix(vec3(.11,.18,.19),vec3(.52,.27,.11),band(abs(height+5.5)-4.5,.9,aa));
     } else if (deck) {
         if (bottom) body*=.46;
-        else if (hub) body=apron(offset,sector,aa,fine,lit,glow);
+        else if (hub) body=apron(uv-.5,sector,aa,fine,lit,stationVector(EarthSun,axis,tangent),glow);
         else body=beltPlate(uv,body,aa,fine,detail,glow);
     } else if (kind==3) {
-        if (point.y>15.98) glow+=vec3(.09,.68,.62)*band(seam(uv.y,64.0),1.7,aa)*detail;
-        if (point.y>13.9 && point.y<15.0) body=vec3(.63,.38,.11);
+        if (height>15.98) glow+=vec3(.09,.68,.62)*band(seam(uv.y,64.0),1.7,aa)*detail;
+        if (height>13.9 && height<15.0) body=vec3(.63,.38,.11);
+    } else if (kind==17) {
+        float flange=band(abs(height+5.5)-4.5,.9,aa);
+        body*=.42+.58*band(seam(uv.x,16.0),1.8,aa);
+        body=mix(body,vec3(.57,.31,.14),flange);
+    } else if (kind==18) {
+        if (scrap==1) body=vec3(.16,.34,.30);
+        if (scrap==3) glow=vec3(.13,.52,.52);
     } else {
-        body=station(point,normal,kind,body,aa,fine,glow);
+        vec3 local=vec3(uv.x,Dimensions.y+.5-dot(relative,axis),uv.y);
+        body=station(local,stationVector(normal,axis,tangent),sector,kind,body,aa,fine,glow);
     }
     // Cool reflected light from the planet, warm sunlit facets and a fine
     // steel highlight. Leave lamps readable during orbital night.

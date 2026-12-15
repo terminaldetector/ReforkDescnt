@@ -25,7 +25,7 @@ import java.util.UUID;
 /** One fixed, destructible equatorial harbour. Sampling is local, independent of cube order. */
 public final class HaloCitadel {
     private HaloCitadel() {}
-    private static final int CORE = CitadelOptics.AXIS, LENS = -62;
+    private static final int CORE = CitadelOptics.AXIS, LENS = CitadelOptics.LENS;
     private static final UUID STATION = UUID.fromString("6c26c036-e946-4da2-8710-8629f78dca11");
     private static final Vec3d WEST = new Vec3d(-1,0,0);
     private static final Block SHELL = Blocks.DEEPSLATE_TILES, FRAME = Blocks.POLISHED_ANDESITE,
@@ -55,18 +55,18 @@ public final class HaloCitadel {
         if (x < -176 || x > 176 || z < -176 || z > 176 || y < -76 || y > 244) return null;
         int ax = Math.abs(x), az = Math.abs(z);
         int u = Math.max(ax,az), v = Math.min(ax,az), r = span(ax,az);
-        if (x == LENS && y == CORE && z == 0)
+        if (x == 0 && y == LENS && z == 0)
             return ModWorldBlocks.SHIP_LASER.getDefaultState().with(Properties.FACING, Direction.WEST);
         var block = material(x,y,z,u,v,r);
-        if (block == Blocks.LADDER) return block.getDefaultState().with(Properties.HORIZONTAL_FACING, Direction.WEST);
+        if (block == Blocks.LADDER) return block.getDefaultState().with(Properties.HORIZONTAL_FACING, Direction.NORTH);
         return block == null ? null : block.getDefaultState();
     }
 
     private static Block material(int x, int y, int z, int u, int v, int r) {
-        // One continuous lift well with a ladder on the east wall, open landings on every deck.
+        // Radial service shaft with a ladder attached to its tangent wall.
         if (y >= -62 && y <= 193 && x >= 6 && x <= 12 && Math.abs(z) <= 3) {
-            if (x == 12) return (y & 15) == 0 ? LIGHT : FRAME;
-            if (x == 11 && z == 0) return Blocks.LADDER;
+            if (z == 3 || x == 12) return (y & 15) == 0 ? LIGHT : FRAME;
+            if (x == 11 && z == 2) return Blocks.LADDER;
             return Blocks.AIR;
         }
 
@@ -80,16 +80,15 @@ public final class HaloCitadel {
             return null;
         }
 
-        // The reactor bus crosses the hull and forms a physical, interruptible link to the lens.
-        if (x <= 0 && x >= LENS && Math.abs(y-CORE)<=7 && Math.abs(z)<=7) {
-            int tube = span(Math.abs(y-CORE),Math.abs(z));
-            if (tube == 0) return x == 0 ? ModWorldBlocks.UNSTABLE_REACTOR : bus(x);
-            if (x < -14 && x > LENS && tube <= 4) {
-                if (tube == 4) return x%6==0 ? LIGHT : SHELL;
-                if (x%8 == 0 && (y==CORE || z==0)) return FRAME;
-                return tube == 1 ? GLASS : Blocks.AIR;
+        // The world transform maps local +Y to -X. Keep the reactor, conduit,
+        // crown and lens on that one radius, clear of the offset lift.
+        if (y >= CORE && y <= LENS) {
+            if (r == 0) return y == CORE ? ModWorldBlocks.UNSTABLE_REACTOR : bus(y-CORE);
+            if (r <= 4) {
+                if (r == 4) return y%6==0 ? LIGHT : SHELL;
+                if (y%8 == 0 && (x == 0 || z == 0)) return FRAME;
+                return r == 1 ? GLASS : Blocks.AIR;
             }
-            if (x < -32 && x > LENS && (-x)%8 <= 1 && tube <= 7) return tube==7 ? STRIPE : FRAME;
         }
         if (y <= 192 && r <= 28) return tower(y,u,v,r,28);
 
@@ -101,14 +100,14 @@ public final class HaloCitadel {
                 if (r<=3) return y==197 ? LIGHT : SHELL;
                 return Blocks.AIR;
             }
-            if (Math.abs(Math.abs(z)-13)<=2 && Math.abs(x)<=2 && y>204)
+            if (Math.abs(Math.abs(z)-32)<=2 && Math.abs(x)<=2 && y>204)
                 return y%10==4 ? LIGHT : FRAME;
             return null;
         }
 
-        // Four docking towers. The lower west dock leaves the main beam clear.
+        // Four matching docking towers.
         int dock = span(Math.abs(u-124),v);
-        int roof = x < -90 ? 80 : 112;
+        int roof = 112;
         if (dock <= 22 && y<=roof) {
             if (y < roof && Math.abs(u-124)<=2 && Math.abs(v-10)<=2 && y>0) return Blocks.AIR;
             if ((y&15)==0) {
@@ -176,8 +175,8 @@ public final class HaloCitadel {
         return Blocks.AIR;
     }
 
-    private static Block bus(int x) {
-        return x==-15 ? ModWorldBlocks.SHIP_CONTROL_CORE : x%8==0 ? LIGHT : STRIPE;
+    private static Block bus(int height) {
+        return height==15 ? ModWorldBlocks.SHIP_CONTROL_CORE : height%8==0 ? LIGHT : STRIPE;
     }
 
     private static final PersistentState.Type<Systems> SYSTEMS =
@@ -206,7 +205,7 @@ public final class HaloCitadel {
     }
 
     public static BlockPos core(PlanetScale scale) {
-        return new BlockPos(EarthHalo.radius(scale), EarthHalo.deckY(scale)+CORE, 0);
+        return EarthHalo.worldPos(scale,0,0,CORE,0);
     }
 
     public static boolean isNode(ServerWorld world, BlockPos pos) {
@@ -232,9 +231,9 @@ public final class HaloCitadel {
     }
 
     private static boolean powered(WorldAccess access, BlockPos core) {
-        for (int x=LENS; x<0; x++) {
-            var actual=access.readIfLoaded(core.add(x,0,0)).orElse(null);
-            if (actual==null || !actual.equals(sample(x,CORE,0))) return false;
+        for (int h=LENS; h>CORE; h--) {
+            var actual=access.readIfLoaded(core.add(CORE-h,0,0)).orElse(null);
+            if (actual==null || !actual.equals(sample(0,h,0))) return false;
         }
         return true;
     }
@@ -273,7 +272,7 @@ public final class HaloCitadel {
                 announce(world,core,"breach",(int)((left+19)/20));
             }
         }
-        if (s.laser.tickFixed(world, STATION, now, center.add(LENS-.65,0,0), WEST,
+        if (s.laser.tickFixed(world, STATION, now, center.add(CORE-LENS-.65,0,0), WEST,
                 () -> online && powered(access, core))) s.markDirty();
     }
 }

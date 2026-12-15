@@ -16,11 +16,13 @@ class CitadelPierTest {
         assertEquals(Part.BENCH,sample(BERTH-12,DECK+1,14));
         assertEquals(Part.SMITH,sample(BERTH-12,DECK+1,17));
         for (var scale:PlanetScale.values()) {
-            int x=EarthHalo.radius(scale), y=EarthHalo.deckY(scale);
             for(int side:new int[]{-1,1}) {
-                assertTrue(EarthHalo.reserve(scale,x+side*BERTH,y+DECK,0));
-                assertTrue(EarthHalo.reserve(scale,x,y+DECK,side*BERTH));
-                assertTrue(-scale.depth(x+side*BERTH,y+DECK,0)>2000);
+                var north=EarthHalo.worldPos(scale,0,0,DECK,side*BERTH);
+                var high=EarthHalo.worldPos(scale,0,side*BERTH,DECK,0);
+                for(var port: java.util.List.of(north,high)) {
+                    assertTrue(EarthHalo.reserve(scale,port.getX(),port.getY(),port.getZ()));
+                    assertTrue(-scale.depth(port.getX(),port.getY(),port.getZ())>2000);
+                }
             }
         }
     }
@@ -28,7 +30,7 @@ class CitadelPierTest {
     @Test void everyPhysicalPartSurvivesInterpolation() {
         for(int u=START;u<=END;u++)for(int h=DECK-18;h<=DECK+28;h++)for(int v=0;v<=HALF;v++) {
             if (sample(u,h,v)==Part.OPEN) continue;
-            for (int x=u&~3;x<=u+3;x+=4) for(int y=h&~7;y<=h+7;y+=8) for(int z=v&~3;z<=v+3;z+=4)
+            for (int x=u&~7;x<=u+7;x+=8) for(int y=h&~3;y<=h+3;y+=4) for(int z=v&~7;z<=v+7;z+=8)
                 assertTrue(reserve(x,y,z));
         }
     }

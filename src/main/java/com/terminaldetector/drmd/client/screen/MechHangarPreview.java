@@ -57,7 +57,7 @@ final class MechHangarPreview {
         Map<BlockPos, List<HybridMesh.Face>> surfaces() {
             var faces = new HashMap<BlockPos, List<HybridMesh.Face>>();
             partial.forEach((pos, data) ->
-                    faces.put(pos, new HybridMesh(HybridTerrain.snapshot(this, pos, data)).faces()));
+                    faces.put(pos, new HybridMesh(HybridTerrain.snapshot(this, pos, data)).bodyFaces()));
             return faces;
         }
 
