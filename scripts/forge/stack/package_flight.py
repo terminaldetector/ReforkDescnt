@@ -1,7 +1,7 @@
-"""Offline Sol 68 NeoForge pack. Reuse verified upstream jars and preserve the bundled profile.
+"""Offline Sol 69 NeoForge pack. Reuse verified upstream jars and preserve the bundled profile.
 
-python3 scripts/forge/stack/package_flight.py Sol67.zip drmd-*.68.jar evidence-directory
-The evidence directory supplies Sol68-checks.md and Sol68-*.png and receives the ZIP.
+python3 scripts/forge/stack/package_flight.py Sol68.zip drmd-*.69.jar evidence-directory
+The evidence directory supplies Sol69-checks.md and Sol69-*.png and receives the ZIP.
 Requires JDK 21. Never copies a live user's configuration, database or saves.
 """
 from hashlib import sha256
@@ -30,7 +30,7 @@ def sums(files):
 
 
 def package(base, mod, report):
-    target = report / 'Ungravity-Sol68-NeoForge-1.21.1-Cubism-DH-Offline.zip'
+    target = report / 'Ungravity-Sol69-NeoForge-1.21.1-Cubism-DH-Offline.zip'
     if target.resolve() in (base.resolve(), mod.resolve()):
         raise ValueError('Input would be overwritten')
     with ZipFile(base) as z:
@@ -39,11 +39,13 @@ def package(base, mod, report):
         if sha256(files[name]).hexdigest() != expected:
             raise ValueError('Wrong upstream binary ' + name)
     with ZipFile(mod) as jar:
-        if jar.testzip() or b'neoforge.68' not in jar.read('META-INF/MANIFEST.MF'):
-            raise ValueError('Expected the Sol 68 NeoForge build')
+        if jar.testzip() or b'neoforge.69' not in jar.read('META-INF/MANIFEST.MF'):
+            raise ValueError('Expected the Sol 69 NeoForge build')
         mixins = json.loads(jar.read('drmd.mixins.json'))
         for hook in ('CubicDhFlowMixin', 'NativeCubeOrderMixin', 'NativeCubeSendMixin',
-                     'client.CubicDhLevelStartupMixin', 'client.CubicDhTerrainPassMixin'):
+                     'client.CubicDhLevelStartupMixin', 'client.CubicDhTerrainPassMixin',
+                     'CubicDhGenerationQueueMixin', 'client.CubicDhCoverageMixin',
+                     'client.CubicDhRetrievalQueueMixin'):
             if hook not in mixins['mixins'] + mixins['client']:
                 raise ValueError(hook)
             jar.getinfo((mixins['package'] + '.' + hook).replace('.', '/') + '.class')
@@ -58,11 +60,11 @@ def package(base, mod, report):
     with TemporaryDirectory() as tmp:
         subprocess.run(['javac', '-proc:none', '--release', '21', '-encoding', 'UTF-8', '-d', tmp, source], check=True)
         files['flight/FlightProfile.class'] = (Path(tmp) / 'FlightProfile.class').read_bytes()
-    for sol in (66, 67, 68):
+    for sol in (66, 67, 68, 69):
         note = Path(f'SOL{sol}_OPEN_POOL.md')
         files[note.name] = note.read_bytes()
-    files['checks/Sol68-checks.md'] = (report / 'Sol68-checks.md').read_bytes()
-    for shot in sorted(report.glob('Sol68-*.png')):
+    files['checks/Sol69-checks.md'] = (report / 'Sol69-checks.md').read_bytes()
+    for shot in sorted(report.glob('Sol69-*.png')):
         files['screenshots/' + shot.name] = shot.read_bytes()
     files['SHA256SUMS.txt'] = sums(files)
     with ZipFile(target, 'w', compression=ZIP_DEFLATED) as pack:
@@ -73,7 +75,7 @@ def package(base, mod, report):
             if pack.read(name) != expected:
                 raise ValueError(name)
     digest = sums({p.name: p.read_bytes() for p in [target, mod]})
-    (report / 'Sol68-SHA256.txt').write_bytes(digest)
+    (report / 'Sol69-SHA256.txt').write_bytes(digest)
     print(digest.decode(), end='')
 
 

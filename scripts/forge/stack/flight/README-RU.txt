@@ -1,4 +1,4 @@
-Ungravity Sol 68 · полёт и дальний рельеф
+Ungravity Sol 69 · полёт и дальний рельеф
 Minecraft Java 1.21.1 · NeoForge 21.1.219 · Java 21
 
 Установка с нуля
@@ -12,6 +12,13 @@ Minecraft Java 1.21.1 · NeoForge 21.1.219 · Java 21
 4. Включите полёт клавишей H. Команда /drmdcoast покажет координаты станции.
    Для проверки в творческом режиме используйте /drmdcoast view 1000 и 5000.
    Для перемещения по подсказке нужны права на /tp.
+
+Обновление с Sol 68 NeoForge
+
+Закройте игру и замените только JAR Ungravity в mods. Сохраните папку
+config и базу DistantHorizons.sqlite каждого мира. В старой базе могут
+быть полезные участки рельефа даже при отсутствии крупных уровней DH.
+Повторно запускать Stream.cmd для этого исправления не требуется.
 
 Обновление с Sol 66–67 NeoForge
 
@@ -51,11 +58,11 @@ Minecraft Java 1.21.1 · NeoForge 21.1.219 · Java 21
 
 Состав
 
-Ungravity Sol 68 со встроенным обзором Cubism
+Ungravity Sol 69 со встроенным обзором Cubism
 Better Cubic Chunks 0.1.1+mc1.21.1
 Distant Horizons 3.3.4+cubic.1
 Create 6.0.10
 
-Изменения и ограничения — SOL68_OPEN_POOL.md и checks/Sol68-checks.md.
+Изменения и ограничения — SOL69_OPEN_POOL.md и checks/Sol69-checks.md.
 Сохранены заметки предыдущих обновлений. Архив для личной установки.
 Сохраняйте лицензии авторов модов.

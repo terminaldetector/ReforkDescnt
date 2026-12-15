@@ -4,16 +4,36 @@ Usage: python3 scripts/forge/dh_coverage.py latest.log [<closed save>/data/Dista
 Use -Ddrmd.horizonProbe=true and -Ddrmd.cubicDhStats=true for a short capture.
 The database is optional. Its bounds describe stored sections, not visible distances.
 """
+from dataclasses import dataclass, field
 from pathlib import Path
 import re
 import sqlite3
 import sys
 
 
+@dataclass
+class Visit:
+    eye: str
+    samples: int = 0
+    hits: list[int] = field(default_factory=lambda: [0, 0, 0])
+    losses: list[int] = field(default_factory=lambda: [0, 0, 0])
+
+    def add(self, thresholds):
+        self.samples += 1
+        for index, pixels in enumerate(thresholds):
+            if pixels:
+                self.hits[index] += 1
+            elif self.hits[index]:
+                self.losses[index] += 1
+
+
 def report_log(path):
     sample = re.compile(r'\[HyRender DH] eye=\(([^)]+)\) pixels=(\d+)/(\d+) forwardMax=(-?\d+)m '
                         r'>=1km=(\d+) >=5km=(\d+) >=10km=(\d+)')
     points = {}
+    # A single decaying frame on arrival used to look identical to persistent
+    # geometry. Count hits and losses before moving to a new camera location.
+    visits = []
     last = None
     with path.open(encoding='utf8', errors='replace') as stream:
         for line in stream:
@@ -25,6 +45,9 @@ def report_log(path):
                 place[0] += 1
                 for i, v in enumerate(values, 1):
                     place[i] = max(place[i], v)
+                if not visits or visits[-1].eye != m[1]:
+                    visits.append(Visit(m[1]))
+                visits[-1].add(values[-3:])
     print(last or 'No BCC handoff counters recorded')
     if not points:
         print('No DH depth samples. Coverage unknown.')
@@ -33,6 +56,10 @@ def report_log(path):
     print('eye  samples  occupied  total  max_m  >=1km  >=5km  >=10km')
     for eye, values in points.items():
         print(eye, *values)
+    print('Consecutive visits. Hits/samples and empty samples after first hit, per threshold.')
+    print('eye  >=1km  >=5km  >=10km  empty_after_hit_1km  5km  10km')
+    for visit in visits:
+        print(visit.eye, *(f'{n}/{visit.samples}' for n in visit.hits), *visit.losses)
 
 
 def report_db(path):
