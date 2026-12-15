@@ -52,6 +52,13 @@ def package(base, jar, evidence):
                 raise ValueError('Missing flyover ordering for ' + landmark)
         mod.getinfo('META-INF/LICENSE-Stormcell')
     files['mods/' + jar.name] = jar.read_bytes()
+    # The second DH fade pass replaces high-altitude landmark pixels with
+    # terrain after they have already been composited through the cloud layer.
+    dh = 'config/DistantHorizons.toml'
+    quality = b'[client.advanced.graphics.quality]'
+    if files[dh].count(quality) != 1 or b'vanillaFadeMode' in files[dh]:
+        raise ValueError('Unexpected DH profile layout')
+    files[dh] = files[dh].replace(quality, quality + b'\n    vanillaFadeMode = "NONE"')
     props = files['config/drmd.properties'].rstrip()
     files['config/drmd.properties'] = props + b'\naltitudeClouds=true\n'
     files['README-RU.txt'] = (HERE / 'flight' / 'README-CITY-RU.txt').read_text().replace('\n','\r\n').encode('utf-8-sig')

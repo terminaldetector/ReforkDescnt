@@ -42,12 +42,12 @@ const by=id=>document.getElementById(id),bar=document.querySelector('input'),box
 const variants=[
  ['screenshots/Sol73-03-before.png','screenshots/Sol73-07-weather.png','Сравните контур облаков над шпилем. В новой версии видимая толщина облака меняется плавно, когда луч проходит у края объёма.'],
  ['screenshots/Sol73-04-night-before.png','screenshots/Sol73-08-night.png','Слева над промышленной зоной видна тёплая засветка. Справа заметен холодный свет проспекта. Его яркость зависит от положения облаков и времени суток.'],
- ['screenshots/Sol73-09-above-before.png','screenshots/Sol73-11-above.png','После подъёма над фронтом сравните видимость Меридиана и береговой станции. В Sol 73.3 оба дальних объекта оставались поверх облаков. В новой версии учитывается их глубина.']
+ ['screenshots/Sol73-09-above-before.png','screenshots/Sol73-11-above.png','После подъёма над фронтом сравните видимость Меридиана и береговой станции. В Sol 73.3 оба дальних объекта оставались поверх облаков. В новой версии учитывается их глубина. Для правой стороны отключено двойное смешивание DH.']
 ];
 function setTime(n){
  const [old,fresh,note]=variants[n];
  by('previous').textContent=n===2?'Sol 73.3':'Sol 73.1';
- by('coord').textContent=n===2?'Подъём до Y 768　·　вид вниз':'Старт　·　X 1008,5　Y 198　Z 516,5';
+ by('coord').textContent=n===2?'Y 744–768　·　вид вниз':'Старт　·　X 1008,5　Y 198　Z 516,5';
  by('old').alt=n===2?'Sol 73.3 до исправления порядка слоёв':'Sol 73.1 с угловатой нижней кромкой';
  by('above').setAttribute('aria-pressed',String(n===2));
  by('old').src=old;by('fresh').src=fresh;by('note').textContent=note;
