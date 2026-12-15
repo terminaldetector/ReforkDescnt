@@ -63,7 +63,6 @@ public final class RegionalCloudRenderer {
         });
         ClientTickEvents.END_CLIENT_TICK.register(RegionalCloudRenderer::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> release());
-        WorldRenderEvents.AFTER_ENTITIES.register(RegionalCloudRenderer::draw);
     }
 
     private static void release() {
@@ -138,7 +137,7 @@ public final class RegionalCloudRenderer {
         painted = true;
     }
 
-    private static void draw(WorldRenderContext ctx) {
+    static void draw(WorldRenderContext ctx) {
         var world = ctx.world();
         if (!active(world) || source != world || DescentClientState.lostEarth() || DescentClientState.isVoidEnding()
                 || Ps1SkyBackground.protectedView(ctx.camera(), false)) return;

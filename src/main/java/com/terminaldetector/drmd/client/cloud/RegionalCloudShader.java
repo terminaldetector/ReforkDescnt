@@ -1,6 +1,8 @@
 package com.terminaldetector.drmd.client.cloud;
 
 import com.terminaldetector.drmd.client.planet.DhTerrainCoverage;
+import com.terminaldetector.drmd.client.planet.PlanetClientState;
+import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.client.planet.DhAirPerspective;
 import com.terminaldetector.drmd.client.render.OffscreenGlState;
 import com.terminaldetector.drmd.forge.client.rendering.v1.CoreShaderRegistrationCallback;
@@ -40,15 +42,21 @@ public final class RegionalCloudShader {
         if (dh && depth == null && !DhTerrainCoverage.skipped(client.world)) return;
         var target = program.getUniform("DhTarget");
         var city = program.getUniform("City");
+        var coast = program.getUniform("Coast");
         var offset = program.getUniform("EyeOffset");
         var anchorUp = program.getUniform("PlanetAnchor");
-        if (target == null || city == null || offset == null || anchorUp == null
+        if (target == null || city == null || coast == null || offset == null || anchorUp == null
                 || program.getUniform("CloudDepth") == null) return;
         DhAirPerspective.setCloudDepth(program, depth != null);
         offset.set((float)(eye.x-anchor.x), (float)(eye.y-anchor.y), (float)(eye.z-anchor.z));
         anchorUp.set((float)anchor.x, (float)(anchor.y-earthCentre), (float)anchor.z);
         city.set((float)(anchor.x - TechCity.CENTER_X), (float)(anchor.y - TechCity.DECK_Y),
                 (float)(anchor.z - TechCity.CENTER_Z), (float)glow);
+        var station = PlanetClientState.INSTANCE.coastStation();
+        if (!DescentConfig.cubismFarView || sky) coast.set(0f,0f,0f,-1f);
+        else if (station == null) coast.set(0f,0f,0f,0f);
+        else coast.set((float)(anchor.x - station.getX() - .5), (float)(anchor.y - station.getY() - .5),
+                (float)(anchor.z - station.getZ() - .5), 1f);
         buffer.bind();
         if (depth == null) {
             target.set(0f, 0f, -1f);

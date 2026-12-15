@@ -4,6 +4,8 @@ uniform vec3 DhTarget;
 uniform vec3 CloudDepth;
 uniform mat4 ProjMat;
 uniform vec4 City;
+uniform vec4 Coast;
+flat in vec2 landmarkZ;
 in vec2 front;
 in vec4 light;
 in vec3 district;
@@ -47,9 +49,37 @@ vec3 reflectedCity(vec2 xz) {
 
 // Native blocks use the game's projection, not the DH near/far pair.
 // The vertex shader retains the original clip W past the native far plane.
+bool crosses(vec3 eye, vec3 ray, float radius) {
+    float along = max(0., -dot(eye,ray));
+    vec3 gap = eye + ray*along;
+    return dot(gap,gap) < radius*radius;
+}
+
 float nativeDepth(float forward) {
     if (ProjMat[2][3] != -1. || ProjMat[3][2] >= 0.) return 1.;
     float ndc = ProjMat[3][2] / max(.05,forward) - ProjMat[2][2];
+    // The late city and coastal meshes reserve depth bins beyond the native
+    // view range for self-occlusion. Match meridian.vsh and cubism_station.vsh
+    // on rays hitting those bounds. DH itself always uses real distances.
+    if (Coast.w >= 0. && ProjMat[2][2] < -1.) {
+        float farPlane = ProjMat[3][2] / (ProjMat[2][2] + 1.);
+        float start = .375*farPlane;
+        if (forward > start) {
+            vec3 eye = City.xyz + EyeOffset;
+            vec3 direction = normalize(district - eye);
+            bool city = crosses(eye,direction,256.);
+            bool dish = Coast.w > 0. && crosses(Coast.xyz+EyeOffset,direction,190.);
+            if (city || dish) {
+                bool firstCity = city && (!dish || landmarkZ.x <= landmarkZ.y);
+                float centre = firstCity ? landmarkZ.x : landmarkZ.y;
+                float radius = firstCity ? 256. : 190.;
+                float t = clamp((forward-max(start,centre-radius))/(2.*radius),0.,1.);
+                float band = -ProjMat[3][2]*(1./start-1./farPlane);
+                ndc = 1. - band*(1.-t);
+                if (!firstCity && t<1.) ndc -= .00000024;
+            }
+        }
+    }
     return clamp(1. + (ndc - 1.) / CloudDepth.z, 0., 1.);
 }
 

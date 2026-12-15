@@ -5,6 +5,8 @@ in vec4 Color;
 uniform mat4 ModelViewMat;
 uniform mat4 ProjMat;
 uniform vec4 City;
+uniform vec4 Coast;
+flat out vec2 landmarkZ;
 uniform vec3 PlanetAnchor;
 uniform vec3 EyeOffset;
 out vec2 front;
@@ -39,4 +41,6 @@ void main() {
     vec4 clip = ProjMat * ModelViewMat * vec4(p, 1.);
     gl_Position = vec4(clip.xy, clip.w, clip.w);
     district = p + City.xyz;
+    landmarkZ = vec2((ProjMat * ModelViewMat * vec4(-City.xyz, 1.)).w,
+                     (ProjMat * ModelViewMat * vec4(-Coast.xyz, 1.)).w);
 }
