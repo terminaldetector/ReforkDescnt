@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.client.config;
 
 import com.terminaldetector.drmd.client.hud.FlightPalette;
+import com.terminaldetector.drmd.client.config.DescentConfig.VoxelMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -51,7 +52,7 @@ class DescentConfigSaveTest {
 	}
 
 	@Test
-	void directVoxelsAreOptInAndLimitsSurviveReload() throws Exception {
+	void voxelModeRespectsLegacyProfilesAndLimitsSurviveReload() throws Exception {
 		Path config = folder.resolve("drmd.properties");
 		Path previous = folder.resolve("previous.properties");
 		DescentConfig.save(previous);
@@ -59,23 +60,44 @@ class DescentConfigSaveTest {
 			Files.writeString(config, "hybridRender=false\nvoxelDirect=true\nvoxelDirectRange=200\n"
 					+ "voxelPageBudget=0\nvoxelCachePages=65536\n");
 			DescentConfig.reload(config);
-			assertVoxels(true, 96, 1, 4096);
+			assertVoxels(VoxelMode.ALL, 96, 1, 4096);
 			assertFalse(DescentConfig.hybridRender);
 			DescentConfig.voxelDirectRange = 35;
 			DescentConfig.voxelPageBudget = 42;
 			DescentConfig.voxelCachePages = 720;
 			DescentConfig.save(config);
 			DescentConfig.reload(folder.resolve("missing.properties"));
-			assertVoxels(false, 32, 64, 1024);
+			assertVoxels(VoxelMode.AUTO, 32, 64, 1024);
 			DescentConfig.reload(config);
-			assertVoxels(true, 35, 42, 720);
+			assertVoxels(VoxelMode.ALL, 35, 42, 720);
 
 			Files.writeString(config, "voxelDirectRange=-1\nvoxelPageBudget=997\nvoxelCachePages=0\n");
 			DescentConfig.reload(config);
-			assertVoxels(false, 8, 256, 64);
+			assertVoxels(VoxelMode.AUTO, 8, 256, 64);
 			Files.writeString(config, "voxelDirect=unknown\nvoxelDirectRange=NaN\nvoxelPageBudget=2.2\nvoxelCachePages=\n");
 			DescentConfig.reload(config);
-			assertVoxels(false, 32, 64, 1024);
+			assertVoxels(VoxelMode.POLYGONS, 32, 64, 1024);
+		} finally {
+			DescentConfig.reload(previous);
+		}
+	}
+
+	@Test
+	void manualAutoAndPolygonModesRoundTripIndependentOfInspection() throws Exception {
+		Path config = folder.resolve("drmd.properties");
+		Path previous = folder.resolve("previous.properties");
+		DescentConfig.save(previous);
+		try {
+			Files.writeString(config, "voxelDirect=false\ncutView=RELIEF\nvoxelDirectRange=24\n");
+			DescentConfig.reload(config);
+			assertEquals(VoxelMode.POLYGONS, DescentConfig.voxelMode);
+			for (var next : new VoxelMode[] {VoxelMode.AUTO, VoxelMode.ALL, VoxelMode.POLYGONS}) {
+				DescentConfig.voxelMode = DescentConfig.voxelMode.next();
+				DescentConfig.save(config);
+				DescentConfig.reload(config);
+				assertVoxels(next, 24, 64, 1024);
+				assertEquals(DescentConfig.CutView.RELIEF, DescentConfig.cutView);
+			}
 		} finally {
 			DescentConfig.reload(previous);
 		}
@@ -109,8 +131,8 @@ class DescentConfigSaveTest {
         }
     }
 
-	private static void assertVoxels(boolean enabled, int range, int uploads, int pages) {
-		assertEquals(enabled, DescentConfig.voxelDirect);
+	private static void assertVoxels(VoxelMode mode, int range, int uploads, int pages) {
+		assertEquals(mode, DescentConfig.voxelMode);
 		assertEquals(range, DescentConfig.voxelDirectRange);
 		assertEquals(uploads, DescentConfig.voxelPageBudget);
 		assertEquals(pages, DescentConfig.voxelCachePages);

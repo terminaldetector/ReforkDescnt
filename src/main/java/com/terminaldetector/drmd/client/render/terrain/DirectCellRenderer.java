@@ -4,6 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.client.compat.OptiFineBridge;
 import com.terminaldetector.drmd.client.config.DescentConfig;
+import com.terminaldetector.drmd.client.config.DescentConfig.VoxelMode;
 import com.terminaldetector.drmd.client.portal.OffscreenWorldView;
 import com.terminaldetector.drmd.client.presentation.PresentationProfile;
 import com.terminaldetector.drmd.entity.ModBlockEntities;
@@ -15,31 +16,53 @@ import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import com.terminaldetector.drmd.world.geometry.ForgeTerrainData;
 import com.terminaldetector.drmd.world.geometry.HybridOwnership;
 import com.terminaldetector.drmd.world.geometry.HybridTerrain;
+import com.terminaldetector.drmd.world.geometry.SurfaceMaterials;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
+import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.render.block.entity.BlockEntityRenderer;
 import net.minecraft.client.render.block.entity.BlockEntityRendererFactory;
 import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.registry.Registries;
+import net.minecraft.registry.tag.TagKey;
 import net.minecraftforge.client.event.EntityRenderersEvent;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.TagsUpdatedEvent;
 import org.joml.Matrix4fc;
+
+import java.util.HashSet;
+import java.util.Set;
 
 /** A cell has one owner for the entire lifetime of a chunk mesh. Only the BER switches by distance. */
 final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity> {
     private final CellView view = new CellView();
-    private static volatile boolean enabled;
-    private static boolean registered;
+    private static volatile VoxelMode active = VoxelMode.POLYGONS;
+    private static boolean registered, hybrid;
+    private static MaterialTags tags;
     private static int direct, fallback;
     private static boolean atlasFailed, fallbackReported, directFrame;
 
     private DirectCellRenderer(BlockEntityRendererFactory.Context context) {}
 
     static void register() {
+        if (registered) return;
+        hybrid = DescentConfig.hybridRender;
+        // Even external renderers compile the polygon surface from the synced sculptable tag.
+        MinecraftForge.EVENT_BUS.addListener((TagsUpdatedEvent event) -> {
+            if (event.getUpdateCause() != TagsUpdatedEvent.UpdateCause.CLIENT_PACKET_RECEIVED) return;
+            var client = MinecraftClient.getInstance();
+            client.execute(() -> refreshMaterials(client));
+        });
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
+            tags = null;
+            if (registered) reset();
+        }));
         var mods = PlatformLoader.getInstance();
-        if (registered || mods.isModLoaded("iris") || mods.isModLoaded("oculus")) return;
+        if (mods.isModLoaded("iris") || mods.isModLoaded("oculus")) return;
         registered = true;
         ForgeClient.onModEvent(EntityRenderersEvent.RegisterRenderers.class,
                 event -> event.registerBlockEntityRenderer(ModBlockEntities.CARVED, DirectCellRenderer::new));
@@ -47,32 +70,59 @@ final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity>
         WorldRenderEvents.START.register(ctx -> {
             if (OffscreenWorldView.busy()) return;
             direct = fallback = 0;
-            directFrame = enabled && !atlasFailed && CellLayer.ready() && DescentConfig.hybridRender
-                    && DescentConfig.presentationProfile == PresentationProfile.HYBRID_NATIVE
+            directFrame = active != VoxelMode.POLYGONS && !atlasFailed && CellLayer.ready()
                     && !OptiFineBridge.mode().ownsTargets();
             if (directFrame) CellLayer.ATLAS.beginFrame(DescentConfig.voxelCachePages, DescentConfig.voxelPageBudget);
         });
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(DirectCellRenderer::reset));
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> reset());
-        enabled = DescentConfig.voxelDirect && CutInspection.directAllowed();
+        active = effectiveMode();
     }
 
-    /** Ownership changes only on the client thread at a settings boundary.
+    /** Compare membership, not the mutable registry wrappers which survive /reload. */
+    private record MaterialTags(Set<Block> sculptable, Set<Block> direct) {
+        private static Set<Block> members(TagKey<Block> tag) {
+            var members = new HashSet<Block>();
+            for (var entry : Registries.BLOCK.iterateEntries(tag)) members.add(entry.value());
+            return Set.copyOf(members);
+        }
+    }
+
+    private static void refreshMaterials(MinecraftClient client) {
+        MaterialTags previous = tags;
+        tags = new MaterialTags(MaterialTags.members(SurfaceMaterials.SCULPTABLE),
+                MaterialTags.members(SurfaceMaterials.DIRECT_VOXEL));
+        if (client.world == null) return;
+        if (previous == null || !tags.sculptable.equals(previous.sculptable)
+                || active == VoxelMode.AUTO && !tags.direct.equals(previous.direct)) {
+            // Discard old chunk batches and BER lists together when their owners change.
+            client.worldRenderer.reload();
+        }
+    }
+
+    private static VoxelMode effectiveMode() {
+        return registered && DescentConfig.hybridRender && CutInspection.directAllowed()
+                && DescentConfig.presentationProfile == PresentationProfile.HYBRID_NATIVE
+                ? DescentConfig.voxelMode : VoxelMode.POLYGONS;
+    }
+
+    /** Publish the effective mode to workers when applying graphics preferences.
      * Reload discards the old compiled sections (including their BER lists).
      * Range and atlas budgets never invalidate the chunk mesh. */
     static void applyPreference(MinecraftClient client) {
         boolean changed = CutInspection.applyMode(client);
-        boolean active = registered && DescentConfig.voxelDirect && CutInspection.directAllowed();
-        if (!changed && enabled == active) return;
-        enabled = active;
+        VoxelMode next = effectiveMode();
+        if (!changed && active == next && hybrid == DescentConfig.hybridRender) return;
+        active = next;
+        hybrid = DescentConfig.hybridRender;
         if (registered) reset();
         if (client != null && client.world != null) client.worldRenderer.reload();
     }
 
     static net.minecraft.text.Text status() {
         if (!CutInspection.directAllowed()) return net.minecraft.text.Text.translatable("options.drmd.voxel_direct.cuts");
-        if (!registered) return net.minecraft.text.Text.translatable("options.drmd.voxel_direct.external");
-        if (!enabled) return net.minecraft.text.Text.translatable("options.drmd.voxel_direct.mesh");
+        if (DescentConfig.voxelMode == VoxelMode.POLYGONS) return net.minecraft.text.Text.translatable("options.drmd.voxel_direct.mesh");
+        if (!registered || OptiFineBridge.mode().ownsTargets()) return net.minecraft.text.Text.translatable("options.drmd.voxel_direct.external");
+        if (active == VoxelMode.POLYGONS) return net.minecraft.text.Text.translatable("options.drmd.voxel_direct.native");
         return net.minecraft.text.Text.translatable("options.drmd.voxel_direct.stats",
                 direct, fallback, CellLayer.ATLAS.size(), DescentConfig.voxelCachePages,
                 CellLayer.ATLAS.uploads(), DescentConfig.voxelPageBudget);
@@ -86,9 +136,10 @@ final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity>
 
     // Called from both chunk workers and the render thread. Never consult the camera or page table here.
     static boolean owns(HybridTerrain.Data data, BlockState state) {
-        return enabled && data != null && data.rigid() && data.mask() != 0 && data.mask() != MicroGrid.FULL
+        VoxelMode mode = active;
+        return mode != VoxelMode.POLYGONS && data != null && data.rigid() && data.mask() != 0 && data.mask() != MicroGrid.FULL
                 && CarvedBlock.rigidMaterial(data.source()) && data.heat() == 0 && data.bores().isEmpty()
-                && state.getFluidState().isEmpty();
+                && state.getFluidState().isEmpty() && (mode == VoxelMode.ALL || SurfaceMaterials.directVoxel(data.source()));
     }
 
     private static boolean ordinaryView(Matrix4fc pose) {

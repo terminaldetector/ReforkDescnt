@@ -109,7 +109,7 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         }
 
         if (data.mask() == 0) return BURIED;
-        var snapshot = HybridTerrain.snapshot(world, pos, data);
+        var snapshot = HybridTerrain.renderSnapshot(world, pos, data, client.world);
         var patch = TerrainPatches.lookup(snapshot);
         if (patch.faces().isEmpty()) return BURIED;
         if (state.getBlock() instanceof CarvedBlock && data.mask() != MicroGrid.FULL

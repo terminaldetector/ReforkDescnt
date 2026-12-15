@@ -28,7 +28,7 @@ public final class CarvedWaterRendering {
         int colour = IClientFluidTypeExtensions.of(fluid).getTintColor(fluid, world, pos);
         int light = WorldRenderer.getLightmapCoordinates(world, pos);
         float r = ((colour >>> 16) & 255) / 255f, g = ((colour >>> 8) & 255) / 255f, b = (colour & 255) / 255f;
-        var volume = MicroWaterVolume.of(HybridTerrain.snapshot(world, pos, data));
+        var volume = MicroWaterVolume.of(HybridTerrain.renderSnapshot(world, pos, data, net.minecraft.client.MinecraftClient.getInstance().world));
         for (var face : volume.faces(fluid.getHeight(world, pos), new AdjacentWater(world, pos))) {
             int dir = face.direction();
             float shade = dir == 1 ? 1 : dir == 0 ? .5f : dir < 4 ? .8f : .6f;
@@ -78,7 +78,7 @@ public final class CarvedWaterRendering {
                 if (state.getBlock() instanceof CarvedBlock) {
                     var data = ForgeTerrainData.at(world, pos);
                     if (data == null) return false;
-                    clipped[index] = MicroWaterVolume.of(HybridTerrain.snapshot(world, pos, data));
+                    clipped[index] = MicroWaterVolume.of(HybridTerrain.renderSnapshot(world, pos, data, net.minecraft.client.MinecraftClient.getInstance().world));
                 }
                 heights[index] = fluid.getHeight(world, pos);
             }

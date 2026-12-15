@@ -147,7 +147,8 @@ public class DescentSettingsScreen extends Screen {
         y=addRow(y,toggle(left,y,"options.drmd.hybrid_render",DescentConfig.hybridRender,v->{
             DescentConfig.hybridRender=v;DescentConfig.save();refreshStockHorizonButton();
             refreshCubismButton();
-            if (client!=null && client.world!=null) client.worldRenderer.reload();
+            HybridTerrainModel.applyVoxelPreference(client);
+            refreshDirect();
         }),physicsButton);
         y = addRow(y, ButtonWidget.builder(cutLabel(), button -> {
             DescentConfig.cutView = switch (DescentConfig.cutView) {
@@ -161,12 +162,13 @@ public class DescentSettingsScreen extends Screen {
             refreshDirect();
         }).tooltip(Tooltip.of(Text.translatable("options.drmd.cuts.tip")))
                 .dimensions(left, y, panelWidth, 20).build(), null);
-        direct = toggle(left, y, "options.drmd.voxel_direct", DescentConfig.voxelDirect, enabled -> {
-            DescentConfig.voxelDirect = enabled;
+        direct = ButtonWidget.builder(voxelLabel(), button -> {
+            DescentConfig.voxelMode = DescentConfig.voxelMode.next();
             HybridTerrainModel.applyVoxelPreference(client);
             DescentConfig.save();
+            button.setMessage(voxelLabel());
             refreshDirect();
-        });
+        }).dimensions(left, y, 150, 20).build();
         refreshDirect();
         y = addRow(y, direct,
                 voxelLimit("options.drmd.voxel_range", () -> DescentConfig.voxelDirectRange,
@@ -189,6 +191,8 @@ public class DescentSettingsScreen extends Screen {
         y=addRow(y,
                 ButtonWidget.builder(presentationLabel(),b->{
                     DescentConfig.presentationProfile=DescentConfig.presentationProfile.next();DescentConfig.save();b.setMessage(presentationLabel());
+                    HybridTerrainModel.applyVoxelPreference(client);
+                    refreshDirect();
                 }).dimensions(left,y,150,20).tooltip(net.minecraft.client.gui.tooltip.Tooltip.of(Text.translatable("options.drmd.presentation.tip"))).build(),
                 ButtonWidget.builder(presentationSizeLabel(),b->{
                     DescentConfig.ps1SceneHeight=new com.terminaldetector.drmd.client.presentation.PresentationOptions(DescentConfig.presentationProfile,DescentConfig.ps1SceneHeight).nextHeight();
@@ -444,6 +448,11 @@ public class DescentSettingsScreen extends Screen {
             case GHOST -> mayInspect() ? "ghost" : "locked";
         };
         return Text.translatable("options.drmd.cuts", Text.translatable("options.drmd.cuts." + key));
+    }
+
+    private Text voxelLabel() {
+        String mode = DescentConfig.voxelMode.name().toLowerCase(java.util.Locale.ROOT);
+        return Text.translatable("options.drmd.voxel_direct", Text.translatable("options.drmd.voxel_direct." + mode));
     }
 
     private void refreshDirect() {

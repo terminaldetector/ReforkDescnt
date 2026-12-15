@@ -33,8 +33,29 @@ public final class DescentConfig {
     private static final VoxelLimit DEBRIS_RANGE = new VoxelLimit("microDebrisRange", 16, 4, 32);
     public static volatile int microDebrisBudget = DEBRIS_BUDGET.initial();
     public static volatile int microDebrisRange = DEBRIS_RANGE.initial();
-    /** Ownership changes on applying the preference in the settings screen. */
-    public static volatile boolean voxelDirect = false;
+    /** Existing explicit on/off choices keep their meaning. New profiles defer to the material tag. */
+    public enum VoxelMode {
+        POLYGONS("false"), AUTO("auto"), ALL("true");
+
+        private final String stored;
+
+        VoxelMode(String stored) { this.stored = stored; }
+
+        static VoxelMode read(Properties props) {
+            String value = props.getProperty("voxelDirect", "auto").trim();
+            for (var mode : values()) if (value.equalsIgnoreCase(mode.stored)) return mode;
+            return POLYGONS;
+        }
+
+        public VoxelMode next() {
+            return switch (this) {
+                case POLYGONS -> AUTO;
+                case AUTO -> ALL;
+                case ALL -> POLYGONS;
+            };
+        }
+    }
+    public static volatile VoxelMode voxelMode = VoxelMode.AUTO;
     public enum CutView {
         MATERIAL, RELIEF, GHOST;
 
@@ -259,7 +280,7 @@ public final class DescentConfig {
 		}
 		props.setProperty("hybridRender",Boolean.toString(hybridRender));
         props.setProperty("dynamicLights",Boolean.toString(dynamicLights));
-		props.setProperty("voxelDirect", Boolean.toString(voxelDirect));
+		props.setProperty("voxelDirect", voxelMode.stored);
 		props.setProperty("cutView", cutView.name());
 		VOXEL_RANGE.write(props, voxelDirectRange);
 		VOXEL_UPLOADS.write(props, voxelPageBudget);
@@ -332,7 +353,7 @@ public final class DescentConfig {
 	}
 
 	private static void readVoxelOptions(Properties props) {
-		voxelDirect = bool(props, "voxelDirect", false);
+		voxelMode = VoxelMode.read(props);
 		cutView = CutView.read(props);
 		voxelDirectRange = VOXEL_RANGE.read(props);
 		voxelPageBudget = VOXEL_UPLOADS.read(props);

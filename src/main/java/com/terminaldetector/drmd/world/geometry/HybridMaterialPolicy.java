@@ -9,16 +9,35 @@ public record HybridMaterialPolicy(Mask mask, boolean smooth, boolean anchor,
 
     /** Relative displacement of the shared surface vertices within the collider grid. */
     public enum Relief {
-        SOFT(1.16), DENSE(1.0), HARD(.70), CANOPY(1.16);
+        SOFT(1.16), DENSE(1.0), HARD(.70), CANOPY(1.16),
+        LOAM(1.16, .15625), ROCK(1.0, .109375), DENSE_ROCK(.70, .078125);
 
         private final double smoothing;
 
-        Relief(double smoothing) {
+        private final double depth;
+
+        Relief(double smoothing) { this(smoothing, 0); }
+
+        Relief(double smoothing, double depth) {
+            this.depth = depth;
             this.smoothing = smoothing;
         }
 
         public double smoothing() {
             return smoothing;
+        }
+
+        public double depth() { return depth; }
+        public boolean sculptable() { return depth > 0; }
+
+        public static Relief forHardness(float hardness, boolean sculptable) {
+            Relief base = forHardness(hardness);
+            if (!sculptable || !Float.isFinite(hardness) || hardness < 0) return base;
+            return switch (base) {
+                case SOFT -> LOAM;
+                case HARD -> DENSE_ROCK;
+                default -> ROCK;
+            };
         }
 
         public static Relief forHardness(float hardness) {

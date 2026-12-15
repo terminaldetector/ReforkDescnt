@@ -81,9 +81,14 @@ public final class WorldChisel {
         var side = hit.getSide();
         var n = new Vec3(side.getOffsetX(),side.getOffsetY(),side.getOffsetZ());
         var ray = new Vec3(direction.x,direction.y,direction.z);
-        if (!(n.dot(ray) < 0) || !Double.isFinite(ray.lengthSquared())) return false;
-        long bit;
-        if (target.rigid()) {
+        // The dominant Minecraft axis of a sloping polygon can be orthogonal
+        // to an incoming ray. A local polygon hit already passed its true
+        // front-face test and identifies the exact surviving quarter.
+        long bit = BoundedHybridShape.pickedCell(hit);
+        if (!Double.isFinite(ray.lengthSquared()) || (bit==0 && !(n.dot(ray)<0))) return false;
+        if (bit!=0) {
+            if ((bit & target.mask())==0 || target.rigid()) return false;
+        } else if (target.rigid()) {
             bit = HullChisel.select(new Vec3(p.x,p.y,p.z),n,ray,target.mask());
         } else {
             var data = target.owner() == null ? new HybridTerrain.Data(target.source(),MicroGrid.FULL,true)

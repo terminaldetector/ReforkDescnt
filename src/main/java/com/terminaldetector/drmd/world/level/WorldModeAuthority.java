@@ -25,6 +25,7 @@ public final class WorldModeAuthority {
     private WorldModeAuthority() {}
 
     public static boolean isVanilla(BlockView view) {
+        if (view instanceof net.minecraft.world.chunk.WorldChunk column) view = column.getWorld();
         if (view instanceof ServerWorld serverWorld) {
             return matchesVanilla(serverWorld) || matchesVanilla(serverWorld.getServer().getOverworld());
         }

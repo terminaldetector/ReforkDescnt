@@ -7,7 +7,9 @@ import com.terminaldetector.drmd.world.micro.MicroGrid;
 import com.terminaldetector.drmd.forge.command.v2.CommandRegistrationCallback;
 import com.terminaldetector.drmd.hyrender.core.EditRequest;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
+import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import net.minecraft.command.argument.Vec3ArgumentType;
 import net.minecraft.block.Block;
 import net.minecraft.command.argument.BlockPosArgumentType;
 import net.minecraft.registry.Registries;
@@ -40,6 +42,18 @@ public final class HybridTerrainCommands {
                         }
                     }))));
             }
+            var sculpt = literal("sculpt");
+            for (boolean restore : new boolean[]{false, true}) {
+                sculpt.then(literal(restore ? "restore" : "cut")
+                        .then(argument("radius", DoubleArgumentType.doubleArg(SculptBrush.MIN_RADIUS, SculptBrush.MAX_RADIUS))
+                                .executes(ctx -> TerrainSculpt.apply(ctx.getSource(), restore,
+                                        DoubleArgumentType.getDouble(ctx, "radius"), null))
+                                .then(argument("centre", Vec3ArgumentType.vec3(false))
+                                        .executes(ctx -> TerrainSculpt.apply(ctx.getSource(), restore,
+                                                DoubleArgumentType.getDouble(ctx, "radius"),
+                                                Vec3ArgumentType.getVec3(ctx, "centre"))))));
+            }
+            root.then(sculpt);
             // Inclusive X/Y/Z indices in the existing 4³ lattice. Never expose direct BE writes to a client.
             var cut = argument("cell", BlockPosArgumentType.blockPos());
             var tail = argument("z1", IntegerArgumentType.integer(0, 3)).executes(ctx -> {

@@ -103,6 +103,6 @@ final class CutInspection {
             if (b.occludes()) blocks.set(i, new HybridMesh.Block(b.mask(), b.organic(), b.anchor(),
                     false, b.bores(), b.logAxis(), b.relief(), b.rigid(), b.fluid()));
         }
-        return new HybridMesh(new HybridMesh.Neighbourhood(blocks)).faces();
+        return new HybridMesh(new HybridMesh.Neighbourhood(blocks, snapshot.reliefSites())).faces();
     }
 }

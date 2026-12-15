@@ -6,6 +6,7 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.WorldChisel;
+import com.terminaldetector.drmd.world.geometry.TerrainReach;
 import com.terminaldetector.drmd.world.micro.RubbleRecovery;
 import com.terminaldetector.drmd.world.mega.UfoControlSystem;
 import net.minecraft.block.BlockState;
@@ -123,13 +124,17 @@ public final class BodyBlockInteraction {
         Vec3d to=from.add(direction.normalize().multiply(reach));
         // Shape providers may read one neighbour beyond the ray. Never generate/join an unknown volume.
         var region=new Box(from,to).expand(1);var access=com.terminaldetector.drmd.world.access.WorldAccess.of(p.getWorld());
-        for(int x=MathHelper.floor(region.minX)>>4;x<=MathHelper.floor(region.maxX)>>4;x++)
-        for(int y=MathHelper.floor(region.minY)>>4;y<=MathHelper.floor(region.maxY)>>4;y++)
-        for(int z=MathHelper.floor(region.minZ)>>4;z<=MathHelper.floor(region.maxZ)>>4;z++) {
+        boolean overhangs=includeTerrain && !com.terminaldetector.drmd.world.level.WorldModeAuthority.isVanilla(p.getWorld());
+        var checked=overhangs ? region.expand(1) : region;
+        for(int x=MathHelper.floor(checked.minX)>>4;x<=MathHelper.floor(checked.maxX)>>4;x++)
+        for(int y=MathHelper.floor(checked.minY)>>4;y<=MathHelper.floor(checked.maxY)>>4;y++)
+        for(int z=MathHelper.floor(checked.minZ)>>4;z<=MathHelper.floor(checked.maxZ)>>4;z++) {
             var cube=new com.terminaldetector.drmd.d6.D6ChunkPos(x,y,z);
             if(com.terminaldetector.drmd.world.access.CubicAvailability.withinHeight(p.getWorld(),cube)&&!access.isVolumeAvailable(cube))return Sight.MISS;
         }
-        var terrain=p.getWorld().raycast(new RaycastContext(from,to,RaycastContext.ShapeType.COLLIDER,RaycastContext.FluidHandling.NONE,p));
+        var ray=new RaycastContext(from,to,RaycastContext.ShapeType.COLLIDER,RaycastContext.FluidHandling.NONE,p);
+        var terrain=p.getWorld().raycast(ray);
+        if (overhangs) terrain=TerrainReach.nearer(p.getWorld(),ray,terrain);
         double limit=terrain.getType()==HitResult.Type.MISS?1:from.distanceTo(terrain.getPos())/reach;
         Target best=null;
         for(var b:BodySpatialIndex.query(p.getWorld(),region)) {

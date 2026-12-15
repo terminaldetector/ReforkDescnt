@@ -1,4 +1,5 @@
 package com.terminaldetector.drmd.world.geometry;
+import com.terminaldetector.drmd.hyrender.render.QuarterFaces;
 import java.util.BitSet;
 import java.util.List;
 import com.terminaldetector.drmd.world.geometry.HybridMesh.Point;
@@ -65,6 +66,91 @@ public final class HybridCellRaster {
             points[i]=mesh.vertex(bx+(i&1), by+(i>>>2), bz+(i>>>1&1));
         }
     }
+    /**
+     * The movement raster deliberately covers every touched 1/16 box. A ray
+     * through the empty part of such a box must not select or carve it. Keep
+     * only lattice sites on the closed shell, never a triangle list or a
+     * mutable mesh. Planar merged patches have the same quarter boundaries.
+     */
+    static final class Surface {
+        private static final double EPS = 1e-9;
+        private final Point[] sites = new Point[125];
+        private final long[] faces = new long[6];
+        private static int site(int bit, int vertex) {
+            return ((bit >>> 4) + (vertex >>> 2)) * 25
+                    + ((bit >>> 2 & 3) + (vertex >>> 1 & 1)) * 5 + (bit & 3) + (vertex & 1);
+        }
+
+        Surface(HybridMesh mesh) {
+            long cells = mesh.occupancy();
+            for (int d = 0; d < 6; d++) {
+                // Remove shared faces within the block. A neighbour can hide a
+                // face visually but the local solid must close for inside tests.
+                long exposed = QuarterFaces.exposed(cells, 0, d);
+                faces[d] = exposed;
+                for (long bits = exposed; bits != 0; bits &= bits-1) {
+                    int bit = Long.numberOfTrailingZeros(bits);
+                    for (int vertex : QUADS[d]) {
+                        int i = site(bit, vertex);
+                        if (sites[i] == null) sites[i] = mesh.vertex(i%5, i/25, i/5%5);
+                    }
+                }
+            }
+        }
+
+        /** First intersection of a finite segment in block-local coordinates.
+         * A first exit on the extended ray means the origin was in matter,
+         * even when both ends are inside. Only an entry owns an editable bit. */
+        Hit trace(double x, double y, double z, double dx, double dy, double dz) {
+            double length2 = dx*dx + dy*dy + dz*dz;
+            if (!(length2 >= 1e-7) || !Double.isFinite(length2) || !Double.isFinite(x+y+z)) return null;
+            double length = Math.sqrt(length2);
+            dx /= length; dy /= length; dz /= length;
+            double nearest = Double.POSITIVE_INFINITY, nx=0, ny=0, nz=0;
+            boolean inside = false;
+            long owner = 0;
+            for (int d=0; d<6; d++) {
+                int[] quad = QUADS[d];
+                for (long bits=faces[d]; bits!=0; bits&=bits-1) {
+                    int bit = Long.numberOfTrailingZeros(bits);
+                    Point a = sites[site(bit,quad[0])];
+                    double ox=x-a.x(), oy=y-a.y(), oz=z-a.z();
+                    // HyRender emits 0,1,2 and 0,2,3, including warped quads.
+                    for (int i=1; i<=2; i++) {
+                        Point b=sites[site(bit,quad[i])], c=sites[site(bit,quad[i+1])];
+                        double ux=b.x()-a.x(), uy=b.y()-a.y(), uz=b.z()-a.z();
+                        double vx=c.x()-a.x(), vy=c.y()-a.y(), vz=c.z()-a.z();
+                        double px=dy*vz-dz*vy, py=dz*vx-dx*vz, pz=dx*vy-dy*vx;
+                        double det=ux*px+uy*py+uz*pz;
+                        if (Math.abs(det)<1e-14) continue;
+                        double u=(ox*px+oy*py+oz*pz)/det;
+                        if (u < -EPS || u > 1+EPS) continue;
+                        double qx=oy*uz-oz*uy, qy=oz*ux-ox*uz, qz=ox*uy-oy*ux;
+                        double v=(dx*qx+dy*qy+dz*qz)/det;
+                        if (v < -EPS || u+v > 1+EPS) continue;
+                        double t=(vx*qx+vy*qy+vz*qz)/det;
+                        if (t < -EPS || (t<=EPS && det<0)) continue;
+                        if (t>nearest+EPS) continue;
+                        // Prefer the incoming face on a grazing edge. Within
+                        // each orientation ties go to the first occupied bit.
+                        if (t>=nearest-EPS && (!inside || det<0)) continue;
+                        nearest=Math.max(0,t);
+                        inside=det<0;
+                        owner=1L<<bit;
+                        nx=uy*vz-uz*vy; ny=uz*vx-ux*vz; nz=ux*vy-uy*vx;
+                    }
+                }
+            }
+            if (owner==0) return null;
+            if (inside) return new Hit(0,0,-dx,-dy,-dz);
+            if (nearest>length) return null;
+            double norm=Math.sqrt(nx*nx+ny*ny+nz*nz);
+            return new Hit(nearest/length,owner,nx/norm,ny/norm,nz/norm);
+        }
+    }
+
+    record Hit(double fraction, long owner, double nx, double ny, double nz) {}
+
     /**
      * Invert a hit on the collision raster. A curved corner can move across one or
      * more quarter boundaries. Only a cell contributing to the actual touched

@@ -41,9 +41,18 @@ public final class HybridMesh {
         }
         // Each cache lookup hashes 27 descriptors. Air and solid have the
         // same Long.hashCode (0), so combine the two halves without a material branch.
+        boolean sculptable() {
+            return organic && !anchor && logAxis == LogAxis.NONE && mask != 0
+                    && bores.isEmpty() && relief.sculptable();
+        }
+
+        // Shape before subtractive edits. Never use this mask for face
+        // exposure, support, collision occupancy, drops or material edits.
+        boolean hasEnvelope() { return mask == MicroGrid.FULL || sculptable(); }
+
         @Override public int hashCode() {
             int flags = (organic ? 1 : 0) | (anchor ? 2 : 0) | (occludes ? 4 : 0)
-                    | (rigid ? 8 : 0) | (logAxis.ordinal() << 4) | (relief.ordinal() << 6) | (fluid ? 256 : 0);
+                    | (rigid ? 8 : 0) | (logAxis.ordinal() << 4) | (relief.ordinal() << 6) | (fluid ? 512 : 0);
             int h = ((int)mask * 31 + (int)(mask >>> 32)) * 31 + flags;
             return bores.isEmpty() ? h : h * 31 + bores.hashCode();
         }
@@ -51,7 +60,8 @@ public final class HybridMesh {
         public static final Block FLUID = new Block(0,false,false,false,List.of(),LogAxis.NONE,
                 HybridMaterialPolicy.Relief.DENSE,false,true);
     }
-    public record Neighbourhood(List<Block> blocks) {
+    public record Neighbourhood(List<Block> blocks, int reliefSites) {
+        public Neighbourhood(List<Block> blocks) { this(blocks, 0); }
         public Neighbourhood {
             if (blocks.size() != 27) throw new IllegalArgumentException("Expected 3x3x3 blocks");
             blocks = List.copyOf(blocks);
@@ -95,7 +105,7 @@ public final class HybridMesh {
     private final boolean thermal, axisAware, mixedAxes, fracture, shoreline, partialFrame;
     private final boolean smoothLighting;
     private Point[] vertices;
-    private Point[] cornerOffsets;
+    private Point[] cornerOffsets, reliefOffsets;
     private Point[] cornerNormals, junctionNormals;
     private int ridgeCorners, tunnelCorners, convexTips, concaveTips;
     private Hollow[] hollows;
@@ -318,7 +328,7 @@ public final class HybridMesh {
 
     private boolean capped() { return (convexTips|concaveTips)!=0; }
 
-    private static Point interpolate(Point[] corners, double x, double y, double z) {
+    static Point interpolate(Point[] corners, double x, double y, double z) {
         double a = 0, b = 0, c = 0;
         for (int i = 0; i < corners.length; i++) {
             var corner = corners[i];
@@ -334,7 +344,7 @@ public final class HybridMesh {
     boolean unwarpedFullCube() {
         if (self.mask != MicroGrid.FULL || axisAware || thermal || fracture) return false;
         prepareCorners();
-        if (bendCount!=0 || capped()) return false;
+        if (bendCount!=0 || capped() || reliefOffsets!=null) return false;
         for (Point offset : cornerOffsets) if (!offset.equals(ZERO)) return false;
         return true;
     }
@@ -348,6 +358,7 @@ public final class HybridMesh {
         prepareCorners();
         Point gradient = interpolate(cornerNormals, tex.x, tex.y, tex.z);
         if (capped()) gradient=caps(gradient,tex,(int)(tex.x*4),(int)(tex.y*4),(int)(tex.z*4),true);
+        if (reliefOffsets!=null) gradient=GroundRelief.normal(reliefOffsets,tex,gradient);
         double x=gradient.x,y=gradient.y,z=gradient.z;
         for (int bits=slopeBends;bits!=0;bits&=bits-1) {
             Bend bend=bends[Integer.numberOfTrailingZeros(bits)];
@@ -373,7 +384,7 @@ public final class HybridMesh {
             int qx=x+dx-1, qy=y+dy-1, qz=z+dz-1;
             Block block=neighbours.at(qx >> 2, qy >> 2, qz >> 2);
             if (block.rigid || block.logAxis != LogAxis.NONE || (block.anchor && block.mask == MicroGrid.FULL)) return ZERO;
-            damaged |= (block.mask != 0 && block.mask != MicroGrid.FULL) || !block.bores.isEmpty();
+            damaged |= cutAt(block,qx,qy,qz) || !block.bores.isEmpty();
             if (!MicroGrid.get(block.mask, qx & 3, qy & 3, qz & 3)) continue;
             gx += 1 - 2*dx;
             gy += 1 - 2*dy;
@@ -539,7 +550,7 @@ public final class HybridMesh {
         if (thermal || fracture) return true;
         if (shoreline) return !unwarpedFullCube();
         prepareCorners();
-        if (bendCount!=0 || capped()) return true;
+        if (bendCount!=0 || capped() || reliefOffsets!=null) return true;
         // BlockBody would enclose a plain trilinear slope in one box too.
         // The eight corners describe an axis-aligned box only if each
         // coordinate is constant across both of its opposite face planes.
@@ -563,9 +574,13 @@ public final class HybridMesh {
         var q=nearest.project(p.x-ox,p.y-oy,p.z-oz);return new Point(q.x()+ox,q.y()+oy,q.z()+oz);
     }
 
-    /** The same eight incident QUARTER cells round a cold cut on both sides of every XYZ seam.
-     * Intact engineered interfaces, log cross-sections and analytic thermal rims remain authoritative.
-     * This is a small relaxation of the existing damage lattice, never a change to its occupancy mask. */
+    private static boolean cutAt(Block block, int x, int y, int z) {
+        if (block.mask == MicroGrid.FULL || block.mask == 0) return false;
+        // A remote edit in the same block must leave the untouched skin intact.
+        return !block.sculptable() || !MicroGrid.get(block.mask,x&3,y&3,z&3);
+    }
+
+    /** Only the eight incident cells round a cold cut, on both sides of every seam. */
     private Point cavityOffset(int x,int y,int z) {
         int solid=0;boolean damaged=false;
         double smoothing = 0;
@@ -573,7 +588,7 @@ public final class HybridMesh {
             int qx=x+dx-1,qy=y+dy-1,qz=z+dz-1;
             var block=neighbours.at(Math.floorDiv(qx,4),Math.floorDiv(qy,4),Math.floorDiv(qz,4));
             if(block.rigid||block.anchor&&block.mask==MicroGrid.FULL||!block.bores.isEmpty()||block.logAxis!=LogAxis.NONE)return ZERO;
-            damaged|=block.mask!=0&&block.mask!=MicroGrid.FULL;
+            damaged |= cutAt(block,qx,qy,qz);
             int index = (dy*2+dz)*2+dx;
             if (MicroGrid.get(block.mask, qx&3, qy&3, qz&3)) {
                 solid |= 1 << index;
@@ -626,7 +641,8 @@ public final class HybridMesh {
     /** Same eight world blocks choose the offset on either side of any section boundary. */
     private Point cornerOffset(int x, int y, int z) {
         int solid = 0;
-        boolean natural = true, dry=true;
+        boolean natural = true, dry=true, sculptable=neighbours.reliefSites!=0;
+        double depth = 0;
         double smoothing = 0;
         for (int dy=0;dy<2;dy++) for (int dz=0;dz<2;dz++) for (int dx=0;dx<2;dx++) {
             Block block = neighbours.at(x+dx-1,y+dy-1,z+dz-1);
@@ -634,12 +650,14 @@ public final class HybridMesh {
             if (halfGridFrame(block) && !touches(block,4-4*dx,4-4*dy,4-4*dz)) continue;
             // prepareCorners initialises normals to ZERO before this call.
             if (block.anchor || !block.bores.isEmpty()
-                    || (block.mask != 0 && block.mask != MicroGrid.FULL)) return ZERO;
+                    || (block.mask != 0 && !block.hasEnvelope())) return ZERO;
             if (block.mask == 0) {
                 dry &= !block.fluid;
                 continue;
             }
             natural &= block.organic && block.logAxis == LogAxis.NONE;
+            sculptable &= block.sculptable();
+            depth += block.relief.depth();
             smoothing += block.relief.smoothing();
             solid |= 1 << ((dy*2+dz)*2+dx);
         }
@@ -652,7 +670,19 @@ public final class HybridMesh {
             if (Integer.bitCount(solid)==2) ridgeCorners |= 1 << site;
             else if (Integer.bitCount(solid)==6) tunnelCorners |= 1 << site;
         }
-        if (natural && dry && self.mask==MicroGrid.FULL) {
+        // Four solid quadrants opposite four dry ones constitute a flat
+        // interface on any of the six axes. All owners agree on the normal,
+        // material blend and the depth sample at this *world* lattice point.
+        int sample = neighbours.reliefSites >>> (site*2) & 3;
+        if (sculptable && dry && sample!=0 && squared(corner.normal,ZERO)==16) {
+            if (reliefOffsets==null) {
+                reliefOffsets=new Point[8];
+                java.util.Arrays.fill(reliefOffsets,ZERO);
+            }
+            // The gradient length and the number of materials are both four.
+            reliefOffsets[site]=corner.normal.times(-depth*sample/(4*4*3));
+        }
+        if (natural && dry && self.hasEnvelope()) {
             int count=Integer.bitCount(solid);
             if (count==1) convexTips |= 1 << site;
             if (count==7) {
@@ -670,7 +700,7 @@ public final class HybridMesh {
     private static int index(int x,int y,int z) { return (y*5+z)*5+x; }
 
     private static boolean bank(Block b) {
-        return b.organic && b.mask==MicroGrid.FULL && b.bores.isEmpty()
+        return b.organic && b.hasEnvelope() && b.bores.isEmpty()
                 && b.logAxis==LogAxis.NONE && b.relief!=HybridMaterialPolicy.Relief.CANOPY;
     }
 
@@ -722,11 +752,24 @@ public final class HybridMesh {
         if (point != null) return point;
         prepareCorners();
         if (partialFrame && frameContact(x,y,z)) return vertices[index]=LATTICE[index];
-        if (sphere!=null) return vertices[index]=sphere[index].position;
+        if (sphere!=null) {
+            Point base = sphere[index].position;
+            if (self.mask == MicroGrid.FULL) return base;
+            Point cut = cavityOffset(x,y,z);
+            // Relax inside the original material coordinates, then project.
+            // Applying the offset after projection can invert thin polar cells.
+            if (cut==ZERO) return vertices[index]=base;
+            Point g = LATTICE[index].plus(cut);
+            double a=2*g.x-1, b=2*g.y-1, c=2*g.z-1;
+            double half=Math.min(.5/Math.sqrt(3), .5-.25*self.relief.smoothing());
+            return vertices[index]=new Point(.5+half*a*(1+bulge(b*b,c*c)),
+                    .5+half*b*(1+bulge(c*c,a*a)), .5+half*c*(1+bulge(a*a,b*b)));
+        }
         var grid = LATTICE[index];
         point = grid.plus(interpolate(cornerOffsets,grid.x,grid.y,grid.z));
         if (bendCount != 0) point = curved(point,grid);
         if (capped()) point=caps(point,grid,x,y,z,false);
+        if (reliefOffsets!=null) point=point.plus(GroundRelief.offset(reliefOffsets,grid));
         var rounded = axisAware ? logVertex(grid,x,y,z) : null;
         if (rounded != null) point = rounded;
         else if (fracture) point = point.plus(cavityOffset(x,y,z));
@@ -748,7 +791,7 @@ public final class HybridMesh {
         if (!self.rigid) prepareCorners();
         // A flat seabed still has one surface quad. Only a displaced bank
         // needs the nonlinear merge test for its intermediate water contacts.
-        boolean featureAware=axisAware||thermal||fracture||bendCount!=0||capped()
+        boolean featureAware=axisAware||thermal||fracture||bendCount!=0||capped()||reliefOffsets!=null
                 || shoreline && !unwarpedFullCube();
         List<Face> out=new ArrayList<>();
         Vertex[] shared=null;
@@ -809,7 +852,12 @@ public final class HybridMesh {
         int x=d<4?u:plane, y=d<2?plane:v, z=d<2?v:d<4?plane:u;
         int key=index(x,y,z);
         if (self.rigid) return RIGID_VERTICES[key];
-        if (sphere!=null) return sphere[key];
+        if (sphere!=null) {
+            if (self.mask==MicroGrid.FULL) return sphere[key];
+            Point cutNormal=detailNormal(x,y,z);
+            if (cutNormal==null) return sphere[key];
+            return new Vertex(vertex(x,y,z),LATTICE[key],cutNormal);
+        }
         Point tex=LATTICE[key];
         // End grain and exposed cuts share positions with bark but have
         // sharp shading rims. Do not cache their normals on the outer arc.
@@ -843,6 +891,16 @@ public final class HybridMesh {
         // The central samples of a symmetric cubic are collinear, yet its
         // midpoint has a distinct tangent. Keep that light sample on both
         // owners of the strip and still merge along the straight dimension.
+        if (reliefOffsets!=null) {
+            // An eased curve has collinear samples at 1/4, 1/2 and 3/4.
+            // Dropping its midpoint removes the steepest lighting normal.
+            int span = (u < 2 && u+width > 2 ? (d<4 ? 1 : 2) : 0)
+                    | (v < 2 && v+height > 2 ? (d<2 ? 2 : 4) : 0);
+            for (int axis=1; axis<=4; axis<<=1) if ((span & axis)!=0) {
+                for (int i=0;i<8;i++) if ((i&axis)==0 &&
+                        !reliefOffsets[i].equals(reliefOffsets[i|axis])) return false;
+            }
+        }
         if (slopeBends!=0) {
             int cuts=(u<2 && u+width>2 ? (d<4?1:2) : 0) | (v<2 && v+height>2 ? (d<2?2:4) : 0);
             int normalAxis=d<2?4:d<4?2:1;

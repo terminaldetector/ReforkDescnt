@@ -4,6 +4,9 @@ import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
 import it.unimi.dsi.fastutil.doubles.DoubleList;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.shape.OffsetDoubleList;
 import net.minecraft.util.shape.ArrayVoxelShape;
@@ -19,7 +22,7 @@ public final class BoundedHybridShape extends ArrayVoxelShape {
     // Keep serving newly explored terrain after reaching capacity. Identical concurrent misses share one raster.
     private static final LoadingCache<HybridMesh.Neighbourhood, VoxelShape> SHAPES =
             CacheBuilder.newBuilder().maximumSize(4096).build(CacheLoader.from(
-                    key -> BoundedHybridShape.from(new HybridMesh(key))));
+                    key -> BoundedHybridShape.from(new HybridMesh(key),key)));
 
     public static VoxelShape from(HybridMesh.Neighbourhood neighbourhood) {
         return SHAPES.getUnchecked(neighbourhood);
@@ -71,6 +74,45 @@ public final class BoundedHybridShape extends ArrayVoxelShape {
         }
     }
 
+    // Most terrain contacts are swept bodies, so defer the immutable polygon
+    // snapshot until the first pick. The key is already owned by SHAPES.
+    private final HybridMesh.Neighbourhood geometry;
+    private volatile HybridCellRaster.Surface surface;
+
+    private static final class SurfaceHit extends BlockHitResult {
+        final long owner;
+        SurfaceHit(Vec3d point, Direction side, BlockPos pos, long owner) {
+            super(point, side, pos, owner==0);
+            this.owner=owner;
+        }
+
+        @Override public BlockHitResult withSide(Direction side) {
+            return new SurfaceHit(getPos(),side,getBlockPos(),owner);
+        }
+    }
+
+    /** Only the server's own geometric ray can identify the edited quarter. */
+    public static long pickedCell(BlockHitResult hit) {
+        return hit instanceof SurfaceHit contact ? contact.owner : 0;
+    }
+
+    @Override public BlockHitResult raycast(Vec3d from, Vec3d to, BlockPos pos) {
+        if (geometry==null && surface==null) return super.raycast(from,to,pos);
+        return trace(from,to,pos,0,0,0);
+    }
+
+    private BlockHitResult trace(Vec3d from, Vec3d to, BlockPos pos, double x, double y, double z) {
+        var shell=surface;
+        if (shell==null) {
+            shell=new HybridCellRaster.Surface(new HybridMesh(geometry));
+            surface=shell;
+        }
+        var hit=shell.trace(from.x-pos.getX()-x,from.y-pos.getY()-y,from.z-pos.getZ()-z,
+                to.x-from.x,to.y-from.y,to.z-from.z);
+        if (hit==null) return null;
+        return new SurfaceHit(from.lerp(to,hit.fraction()),Direction.getFacing(hit.nx(),hit.ny(),hit.nz()),pos,hit.owner());
+    }
+
     // BlockCollisionSpliterator shifts shapes before returning them. A plain
     // ArrayVoxelShape there loses the cached decomposition and walks the entire
     // 32³ raster again for each neighbouring hull cell. Keep the original voxel
@@ -93,6 +135,15 @@ public final class BoundedHybridShape extends ArrayVoxelShape {
             zs=new OffsetDoubleList(source.getPointPositions(Direction.Axis.Z),z);
         }
 
+        @Override public VoxelShape offset(double dx,double dy,double dz) {
+            return new Shifted(source,x+dx,y+dy,z+dz);
+        }
+
+        @Override public BlockHitResult raycast(Vec3d from, Vec3d to, BlockPos pos) {
+            if (source.geometry==null && source.surface==null) return super.raycast(from,to,pos);
+            return source.trace(from,to,pos,x,y,z);
+        }
+
         @Override public DoubleList getPointPositions(Direction.Axis axis) {
             return axis==Direction.Axis.X ? xs : axis==Direction.Axis.Y ? ys : zs;
         }
@@ -106,7 +157,11 @@ public final class BoundedHybridShape extends ArrayVoxelShape {
         return (byte)Math.round((coordinate - MIN) / PITCH);
     }
 
-    private BoundedHybridShape(BitSetVoxelSet cells) {super(cells,coordinates(),coordinates(),coordinates());}
+    private BoundedHybridShape(BitSetVoxelSet cells, HybridMesh.Neighbourhood geometry, HybridCellRaster.Surface surface) {
+        super(cells,coordinates(),coordinates(),coordinates());
+        this.geometry=geometry;
+        this.surface=surface;
+    }
     private static double[] coordinates() {
         var points=new double[CELLS+1];
         for(int i=0;i<=CELLS;i++)points[i]=MIN+i*PITCH;
@@ -114,12 +169,15 @@ public final class BoundedHybridShape extends ArrayVoxelShape {
     }
     /** Same face triangulation as the render mesh, conservatively quantized only to the fixed1/16 collider. */
     public static VoxelShape from(HybridMesh mesh) {
+        return from(mesh,null);
+    }
+    private static VoxelShape from(HybridMesh mesh, HybridMesh.Neighbourhood geometry) {
         if (mesh.unwarpedFullCube()) return VoxelShapes.fullCube();
         var occupied=HybridCellRaster.raster(mesh);
         if(occupied.isEmpty())return VoxelShapes.empty();
         var cells=new BitSetVoxelSet(CELLS,CELLS,CELLS);
         for(int i=occupied.nextSetBit(0);i>=0;i=occupied.nextSetBit(i+1))cells.set(i%CELLS,i/(CELLS*CELLS),(i/CELLS)%CELLS);
-        return new BoundedHybridShape(cells);
+        return new BoundedHybridShape(cells,geometry,geometry==null ? new HybridCellRaster.Surface(mesh) : null);
     }
     public static VoxelShape from(List<HybridMesh.Bounds> boxes) {
         if(boxes.size()>64)throw new IllegalArgumentException("Hybrid block has more than 64 occupied quarter cells");
@@ -130,7 +188,7 @@ public final class BoundedHybridShape extends ArrayVoxelShape {
             int x1=upper(b.maxX()),y1=upper(b.maxY()),z1=upper(b.maxZ());
             for(int y=y0;y<y1;y++)for(int z=z0;z<z1;z++)for(int x=x0;x<x1;x++)cells.set(x,y,z);
         }
-        return new BoundedHybridShape(cells);
+        return new BoundedHybridShape(cells,null,null);
     }
     private static int lower(double value) {check(value);return (int)Math.floor((value-MIN)/PITCH);}
     private static int upper(double value) {check(value);return (int)Math.ceil((value-MIN)/PITCH);}

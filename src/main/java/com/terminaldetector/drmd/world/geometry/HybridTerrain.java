@@ -32,8 +32,7 @@ public final class HybridTerrain {
     private static HybridMesh.Block naturalBlock(BlockState source, boolean occludes) {
         // Leaf transparency and decay distance vary independently of shape.
         // Both the collision window and the render snapshot use this descriptor.
-        var relief = source.getBlock() instanceof LeavesBlock ? HybridMaterialPolicy.Relief.CANOPY
-                : HybridMaterialPolicy.Relief.forHardness(source.getHardness(EmptyBlockView.INSTANCE, BlockPos.ORIGIN));
+        var relief = SurfaceMaterials.relief(source);
         return NATURAL[NaturalGeometry.logAxis(source).ordinal()][relief.ordinal()][occludes ? 1 : 0];
     }
 
@@ -65,7 +64,7 @@ public final class HybridTerrain {
             if (organic && mask == MicroGrid.FULL && heat == 0 && bores.isEmpty()) return naturalBlock(source, occludes);
             var policy=HybridMaterialPolicy.of(organic,mask,heat,!bores.isEmpty(),anchorEmpty);
             var relief = policy.smooth()
-                    ? HybridMaterialPolicy.Relief.forHardness(source.getHardness(EmptyBlockView.INSTANCE, BlockPos.ORIGIN))
+                    ? SurfaceMaterials.relief(source)
                     : HybridMaterialPolicy.Relief.DENSE;
             return new HybridMesh.Block(mask, policy.smooth(), policy.anchor(), occludes, bores,
                     NaturalGeometry.logAxis(source), relief, rigid);
@@ -99,18 +98,28 @@ public final class HybridTerrain {
     }
 
     public static HybridMesh.Neighbourhood snapshot(BlockView world, BlockPos origin, Data self) {
-        return snapshot(world, origin, self, false);
+        return snapshot(world, origin, self, false, world);
+    }
+
+    /** A model bake view has no dimension entry. Read neighbours from its immutable
+     * region and take the physical layout from the same client level as the model. */
+    public static HybridMesh.Neighbourhood renderSnapshot(BlockView region, BlockPos origin, Data self,
+                                                            net.minecraft.world.World level) {
+        BlockView owner = level == null || region instanceof LocalCuts || HybridOwnership.virtualAssembly(region)
+                ? region : level;
+        return snapshot(region, origin, self, false, owner);
     }
 
     // The physical volume never reads face occlusion. Share identical natural
     // colliders across leaf species and opacity variants without affecting the
     // renderer, which still needs to know which neighbours hide a face.
     static HybridMesh.Neighbourhood collisionSnapshot(BlockView world, BlockPos origin, BlockState source) {
-        return snapshot(world, origin, new Data(source, MicroGrid.FULL, true), true);
+        return snapshot(world, origin, new Data(source, MicroGrid.FULL, true), true, world);
     }
 
-    private static HybridMesh.Neighbourhood snapshot(BlockView world, BlockPos origin, Data self, boolean collision) {
+    private static HybridMesh.Neighbourhood snapshot(BlockView world, BlockPos origin, Data self, boolean collision, BlockView profile) {
         var blocks = new HybridMesh.Block[27];
+        var halo = ForgeTerrainData.halo(world, origin);
         int index = 0;
         var p = new BlockPos.Mutable();
         for (int y=-1;y<=1;y++) for (int z=-1;z<=1;z++) for (int x=-1;x<=1;x++) {
@@ -119,10 +128,19 @@ public final class HybridTerrain {
                 continue;
             }
             p.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z);
-            BlockState state = world.getBlockState(p);
-            blocks[index++] = neighbour(world, p, state, self.source, collision);
+            var owner = halo == null ? world : halo.at(p.getX(), p.getY(), p.getZ());
+            // Unknown boundaries pin their shared vertices only for this capture.
+            blocks[index++] = owner == null ? DYNAMIC_ANCHOR
+                    : neighbour(owner, p, owner.getBlockState(p), self.source, collision);
         }
-        return new HybridMesh.Neighbourhood(List.of(blocks));
+        return neighbourhood(profile, origin, blocks);
+    }
+
+    private static HybridMesh.Neighbourhood neighbourhood(BlockView view, BlockPos pos, HybridMesh.Block[] blocks) {
+        var centre = blocks[13];
+        int sites = centre.sculptable() && SurfaceMaterials.extreme(view)
+                ? GroundRelief.sites(pos.getX(), pos.getY(), pos.getZ()) : 0;
+        return new HybridMesh.Neighbourhood(List.of(blocks), sites);
     }
 
     private static HybridMesh.Block neighbour(BlockView world, BlockPos p, BlockState state,
@@ -220,7 +238,7 @@ public final class HybridTerrain {
             if(interior) return net.minecraft.util.shape.VoxelShapes.fullCube();
             // List.of copies the 27 descriptors. The shape cache must never
             // retain the scratch array that the next query will overwrite.
-            return NaturalGeometry.shape(new HybridMesh.Neighbourhood(List.of(patch)));
+            return NaturalGeometry.shape(neighbourhood(view,origin,patch));
         }
     }
 }
