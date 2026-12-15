@@ -2,7 +2,7 @@
 <html lang="ru">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Облака над Меридианом · Ungravity Sol 73.3</title>
+<title>Облака над Меридианом · Ungravity Sol 73.5</title>
 <style>
 *{box-sizing:border-box}
 body{margin:auto;padding:clamp(12px,2.2vw,32px);max-width:1200px;background:#070e18;color:#eef4ff;font:16px/1.46 system-ui,sans-serif}
@@ -26,25 +26,30 @@ footer{border-top:1px solid #27354a;padding-top:12px;font-size:13px;color:#9cacb
 small{color:#ffbf82}
 @media(max-width:580px){b,small,.bar{font-size:11px}body{font-size:14px}button{padding:.6em 1em}#cut:after{font-size:12px;padding:0 5px;line-height:23px}}
 </style>
-<header><div><b>Ungravity　 /　 Sol 73.3　 /　 Extreme</b>
+<header><div><b>Ungravity　 /　 Sol 73.5　 /　 Extreme</b>
 <h1>Небо над Меридианом</h1></div>
-<nav aria-label="Время суток"><button id="day" aria-pressed="true">День</button><button id="night" aria-pressed="false">Полночь</button></nav></header>
+<nav aria-label="Время суток"><button id="day" aria-pressed="true">День</button><button id="night" aria-pressed="false">Полночь</button><button id="above" aria-pressed="false">Сверху</button></nav></header>
 <div id="view">
-<img id="fresh" alt="Sol 73.3 с объёмным слоем облаков" src="screenshots/Sol73-07-weather.png">
+<img id="fresh" alt="Sol 73.5 с объёмным слоем облаков" src="screenshots/Sol73-07-weather.png">
 <img id="old" alt="Sol 73.1 с угловатой нижней кромкой" src="screenshots/Sol73-03-before.png">
 <div id="cut"></div></div>
-<label class="bar"><span>Sol 73.1</span><input type="range" min="0" max="100" step="0.1" value="37" aria-label="Доля кадра Sol 73.1"><b>Sol 73.3</b></label>
+<label class="bar"><span id="previous">Sol 73.1</span><input type="range" min="0" max="100" step="0.1" value="37" aria-label="Доля кадра Sol 73.1"><b>Sol 73.5</b></label>
 <p id="note"></p>
-<footer><small>X 1008,5　Y 198　Z 516,5</small><span>Игровые кадры 1120 × 660 · NeoForge 1.21.1 · DH + Better Cubic Chunks</span></footer>
+<footer><small id="coord">X 1008,5　Y 198　Z 516,5</small><span>Игровые кадры 1120 × 660 · NeoForge 1.21.1 · DH + Better Cubic Chunks</span></footer>
 <p>Потяните разделитель мышью или пальцем. Обе копии мира запущены с одной стартовой позиции. Ветер сносит пилота, поэтому кадры немного смещены. Облачность и загрузка секций меняются.</p>
 <script>
 const by=id=>document.getElementById(id),bar=document.querySelector('input'),box=by('view');
 const variants=[
  ['screenshots/Sol73-03-before.png','screenshots/Sol73-07-weather.png','Сравните контур облаков над шпилем. В новой версии видимая толщина облака меняется плавно, когда луч проходит у края объёма.'],
- ['screenshots/Sol73-04-night-before.png','screenshots/Sol73-08-night.png','Слева над промышленной зоной видна тёплая засветка. Справа заметен холодный свет проспекта. Его яркость зависит от положения облаков и времени суток.']
+ ['screenshots/Sol73-04-night-before.png','screenshots/Sol73-08-night.png','Слева над промышленной зоной видна тёплая засветка. Справа заметен холодный свет проспекта. Его яркость зависит от положения облаков и времени суток.'],
+ ['screenshots/Sol73-09-above-before.png','screenshots/Sol73-11-above.png','После подъёма над фронтом сравните видимость Меридиана и береговой станции. В Sol 73.3 оба дальних объекта оставались поверх облаков. В новой версии учитывается их глубина.']
 ];
 function setTime(n){
  const [old,fresh,note]=variants[n];
+ by('previous').textContent=n===2?'Sol 73.3':'Sol 73.1';
+ by('coord').textContent=n===2?'Подъём до Y 768　·　вид вниз':'Старт　·　X 1008,5　Y 198　Z 516,5';
+ by('old').alt=n===2?'Sol 73.3 до исправления порядка слоёв':'Sol 73.1 с угловатой нижней кромкой';
+ by('above').setAttribute('aria-pressed',String(n===2));
  by('old').src=old;by('fresh').src=fresh;by('note').textContent=note;
  by('day').setAttribute('aria-pressed',String(n===0));by('night').setAttribute('aria-pressed',String(n===1));
 }
@@ -52,7 +57,7 @@ function sync(){box.style.setProperty('--edge',bar.value+'%')}
 function move(e){const r=box.getBoundingClientRect();bar.value=100*(e.clientX-r.left)/r.width;sync()}
 box.onpointerdown=e=>{box.setPointerCapture(e.pointerId);move(e)};
 box.onpointermove=e=>{if(box.hasPointerCapture(e.pointerId))move(e)};
-bar.oninput=sync;by('day').onclick=()=>setTime(0);by('night').onclick=()=>setTime(1);
+bar.oninput=sync;by('day').onclick=()=>setTime(0);by('night').onclick=()=>setTime(1);by('above').onclick=()=>setTime(2);
 setTime(0);
 </script>
 </html>

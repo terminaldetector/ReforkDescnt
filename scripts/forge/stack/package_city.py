@@ -1,9 +1,10 @@
-"""Assemble the offline Sol 73.3 NeoForge client from the verified Sol 71 pack.
+"""Assemble the offline Sol 73.5 NeoForge client from the verified Sol 71 pack.
 Usage: python3 scripts/forge/stack/package_city.py <Sol71.zip> <mod.jar> <evidence_dir>
 Run at the repository root. Never read saves, live mod folders or user preferences.
 """
 from hashlib import sha256
 from pathlib import Path
+import re
 import sys
 from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 
@@ -25,8 +26,8 @@ def package(base, jar, evidence):
         if sha256(files[name]).hexdigest() != digest:
             raise ValueError(name)
     with ZipFile(jar) as mod:
-        if mod.testzip() or b'neoforge.73.3' not in mod.read('META-INF/MANIFEST.MF'):
-            raise ValueError('Expected Sol 73.3')
+        if mod.testzip() or b'neoforge.73.5' not in mod.read('META-INF/MANIFEST.MF'):
+            raise ValueError('Expected Sol 73.5')
         for cls in ['world/level/TechCity', 'world/level/TechCityPalette', 'world/level/TechCityCommand',
                     'world/level/PolarIce', 'world/orbit/CitadelPier', 'world/mega/SkyUfoMothership',
                     'world/contraption/boarding/DynamicBodyAttachment', 'ai/TripodNavigation',
@@ -44,6 +45,11 @@ def package(base, jar, evidence):
             raise ValueError('Missing DH client hook')
         if b'CloudDepth' not in mod.read(PREFIX + 'client/planet/DhAirPerspective.class'):
             raise ValueError('Missing cloud depth projection')
+        if b'Coast' not in mod.read(PREFIX + 'client/cloud/RegionalCloudShader.class'):
+            raise ValueError('Missing depth correction for landmarks')
+        for landmark in ('CubismStationView', 'MeridianView'):
+            if b'beforeClouds' not in mod.read(PREFIX + 'client/sky/' + landmark + '.class'):
+                raise ValueError('Missing flyover ordering for ' + landmark)
         mod.getinfo('META-INF/LICENSE-Stormcell')
     files['mods/' + jar.name] = jar.read_bytes()
     props = files['config/drmd.properties'].rstrip()
@@ -55,8 +61,11 @@ def package(base, jar, evidence):
     for image in sorted(evidence.glob('Sol7[23]-*.png')):
         files['screenshots/' + image.name] = image.read_bytes()
     files['Sol73-Weather.html'] = (HERE / 'flight' / 'weather.html').read_bytes()
+    for image in re.findall(rb'screenshots/[a-zA-Z0-9.-]+[.]png', files['Sol73-Weather.html']):
+        if image.decode() not in files:
+            raise ValueError('Missing comparison image ' + image.decode())
     files['SHA256SUMS.txt'] = sums(files)
-    out = evidence / 'Ungravity-Sol73.3-NeoForge-1.21.1-Weather-Offline.zip'
+    out = evidence / 'Ungravity-Sol73.5-NeoForge-1.21.1-Weather-Offline.zip'
     with ZipFile(out, 'w', compression=ZIP_DEFLATED) as z:
         for name, raw in files.items():
             z.writestr(name, raw, compress_type=ZIP_STORED if name.endswith(('.jar', '.png')) else ZIP_DEFLATED)
