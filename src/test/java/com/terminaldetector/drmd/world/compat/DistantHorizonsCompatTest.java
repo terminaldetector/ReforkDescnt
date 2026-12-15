@@ -10,6 +10,27 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DistantHorizonsCompatTest {
     @Test
+    void horizontalConfigIsAChunkRadiusAndMissingValuesStayUnknown() {
+        assertEquals(1536,DistantHorizonsCompat.horizontalBlocks(96));
+        assertEquals(6144,DistantHorizonsCompat.horizontalBlocks(384));
+        assertEquals(-1,DistantHorizonsCompat.horizontalBlocks(Integer.MAX_VALUE));
+        assertEquals(-1,DistantHorizonsCompat.horizontalBlocks(0));
+        assertEquals(-1,DistantHorizonsCompat.horizontalBlocks(-1));
+        assertEquals(-1,DistantHorizonsCompat.horizontalBlocks(null));
+        assertEquals(-1,DistantHorizonsCompat.horizontalViewDistance(null));
+    }
+
+    @Test
+    void lodVerticalRadiusIsIndependentOfTheNearCubeProvider() {
+        assertEquals(CUBIC, DistantHorizonsCompat.classify(Backend.NATIVE_CUBIC, 48));
+        assertEquals(1536, DistantHorizonsCompat.verticalBlocks(96, 6144));
+        assertEquals(6144, DistantHorizonsCompat.verticalBlocks(0, 6144));
+        assertEquals(-1, DistantHorizonsCompat.verticalBlocks(0, -1));
+        assertEquals(-1, DistantHorizonsCompat.verticalBlocks(null, 6144));
+        assertEquals(-1, DistantHorizonsCompat.verticalLodDistance(null));
+    }
+
+    @Test
     void onlyNativeWorldWithAnActiveCubicExtensionGetsVolumeCoverage() {
         assertEquals(CUBIC, DistantHorizonsCompat.classify(Backend.NATIVE_CUBIC, 128));
         assertEquals(SURFACE, DistantHorizonsCompat.classify(Backend.NATIVE_CUBIC, -1));

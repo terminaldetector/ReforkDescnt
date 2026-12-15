@@ -20,6 +20,8 @@ public final class DistantHorizonsCompat {
     private static long sampledTick;
     private static Coverage sampledCoverage = Coverage.NONE;
     private static int sampledVerticalViewDistance = -1;
+    private static int sampledHorizontalViewDistance = -1;
+    private static int sampledLodVerticalRadius = -1;
     private static Coverage loggedCoverage = Coverage.NONE;
     private static boolean warned;
     private static boolean warnedCubic;
@@ -57,14 +59,19 @@ public final class DistantHorizonsCompat {
 
     private static Coverage queryCoverage(World world) {
         sampledVerticalViewDistance = -1;
+        sampledHorizontalViewDistance = -1;
+        sampledLodVerticalRadius = -1;
         var renderer = RendererLookup.renderer;
         if (renderer == null) return Coverage.NONE;
         try {
-            if (!renderer.enabled()) return Coverage.NONE;
+            Object graphics = renderer.activeGraphics();
+            if (graphics == null) return Coverage.NONE;
             var backend = CubicAvailability.backend(world);
             int radius = backend == CubicAvailability.Backend.NATIVE_CUBIC && renderer.cubic != null
                 ? renderer.cubic.safeRadius(world) : -1;
             sampledVerticalViewDistance = radius;
+            sampledHorizontalViewDistance = renderer.horizontalRadius(graphics);
+            if (radius > 0) sampledLodVerticalRadius = LodHeight.blocks(sampledHorizontalViewDistance);
             return classify(backend, radius);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             warnOnce(e.toString());
@@ -72,9 +79,52 @@ public final class DistantHorizonsCompat {
         }
     }
 
-    /** Vertical reach in blocks for the current cubic render provider, or -1 if unavailable. */
+    /** Near loading window supplied by BCC. This can be much smaller than DH’s LOD budget. */
     public static int cubicVerticalViewDistance(World world) {
         return coverage(world) == Coverage.CUBIC ? sampledVerticalViewDistance : -1;
+    }
+
+    /** Nominal horizontal radius in blocks. Only the current depth pass proves pixel coverage. */
+    public static int horizontalViewDistance(World world) {
+        return coverage(world) == Coverage.NONE ? -1 : sampledHorizontalViewDistance;
+    }
+
+    public static int verticalLodDistance(World world) {
+        return coverage(world) == Coverage.CUBIC ? sampledLodVerticalRadius : -1;
+    }
+
+    static int verticalBlocks(Object setting, int horizontal) {
+        return Integer.valueOf(0).equals(setting) ? horizontal : horizontalBlocks(setting);
+    }
+
+    // DH 3.3.4+cubic.1 has no graphics API for this option. Use its live public
+    // entry when available. An unknown layout only disables vertical blending.
+    private record LodHeight(Field option, Method get) {
+        static final LodHeight ACCESS = lookup();
+
+        static LodHeight lookup() {
+            try {
+                var field = Class.forName("com.seibel.distanthorizons.core.config.Config$Client$Advanced$Graphics$Quality")
+                        .getField("cubicVerticalRenderDistanceRadius");
+                return new LodHeight(field, field.getType().getMethod("get"));
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError missing) {
+                return null;
+            }
+        }
+
+        static int blocks(int horizontal) {
+            if (ACCESS == null) return -1;
+            try {
+                return verticalBlocks(ACCESS.get.invoke(ACCESS.option.get(null)), horizontal);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                return -1;
+            }
+        }
+    }
+
+    static int horizontalBlocks(Object setting) {
+        return setting instanceof Integer chunks && chunks > 0 && chunks <= Integer.MAX_VALUE / 16
+                ? chunks * 16 : -1;
     }
 
     static Coverage classify(CubicAvailability.Backend backend, int cubicRadius) {
@@ -115,7 +165,7 @@ public final class DistantHorizonsCompat {
                 var graphics = Class.forName(API + "interfaces.config.client.IDhApiGraphicsConfig");
                 var renderer = new Renderer(delayed.getField("configs"), delayed.getField("worldProxy"),
                     Class.forName(API + "interfaces.config.IDhApiConfig").getMethod("graphics"),
-                    graphics.getMethod("renderingMode"),
+                    graphics.getMethod("renderingMode"), chunkRadius(graphics),
                     Class.forName(API + "interfaces.config.IDhApiConfigValue").getMethod("getValue"),
                     Class.forName(API + "interfaces.world.IDhApiWorldProxy").getMethod("worldLoaded"),
                     CubicRenderer.find());
@@ -127,16 +177,35 @@ public final class DistantHorizonsCompat {
                 return null;
             }
         }
+
+        private static Method chunkRadius(Class<?> graphics) {
+            try {
+                return graphics.getMethod("chunkRenderDistance");
+            } catch (NoSuchMethodException | LinkageError | SecurityException unavailable) {
+                return null;
+            }
+        }
     }
 
-    private record Renderer(Field configs, Field worldProxy, Method graphics, Method mode, Method value,
+    private record Renderer(Field configs, Field worldProxy, Method graphics, Method mode, Method chunkRadius, Method value,
                             Method worldLoaded, CubicRenderer cubic) {
-        boolean enabled() throws ReflectiveOperationException {
+        Object activeGraphics() throws ReflectiveOperationException {
             Object config = configs.get(null);
             Object world = worldProxy.get(null);
-            if (config == null || world == null || !Boolean.TRUE.equals(worldLoaded.invoke(world))) return false;
-            Object currentMode = value.invoke(mode.invoke(graphics.invoke(config)));
-            return currentMode instanceof Enum<?> setting && setting.name().equals("DEFAULT");
+            if (config == null || world == null || !Boolean.TRUE.equals(worldLoaded.invoke(world))) return null;
+            Object settings = graphics.invoke(config);
+            Object currentMode = value.invoke(mode.invoke(settings));
+            return currentMode instanceof Enum<?> setting && setting.name().equals("DEFAULT") ? settings : null;
+        }
+
+        int horizontalRadius(Object settings) {
+            if (chunkRadius == null) return -1;
+            try {
+                return horizontalBlocks(value.invoke(chunkRadius.invoke(settings)));
+            } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
+                // An optional distance hint must never disable DH's depth mask.
+                return -1;
+            }
         }
     }
 

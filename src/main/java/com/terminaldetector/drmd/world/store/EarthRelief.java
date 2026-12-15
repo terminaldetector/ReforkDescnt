@@ -66,6 +66,14 @@ public final class EarthRelief {
         return PlanetCoast.polarTint(scale, salt.getAsLong(), x, north, z, elevation, colour);
     }
 
+    /** Colour at the same point on the reference sphere used by coastElevation. */
+    public int coastColour(int x, int z, float h) {
+        if (!canRefine() || h == SurfaceSection.NO_HEIGHT) return -1;
+        double r = scale.earthRadius();
+        double north = Math.sqrt(Math.max(0, r*r - (double)x*x - (double)z*z))/r;
+        return com.terminaldetector.drmd.world.level.PlanetSurfacePalette.sample(scale, salt.getAsLong(), x, north, z, h);
+    }
+
     static EarthRelief coast(PlanetScale scale, long salt) {
         var relief = new EarthRelief(scale, OptionalLong.of(salt));
         for (int row = 0; row < SIDE; row++) {

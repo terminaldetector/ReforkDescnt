@@ -68,6 +68,14 @@ public final class DhAirPerspective {
         cloud.getUniform("CloudDepth").set(valid ? a : 0f, valid ? b : 0f, clipSpan());
     }
 
+    /** Both passes reconstruct distances along the original DH ray, in blocks. */
+    static void setHorizonDepth(ShaderProgram horizon, boolean verified, int horizontal, int vertical) {
+        boolean valid = verified && available;
+        horizon.getUniform("DhProjection").set(valid ? a : 0f, valid ? b : 0f,
+                valid ? invX : 0f, valid ? invY : 0f);
+        horizon.getUniform("DhRange").set((float)horizontal, (float)vertical, valid ? clipSpan() : 0f);
+    }
+
     static void register() {
         CoreShaderRegistrationCallback.EVENT.register(ctx -> ctx.register(
                 Identifier.of("drmd","dh_air"), VertexFormats.POSITION, value -> shader=value));

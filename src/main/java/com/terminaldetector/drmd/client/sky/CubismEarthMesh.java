@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.client.sky;
 
 import com.terminaldetector.drmd.world.level.PlanetCoast;
 import com.terminaldetector.drmd.world.level.PlanetScale;
+import com.terminaldetector.drmd.world.level.PlanetSurfacePalette;
 
 import java.util.concurrent.CancellationException;
 
@@ -84,8 +85,7 @@ public final class CubismEarthMesh {
         positions[at] = (float) (nx * top);
         positions[at + 1] = (float) (ny * top);
         positions[at + 2] = (float) (nz * top);
-        colours[vertex] = PlanetCoast.polarTint(scale, salt, radius*nx, ny, radius*nz,
-                height, surfaceColour(height, ny > 0));
+        colours[vertex] = PlanetSurfacePalette.sample(scale, salt, radius*nx, ny, radius*nz, height);
     }
 
     // Pack X planes first, then Y without X edges, then Z without either pair of edges.
@@ -99,22 +99,5 @@ public final class CubismEarthMesh {
 
     private static double stretch(double p, double q) {
         return Math.sqrt(1 - .5 * (p + q) + p * q / 3);
-    }
-
-    private static int surfaceColour(double h, boolean grassy) {
-        // Match PlanetCoast.material. Underwater relief changes tint, not the water level.
-        if (h < -PlanetCoast.SEA_DEPTH)
-            return mix(0x359ca7, 0x103662, Math.sqrt(Math.min(1, (-h - PlanetCoast.SEA_DEPTH) / 33)));
-        if (h <= 1.5) return 0xd2c18c;
-        if (h > 27) return mix(0x797a77, 0xb8b6ae, (h - 27) / 9);
-        double slope = (h - 1.5) / 25.5;
-        return grassy ? mix(0x739d51, 0x355c43, slope) : mix(0xb68a5e, 0x78553d, slope);
-    }
-
-    private static int mix(int a, int b, double t) {
-        int r = (int) Math.round((a >> 16) * (1 - t) + (b >> 16) * t);
-        int g = (int) Math.round((a >> 8 & 255) * (1 - t) + (b >> 8 & 255) * t);
-        int blue = (int) Math.round((a & 255) * (1 - t) + (b & 255) * t);
-        return r << 16 | g << 8 | blue;
     }
 }

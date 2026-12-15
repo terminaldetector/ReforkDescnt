@@ -5,6 +5,14 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DhTerrainCoverageTest {
+    @Test
+    void completeSurfaceArrivesOverHalfASecond() {
+        assertEquals(0f, DhTerrainCoverage.arrivalWeight(-1));
+        assertEquals(.5f, DhTerrainCoverage.arrivalWeight(250_000_000L));
+        assertEquals(1f, DhTerrainCoverage.arrivalWeight(500_000_000L));
+        assertEquals(1f, DhTerrainCoverage.arrivalWeight(Long.MAX_VALUE));
+    }
+
     @Test void onlyThisViewsClearedAndAppliedPassCanContributeDepth() {
         var frame = new DhTerrainCoverage.Frame<Object>();
         var world = new Object();

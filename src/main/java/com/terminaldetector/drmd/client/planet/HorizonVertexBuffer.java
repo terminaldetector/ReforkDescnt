@@ -63,10 +63,14 @@ public final class HorizonVertexBuffer {
             var builder = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_TEXTURE_COLOR);
             float[] p = source.positions;
             for (int q = first; q < first + count; q++) {
-                int mask = source.orbitalMasks[q], object = mask < 0 ? -1 : slots[mask];
-                int colour = source.colours[q];
-                for (int i = q * 12; i < q * 12 + 12; i += 3) {
-                    builder.vertex(p[i], p[i + 1], p[i + 2]).texture(mask, object).color(colour);
+                int mask = source.orbitalMasks[q];
+                // Non-orbital catalogue boxes must not participate in terrain blending.
+                int object = mask < 0 ? (bounds == null ? -2 : -1) : slots[mask];
+                boolean coast = source.coastVertices != null && source.coastVertices[4*q] != 0;
+                for (int corner = 0; corner < 4; corner++) {
+                    int i = q * 12 + 3 * corner;
+                    int colour = coast ? source.coastVertices[4*q+corner] : source.colours[q];
+                    builder.vertex(p[i], p[i+1], p[i+2]).texture(mask, coast ? -.5f : object).color(colour);
                 }
             }
             var built = builder.end();
@@ -216,22 +220,27 @@ public final class HorizonVertexBuffer {
     }
 
     public static void draw(Matrix4f view) {
-        drawPages(view, RenderSystem.getProjectionMatrix(), RenderSystem.getShader());
+        drawPages(view, RenderSystem.getProjectionMatrix(), RenderSystem.getShader(), false);
+    }
+
+    static void drawTerrain(Matrix4f view) {
+        drawPages(view, RenderSystem.getProjectionMatrix(), RenderSystem.getShader(), true);
     }
 
     public static void drawSemantic(Matrix4f view, Matrix4f projection, ShaderProgram program) {
-        drawPages(view, projection, program);
+        drawPages(view, projection, program, false);
     }
 
     /** Mirror VertexBuffer.drawInternal once per pass, instead of rebinding 108 mask uniforms per page. */
-    private static void drawPages(Matrix4f view, Matrix4f projection, ShaderProgram program) {
+    private static void drawPages(Matrix4f view, Matrix4f projection, ShaderProgram program, boolean terrainOnly) {
         if (visible == null || visible.pages.isEmpty()) throw new IllegalStateException("No accepted Horizon VBO");
         program.initializeUniforms(VertexFormat.DrawMode.QUADS, view, projection, MinecraftClient.getInstance().getWindow());
         program.bind();
         try {
             // Native depth is read-only here. Submit the outer terrain before
             // the nearer ridges, then the catalogue in its original slot order.
-            for (int i = 0; i < visible.pages.size(); i++) {
+            int limit = terrainOnly ? visible.terrainEnd : visible.pages.size();
+            for (int i = 0; i < limit; i++) {
                 var page = visible.pages.get(i < visible.terrainEnd ? visible.terrainEnd - i - 1 : i);
                 if (!page.visibleInView) continue;
                 page.buffer.bind();

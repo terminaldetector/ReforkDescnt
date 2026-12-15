@@ -44,6 +44,8 @@ public final class PlanetSurfaceMesh {
 	/** Positions are true world offsets from the build origin; compressed by the shader each frame — see {@link HorizonProjection}. */
 	public final float[] positions;
 	public final int[] colours;
+    /** Only present on coast meshes. A zero entry retains the measured face colour. */
+    final int[] coastVertices;
     /** -1 for ordinary ground/legacy quads, otherwise a current-view cube mask slot. */
     public final int[] orbitalMasks;
     public final List<HorizonOrbitalHandoff.Key> orbitalKeys;
@@ -59,7 +61,7 @@ public final class PlanetSurfaceMesh {
 	final boolean observedOnly;
     final List<HorizonPatch> patches;
 
-	private PlanetSurfaceMesh(float[] positions, int[] colours, int quads, double originX,
+	private PlanetSurfaceMesh(float[] positions, int[] colours, int[] coastVertices, int quads, double originX,
 							  double originY, double originZ, double innerRadius, double reach,
                               int[] orbitalMasks,List<HorizonOrbitalHandoff.Key> orbitalKeys, boolean observedOnly, List<HorizonPatch> patches) {
         this.patches = List.copyOf(patches);
@@ -68,6 +70,7 @@ public final class PlanetSurfaceMesh {
         this.orbitalTiers=this.orbitalKeys.stream().map(HorizonOrbitalHandoff.Key::mark).distinct()
             .map(mark->new OrbitalTier(mark,HorizonOrbitalProxy.tierAt(mark,originX,originY,originZ))).toList();
 		this.colours = colours;
+        this.coastVertices = coastVertices;
 		this.quads = quads;
 		this.originX = originX;
 		this.originY = originY;
@@ -135,8 +138,7 @@ public final class PlanetSurfaceMesh {
 		// The sizing rule itself lives in HorizonGrid, where it is directly testable — see that class
 		// for why altitude now refines the grid instead of coarsening it.
         // Use the same revision for ring spacing as for the emitted terrain.
-        double ground = SurfaceInterpolation.groundHeight(camX,camZ,SectionKey.BASE_CELL,observations::height,
-                (x,z) -> observedOnly ? PlanetMap.SEA_LEVEL : Math.max(PlanetMap.SEA_LEVEL, PlanetMap.height(seed,x,z)));
+        double ground = observations.eyeGround(camX,camZ,seed,observedOnly);
 		double drop = camY - ground;
 		HorizonGrid.Plan plan = HorizonGrid.plan(0, HorizonProjection.MAX_TRUE_RADIUS, drop);
         if (observedOnly && observations.coast()) plan=HorizonGrid.coast(plan);
@@ -188,7 +190,8 @@ public final class PlanetSurfaceMesh {
 
 		return new PlanetSurfaceMesh(
 				b.positions.length == b.quads * 12 ? b.positions : Arrays.copyOf(b.positions, b.quads * 12),
-                b.colours.length == b.quads ? b.colours : Arrays.copyOf(b.colours, b.quads), b.quads,
+                b.colours.length == b.quads ? b.colours : Arrays.copyOf(b.colours, b.quads),
+                b.coastVertices == null ? null : Arrays.copyOf(b.coastVertices, b.quads * 4), b.quads,
                 camX, camY, camZ, innerRadius, reach,
                 b.orbitalMasks.length == b.quads ? b.orbitalMasks : Arrays.copyOf(b.orbitalMasks,b.quads),
 				List.copyOf(b.orbitalKeys.keySet()), observedOnly, patches);
@@ -204,6 +207,7 @@ public final class PlanetSurfaceMesh {
 		private final boolean observedOnly;
 		private float[] positions;
 		private int[] colours;
+        private int[] coastVertices;
 		private int quads;
         private int[] orbitalMasks;
         private final LinkedHashMap<HorizonOrbitalHandoff.Key,Integer> orbitalKeys=new LinkedHashMap<>();
@@ -242,6 +246,10 @@ public final class PlanetSurfaceMesh {
             reserve(quads + count);
             System.arraycopy(prior.positions, patch.first() * 12, positions, quads * 12, count * 12);
             System.arraycopy(prior.colours, patch.first(), colours, quads, count);
+            if (prior.coastVertices != null) {
+                if (coastVertices == null) coastVertices = new int[colours.length * 4];
+                System.arraycopy(prior.coastVertices, patch.first()*4, coastVertices, quads*4, count*4);
+            }
             Arrays.fill(orbitalMasks, quads, quads + count, -1);
             detailBudget -= patch.detailUsed();
             quads += count;
@@ -252,6 +260,7 @@ public final class PlanetSurfaceMesh {
             int capacity = Math.min(MAX_QUADS, Math.max(wanted, quads + Math.max(256, quads / 8)));
             positions = Arrays.copyOf(positions, capacity * 12);
             colours = Arrays.copyOf(colours, capacity);
+            if (coastVertices != null) coastVertices = Arrays.copyOf(coastVertices, capacity * 4);
             orbitalMasks = Arrays.copyOf(orbitalMasks, capacity);
         }
 
@@ -290,7 +299,8 @@ public final class PlanetSurfaceMesh {
 					} else {
 						rgb = PlanetMap.tint(seed, centreX, centreZ, seedHeight(centreX, centreZ));
 					}
-					rgb = impacts.tint(x0, z0, level, rgb);
+					int untinted = rgb;
+                    rgb = impacts.tint(x0, z0, level, rgb);
 					int x1 = x0 + cell;
 					int z1 = z0 + cell;
 					double y00 = terrainHeight(x0, z0, bounds, cell, outsidePitch);
@@ -298,6 +308,19 @@ public final class PlanetSurfaceMesh {
 					double y11 = terrainHeight(x1, z1, bounds, cell, outsidePitch);
 					double y01 = terrainHeight(x0, z1, bounds, cell, outsidePitch);
 					if (observedOnly && !Double.isFinite(y00 + y10 + y11 + y01)) continue;
+                    if (observedOnly && observations.coast() && rgb == untinted
+                            && observations.surveyed(x0,z0,level) == null) {
+                        // These cells have no observed cuts. Sample colour on the
+                        // same world lattice as the relief, including coarse joins.
+                        quad(x0,y00,z0, x1,y10,z0, x1,y11,z1, x0,y01,z1, 0xff000000 | rgb);
+                        if (coastVertices == null) coastVertices = new int[colours.length * 4];
+                        int at = (quads - 1) * 4;
+                        coastVertices[at] = tint(x0,z0,bounds,cell,outsidePitch,rgb);
+                        coastVertices[at+1] = tint(x1,z0,bounds,cell,outsidePitch,rgb);
+                        coastVertices[at+2] = tint(x1,z1,bounds,cell,outsidePitch,rgb);
+                        coastVertices[at+3] = tint(x0,z1,bounds,cell,outsidePitch,rgb);
+                        continue;
+                    }
                     // Sub-chunk vertices already use the measured 8x8 quadrant.
                     // Reapplying all four quadrants per face repeats one crater 64 times.
                     if (cell < SectionKey.BASE_CELL) {
@@ -315,7 +338,7 @@ public final class PlanetSurfaceMesh {
                     var surveyed = measured != SurfaceSection.NO_HEIGHT && (level > 0 && affordDetail || depth >= .25 || summit)
                             ? observations.surveyed(x0,z0,level) : null;
                     boolean children = affordDetail && surveyed != null && level > 0 && filtered < 0
-                            && readChildren(x0,z0,cell,level,surveyed);
+                            && readChildren(x0,z0,cell,level);
                     // A raised transition surface must not manufacture a crater in an
                     // otherwise flat cell. Only the unblended rim can establish a pit.
                     if (surveyed != null && depth >= .25 && cell < outsidePitch
@@ -425,27 +448,11 @@ public final class PlanetSurfaceMesh {
         /** A max-height mip conceals deep changes to any of its three lower children.
          * Recover their true centres only if all four cells are known and still agree
          * with the measured parent silhouette. A flat area retains its single quad. */
-        private boolean readChildren(int x, int z, int cell, int level, SurfaceSection parent) {
+        private boolean readChildren(int x, int z, int cell, int level) {
             if (cell != SectionKey.cellSize(level)) return false;
-            var finer = observations.surveyed(x,z,level-1);
+            var finer = observations.steepChildren(x,z,level);
             if (finer == null) return false;
             int u = SectionKey.cellInSection(x,level-1), v = SectionKey.cellInSection(z,level-1);
-            float high = Float.NEGATIVE_INFINITY, low = Float.POSITIVE_INFINITY;
-            int peakColour = 0;
-            // Same tie order as SurfaceSection.mipFrom.
-            for (int i=0; i<4; i++) {
-                int a = u+(i>>1), b = v+(i&1);
-                if (!finer.known(a,b)) return false;
-                float y = finer.surfaceY(a,b);
-                low = Math.min(low,y);
-                if (y > high) {
-                    high = y;
-                    peakColour = finer.colour(a,b);
-                }
-            }
-            if (high-low < cell/8f) return false;
-            int px = SectionKey.cellInSection(x,level), pz = SectionKey.cellInSection(z,level);
-            if (parent.surfaceY(px,pz) != high || parent.colour(px,pz) != peakColour) return false;
             for (int i=0; i<4; i++) {
                 int dx=i&1, dz=i>>1, a=u+dx, b=v+dz;
                 patch[5+dx+4*dz] = finer.reliefY(a,b);
@@ -486,6 +493,11 @@ public final class PlanetSurfaceMesh {
 
 		/** Native fallbacks meet at the average of neighbouring measured cells of this pitch. */
 		private double observedCorner(int x, int z, int cell, int level) {
+            // Both coarse faces and fine-ring joins pass through this function.
+            if (level > 0 && cell == SectionKey.cellSize(level)) {
+                double refined = observations.refinedCorner(x,z,level);
+                if (Double.isFinite(refined)) return refined;
+            }
 			double sum = 0;
 			int count = 0;
 			int half = cell / 2;
@@ -520,6 +532,29 @@ public final class PlanetSurfaceMesh {
             int g = (int)Math.round(interpolate(from>>8&255,to>>8&255,t));
             int b = (int)Math.round(interpolate(from&255,to&255,t));
             return r<<16 | g<<8 | b;
+        }
+
+        private int tint(int x, int z, HorizonGrid.Bounds bounds, int cell, int pitch, int fallback) {
+            int local = observations.coastColour(x,z);
+            if (local < 0) return 0xff000000 | fallback;
+            double t = cell < pitch ? transition(bounds,x,z,pitch) : 0;
+            if (t == 0) return 0xff000000 | local;
+            int dx = Math.floorMod(x,pitch), dz = Math.floorMod(z,pitch);
+            int north = rowColour(x-dx,z-dz,dx,pitch);
+            if (north < 0) return 0xff000000 | local;
+            if (dz > 0) {
+                int south = rowColour(x-dx,z-dz+pitch,dx,pitch);
+                if (south < 0) return 0xff000000 | local;
+                north = blendColour(north,south,(double)dz/pitch);
+            }
+            return 0xff000000 | blendColour(local,north,t);
+        }
+
+        private int rowColour(int x,int z,int offset,int pitch) {
+            int west = observations.coastColour(x,z);
+            if (offset == 0 || west < 0) return west;
+            int east = observations.coastColour(x+pitch,z);
+            return east < 0 ? east : blendColour(west,east,(double)offset/pitch);
         }
 
         /** Fine boundary points sit on the exact coarse edge. Interior points

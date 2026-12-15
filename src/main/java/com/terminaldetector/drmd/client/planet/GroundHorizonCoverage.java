@@ -1,8 +1,6 @@
 package com.terminaldetector.drmd.client.planet;
 
 import com.terminaldetector.drmd.world.access.WorldAccess;
-import com.terminaldetector.drmd.world.planet.PlanetMap;
-import com.terminaldetector.drmd.world.store.SurfaceSection;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
@@ -53,7 +51,7 @@ final class GroundHorizonCoverage {
         }
         lastFrame = now;
         // A present column can still lie past the ordinary renderer's projection.
-        double inProjection = 1 - smoothstep(drop, clip * .72, clip * .96);
+        double inProjection = HorizonProjection.nativeWeight(clip,drop);
         return bridgeOpacity(altitudeOpacity, drop, coverage * inProjection);
     }
 
@@ -63,18 +61,19 @@ final class GroundHorizonCoverage {
         double resident = 0;
         for (int dx : FOOTPRINT) for (int dz : FOOTPRINT) {
             double x = eye.x + dx, z = eye.z + dz;
-            double y = groundHeight(seed, x, z, observedOnly);
+            double y = PlanetClientState.INSTANCE.surfaceForCoverage((int)Math.floor(x), (int)Math.floor(z),
+                    seed, observedOnly);
             if (!Double.isFinite(y)) continue;
-            var surface = BlockPos.ofFloored(x, y, z);
+            var surface = BlockPos.ofFloored(x, surfaceBlockY(y), z);
             if (access.readIfLoaded(surface).isPresent() && client.worldRenderer.isRenderingReady(surface)) resident++;
         }
         return resident / (FOOTPRINT.length * FOOTPRINT.length);
     }
 
-    private static double groundHeight(long seed, double x, double z, boolean observedOnly) {
-        float observed = PlanetClientState.INSTANCE.reliefY((int)Math.floor(x), (int)Math.floor(z));
-        if (observed != SurfaceSection.NO_HEIGHT) return observed;
-        return observedOnly ? Double.NaN : Math.max(PlanetMap.SEA_LEVEL, PlanetMap.height(seed, x, z));
+    /** Survey Y is the top face. At a section boundary the block above can
+     * already be loaded while the section containing the ground is absent. */
+    static int surfaceBlockY(double y) {
+        return (int)Math.ceil(y) - 1;
     }
 
     static float bridgeOpacity(float altitudeOpacity, double drop, double estimatedCoverage) {

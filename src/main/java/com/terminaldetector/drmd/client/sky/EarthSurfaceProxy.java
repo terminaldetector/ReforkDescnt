@@ -74,9 +74,10 @@ final class EarthSurfaceProxy {
         // The detailed field fades from 55% to 100% of its true radius. Expose
         // the survey behind its far edge throughout that same interval, including
         // during VBO warm-up or a cancelled DH frame.
-        if (DhTerrainCoverage.replacesSkySurvey(world)) {
+        float replacement = DhTerrainCoverage.skySurveyReplacement(world);
+        if (replacement > 0) {
             double farEdge = Math.hypot(eye.x, eye.z) + RADIUS;
-            alpha *= (float) (1 - HorizonExtent.opacity(farEdge, HorizonExtent.outerRadius()));
+            alpha *= (float) (1 - replacement * HorizonExtent.opacity(farEdge, HorizonExtent.outerRadius()));
             if (alpha < 1 / 255f) return;
         }
 

@@ -58,11 +58,21 @@ public final class HorizonProjection {
         return (float) (t * t * (3 - 2 * t));
     }
 
-    /** Horizontal footprint of the real terrain within the view sphere. Once the eye
-     * is beyond the clip plane even an unsurveyed column must not punch a central hole. */
+    /** Share of the native projection retained as the ground leaves the far plane. */
+    static double nativeWeight(double clip, double drop) {
+        if (!(clip > 0) || !Double.isFinite(drop)) return 0;
+        double t = Math.clamp((Math.abs(drop) / clip - .72) / .24, 0, 1);
+        return 1 - t * t * (3 - 2 * t);
+    }
+
+    /** Taper the uncompressed radius with the native projection. A bare sphere
+     * intersection would collapse the whole radius over just the final 3% of a
+     * climb at the normal 4:1 clip-to-view ratio, with infinite slope at the end. */
     static double innerRadius(double viewBlocks, double clip, double drop) {
+        double weight = nativeWeight(clip,drop);
+        if (weight <= 0) return 0;
         double square = clip * clip - drop * drop;
-        return square <= 0 ? 0 : Math.min(viewBlocks, Math.sqrt(square));
+        return square <= 0 ? 0 : Math.min(viewBlocks * weight, Math.sqrt(square));
     }
 
 	/** Drawn distance for a true distance. */

@@ -3,6 +3,12 @@ in vec4 vertexColor;
 in vec3 trueEyeVector;
 in float sourceScale;
 flat in int authoredOrbital;
+flat in int terrain;
+uniform sampler2D HorizonDepth;
+uniform int SurfacePass;
+uniform float SurfaceArrival;
+uniform vec4 DhProjection;
+uniform vec3 DhRange;
 uniform float InnerRadius;
 uniform float FieldOuterRadius;
 uniform vec3 EarthLimb;
@@ -17,30 +23,95 @@ uniform vec3 Ps1SkyFogColor;
 uniform float Ps1FogStart;
 uniform float Ps1FogEnd;
 out vec4 fragColor;
+// Search the real, often incomplete, DH frontier. Clamp to the attachment so
+// moving a ridge to the viewport edge never turns it into a coverage boundary.
+bool gap(ivec2 p, ivec2 last, int stride) {
+    ivec2 d = ivec2(stride, 0);
+    return texelFetch(DhTerrainDepth, min(last,p+d), 0).r == DhTarget.z
+        || texelFetch(DhTerrainDepth, max(ivec2(0),p-d), 0).r == DhTarget.z
+        || texelFetch(DhTerrainDepth, min(last,p+d.yx), 0).r == DhTarget.z
+        || texelFetch(DhTerrainDepth, max(ivec2(0),p-d.yx), 0).r == DhTarget.z;
+}
+
+float boundary(ivec2 p, ivec2 size, float forward) {
+    // Where only the generator is known, terrain colours can disagree with
+    // saved cubes. Allow a broader handoff there than at measured cuts.
+    float width = terrain == 2 ? 192.0 : 48.0;
+    float pixels = clamp(.5 * width * float(size.y) / max(forward * abs(DhProjection.w), .001),
+                         2.0, terrain == 2 ? 96.0 : 32.0);
+    int radius = int(ceil(pixels));
+    ivec2 last = size - 1;
+    int lo = 0, hi = radius;
+    if (!gap(p,last,radius)) {
+        // Also catch a single exposed texel inside a sparse tile.
+        if (!gap(p,last,1)) return 0.0;
+        hi = 1;
+    }
+    for (int i=0; i<7 && hi-lo>1; ++i) {
+        int mid = (lo+hi)/2;
+        if (gap(p,last,mid)) hi=mid;
+        else lo=mid;
+    }
+    return 1.0 - smoothstep(0.0, pixels, float(hi)-.5);
+}
+
+float surveyWeight(vec3 eye, float distance) {
+    if (DhTarget.z < 0.0) return 1.0;
+    ivec2 size = textureSize(DhTerrainDepth, 0);
+    if (any(lessThanEqual(size, ivec2(0)))) return 0.0;
+    vec2 uv = gl_FragCoord.xy / DhTarget.xy;
+    ivec2 p = clamp(ivec2(uv * vec2(size)), ivec2(0), size-1);
+    float depth = texelFetch(DhTerrainDepth, p, 0).r;
+    if (depth == DhTarget.z) return 1.0;
+    // Only compare depth-matched surfaces. Keep DH buildings, silhouettes and
+    // unknown matrices intact, including when the native projection is compressed.
+    if (terrain == 0 || DhProjection.y == 0.0 || eye.y >= 0.0) return 0.0;
+    float forward = DhProjection.y / (DhProjection.x + (depth - 1.0) * DhRange.z + 1.0);
+    if (!(forward > 0.0) || isinf(forward)) return 0.0;
+    vec2 offset = (2.0*uv - 1.0) * DhProjection.zw;
+    float ray = forward * sqrt(1.0 + dot(offset,offset));
+    float down = -eye.y / max(distance,.001);
+    float tolerance = clamp(2.0 + .006 * ray, 3.0, 20.0);
+    float delta = abs(ray - distance) * max(.30, down);
+    float confidence = (1.0 - smoothstep(.35*tolerance,tolerance,delta))
+            * smoothstep(.025,.15,down) * smoothstep(96.0,192.0,ray);
+    if (confidence <= 0.0) return 0.0;
+    // Distances on the two axes are independent. Do not advance the vertical
+    // handoff just because the pilot is looking towards the edge of the map.
+    float radial = DhRange.x > 0.0 ? length(eye.xz) / DhRange.x : 0.0;
+    float vertical = DhRange.y > 0.0 ? -eye.y / DhRange.y : 0.0;
+    float progress = smoothstep(.66,.96,max(radial, vertical));
+    if (progress < 1.0) progress = mix(progress,1.0,boundary(p,size,forward));
+    return confidence * progress;
+}
+
 void main() {
     // Recover the real slope before divergent coverage tests and radial compression.
     vec3 sourceEyeVector = trueEyeVector / max(sourceScale, 0.0000001);
+    float range = length(sourceEyeVector);
+    // Linear source distance in a private D32F target. The same vertices and
+    // interpolation are used in both passes, independent of page draw order.
+    const float depthSpan = 1048576.0;
+    if (SurfacePass == 1) {
+        gl_FragDepth = range / depthSpan;
+        fragColor = vec4(0.0);
+        return;
+    }
     vec3 area = cross(dFdx(sourceEyeVector), dFdy(sourceEyeVector));
     vec3 normal = area * inversesqrt(max(dot(area,area),1e-15));
     if (normal.y < 0.0) normal = -normal;
-    // Certified station/asteroid solids are opaque closed boxes. Ground and legacy
-    // skirts retain their existing two-sided policy; native foreground depth stays authoritative.
     if (authoredOrbital == 1 && !gl_FrontFacing) discard;
-    // Only clear texels in DH's own attachment have no owner. Do not
-    // compare compressed MC depth with DH depth, or interpolate a silhouette.
-    if (DhTarget.z >= 0.0) {
-        ivec2 extent = textureSize(DhTerrainDepth, 0);
-        ivec2 pixel = ivec2(gl_FragCoord.xy * vec2(extent) / DhTarget.xy);
-        if (any(lessThanEqual(extent, ivec2(0)))) discard;
-        float depth = texelFetch(DhTerrainDepth, clamp(pixel, ivec2(0), extent - 1), 0).r;
-        if (depth != DhTarget.z) discard;
+    if (SurfacePass == 2) {
+        float front = texelFetch(HorizonDepth,ivec2(gl_FragCoord.xy),0).r;
+        if (front < 1.0 && range - front * depthSpan > max(.002,range*.000001)) discard;
     }
-    // Source weights use the original perspective, not the compressed per-vertex clip W.
+    float share = surveyWeight(sourceEyeVector, range);
+    if (share <= 0.0) discard;
 
     float horizontal = authoredOrbital == 1 ? length(sourceEyeVector) : length(sourceEyeVector.xz);
 
     float nearFade = 1.0 - smoothstep(FieldOuterRadius * 0.55, FieldOuterRadius, horizontal);
-    vec4 colour = vertexColor * ColorModulator;
+    vec4 colour = (vertexColor / max(sourceScale, 0.0000001)) * ColorModulator;
     colour.a *= nearFade;
     if (colour.a < 0.01) discard;
     if (authoredOrbital == 0) {
@@ -64,12 +135,14 @@ void main() {
     if (authoredOrbital == 0 && EarthLimb.x > 0.0 && sourceEyeVector.y < 0.0) {
         float facing = EarthLimb.z + 0.48 * EarthLimb.y * sourceEyeVector.x / max(horizontal, 1.0);
         float day = smoothstep(-0.38, 0.4, facing);
-        float rim = 4.0 * nearFade * (1.0 - nearFade);
-        float scattering = EarthLimb.x * rim * (0.35 + 0.65 * rim);
+        // A view down onto the ice is not a grazing ray. Use the same cubic
+        // grazing-angle law as the outer Cubism shell, independent of mesh LOD.
+        float grazing = 1.0 - clamp(-sourceEyeVector.y / max(range,.001),0.0,1.0);
+        float scattering = EarthLimb.x * grazing * grazing * grazing;
         vec3 air = mix(vec3(.08, .23, .54), vec3(.31, .67, 1.0), day);
         colour.rgb = mix(colour.rgb, air, 0.82 * scattering);
-        colour.a += (ColorModulator.a - colour.a) * scattering * .48;
     }
+    colour.a *= share * (terrain != 0 ? SurfaceArrival : 1.0);
     // Real scene geometry owns every depth except the sky background.
     gl_FragDepth = 0.999999;
     fragColor = colour;

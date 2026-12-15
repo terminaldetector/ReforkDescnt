@@ -6,6 +6,7 @@ in vec2 UV0;
 uniform vec4 OrbitalOpacity[108];
 uniform vec4 OrbitalPixelShift[8];
 flat out int authoredOrbital;
+flat out int terrain;
 uniform mat4 ModelViewMat;
 uniform mat4 ProjMat;
 uniform vec3 FieldOriginDelta;
@@ -18,6 +19,8 @@ out float sourceScale;
 
 void main() {
     authoredOrbital = UV0.x >= 0.0 ? 1 : 0;
+    // 0 catalogue, 1 surveyed blocks, 2 generated coast vertices.
+    terrain = authoredOrbital == 0 && UV0.y > -1.5 ? (UV0.y > -.75 ? 2 : 1) : 0;
     int slot = int(UV0.x + 0.5);
     float handoff = authoredOrbital == 0 ? 1.0 : OrbitalOpacity[slot / 4][slot % 4];
     // Rebase in true world units BEFORE the nonlinear distance compression.
@@ -39,7 +42,7 @@ void main() {
         pixelShift = object % 2 == 0 ? shiftPair.xy : shiftPair.zw;
     }
     gl_Position.xy += pixelShift * gl_Position.w;
-    vertexColor = Color;
+    vertexColor = Color * sourceScale;
     vertexColor.a *= handoff;
     trueEyeVector = eyeVector * sourceScale;
 }

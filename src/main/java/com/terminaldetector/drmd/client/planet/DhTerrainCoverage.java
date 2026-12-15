@@ -14,7 +14,7 @@ import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.lwjgl.opengl.GL11;
 
-/** The measured horizon fills only uncovered pixels of a completed main-camera DH pass.
+/** The measured horizon fills uncovered pixels and blends depth-matched terrain at the DH frontier.
  * Observe the clear AND apply events. Other views cannot publish or consume this texture. */
 public final class DhTerrainCoverage {
     private static final Frame<World> MAIN = new Frame<>();
@@ -24,10 +24,14 @@ public final class DhTerrainCoverage {
     private static DistantHorizonsCompat.Depth copied;
     private static int targetFbo, targetWidth, targetHeight, targetColour;
     private static boolean displayed, lastDisplayed;
+    private static int arrivalSession = -1;
+    private static long arrivalStart;
+    private static float arrival = 1;
 
     private DhTerrainCoverage() {}
 
     static void register() {
+        HorizonSurfaceDepth.register();
         WorldRenderEvents.START.register(ctx -> {
             if (OffscreenWorldView.busy()) return;
             MAIN.begin(ctx.world());
@@ -111,37 +115,62 @@ public final class DhTerrainCoverage {
         return (float) (t * t * (3 - 2 * t));
     }
 
-    static boolean draw(Matrix4f view, DistantHorizonsCompat.Depth depth) {
+    static boolean draw(Matrix4f view, DistantHorizonsCompat.Depth depth, boolean surveyed) {
         var shader = HorizonShader.program();
         var target = shader.getUniform("DhTarget");
-        if (depth == null) {
-            if (target != null) target.set(0f, 0f, -1f);
-            HorizonVertexBuffer.draw(view);
-            noteDisplayed();
-            return true;
-        }
-        if (target == null) return false;
-        var main = MinecraftClient.getInstance().getFramebuffer();
+        var pass = shader.getUniform("SurfacePass");
+        var client = MinecraftClient.getInstance();
+        var main = client.getFramebuffer();
+        int w = main.textureWidth, h = main.textureHeight;
+        int horizontal = surveyed && depth != null ? DistantHorizonsCompat.horizontalViewDistance(client.world) : -1;
+        int vertical = surveyed && depth != null ? DistantHorizonsCompat.verticalLodDistance(client.world) : -1;
+        target.set(0f, 0f, -1f);
+        pass.set(0);
         try (var saved = new OffscreenGlState()) {
-            if (main.fbo != saved.drawFramebuffer() || !saved.coversTarget(main.textureWidth, main.textureHeight))
-                return false;
+            boolean matched = main.fbo == saved.drawFramebuffer() && saved.coversTarget(w,h);
+            if (!matched && depth != null) return false;
             saved.plainSampler(0);
-            shader.addSampler("DhTerrainDepth", depth.texture());
-            target.set((float) main.textureWidth, (float) main.textureHeight, depth.farDepth());
+            saved.plainSampler(1);
+            int surface = surveyed && matched ? HorizonSurfaceDepth.capture(view, saved, w, h) : 0;
+            if (surface != 0) {
+                shader.addSampler("HorizonDepth", surface);
+                pass.set(2);
+            }
+            if (depth != null) {
+                shader.addSampler("DhTerrainDepth", depth.texture());
+                target.set((float) w, (float) h, depth.farDepth());
+                DhAirPerspective.setHorizonDepth(shader, surveyed, horizontal, vertical);
+            }
+            // Introduce the first complete field once per connection. Normal mesh
+            // swaps and camera rolls must never restart this fade.
+            int session = PlanetClientState.INSTANCE.session();
+            if (surveyed && arrivalSession != session && HorizonVertexBuffer.hasSurface()) {
+                arrivalSession = session;
+                arrivalStart = System.nanoTime();
+            }
+            arrival = surveyed && arrivalSession == session ? arrivalWeight(System.nanoTime() - arrivalStart) : 1f;
+            shader.getUniform("SurfaceArrival").set(arrival);
             HorizonVertexBuffer.draw(view);
             noteDisplayed();
-            if (displayed && compositeSession != displayedSession) {
+            if (depth != null && displayed && compositeSession != displayedSession) {
                 compositeSession = displayedSession;
                 com.terminaldetector.drmd.DescentMod.LOGGER.info(
-                        "Voxel Horizons composed measured surface with DH depth at {}x{}, clear {}",
-                        main.textureWidth, main.textureHeight, depth.farDepth());
+                        "Voxel Horizons composed measured surface with DH depth at {}x{}, clear {}, radii {}x{} blocks, relief depth {}",
+                        w, h, depth.farDepth(), horizontal, vertical, surface != 0);
             }
             return true;
         } finally {
-            // A DH resize can retire the texture immediately after this pass.
+            // A resize can retire either texture immediately after this pass.
             shader.addSampler("DhTerrainDepth", -1);
+            shader.addSampler("HorizonDepth", -1);
             target.set(0f, 0f, -1f);
+            pass.set(0);
         }
+    }
+
+    static float arrivalWeight(long elapsed) {
+        double t = Math.clamp(elapsed / 500_000_000.0, 0, 1);
+        return (float)(t*t*(3-2*t));
     }
 
     private static void noteDisplayed() {
@@ -155,8 +184,8 @@ public final class DhTerrainCoverage {
 
     /** The sky is drawn before terrain. Retire its redundant coarse ingress survey only
      * after the detailed field was actually displayed. This never grants depth access. */
-    public static boolean replacesSkySurvey(World world) {
-        return lastDisplayed && MAIN.owner == world && world != null && !excluded();
+    public static float skySurveyReplacement(World world) {
+        return lastDisplayed && MAIN.owner == world && world != null && !excluded() ? arrival : 0;
     }
 
     static final class Frame<W> {

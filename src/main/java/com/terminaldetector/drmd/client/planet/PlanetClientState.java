@@ -2,8 +2,10 @@ package com.terminaldetector.drmd.client.planet;
 
 import com.terminaldetector.drmd.diag.DiagProblems;
 import com.terminaldetector.drmd.diag.DiagTrace;
+import com.terminaldetector.drmd.world.level.PlanetCoast;
 import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.planet.PlanetMap;
+import com.terminaldetector.drmd.world.store.EarthRelief;
 import com.terminaldetector.drmd.world.store.EarthSurfaceWindow;
 import com.terminaldetector.drmd.world.store.SectionKey;
 import com.terminaldetector.drmd.world.store.SurfaceSection;
@@ -45,14 +47,14 @@ public final class PlanetClientState {
 	}
 
 	private volatile long seed;
-	private volatile com.terminaldetector.drmd.world.store.EarthRelief relief;
+	private volatile EarthRelief relief;
 
 	public OptionalLong coastSalt(PlanetScale expected) {
 		var current = relief;
 		return current == null ? OptionalLong.empty() : current.coastSalt(expected);
 	}
 
-	public synchronized void acceptRelief(com.terminaldetector.drmd.world.store.EarthRelief value) {
+	public synchronized void acceptRelief(EarthRelief value) {
 		relief = value;
 		invalidate();
 	}
@@ -243,18 +245,57 @@ public final class PlanetClientState {
     /** A continuous altitude reference for the ground fade, clip radius, DH and ring plan.
      * This never fills missing geometry. A coarse maximum is not the height under the eye. */
     double eyeGround(double x, double z, long seed, boolean nativeWorld) {
+        return eyeGround(x,z,seed,nativeWorld,null);
+    }
+
+    double eyeGround(double x, double z, long seed, boolean nativeWorld, PlanetScale scale) {
         var store = observed;
         var landscape = relief;
         return SurfaceInterpolation.groundHeight(x,z,SectionKey.BASE_CELL,
                 (sx,sz,level) -> store.reliefY((int)sx,(int)sz,level),
-                (sx,sz) -> {
-                    if (landscape != null && (nativeWorld || landscape.flat())) {
-                        short h = landscape.height((int)sx,(int)sz);
-                        if (h != SurfaceSection.NO_HEIGHT)
-                            return landscape.flat() || landscape.spherical() ? h : Math.max(PlanetMap.SEA_LEVEL,h);
-                    }
-                    return nativeWorld ? PlanetMap.SEA_LEVEL : Math.max(PlanetMap.SEA_LEVEL,PlanetMap.height(seed,sx,sz));
-                });
+                (sx,sz) -> groundEstimate((int)sx,(int)sz,seed,nativeWorld,landscape,scale));
+    }
+
+    /** Height for a readiness query. An unknown native column gives no evidence of residency. */
+    double surfaceForCoverage(int x, int z, long seed, boolean nativeWorld) {
+        float measured = reliefY(x,z);
+        if (measured != SurfaceSection.NO_HEIGHT) return measured;
+        var landscape = relief;
+        if (nativeWorld && (landscape == null || landscape.elevation(x,z) == SurfaceSection.NO_HEIGHT))
+            return Double.NaN;
+        return groundEstimate(x,z,seed,nativeWorld,landscape,null);
+    }
+
+    /** Reference for the camera and worker LOD plan only. Outside the survey a spherical
+     * world's upper surface can be kilometres below the spawn datum. Keep its curvature
+     * without materialising any extra terrain or treating an estimate as measured data. */
+    static double groundEstimate(int x, int z, long seed, boolean nativeWorld,
+                                 EarthRelief landscape, PlanetScale scale) {
+        if (landscape != null && (nativeWorld || landscape.flat())) {
+            if (landscape.canRefine()) {
+                float elevation = landscape.coastElevation(x,z);
+                if (elevation != SurfaceSection.NO_HEIGHT)
+                    return landscape.surfaceY(x,z,elevation);
+            } else {
+                short h = landscape.height(x,z);
+                if (h != SurfaceSection.NO_HEIGHT)
+                    return landscape.flat() || landscape.spherical() ? h : Math.max(PlanetMap.SEA_LEVEL,h);
+            }
+        }
+        if (!nativeWorld) return Math.max(PlanetMap.SEA_LEVEL,PlanetMap.height(seed,x,z));
+        if (scale == null) return PlanetMap.SEA_LEVEL;
+        double r = scale.earthRadius(), horizontal2 = (double)x*x + (double)z*z;
+        double elevation = -PlanetCoast.SEA_DEPTH;
+        if (landscape != null && horizontal2 < r*r) {
+            var salt = landscape.coastSalt(scale);
+            if (salt.isPresent()) {
+                double y = scale.earthCenterY() + Math.sqrt(r*r - horizontal2);
+                float coast = (float)PlanetCoast.height(scale,x,y,z,0,salt.getAsLong());
+                elevation = Math.max(elevation, Math.floor(coast));
+            }
+        }
+        double surface = r + elevation;
+        return scale.earthCenterY() + Math.sqrt(Math.max(0,surface*surface - horizontal2));
     }
 
 	public long observedRelief(int x, int z) { return observed.relief(x, z, 0); }
@@ -271,8 +312,10 @@ public final class PlanetClientState {
 
     /** New reader for one worker build. The revision/epoch check still governs publication. */
     MeshSurfaceReader readForMesh() { return readForMesh(false); }
-    synchronized MeshSurfaceReader readForMesh(boolean includeRelief) {
-        return new MeshSurfaceReader(observed::peek, (includeRelief || relief != null && relief.flat()) ? relief : null, recent.snapshot());
+    MeshSurfaceReader readForMesh(boolean includeRelief) { return readForMesh(includeRelief,null); }
+    private synchronized MeshSurfaceReader readForMesh(boolean includeRelief, PlanetScale scale) {
+        return new MeshSurfaceReader(observed::peek, (includeRelief || relief != null && relief.flat()) ? relief : null,
+                recent.snapshot(), scale);
     }
 
 	/** Ignore unrelated edits, orbital catalogue packets and coarser tiles when sampling Earth. */
@@ -341,13 +384,18 @@ public final class PlanetClientState {
 	 */
 	public PlanetSurfaceMesh mesh(double camX, double eyeY, double camZ, double inner, double reach,
 								   boolean observedOnly) {
+        return mesh(camX,eyeY,camZ,inner,reach,observedOnly,null);
+    }
+
+    PlanetSurfaceMesh mesh(double camX, double eyeY, double camZ, double inner, double reach,
+                           boolean observedOnly, PlanetScale scale) {
 		PlanetSurfaceMesh current = mesh;
 		if (current != null && current.observedOnly != observedOnly) current = null;
 		// Apply backpressure until the frame finishes accepting this field. Otherwise
         // packets arriving during a slow upload would restart it from page zero forever.
         if (current != null && HorizonVertexBuffer.uploading(current)) return current;
         if (current == null || dirty || current.stale(camX, eyeY, camZ, inner, reach)) {
-			requestBuild(camX, eyeY, camZ, inner, reach, observedOnly);
+			requestBuild(camX, eyeY, camZ, inner, reach, observedOnly, scale);
 		}
 		return current;
 	}
@@ -360,7 +408,7 @@ public final class PlanetClientState {
 	 * running was started for a nearby eye, and if it lands stale the next frame simply asks again.
 	 */
 	private synchronized void requestBuild(double camX, double eyeY, double camZ, double inner, double reach,
-										   boolean observedOnly) {
+										   boolean observedOnly, PlanetScale scale) {
 		if (!hasSeed) return;
 		if (!building.compareAndSet(false, true)) return;
 
@@ -374,7 +422,7 @@ public final class PlanetClientState {
         // the same key during this build must be recorded for the next pass.
         changedTiles.clear();
         fullRefresh = false;
-        var reader = readForMesh(observedOnly);
+        var reader = readForMesh(observedOnly,scale);
         activeReader = reader;
         double bx = base == null ? camX : base.originX;
         double by = base == null ? eyeY : base.originY;

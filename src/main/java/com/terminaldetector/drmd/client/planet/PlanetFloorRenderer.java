@@ -5,6 +5,7 @@ import com.terminaldetector.drmd.client.config.DescentConfig;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.compat.DistantHorizonsCompat;
 import com.terminaldetector.drmd.world.planet.PlanetMap;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderContext;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
@@ -62,7 +63,8 @@ public final class PlanetFloorRenderer {
         if (dh && !observedOnly && !DescentConfig.planetFloorWithDistantHorizons) return;
 		Vec3d cam = ctx.camera().getPos();
 		long seed = PlanetClientState.INSTANCE.seed();
-        double ground = overworld ? PlanetClientState.INSTANCE.eyeGround(cam.x,cam.z,seed,observedOnly) : PlanetMap.SEA_LEVEL;
+        PlanetScale scale = observedOnly ? PlanetScale.of(mc.world) : null;
+        double ground = overworld ? PlanetClientState.INSTANCE.eyeGround(cam.x,cam.z,seed,observedOnly,scale) : PlanetMap.SEA_LEVEL;
         double drop = cam.y - ground;
         float alpha = overworld ? HorizonProjection.groundOpacity(drop + PlanetMap.SEA_LEVEL) : 1f;
 
@@ -90,7 +92,7 @@ public final class PlanetFloorRenderer {
 		double reach = clip * clipUse;
 		double inner = endDim ? 0.0 : HorizonProjection.innerRadius(viewBlocks, clip, drop);
 
-		PlanetSurfaceMesh mesh = PlanetClientState.INSTANCE.mesh(cam.x, eyeY, cam.z, inner, reach, observedOnly);
+		PlanetSurfaceMesh mesh = PlanetClientState.INSTANCE.mesh(cam.x, eyeY, cam.z, inner, reach, observedOnly, scale);
 		// Null for the first frames of a world: the field is built on drmd-horizon now, and this asks
 		// for it rather than waiting. Drawing nothing for a frame or two is what buys never spending
 		// 26ms of one — see PlanetClientState.mesh.
@@ -114,7 +116,7 @@ public final class PlanetFloorRenderer {
         HorizonShader.orbitalMask(HorizonShader.program(),orbitalMask);
         HorizonShader.orbitalPixelShift(HorizonShader.program(),orbitalShift);
         HorizonShader.position(dx, dy, dz, (float)inner, (float)reach);
-        HorizonShader.atmosphere(cam.y, mc.world.getSkyAngle(ctx.tickCounter().getTickDelta(false)),
+        HorizonShader.atmosphere(HorizonExtent.atmosphereY(scale, cam.x, cam.y, cam.z), mc.world.getSkyAngle(ctx.tickCounter().getTickDelta(false)),
                 observedOnly && com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile.applies(mc.world));
 
 		boolean depth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST), write = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
@@ -132,7 +134,7 @@ public final class PlanetFloorRenderer {
 			RenderSystem.setShader(HorizonShader::program);
 			RenderSystem.setShaderColor(1f, 1f, 1f, opacity);
 			if (!HorizonVertexBuffer.prepare(mesh)) return;
-            if (!DhTerrainCoverage.draw(mat, dhDepth)) return;
+            if (!DhTerrainCoverage.draw(mat, dhDepth, observedOnly)) return;
 			com.terminaldetector.drmd.client.cloud.AltitudeCloudRenderer.captureFar(mesh, mat,
 						dx, dy, dz, (float) inner, (float) reach, orbitalMask, orbitalShift);
 		} finally {

@@ -2,9 +2,11 @@ package com.terminaldetector.drmd.client.planet;
 
 import com.terminaldetector.drmd.world.store.SectionKey;
 import com.terminaldetector.drmd.world.store.SurfaceSection;
+import com.terminaldetector.drmd.world.store.SurfaceRelief;
 import com.terminaldetector.drmd.world.store.SurfaceStore;
 
 import com.terminaldetector.drmd.world.store.EarthRelief;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.planet.PlanetMap;
 import java.util.Arrays;
 
@@ -35,6 +37,7 @@ final class MeshSurfaceReader {
     private final SurfaceSection[] parents = new SurfaceSection[parentKeys.length];
 
     private final EarthRelief relief;
+    private final PlanetScale scale;
     private final RecentSurfaceTiles.Snapshot recent;
 
     MeshSurfaceReader(SurfaceStore source) { this(source, null); }
@@ -44,11 +47,22 @@ final class MeshSurfaceReader {
     }
 
     MeshSurfaceReader(java.util.function.LongFunction<SurfaceSection> source, EarthRelief relief, RecentSurfaceTiles.Snapshot recent) {
+        this(source,relief,recent,null);
+    }
+
+    MeshSurfaceReader(java.util.function.LongFunction<SurfaceSection> source, EarthRelief relief,
+                      RecentSurfaceTiles.Snapshot recent, PlanetScale scale) {
         this.recent = recent;
         this.relief = relief;
+        this.scale = scale;
         this.source = source;
         Arrays.fill(keys, Long.MIN_VALUE);
         Arrays.fill(parentKeys, Long.MIN_VALUE);
+    }
+
+    double eyeGround(double x, double z, long seed, boolean nativeWorld) {
+        return SurfaceInterpolation.groundHeight(x,z,SectionKey.BASE_CELL,this::height,
+                (sx,sz) -> PlanetClientState.groundEstimate((int)sx,(int)sz,seed,nativeWorld,relief,scale));
     }
 
     private SurfaceSection section(int x, int z, int level) {
@@ -79,21 +93,30 @@ final class MeshSurfaceReader {
     private long[] pairs;
     private float[] elevations;
     private float[] projected;
+    private int[] albedo;
     private int sample(int x,int z) {
         if (pairs == null) {
             pairs=new long[4096];
             elevations=new float[pairs.length];
             projected=new float[pairs.length];
+            albedo=new int[pairs.length];
             Arrays.fill(elevations,Float.NaN);
         }
         long key=((long)x<<32) | (z&0xffffffffL);
         int slot=(int)((key*0x9e3779b97f4a7c15L)>>>52);
         if (pairs[slot]!=key || Float.isNaN(elevations[slot])) {
             pairs[slot]=key;
+            albedo[slot]=-1;
             elevations[slot]=relief.coastElevation(x,z);
             projected[slot]=relief.surfaceY(x,z,elevations[slot]);
         }
         return slot;
+    }
+
+    int coastColour(int x, int z) {
+        int slot = sample(x,z);
+        if (albedo[slot] < 0) albedo[slot] = relief.coastColour(x,z,elevations[slot]);
+        return albedo[slot];
     }
 
     float fineHeight(int x,int z) {
@@ -133,32 +156,57 @@ final class MeshSurfaceReader {
         return section == null ? 0L : section.relief(SectionKey.cellInSection(x, level), SectionKey.cellInSection(z, level));
     }
 
-    /** Max-height mips retain a silhouette, but selecting the single winning
-     * material aliases flat checkerboards and turns changes of pitch into bands.
-     * Use the area colour only for a complete, matching, low-relief footprint. */
-    int areaColour(int x,int z,int level) {
-        return areaColour(x,z,level,null);
+    // The four corners, colour filter and optional inset geometry all consult
+    // the same children. Reuse a few scan lines per build, including failed reads.
+    private final Footprint[] footprints = new Footprint[4 * 128];
+
+    private static final class Footprint {
+        int level, x, z, u, v, colour;
+        SurfaceSection children;
+        float parentY, weight;
+
+        double corner(int dx, int dz) {
+            if (weight == 0) return parentY;
+            return parentY + (children.reliefY(u + dx, v + dz) - parentY) * (double) weight;
+        }
     }
 
-    /** Optional row-major material samples are valid only if this filter succeeds. */
-    int areaColour(int x,int z,int level,int[] materials) {
-        if (level <= 0 || level > SectionKey.MAX_LEVEL) return -1;
+    /** Return a complete quartet only if it still reduces to this parent. A
+     * replacement packet can change the cuts without moving the highest point. */
+    private Footprint footprint(int x, int z, int level) {
+        if (level <= 0 || level > SectionKey.MAX_LEVEL) return null;
         int pitch = SectionKey.cellSize(level);
-        x -= Math.floorMod(x,pitch);
-        z -= Math.floorMod(z,pitch);
+        int shift = Integer.numberOfTrailingZeros(pitch);
+        int cx = x >> shift, cz = z >> shift;
+        int slot = ((cz & 3) << 7) | (cx & 127);
+        Footprint f = footprints[slot];
+        if (f == null) footprints[slot] = f = new Footprint();
+        else if (f.level == level && f.x == cx && f.z == cz) return f.children == null ? null : f;
+        f.level = level;
+        f.x = cx;
+        f.z = cz;
+        f.children = null;
+        x = cx * pitch;
+        z = cz * pitch;
         var parent = surveyed(x,z,level);
-        if (parent == null) return -1;
+        if (parent == null) return null;
         var children = surveyed(x,z,level-1);
-        if (children == null) return -1;
+        if (children == null) return null;
         int u = SectionKey.cellInSection(x,level-1), v = SectionKey.cellInSection(z,level-1);
+        int px = SectionKey.cellInSection(x,level), pz = SectionKey.cellInSection(z,level);
+        float parentTop = parent.surfaceY(px,pz);
+        long profile = parent.relief(px,pz);
         int rb = 0, green = 0, peakColour = 0;
         float peak = Float.NEGATIVE_INFINITY, floor = Float.POSITIVE_INFINITY;
+        // Match the tie order and quarter-height reductions in SurfaceSection.mipFrom.
         for (int i=0;i<4;i++) {
-            int a = u+(i>>1), b = v+(i&1);
-            if (!children.known(a,b)) return -1;
+            int dx = i>>1, dz = i&1;
+            int a = u+dx, b = v+dz;
+            if (!children.known(a,b)) return null;
             int colour = children.colour(a,b);
-            if (materials != null) materials[(i>>1) + 2*(i&1)] = colour;
             float height = children.surfaceY(a,b);
+            int loss = height == parentTop ? Math.round(SurfaceRelief.mean(children.relief(a,b))*256f) : 0;
+            if (loss != SurfaceRelief.units(profile,dx+2*dz)) return null;
             if (height > peak) {
                 peak = height;
                 peakColour = colour;
@@ -167,10 +215,48 @@ final class MeshSurfaceReader {
             rb += colour & 0xff00ff;
             green += colour & 0xff00;
         }
-        int px = SectionKey.cellInSection(x,level), pz = SectionKey.cellInSection(z,level);
-        if (peak-floor >= pitch/8f || peak != parent.surfaceY(px,pz) || peakColour != parent.colour(px,pz))
-            return -1;
-        return ((rb>>2)&0xff00ff) | ((green>>2)&0xff00);
+        if (peak != parentTop || peakColour != parent.colour(px,pz)) return null;
+        f.children = children;
+        f.u = u;
+        f.v = v;
+        f.parentY = parent.reliefY(px,pz);
+        f.colour = peak-floor >= pitch/8f ? -1 : ((rb>>2)&0xff00ff) | ((green>>2)&0xff00);
+        // Ease in the finer slope as relief grows from 1/8 to 1/4 of the pitch.
+        float t = Math.clamp((peak-floor)*8f/pitch-1f, 0f, 1f);
+        f.weight = t*t*(3-2*t);
+        return f;
+    }
+
+    /** A MAX mip puts an isolated roof at all four corners and fills cuts
+     * crossing the seam. At a fully surveyed join use each touching child's
+     * elevation. Incomplete joins stay on the original shared coarse edge. */
+    double refinedCorner(int x, int z, int level) {
+        int pitch = SectionKey.cellSize(level);
+        double sum = 0;
+        for (int dz=0; dz<2; dz++) for (int dx=0; dx<2; dx++) {
+            Footprint f = footprint(x-dx*pitch,z-dz*pitch,level);
+            if (f == null) return Double.NaN;
+            sum += f.corner(dx,dz);
+        }
+        return sum * .25;
+    }
+
+    SurfaceSection steepChildren(int x, int z, int level) {
+        Footprint f = footprint(x,z,level);
+        return f == null || f.colour >= 0 ? null : f.children;
+    }
+
+    /** Use area colour only for a complete, matching, low-relief footprint. */
+    int areaColour(int x,int z,int level) {
+        return areaColour(x,z,level,null);
+    }
+
+    int areaColour(int x,int z,int level,int[] materials) {
+        Footprint f = footprint(x,z,level);
+        if (f == null || f.colour < 0) return -1;
+        if (materials != null) for (int i=0; i<4; i++)
+            materials[i] = f.children.colour(f.u+(i&1), f.v+(i>>1));
+        return f.colour;
     }
 
     int colour(double worldX, double worldZ, int level) {
@@ -180,11 +266,8 @@ final class MeshSurfaceReader {
         if (section != null && section.known(col, row)) return section.colour(col, row);
         if (relief == null) return 0;
         if (relief.flat()) return relief.flatColour();
-        float h;
-        if (coast()) {
-            int slot=sample(x,z);
-            h=elevations[slot];
-        } else h=relief.elevation(x, z);
+        if (coast()) return Math.max(0,coastColour(x,z));
+        float h=relief.elevation(x, z);
         if (h == SurfaceSection.NO_HEIGHT) return 0;
         if (relief.spherical()) {
             int colour = h < -12 ? 0x123e68 : h < -1 ? 0x24638a
