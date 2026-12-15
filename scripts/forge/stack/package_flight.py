@@ -1,7 +1,7 @@
-"""Offline Sol 69 NeoForge pack. Reuse verified upstream jars and preserve the bundled profile.
+"""Offline Sol 70 NeoForge pack. Reuse verified upstream jars and preserve the bundled profile.
 
-python3 scripts/forge/stack/package_flight.py Sol68.zip drmd-*.69.jar evidence-directory
-The evidence directory supplies Sol69-checks.md and Sol69-*.png and receives the ZIP.
+python3 scripts/forge/stack/package_flight.py Sol69.zip drmd-*.70.jar evidence-directory
+Pass Sol70-checks.md, Sol70-*.png and optionally Sol70-HyRender.html in the output directory.
 Requires JDK 21. Never copies a live user's configuration, database or saves.
 """
 from hashlib import sha256
@@ -30,7 +30,7 @@ def sums(files):
 
 
 def package(base, mod, report):
-    target = report / 'Ungravity-Sol69-NeoForge-1.21.1-Cubism-DH-Offline.zip'
+    target = report / 'Ungravity-Sol70-NeoForge-1.21.1-Cubism-DH-Offline.zip'
     if target.resolve() in (base.resolve(), mod.resolve()):
         raise ValueError('Input would be overwritten')
     with ZipFile(base) as z:
@@ -39,8 +39,14 @@ def package(base, mod, report):
         if sha256(files[name]).hexdigest() != expected:
             raise ValueError('Wrong upstream binary ' + name)
     with ZipFile(mod) as jar:
-        if jar.testzip() or b'neoforge.69' not in jar.read('META-INF/MANIFEST.MF'):
-            raise ValueError('Expected the Sol 69 NeoForge build')
+        if jar.testzip() or b'neoforge.70' not in jar.read('META-INF/MANIFEST.MF'):
+            raise ValueError('Expected the Sol 70 NeoForge build')
+        for name in ('HybridMesh', 'GroundRelief', 'SurfaceMaterials', 'TerrainSculpt',
+                     'TerrainReach', 'HybridCellRaster$Surface', 'SculptBrush'):
+            jar.getinfo('com/terminaldetector/drmd/world/geometry/' + name + '.class')
+        for tag in ('sculptable', 'direct_voxel'):
+            if not json.loads(jar.read('data/drmd/tags/block/hybrid/' + tag + '.json'))['values']:
+                raise ValueError('Empty material profile ' + tag)
         mixins = json.loads(jar.read('drmd.mixins.json'))
         for hook in ('CubicDhFlowMixin', 'NativeCubeOrderMixin', 'NativeCubeSendMixin',
                      'client.CubicDhLevelStartupMixin', 'client.CubicDhTerrainPassMixin',
@@ -49,6 +55,8 @@ def package(base, mod, report):
             if hook not in mixins['mixins'] + mixins['client']:
                 raise ValueError(hook)
             jar.getinfo((mixins['package'] + '.' + hook).replace('.', '/') + '.class')
+    if b'voxelDirect=' not in files['config/drmd.properties']:
+        files['config/drmd.properties'] = files['config/drmd.properties'].rstrip() + b'\nvoxelDirect=auto\n'
     files['mods/' + mod.name] = mod.read_bytes()
     profile = HERE / 'flight'
     files['config/bettercubicchunks.json'] = (json.dumps(CONFIG, indent=2) + '\n').encode()
@@ -60,12 +68,15 @@ def package(base, mod, report):
     with TemporaryDirectory() as tmp:
         subprocess.run(['javac', '-proc:none', '--release', '21', '-encoding', 'UTF-8', '-d', tmp, source], check=True)
         files['flight/FlightProfile.class'] = (Path(tmp) / 'FlightProfile.class').read_bytes()
-    for sol in (66, 67, 68, 69):
+    for sol in (66, 67, 68, 69, 70):
         note = Path(f'SOL{sol}_OPEN_POOL.md')
         files[note.name] = note.read_bytes()
-    files['checks/Sol69-checks.md'] = (report / 'Sol69-checks.md').read_bytes()
-    for shot in sorted(report.glob('Sol69-*.png')):
+    files['checks/Sol70-checks.md'] = (report / 'Sol70-checks.md').read_bytes()
+    for shot in sorted(report.glob('Sol70-*.png')):
         files['screenshots/' + shot.name] = shot.read_bytes()
+    viewer = report / 'Sol70-HyRender.html'
+    if viewer.is_file():
+        files['checks/' + viewer.name] = viewer.read_bytes()
     files['SHA256SUMS.txt'] = sums(files)
     with ZipFile(target, 'w', compression=ZIP_DEFLATED) as pack:
         for name, data in files.items():
@@ -75,7 +86,7 @@ def package(base, mod, report):
             if pack.read(name) != expected:
                 raise ValueError(name)
     digest = sums({p.name: p.read_bytes() for p in [target, mod]})
-    (report / 'Sol69-SHA256.txt').write_bytes(digest)
+    (report / 'Sol70-SHA256.txt').write_bytes(digest)
     print(digest.decode(), end='')
 
 
