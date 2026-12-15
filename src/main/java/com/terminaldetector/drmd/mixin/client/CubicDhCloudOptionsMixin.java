@@ -10,7 +10,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /** Leave the user's cloud option intact when the native atmosphere owns the cloud layer. */
 @Pseudo
-@Mixin(targets = "com.seibel.distanthorizons.common.wrappers.minecraft.MinecraftClientWrapper", remap = false)
+// The combined cubic DH jar ships separate wrappers. NeoForge calls the
+// suffixed implementation directly, bypassing the unsuffixed entry point.
+@Mixin(targets = {
+        "com.seibel.distanthorizons.common.wrappers.minecraft.MinecraftClientWrapper",
+        "com.seibel.distanthorizons.common.wrappers.minecraft.MinecraftClientWrapper_neoforge"
+}, remap = false)
 public class CubicDhCloudOptionsMixin {
     @Inject(method = "disableVanillaClouds", at = @At("HEAD"), cancellable = true, require = 0, remap = false)
     private void drmd$keepCloudOption(CallbackInfo ci) {

@@ -44,7 +44,7 @@ public final class RegionalCloudRenderer {
     private static ClientWorld source;
     private static Vec3d ambient = Vec3d.ZERO;
     private static float haze, snow;
-    private static boolean early, painted;
+    private static boolean early, painted, announced;
 
     public static float haze(World world) {
         return world == source && !OffscreenWorldView.busy() ? haze : 0;
@@ -75,6 +75,7 @@ public final class RegionalCloudRenderer {
         VISIBLE.clear();
         local = RegionalWeather.CLEAR;
         built = sampled = Long.MIN_VALUE;
+        announced = false;
         source = null;
         haze = snow = 0;
         ambient = Vec3d.ZERO;
@@ -168,8 +169,10 @@ public final class RegionalCloudRenderer {
         var relative = eye.subtract(0, scale.earthCenterY(), 0);
         double altitude = relative.length() - scale.earthRadius();
         if (altitude < -96) return;
+        // The vanilla derived mode is forcibly OFF below four chunks. This
+        // mesh is independent of resident columns. Honour the user's option.
         boolean show = DescentConfig.cloudPolicy.enabled()
-                && MinecraftClient.getInstance().options.getCloudRenderModeValue() != CloudRenderMode.OFF;
+                && MinecraftClient.getInstance().options.getCloudRenderMode().getValue() != CloudRenderMode.OFF;
         double sun = Math.cos(world.getSkyAngle(delta) * Math.PI * 2);
         double glow = RegionalCloudProfile.glow(sun, eye.x, eye.y, eye.z);
         if (!show && glow <= 0) return;
@@ -204,9 +207,16 @@ public final class RegionalCloudRenderer {
         else VISIBLE.clear();
         VISIBLE.sort(Comparator.comparingDouble((StormFront s) -> s.centre().squaredDistanceTo(relative)).reversed());
         var out = Tessellator.getInstance().begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_TEXTURE_COLOR);
-        boolean fancy = MinecraftClient.getInstance().options.getCloudRenderModeValue() == CloudRenderMode.FANCY;
+        boolean fancy = MinecraftClient.getInstance().options.getClampedViewDistance() >= 4
+                && MinecraftClient.getInstance().options.getCloudRenderMode().getValue() == CloudRenderMode.FANCY;
         double angleSun = world.getSkyAngle(0) * Math.PI * 2;
         var sun = new Vec3d(-Math.sin(angleSun), Math.cos(angleSun), 0);
+        if (builtClouds && !announced) {
+            com.terminaldetector.drmd.DescentMod.LOGGER.info(
+                    "Planet weather active on {} with {} visible fronts, upper layer Y+{}, detail={}",
+                    scale.id(), VISIBLE.size(), RegionalWeather.TOP + 84, fancy ? "full" : "light");
+            announced = true;
+        }
         if (builtClouds) veil(out, relative, radius, altitude, sun, tick, fancy, RegionalWeather.seed(world));
         for (var front : VISIBLE) {
             double incidence = front.centre().dotProduct(sun) / radius;
