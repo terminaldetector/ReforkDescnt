@@ -1,6 +1,6 @@
 """Create the standalone offline gallery from in-game PNGs.
 
-python3 scripts/forge/stack/gallery_mech.py screenshots-folder output-folder
+python3 scripts/forge/stack/gallery_mech.py screenshots-folder output-folder [75|76]
 """
 from base64 import b64encode
 from html import escape
@@ -17,6 +17,17 @@ CARDS = [
     ('field', 'Flight', 'Полёт у Ореола', 'Собранный механоид в том же мире, что и орбитальная станция.'),
     ('stored', 'Blueprint', 'Ячейка ангара', 'Собственный корпус из ячейки с сохранёнными материалами и профилями панелей.'),
     ('following2', 'Follow', 'Сопровождение', 'После приказа «За мной» мех сократил дистанцию до пилота.'),
+]
+
+CARDS76 = [
+    ('walker', 'Walker', 'Шагомер', 'Родные материалы Ungravity. Объёмные колени, наклонные опоры и кабина с тёмным стеклом.'),
+    ('create', 'Create', 'Вариант Create', 'То же шасси с корпусами и остеклением Create в ангаре.'),
+    ('side', 'Profile', 'Профиль', 'Боковой вид с наклонными тягами и раздельными опорами. Колени и плечи собраны из нескольких соседних блоков.'),
+    ('field', 'Flight', 'В полёте', 'Вызванный BlockBody рядом с Цитаделью.'),
+    ('stored', 'Blueprint', 'Чертёж', 'Сохранённый корпус в первой ячейке ангара.'),
+    ('citadel-04', 'Citadel', 'Цитадель', 'Лазер в центре станции обращён к Земле. Ближние блоки и дальняя модель используют одну ось.'),
+    ('sectors', 'Ring', 'Сектора', 'Четыре дуги по 78° и четыре равных разрыва по 12°. Цитадель отмечена первым номером.'),
+    ('course', 'Course', 'Навигация', 'Курс к причалу с внутренней стороны пояса.'),
 ]
 
 HEADER = """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ungravity · Sol 75</title><style>
@@ -46,23 +57,25 @@ buttons.forEach((b,i)=>b.onclick=()=>show(i));
 window.onkeydown=e=>{if(e.key==='ArrowRight')show(n+1);if(e.key==='ArrowLeft')show(n-1)}</script></html>"""
 
 
-def gallery(game, output):
+def gallery(game, output, sol="75"):
+    cards = {"75": CARDS, "76": CARDS76}[sol]
+    header = HEADER.replace("Sol 75", f"Sol {sol}").replace("SOL 75", f"SOL {sol}")
     output.mkdir(parents=True, exist_ok=True)
     buttons, frames = [], []
-    for i, (name, slug, title, description) in enumerate(CARDS):
+    for i, (name, slug, title, description) in enumerate(cards):
         png = (game / (name + ".png")).read_bytes()
-        (output / f"Sol75-{slug}.png").write_bytes(png)
+        (output / f"Sol{sol}-{slug}.png").write_bytes(png)
         title = escape(title)
         pressed = "true" if i == 0 else "false"
         hidden = "" if i == 0 else " hidden"
         buttons.append(f'<button aria-pressed="{pressed}">{title}</button>')
         frames.append(
             f'<figure{hidden}><img alt="{title}" src="data:image/png;base64,{b64encode(png).decode()}">'
-            f'<figcaption><b>{i+1:02d} / {len(CARDS):02d}</b>{escape(description)}</figcaption></figure>'
+            f'<figcaption><b>{i+1:02d} / {len(cards):02d}</b>{escape(description)}</figcaption></figure>'
         )
-    page = [HEADER, *buttons, "</nav>", *frames, FOOTER]
-    (output / "Sol75-Gallery.html").write_text("\n".join(page), encoding="utf-8")
+    page = [header, *buttons, "</nav>", *frames, FOOTER]
+    (output / f"Sol{sol}-Gallery.html").write_text("\n".join(page), encoding="utf-8")
 
 
 if __name__ == "__main__":
-    gallery(*map(Path, sys.argv[1:]))
+    gallery(Path(sys.argv[1]), Path(sys.argv[2]), *sys.argv[3:])

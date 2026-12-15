@@ -1,5 +1,5 @@
-"""Build Sol 75 with the Sol 74 offline dependencies and matching client settings.
-Run at the repository root with the previous ZIP, production JAR and output directory.
+"""Build a Sol 75/76 release with the Sol 74 offline dependencies and matching client settings.
+Run at the repository root with the Sol 74 ZIP, production JAR and gallery output directory.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -21,8 +21,14 @@ def package(base, jar, output):
         if sha256(files[name]).hexdigest() != digest:
             raise ValueError(name)
     with ZipFile(jar) as mod:
-        if mod.testzip() or b"neoforge.75" not in mod.read("META-INF/MANIFEST.MF"):
-            raise ValueError("Expected Sol 75 for NeoForge")
+        version = next(line.split(": ", 1)[1] for line in mod.read("META-INF/MANIFEST.MF")
+                       .decode().splitlines() if line.startswith("Implementation-Version: "))
+        sol = version.rsplit("-neoforge.", 1)[-1]
+        if mod.testzip() or sol not in ("75", "76") or jar.name != f"drmd-6dof-{version}.jar":
+            raise ValueError("Expected the matching versioned NeoForge JAR")
+        if sol == "76":
+            mod.getinfo("com/terminaldetector/drmd/world/geometry/PanelContour.class")
+            mod.getinfo("com/terminaldetector/drmd/world/contraption/mech/MechPlating$Drum.class")
         for name in ("client/sky/CubismRingView", "client/screen/MechHangarScreen",
                      "world/contraption/mech/MechCommands", "world/orbit/HaloWorks"):
             mod.getinfo("com/terminaldetector/drmd/" + name + ".class")
@@ -35,15 +41,17 @@ def package(base, jar, output):
         raise ValueError("Unexpected mod in profile")
     if b'vanillaFadeMode = "NONE"' not in files["config/DistantHorizons.toml"]:
         raise ValueError("Double fade would overwrite the city")
-    guide = files["README-RU.txt"].decode("utf-8-sig").replace("Sol 74 · Дальний рельеф", "Sol 75 · Ореол и механоиды")
-    guide = guide.replace("с Sol 71–73.5", "с Sol 71–74")
-    files["README-RU.txt"] = (guide + "\nИнструкции для ангара и карты Ореола в SOL75_HALO.md.\n").encode("utf-8-sig")
-    files["SOL75_HALO.md"] = Path("SOL75_HALO.md").read_bytes()
-    files["Sol75-Gallery.html"] = (output / "Sol75-Gallery.html").read_bytes()
-    for image in sorted(output.glob("Sol75-*.png")):
+    notes = f"SOL{sol}_HALO.md"
+    gallery = f"Sol{sol}-Gallery.html"
+    guide = files["README-RU.txt"].decode("utf-8-sig").replace("Sol 74 · Дальний рельеф", f"Sol {sol} · Ореол и механоиды")
+    guide = guide.replace("с Sol 71–73.5", f"с Sol 71–{int(sol)-1}")
+    files["README-RU.txt"] = (guide + f"\nИнструкции для ангара и карты Ореола в {notes}.\n").encode("utf-8-sig")
+    files[notes] = Path(notes).read_bytes()
+    files[gallery] = (output / gallery).read_bytes()
+    for image in sorted(output.glob(f"Sol{sol}-*.png")):
         files["screenshots/" + image.name] = image.read_bytes()
     files["SHA256SUMS.txt"] = sums(files)
-    out = output / "Ungravity-Sol75-NeoForge-1.21.1-Halo-Offline.zip"
+    out = output / f"Ungravity-Sol{sol}-NeoForge-1.21.1-Halo-Offline.zip"
     with ZipFile(out, "w", compression=ZIP_DEFLATED) as archive:
         for name, data in files.items():
             archive.writestr(name, data, compress_type=ZIP_STORED if name.endswith((".jar", ".png")) else ZIP_DEFLATED)
@@ -52,7 +60,7 @@ def package(base, jar, output):
             if archive.read(name) != data:
                 raise ValueError(name)
     digest = sums({f.name: f.read_bytes() for f in (out, jar)})
-    (output / "Sol75-SHA256.txt").write_bytes(digest)
+    (output / f"Sol{sol}-SHA256.txt").write_bytes(digest)
     print(digest.decode(), end="")
 
 
