@@ -68,6 +68,7 @@
     "ViewmodelOverlayProbe",
     "ViewmodelLayerProbe",
     "ViewmodelCockpitProbe",
+    "SolFairingProbe",
     "CubicTerrainProbe",
     "NativeMirrorCameraProbe",
     "MirrorAllocationFailureProbe",

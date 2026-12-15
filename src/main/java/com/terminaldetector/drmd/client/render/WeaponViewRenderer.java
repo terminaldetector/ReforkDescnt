@@ -1,9 +1,12 @@
 package com.terminaldetector.drmd.client.render;
 
 import com.terminaldetector.drmd.client.DescentClientState;
+import com.terminaldetector.drmd.client.hud.TerrainMap3d;
+import com.terminaldetector.drmd.client.input.DroneCombatInput;
 import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
 import com.terminaldetector.drmd.workshop.ClusterModule;
 import com.terminaldetector.drmd.workshop.ConstructionRegistry;
+import com.terminaldetector.drmd.workshop.HybridWeaponModels;
 import com.terminaldetector.drmd.workshop.WeaponClusters;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
@@ -16,24 +19,26 @@ import net.minecraft.util.math.Vec3d;
 import java.util.List;
 
 /**
- * First-person Doom-style weapon view from construction clusters.
- * Port of d6_wepview.lua + d6_sck_bridge VElements pipeline.
- * Modules are drawn as colored boxes relative to the camera (no GMod models).
+ * First-person Sol side mounts and the authored Workshop construction view.
  */
 public final class WeaponViewRenderer {
 	private WeaponViewRenderer() {}
 
     /** Hide the ordinary item only when a visible cockpit representation will replace it. */
+    private static boolean visible(MinecraftClient mc) {
+        return mc.player != null && mc.world != null && mc.options.getPerspective().isFirstPerson()
+                && DescentClientState.enabled && com.terminaldetector.drmd.client.config.DescentConfig.weaponView
+                && !mc.options.hudHidden && mc.currentScreen == null && !TerrainMap3d.isOpen()
+                && com.terminaldetector.drmd.client.flight.DescentCamera.ownsView();
+    }
+
     public static boolean replacesVanillaHand(MinecraftClient mc) {
-        if(!com.terminaldetector.drmd.client.flight.DescentCamera.ownsView())return false;
-        if(mc.player==null || mc.world==null || !mc.options.getPerspective().isFirstPerson()
-                || !DescentClientState.enabled || !com.terminaldetector.drmd.client.config.DescentConfig.weaponView
-                || mc.options.hudHidden || mc.currentScreen!=null)return false;
+        if (!visible(mc)) return false;
         var selected=com.terminaldetector.drmd.client.input.DroneCombatInput.primary(mc).getItem();
         if(selected instanceof com.terminaldetector.drmd.world.bombardment.BombardmentItems.BombBayItem bomb&&bomb.programmable())return true;
         if(engineerPrimary(selected))return true;
         if(!(selected instanceof DescentWeaponItem weapon))return false;
-        return ConstructionRegistry.getModules(weapon.getDef().id).stream()
+        return style(weapon) != null || ConstructionRegistry.getModules(weapon.getDef().id).stream()
                 .anyMatch(m->m.colorA>0 && m.scaleX>0 && m.scaleY>0 && m.scaleZ>0);
     }
 
@@ -42,6 +47,40 @@ public final class WeaponViewRenderer {
         return item instanceof com.terminaldetector.drmd.world.engineer.EngineerTools.MiningLaserItem
             || item instanceof com.terminaldetector.drmd.world.engineer.EngineerTools.TunnelLaserItem
             || item instanceof com.terminaldetector.drmd.world.engineer.EngineerTools.RepairLaserItem;
+    }
+
+    // Only cache a built-in silhouette. A user layout can change between frames.
+    private static String cachedId;
+    private static SolSideMounts.Style cachedStyle;
+
+    private static SolSideMounts.Style style(DescentWeaponItem item) {
+        String id = item.getDef().id;
+        if (ConstructionRegistry.hasOverride(id)) return null;
+        if (!id.equals(cachedId)) {
+            var modules = ConstructionRegistry.getModules(id);
+            cachedStyle = standardLayout(modules) ? SolSideMounts.Style.of(modules) : null;
+            cachedId = id;
+        }
+        return cachedStyle;
+    }
+
+    static SolSideMounts.Style mounts(MinecraftClient mc) {
+        return visible(mc) && DroneCombatInput.primary(mc).getItem() instanceof DescentWeaponItem weapon
+                ? style(weapon) : null;
+    }
+
+    public static boolean standardMounts(MinecraftClient mc) { return mounts(mc) != null; }
+
+    private static boolean standardLayout(List<ClusterModule> modules) {
+        if (modules.isEmpty()) return false;
+        for (var module : modules) {
+            if (HybridWeaponModels.contains(module.model)) return false;
+            switch (module.model) {
+                case "barrel", "nosegun", "strider", "gravy" -> { }
+                default -> { return false; }
+            }
+        }
+        return true;
     }
 
 	public static void register() {
@@ -57,6 +96,8 @@ public final class WeaponViewRenderer {
             boolean cluster=stack.getItem() instanceof com.terminaldetector.drmd.world.bombardment.BombardmentItems.BombBayItem bomb&&bomb.programmable();
             boolean engineer=engineerPrimary(stack.getItem());
             if(wep==null&&!cluster&&!engineer)return;
+            // Batched with the instruments in CockpitRenderer's fixed lens.
+            if (wep != null && style(wep) != null) return;
 			List<ClusterModule> modules = wep==null?List.of():ConstructionRegistry.getModules(wep.getDef().id);
             if (modules.isEmpty()&&!cluster&&!engineer) return;
 
@@ -71,11 +112,6 @@ public final class WeaponViewRenderer {
 			Vec3d cam = context.camera().getPos();
 			float yaw = context.camera().getYaw();
 			float pitch = context.camera().getPitch();
-			// Hull bank, not screen bank: these barrels live in world space, so the F5 front-view
-			// mirroring that viewRoll() applies must not leak in here.
-			float roll = DescentClientState.attitudeValid
-					? com.terminaldetector.drmd.client.flight.ShipAttitudeClient.get().bankDegrees()
-					: 0f;
 
 			Vec3d look;
 			Vec3d right;
@@ -95,6 +131,7 @@ public final class WeaponViewRenderer {
 			Vec3d rr = right;
 			Vec3d uu = up;
             if(engineer){
+                if (TerrainMap3d.isOpen()) { matrices.pop(); return; }
                 // An empty hand does not contain the installed tool. Draw its actual
                 // registered baked item model from the same selected primary stack,
                 // on the existing overlay path and physical camera/ship basis.
@@ -102,6 +139,7 @@ public final class WeaponViewRenderer {
                 matrices.push();
                 matrices.translate(anchor.x-cam.x,anchor.y-cam.y,anchor.z-cam.z);
                 ModelOrientation.applyBasis(matrices,180f,look,up);
+                matrices.scale(.20f,.20f,.20f);
                 int light=net.minecraft.client.render.WorldRenderer.getLightmapCoordinates(mc.world,mc.player.getBlockPos());
                 mc.getItemRenderer().renderItem(stack,net.minecraft.client.render.model.json.ModelTransformationMode.FIXED,
                     light,net.minecraft.client.render.OverlayTexture.DEFAULT_UV,matrices,consumers,mc.world,mc.player.getId());

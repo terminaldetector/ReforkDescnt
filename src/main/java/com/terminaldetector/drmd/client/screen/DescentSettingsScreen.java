@@ -18,6 +18,7 @@ import net.minecraft.client.gui.tooltip.Tooltip;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.ClickableWidget;
 import net.minecraft.client.gui.widget.SliderWidget;
+import net.minecraft.client.resource.language.I18n;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.world.World;
@@ -118,6 +119,24 @@ public class DescentSettingsScreen extends Screen {
 					DescentConfig.weaponView = v;
 					DescentConfig.save();
 				}));
+		y = addRow(y,
+				new Slider(left, y, "options.drmd.hud_scale", DescentConfig.hudScale,
+						DescentConfig.HUD_SCALE_MIN, DescentConfig.HUD_SCALE_MAX, "%.0f%%", 100f, v -> {
+					float scale = Math.round(v * 100f) / 100f;
+					if (DescentConfig.hudScale != scale) {
+						DescentConfig.hudScale = scale;
+						DescentConfig.save();
+					}
+				}),
+				new Slider(right, y, "options.drmd.cockpit_opacity",
+						DescentConfig.cockpitOpacity, 0.2f, 1.0f, "%.0f%%", 100f, v -> {
+					DescentConfig.cockpitOpacity = v;
+					DescentConfig.save();
+				}));
+		y = addRow(y, ButtonWidget.builder(Text.translatable("options.drmd.hud_colors"),
+				button -> client.setScreen(new HudColorsScreen(this)))
+				.tooltip(Tooltip.of(Text.translatable("options.drmd.hud_colors.tip")))
+				.dimensions(left, y, panelWidth, 20).build(), null);
 		y = section(y, "options.drmd.settings.section.world_view");
         physicsButton=ButtonWidget.builder(physicsLabel(),b->{
             var profile=DescentClientState.physicsProfile;
@@ -251,26 +270,20 @@ public class DescentSettingsScreen extends Screen {
 				}));
 		y = section(y, "options.drmd.settings.section.flight");
 		y = addRow(y,
-				new Slider(left, y, "options.drmd.cockpit_opacity",
-						DescentConfig.cockpitOpacity, 0.2f, 1.0f, "%.0f%%", 100f, v -> {
-					DescentConfig.cockpitOpacity = v;
-					DescentConfig.save();
-				}),
-				new Slider(right, y, "options.drmd.look_gain",
+				new Slider(left, y, "options.drmd.look_gain",
 						DescentConfig.lookGain, 0.25f, 3.0f, "%.2fx", 1f, v -> {
 					DescentConfig.lookGain = v;
 					DescentConfig.save();
-				}));
-        flightButton = ButtonWidget.builder(Text.empty(),
-                button -> ClientPlayNetworking.send(new ModNetworking.ActionPayload("toggle")))
-                .dimensions(right, y, 150, 20).build();
-        y = addRow(y,
-				new Slider(left, y, "options.drmd.roll_rate",
+				}),
+				new Slider(right, y, "options.drmd.roll_rate",
 						DescentConfig.rollRate, 40f, 400f, "%.0f°/s", 1f, v -> {
 					DescentConfig.rollRate = v;
 					DescentConfig.save();
-				}),
-                flightButton);
+				}));
+		flightButton = ButtonWidget.builder(Text.empty(),
+				button -> ClientPlayNetworking.send(new ModNetworking.ActionPayload("toggle")))
+				.dimensions(left, y, panelWidth, 20).build();
+		y = addRow(y, flightButton, null);
 		y = section(y, "options.drmd.settings.section.tools");
 		y += 6;
 		y = addRow(y,
@@ -486,7 +499,7 @@ public class DescentSettingsScreen extends Screen {
 					setter.accept(state[0]);
 					b.setMessage(label(key, state[0]));
 				})
-				.tooltip(net.minecraft.client.gui.tooltip.Tooltip.of(Text.translatable(key)))
+				.tooltip(Tooltip.of(Text.translatable(I18n.hasTranslation(key + ".tip") ? key + ".tip" : key)))
                 .dimensions(x, y, 150, 20).build();
 	}
 
@@ -555,7 +568,8 @@ public class DescentSettingsScreen extends Screen {
 		protected void updateMessage() {
 			Text full=Text.translatable(key).append(": ").append(String.format(format,value()*displayScale));
             setMessage(full);
-            setTooltip(net.minecraft.client.gui.tooltip.Tooltip.of(full));
+            setTooltip(Tooltip.of(I18n.hasTranslation(key + ".tip")
+                    ? full.copy().append("\n").append(Text.translatable(key + ".tip")) : full));
 		}
 
 		@Override

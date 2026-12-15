@@ -10,14 +10,15 @@ import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.weapon.registry.ArsenalCatalog;
 import com.terminaldetector.drmd.world.atmosphere.AtmosphereColumn;
-import com.terminaldetector.drmd.d6.D6ChunkPos;
+import com.terminaldetector.drmd.client.config.DescentConfig;
+import com.terminaldetector.drmd.client.render.CockpitRenderer;
+import com.terminaldetector.drmd.client.render.WeaponViewRenderer;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
+import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.world.bombardment.BombardmentItems;
 import com.terminaldetector.drmd.world.bombardment.OrdnanceType;
 import com.terminaldetector.drmd.world.layer.WorldLayer;
-import com.terminaldetector.drmd.world.level.ArchonMoon;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
-import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.client.sky.SkyContinuum;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
@@ -40,34 +41,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * Pyro GX cockpit HUD — emerald tactical overlay.
- *
- * <p>Layout mirrors the concept cockpit: flight block / coords / target dossier down the left,
- * 3D scope / armament / defense down the right, target bar on top, instrument cluster + ordnance
- * card along the bottom. Vanilla hotbar, hearts and hunger stay untouched underneath.
- *
- * <p>Panels are laid out against the live scaled resolution and dropped in priority order when the
- * screen is too small, so a GUI scale of 4 on 1080p still gets a readable cockpit.
- */
+/** Flight data shares one scaled coordinate system. The chart, vanilla UI and 3D sill own theirs. */
 public final class DescentHud {
-	private static final int GREEN = 0xFF33FF88;
-	private static final int GREEN_DIM = 0xCC22AA55;
-	private static final int RED = 0xFFFF4455;
-	private static final int RED_DARK = 0xFF661119;
-	private static final int AMBER = 0xFFFFCC44;
-	private static final int CYAN = 0xFF44AAFF;
-	private static final int PANEL = 0xA6000C10;
-	private static final int PANEL_EDGE = 0xFF1AFF7A;
-	private static final int BAR_EMPTY = 0xFF14231C;
-
-	private static final int ENV_H = 34;
-	private static final int PROJ_H = 34;
-	private static final int ORD_H = 58;
-	private static final int SIDE_MARGIN = 4;
-	private static final int TARGET_PANEL_WIDTH = 124;
-	private static final int INSTRUMENT_WIDTH = 60;
-	private static final int INSTRUMENT_GAP = 6;
+	private static FlightPalette colors;
+	private static final int SIDE_MARGIN = 8;
+	private static final int COLUMN = 120;
 
 	private static final ArrayDeque<CombatNotice> LOG = new ArrayDeque<>();
 	private static net.minecraft.client.world.ClientWorld hudWorld;
@@ -76,7 +54,7 @@ public final class DescentHud {
 	private static boolean shieldCritical;
 	private static boolean afterburnerEngaged;
 
-	private record CombatNotice(Text message, boolean critical) {}
+	private record CombatNotice(Text message, boolean critical, long expires) {}
 
 	private DescentHud() {}
 
@@ -85,14 +63,14 @@ public final class DescentHud {
 	}
 
 	private static void pushNotice(Text message, boolean critical) {
-		var notice = new CombatNotice(message, critical);
-		if (notice.equals(LOG.peekFirst())) return;
-		LOG.addFirst(notice);
-		while (LOG.size() > 6) LOG.removeLast();
+		var world = MinecraftClient.getInstance().world;
+		if (world == null) return;
+		if (!LOG.isEmpty() && LOG.peekFirst().message().equals(message)) LOG.removeFirst();
+		LOG.addFirst(new CombatNotice(message, critical, world.getTime() + 120));
+		while (LOG.size() > 3) LOG.removeLast();
 	}
 
-	public static void render(DrawContext ctx, float tickDelta) {
-		MinecraftClient mc = MinecraftClient.getInstance();
+	private static void bind(MinecraftClient mc) {
 		if (hudWorld != mc.world || hudPlayer != mc.player) {
 			hudWorld = mc.world;
 			hudPlayer = mc.player;
@@ -105,232 +83,224 @@ public final class DescentHud {
 			contactStamp = targetStamp = Long.MIN_VALUE;
 			contactCache = List.of();
 			targetCache = null;
+			reserveTick = Long.MIN_VALUE;
+			lastShown = null;
 		}
+	}
+
+	public static void render(DrawContext ctx, float tickDelta) {
+		var mc = MinecraftClient.getInstance();
+		bind(mc);
 		if (mc.player == null || mc.world == null || mc.options.hudHidden || mc.currentScreen != null) return;
-
-		int top = renderReactorSyncStrip(ctx, mc) ? 22 : SIDE_MARGIN;
-        top = InfrastructureNavigation.draw(ctx, mc, top, tickDelta);
-
-		if (!DescentClientState.enabled) return;
-		// 2D canopy always when flying — 3D frame can fail under some pipelines; this never does.
-		if (com.terminaldetector.drmd.client.config.DescentConfig.cockpit
-				&& mc.options.getPerspective().isFirstPerson()) {
-			drawCanopyChrome(ctx, mc);
-		}
-		if (!com.terminaldetector.drmd.client.config.DescentConfig.hud) return;
-
-		int sw = mc.getWindow().getScaledWidth();
-		int sh = mc.getWindow().getScaledHeight();
-		int cx = sw / 2;
-		int cy = sh / 2;
-		int centreWidth = Math.max(0, sw - 2 * (TARGET_PANEL_WIDTH + SIDE_MARGIN * 2));
-
-		maybeCombatLog();
-		if (TerrainMap3d.isOpen()) {
-			// Don't draw the radar, reticle and panel labels through the map.
-			// Leave the flight readout visible when the chart clears it.
-			if (sw >= TerrainMap3d.PANEL_W + 140) {
-				var pos = mc.player.getPos();
-				int next = drawFlightStatus(ctx, mc, SIDE_MARGIN, top, WorldLayer.display(mc.world, pos));
-				drawCoords(ctx, mc, SIDE_MARGIN, next + 4, ContinuumAltitudeProfile.applies(mc.world)
-						? SkyContinuum.sample(mc.world, pos) : null);
-			}
-			TerrainMap3d.render(ctx, mc);
+		colors = FlightPalette.current();
+		int width = mc.getWindow().getScaledWidth(), height = mc.getWindow().getScaledHeight();
+		if (!DescentClientState.enabled || !DescentConfig.hud) {
+			int top = renderReactorSyncStrip(ctx, mc, width) ? 22 : SIDE_MARGIN;
+			InfrastructureNavigation.draw(ctx, mc, top, tickDelta);
 			return;
 		}
+		if (!DescentCamera.ownsView()) return;
+		float scale = DescentConfig.hudScale;
+		int sw = Math.round(width / scale), sh = Math.round(height / scale);
+		boolean chart = TerrainMap3d.isOpen();
+		ctx.getMatrices().push();
+		try {
+			ctx.getMatrices().scale(scale, scale, 1f);
+			int top = renderReactorSyncStrip(ctx, mc, sw) ? 22 : SIDE_MARGIN;
+			top = InfrastructureNavigation.draw(ctx, mc, top, tickDelta, sw);
+			maybeCombatLog();
+			if (chart) {
+				if (width > TerrainMap3d.PANEL_W + (COLUMN + SIDE_MARGIN) * scale * 2) {
+					var pos = mc.player.getPos();
+					int next = drawFlightStatus(ctx, mc, SIDE_MARGIN, top, WorldLayer.display(mc.world, pos));
+					drawCoords(ctx, mc, SIDE_MARGIN, next + 3, ContinuumAltitudeProfile.applies(mc.world)
+							? SkyContinuum.sample(mc.world, pos) : null);
+				}
+			} else {
+				drawFlight(ctx, mc, sw, sh, top, scale);
+			}
+		} finally {
+			ctx.getMatrices().pop();
+		}
+		if (chart) TerrainMap3d.render(ctx, mc);
+	}
+
+	private static void drawFlight(DrawContext ctx, MinecraftClient mc, int sw, int sh, int top, float scale) {
 		List<Entity> contacts = scanContacts(mc);
 		TargetInfo target = resolveTarget(mc);
-		var layer = WorldLayer.display(mc.world, mc.player.getPos());
-		var air = ContinuumAltitudeProfile.applies(mc.world)
-				? SkyContinuum.sample(mc.world, mc.player.getPos()) : null;
+		var pos = mc.player.getPos();
+		var layer = WorldLayer.display(mc.world, pos);
+		var air = ContinuumAltitudeProfile.applies(mc.world) ? SkyContinuum.sample(mc.world, pos) : null;
+		var environment = FlightEnvironment.sample(mc, layer, air);
+		int cx = sw / 2, cy = sh / 2;
+		int centre = sw - 2 * (SIDE_MARGIN + COLUMN + 6);
+		int lx = SIDE_MARGIN, rx = sw - SIDE_MARGIN - COLUMN;
+		boolean console = CockpitRenderer.visible(mc);
+		boolean compact = sw < 430 || sh < 290;
+		int lower = sh - SIDE_MARGIN;
+		// Reserve both pods if a side column reaches them, and the vanilla hotbar on narrow displays.
+		float recess = mc.player.getOffHandStack().isEmpty() ? 96 : 122;
+		int gap = console ? (int)(recess / scale + sh * .29f) : (int)(recess / scale);
+		if (cx - gap < COLUMN + SIDE_MARGIN + 3)
+			lower -= Math.max((int)((console ? .14f : 0f) * sh), (int)(47 / scale));
 
-		// ---- left column, stacked from the top -------------------------------------------------
-		int lx = SIDE_MARGIN;
-		int ly = top;
-		ly = drawFlightStatus(ctx, mc, lx, ly, layer) + 4;
-		ly = drawCoords(ctx, mc, lx, ly, air) + 4;
-		int leftTop = drawTargetPanel(ctx, mc, lx, ly, target) + 4;
-
-		// ---- left column, stacked from the bottom; each panel yields when space runs out --------
-		int leftBottom = sh - 4;
-		if (leftBottom - ENV_H > leftTop) {
-			leftBottom = drawEnvironment(ctx, mc, lx, leftBottom - ENV_H, layer, air) - 4;
+		if (WeaponViewRenderer.standardMounts(mc)) lower = Math.min(lower, sh - SIDE_MARGIN - Math.round(.155f * sh));
+		int left = drawFlightStatus(ctx, mc, lx, top, layer) + 4;
+		left = drawEnvironment(ctx, mc, lx, left, environment) + 4;
+		if (target != null && left + 28 < lower)
+			left = drawTargetPanel(ctx, mc, lx, left, target) + 4;
+		while (!LOG.isEmpty() && LOG.peekLast().expires() <= mc.world.getTime()) LOG.removeLast();
+		int logH = Math.min(LOG.size(), (lower - left - 6) / 10) * 10;
+		if (logH > 0) {
+			drawCombatLog(ctx, mc, lx, left, COLUMN, logH + 6);
+			left += logH + 10;
 		}
-		if (leftBottom - MAP_H > leftTop) {
-			leftBottom = drawMinimap(ctx, mc, lx, leftBottom - MAP_H, contacts) - 4;
+		int coordsH = air == null ? 36 : 46;
+		if (lower - left >= coordsH) {
+			lower -= coordsH;
+			drawCoords(ctx, mc, lx, lower, air);
+			lower -= 4;
 		}
-		int logH = Math.min(66, leftBottom - leftTop);
-		if (logH >= 26 && !LOG.isEmpty()) {
-			// Keep clear of the centre instrument cluster on narrow screens.
-			int logW = MathHelper.clamp(cx - 100 - lx, 96, 150);
-			drawCombatLog(ctx, mc, lx, leftBottom - logH, logW, logH);
+		if (lower - left >= MAP_H && (layer.hasTerrainBiome() || TerrainMap3d.usesLocalSections(mc)))
+			drawMinimap(ctx, mc, lx, lower - MAP_H, contacts);
+
+		int right = drawDefense(ctx, mc, rx, top, COLUMN) + 4;
+		right = drawWeapons(ctx, mc, rx, right, COLUMN) + 4;
+		// Only a real selected payload gets a detail card.
+		var held = shownArmament(mc).getItem();
+		long now = mc.world.getTime();
+		if (lastShown != held || lastSelection > now) {
+			lastShown = held;
+			lastSelection = now;
 		}
-
-		// ---- right column ----------------------------------------------------------------------
-		int radarSize = sw < 520 ? 58 : 72;
-		int rx = sw - (radarSize + 8) - 4;
-		int rightTop = drawRadar(ctx, mc, rx, top, radarSize, contacts) + 4;
-		int weaponsW = 108;
-		int wx = sw - weaponsW - 4;
-		rightTop = drawWeapons(ctx, mc, wx, rightTop, weaponsW) + 4;
-		rightTop = drawDefense(ctx, mc, wx, rightTop, weaponsW) + 4;
-
-		int rightBottom = sh - 4;
-		if (rightBottom - PROJ_H > rightTop) {
-			rightBottom = drawProjection(ctx, mc, wx, rightBottom - PROJ_H, weaponsW, layer, air) - 4;
+		// Full specifications are useful when selecting a module. Under way the
+		// persistent binding, type and available resource already identify it.
+		boolean detail = now - lastSelection < 80 || DescentClientState.speed < 2;
+		if (detail && (held instanceof DescentWeaponItem || held instanceof BombardmentItems.BombBayItem)
+				&& right + 58 <= sh * .83f) {
+			drawOrdnanceCard(ctx, mc, rx, right, COLUMN);
+			right += 62;
 		}
-		if (rightBottom - ORD_H > rightTop) {
-			drawOrdnanceCard(ctx, mc, wx, rightBottom - ORD_H, weaponsW);
-		}
-
-		// ---- centre ----------------------------------------------------------------------------
-		boolean showTargetBar = centreWidth >= 96 && target != null && target.hpMax > 0;
-		if (showTargetBar) drawTargetBar(ctx, mc, cx, top, Math.min(centreWidth, 182), target);
-		if (centreWidth >= INSTRUMENT_WIDTH * 3 + INSTRUMENT_GAP * 2 && sh >= 260) drawInstrumentCluster(ctx, mc, cx, sh - 86);
-		drawReticle(ctx, mc, cx, cy, target);
-		if (centreWidth >= 128) drawAttitudeLadder(ctx, cx, cy);
-
-		if (!mc.options.getPerspective().isFirstPerson()) {
-			ctx.drawCenteredTextWithShadow(mc.textRenderer, Text.literal("EXTERNAL · SHIP CAM"), cx, sh - 96, GREEN_DIM);
+		boolean scope = !console || !DescentConfig.cockpitInstruments;
+		if (scope && right + 80 < sh * .87f) {
+			drawRadar(ctx, mc, sw - SIDE_MARGIN - 68, right, 60, contacts);
+		} else if (!DescentClientState.radar) {
+			tag(ctx, mc, sw - SIDE_MARGIN - 34, right, "RDR OFF", colors.primary());
 		}
 
-		if (DescentClientState.gravityFactor > 0.05f) {
-			Text warning = DescentClientState.gravityFactor >= 1f
-					? Text.translatable("hud.drmd.gravity_active")
+		int banner = top;
+		if (target != null && target.hpMax > 0 && centre >= 96) {
+			drawTargetBar(ctx, mc, cx, banner, Math.min(centre, 158), target);
+			banner += 27;
+		}
+		if (!environment.warning().isEmpty()) {
+			tag(ctx, mc, cx, banner, environment.warning(), environment.urgent() ? colors.alert() : colors.primary());
+			banner += 16;
+		}
+		if (DescentClientState.gravityFactor > .05f) {
+			Text warning = DescentClientState.gravityFactor >= 1f ? Text.translatable("hud.drmd.gravity_active")
 					: Text.translatable("hud.drmd.gravity_ramp", Math.round(DescentClientState.gravityFactor * 100));
-			if (centreWidth < mc.textRenderer.getWidth(warning)) warning = Text.translatable("hud.drmd.gravity_short");
-			if (centreWidth >= mc.textRenderer.getWidth(warning)) {
-				ctx.drawCenteredTextWithShadow(mc.textRenderer, warning, cx, top + (showTargetBar ? 28 : 0), AMBER);
-			}
+			if (centre < mc.textRenderer.getWidth(warning)+12) warning = Text.translatable("hud.drmd.gravity_short");
+			if (centre >= mc.textRenderer.getWidth(warning)+12) tag(ctx, mc, cx, banner, warning.getString(), colors.primary());
 		}
+		drawReticle(ctx, cx, cy, target);
+		if (centre >= 114) drawAttitudeLadder(ctx, cx, cy);
+		if (!mc.options.getPerspective().isFirstPerson() && !compact)
+			tag(ctx, mc, cx, sh - Math.round(68 / scale), "SOL  /  CAM", colors.muted());
 	}
 
-	// =============================================================== left column
-
-	/** Flat canopy rails — visible even when the 3D Tessellator frame fails. */
-	private static void drawCanopyChrome(DrawContext ctx, MinecraftClient mc) {
-		int sw = mc.getWindow().getScaledWidth();
-		int sh = mc.getWindow().getScaledHeight();
-		int marginX = Math.max(18, sw / 14);
-		int marginY = Math.max(14, sh / 12);
-		int x0 = marginX;
-		int y0 = marginY;
-		int x1 = sw - marginX;
-		int y1 = sh - marginY - 22;
-		int edge = 0xCC1AFF7A;
-		int hull = 0xAA0A1210;
-		// Side pillars
-		ctx.fill(x0, y0, x0 + 3, y1, hull);
-		ctx.fill(x1 - 3, y0, x1, y1, hull);
-		ctx.fill(x0, y0, x0 + 1, y1, edge);
-		ctx.fill(x1 - 1, y0, x1, y1, edge);
-		// Brow / sill
-		ctx.fill(x0, y0, x1, y0 + 2, hull);
-		ctx.fill(x0, y1 - 3, x1, y1, hull);
-		ctx.fill(x0 + 4, y1 - 2, x1 - 4, y1 - 1, edge);
-		// Nose spine cue
-		int cx = sw / 2;
-		ctx.fill(cx - 1, y1 - 1, cx + 1, Math.min(sh - 8, y1 + 16), edge);
-		ctx.drawTextWithShadow(mc.textRenderer, Text.literal("6DoF"), x0 + 6, y0 + 4, GREEN_DIM);
+	private static void tag(DrawContext ctx, MinecraftClient mc, int cx, int y, String label, int color) {
+		int half = (mc.textRenderer.getWidth(label) + 1) / 2;
+		panel(ctx, cx - half - 5, y, half*2 + 10, 14);
+		line(ctx, mc, cx - half, y + 3, label, color);
 	}
 
-    private static float commandedThrust() {
+    public static float commandedThrust() {
         var forward = com.terminaldetector.drmd.client.input.DescentKeybinds.inputForward();
         var strafe = com.terminaldetector.drmd.client.input.DescentKeybinds.inputStrafe();
         var vertical = com.terminaldetector.drmd.client.input.DescentKeybinds.inputVertical();
         return Math.min(1f, (float) Math.sqrt(forward * forward + strafe * strafe + vertical * vertical));
     }
 
-	private static int drawFlightStatus(DrawContext ctx, MinecraftClient mc, int x, int y, WorldLayer.Display layer) {
-		int w = 116, h = 74;
-		panel(ctx, x, y, w, h);
-		int tx = x + 4, ty = y + 4;
-		float thrust = commandedThrust();
-		line(ctx, mc, tx, ty, "6DOF MODE: " + (DescentClientState.enabled ? "ON" : "OFF"),
-				DescentClientState.enabled ? GREEN : AMBER);
-		line(ctx, mc, tx, ty + 11, String.format(Locale.ROOT, "THRUST: %d%%", Math.round(thrust * 100)), GREEN);
-		int abTier = com.terminaldetector.drmd.flight.AfterburnerTiers.clamp(DescentClientState.afterburnerTier);
-		int abColor = DescentClientState.alwaysRun
-				? com.terminaldetector.drmd.flight.AfterburnerTiers.colorArgb(abTier)
-				: GREEN_DIM;
-		line(ctx, mc, tx, ty + 22, "AFTERBURNER: "
-						+ (DescentClientState.alwaysRun ? "ON" : "OFF")
-						+ " " + com.terminaldetector.drmd.flight.AfterburnerTiers.shortLabel(abTier),
-				abColor);
-		line(ctx, mc, tx, ty + 33, "DAMPENERS: " + (DescentClientState.flightAssist ? "ON" : "OFF"),
-				DescentClientState.flightAssist ? GREEN : AMBER);
-		line(ctx, mc, tx, ty + 44, String.format(Locale.ROOT, "SPEED: %.1f m/s", DescentClientState.speed), GREEN);
-		line(ctx, mc, tx, ty + 55, clip(mc, layer.title().getString().toUpperCase(Locale.ROOT), w - 8), layer.color() | 0xFF000000);
-		return y + h;
+	private static String speedLabel(float speed) {
+		return speed >= 1000 ? String.format(Locale.ROOT,"%.1f km/s",speed / 1000)
+				: String.format(Locale.ROOT,"%.1f m/s",speed);
 	}
 
-	private static int drawCoords(DrawContext ctx, MinecraftClient mc, int x, int y, AtmosphereColumn.Sample air) {
-		int w = 116, h = air == null ? 46 : 56;
-		panel(ctx, x, y, w, h);
-		var p = mc.player;
-		int tx = x + 4, ty = y + 3;
-		line(ctx, mc, tx, ty, "COORDS:", GREEN);
-		line(ctx, mc, tx, ty + 10, String.format(Locale.ROOT, "X: %.1f", p.getX()), GREEN);
-		line(ctx, mc, tx, ty + 20, String.format(Locale.ROOT, "Y: %.1f", p.getY()), GREEN);
-		line(ctx, mc, tx, ty + 30, String.format(Locale.ROOT, "Z: %.1f", p.getZ()), GREEN);
-		if (air != null) {
-			line(ctx, mc, tx, ty + 40, String.format(Locale.ROOT, "EARTH ALT: %.1f", air.relativeHeight()), GREEN);
+	private static int drawFlightStatus(DrawContext ctx, MinecraftClient mc, int x, int y, WorldLayer.Display layer) {
+		panel(ctx, x, y, COLUMN, 41);
+		for (int d = 0; d < 2; d++) {
+			int xx = x + 5 + d*4;
+			for (int i = 0; i < 3; i++) ctx.fill(xx+i, y+10-3*i, xx+2+i, y+13-3*i, colors.primary());
 		}
-		return y + h;
+		line(ctx,mc,x+17,y+5,"SOL",colors.primary());
+		line(ctx,mc,x+39,y+5,"6DOF",colors.muted());
+		right(ctx,mc,x+COLUMN-5,y+5,speedLabel(DescentClientState.speed),colors.text());
+		line(ctx,mc,x+5,y+17,clip(mc, layer.title().getString().toUpperCase(Locale.ROOT), 74),colors.secondary());
+		right(ctx,mc,x+COLUMN-5,y+17,DescentClientState.flightAssist ? "FA ON" : "FA OFF",
+				DescentClientState.flightAssist ? colors.muted() : colors.primary());
+		int tier = com.terminaldetector.drmd.flight.AfterburnerTiers.clamp(DescentClientState.afterburnerTier);
+		float thrust = commandedThrust();
+		line(ctx,mc,x+5,y+29,"THR",colors.muted());
+		right(ctx,mc,x+48,y+29,Math.round(100 * thrust) + "%",colors.text());
+		segBar(ctx,x+53,y+31,32,4,thrust,colors.primary());
+		right(ctx,mc,x+COLUMN-5,y+29,"AB " + tier,DescentClientState.alwaysRun ? colors.primary() : colors.muted());
+		return y + 41;
+	}
+
+	private static void drawCoords(DrawContext ctx, MinecraftClient mc, int x, int y, AtmosphereColumn.Sample air) {
+		var p = mc.player;
+		panel(ctx, x, y, COLUMN, air == null ? 36 : 46);
+		value(ctx, mc, x, y+4, "X", p.getX());
+		value(ctx, mc, x, y+14, "Y", p.getY());
+		value(ctx, mc, x, y+24, "Z", p.getZ());
+		if (air != null) value(ctx, mc, x, y+34, "ALT", air.relativeHeight());
+	}
+
+	private static void value(DrawContext ctx, MinecraftClient mc, int x, int y, String name, double v) {
+		line(ctx, mc, x+5, y, name, colors.secondary());
+		right(ctx, mc, x+COLUMN-5, y, String.format(Locale.ROOT, "%.1f", v), colors.text());
 	}
 
 	private static int drawTargetPanel(DrawContext ctx, MinecraftClient mc, int x, int y, TargetInfo t) {
-		int w = TARGET_PANEL_WIDTH, h = 70;
-		panel(ctx, x, y, w, h);
-		int tx = x + 4;
-		line(ctx, mc, tx, y + 3, "TARGET INFO", RED);
-		int thumbX = x + 4, thumbY = y + 14;
-		wireBox(ctx, thumbX, thumbY, 34, 26, t == null ? GREEN_DIM : RED);
-		if (t == null) {
-			line(ctx, mc, tx + 40, y + 18, "NO LOCK", GREEN_DIM);
-			line(ctx, mc, tx + 40, y + 29, "SCANNING…", GREEN_DIM);
-			return y + h;
-		}
-		drawTargetThumb(ctx, thumbX + 17, thumbY + 13, t);
-		int nx = tx + 40;
-		line(ctx, mc, nx, y + 16, clip(mc, t.name.toUpperCase(Locale.ROOT), w - 46), RED);
-		line(ctx, mc, nx, y + 27, clip(mc, "TYPE: " + t.type, w - 48), GREEN);
-		if (t.hpMax > 0) {
-			int hpColor = t.hp * 3 < t.hpMax ? RED : GREEN;
-			line(ctx, mc, tx, y + 42, String.format(Locale.ROOT, "HP: %d/%d", t.hp, t.hpMax), hpColor);
-			segBar(ctx, tx, y + 52, w - 8, 4, t.hp / (float) t.hpMax, hpColor);
+		boolean living = t.hpMax > 0;
+		int h = living ? 28 : 16;
+		panel(ctx, x, y, COLUMN, h);
+		String distance = t.dist + " m";
+		int end = x + COLUMN - 5;
+		if (living) {
+			drawTargetThumb(ctx, x+15, y+14, t);
+			line(ctx, mc, x+31, y+4, clip(mc,t.type, COLUMN - 40),colors.primary());
+			line(ctx, mc, x+31, y+16, String.format(Locale.ROOT,"%.1f m/s",t.vel),colors.text());
 		} else {
-			line(ctx, mc, tx, y + 42, "HP: —", GREEN_DIM);
+			line(ctx, mc, x + 5, y + 4, clip(mc, t.name, COLUMN - 16 - mc.textRenderer.getWidth(distance)), colors.text());
 		}
-		String vel = String.format(Locale.ROOT, "VEL: %.1f", t.vel);
-		int velocityX = x + w - 4 - mc.textRenderer.getWidth(vel);
-		line(ctx, mc, tx, y + 59, clip(mc, String.format(Locale.ROOT, "DIST: %dm", t.dist), velocityX - tx - 4), GREEN);
-		line(ctx, mc, velocityX, y + 59, vel, GREEN);
+		right(ctx, mc, end, y+(living ? 16 : 4), distance, colors.secondary());
 		return y + h;
 	}
 
 	/** Tiny procedural silhouette so the dossier reads at a glance without per-target art. */
 	private static void drawTargetThumb(DrawContext ctx, int cx, int cy, TargetInfo t) {
-		int c = RED;
+		int c = colors.alert();
 		switch (t.type) {
 			case "STRUCTURE" -> {
 				for (int i = 0; i < 9; i++) {
-					ctx.fill(cx - i, cy + 8 - i * 2, cx + i + 1, cy + 9 - i * 2, i % 2 == 0 ? c : RED_DARK);
+					ctx.fill(cx - i, cy + 8 - i * 2, cx + i + 1, cy + 9 - i * 2, i % 2 == 0 ? c : colors.dimAlert());
 				}
 			}
 			case "DRONE" -> {
 				ctx.fill(cx - 3, cy - 3, cx + 4, cy + 4, c);
-				ctx.fill(cx - 9, cy - 1, cx - 4, cy + 2, RED_DARK);
-				ctx.fill(cx + 5, cy - 1, cx + 10, cy + 2, RED_DARK);
+				ctx.fill(cx - 9, cy - 1, cx - 4, cy + 2, colors.dimAlert());
+				ctx.fill(cx + 5, cy - 1, cx + 10, cy + 2, colors.dimAlert());
 			}
 			case "PLAYER" -> {
 				ctx.fill(cx - 2, cy - 8, cx + 3, cy - 3, c);
 				ctx.fill(cx - 4, cy - 2, cx + 5, cy + 5, c);
-				ctx.fill(cx - 2, cy + 6, cx + 3, cy + 10, RED_DARK);
+				ctx.fill(cx - 2, cy + 6, cx + 3, cy + 10, colors.dimAlert());
 			}
 			default -> {
 				ctx.fill(cx - 2, cy - 7, cx + 3, cy + 8, c);
-				ctx.fill(cx - 7, cy - 2, cx + 8, cy + 2, RED_DARK);
+				ctx.fill(cx - 7, cy - 2, cx + 8, cy + 2, colors.dimAlert());
 			}
 		}
 	}
@@ -341,83 +311,50 @@ public final class DescentHud {
 		int rows = Math.max(1, (h - 6) / 10);
 		for (var notice : LOG) {
 			if (rows-- <= 0) break;
-			line(ctx, mc, x + 4, yy, clip(mc, notice.message().getString(), w - 8), notice.critical() ? RED : GREEN);
+			line(ctx, mc, x + 4, yy, clip(mc, notice.message().getString(), w - 8), notice.critical() ? colors.alert() : colors.text());
 			yy += 10;
 		}
 	}
 
-	private static int drawEnvironment(DrawContext ctx, MinecraftClient mc, int x, int y, WorldLayer.Display layer,
-									   AtmosphereColumn.Sample air) {
-		int w = 116, h = 34;
-		panel(ctx, x, y, w, h);
-		int tx = x + 4;
-		long dayTime = mc.world.getTimeOfDay() % 24000L;
-		int hours = (int) ((dayTime / 1000L + 6L) % 24L);
-		int minutes = (int) (dayTime % 1000L * 60L / 1000L);
-		boolean day = hours >= 6 && hours < 18;
-		boolean dusk = hours == 18 || hours == 5;
-		String environment;
-		var scale = PlanetScale.of(mc.world);
-		double moonDepth = scale == null ? -1 : scale.moonDepth(mc.player.getX(), mc.player.getY(), mc.player.getZ());
-		if (moonDepth >= 0) {
-			environment = Text.translatable("hud.drmd.archon.depth", Math.round(moonDepth)).getString();
-		} else if (scale == null && layer.hasTerrainBiome() && mc.player.getY() >= ContinuumAltitudeProfile.MOON_BASE_Y
-				&& ContinuumAltitudeProfile.hasCubicMoon(mc.world)) {
-			long depth = Math.round(ArchonMoon.surfaceDepth(mc.player.getX(), mc.player.getY(), mc.player.getZ()));
-			environment = Text.translatable("hud.drmd.archon.depth", depth).getString();
-		} else if (layer.hasTerrainBiome()) {
-			environment = "BIOME: " + biomeName(mc);
-		} else if (layer.insideWorld() && air != null) {
-			environment = "ENV: " + airName(air);
-		} else {
-			environment = layer.label().toUpperCase(Locale.ROOT);
-		}
-		line(ctx, mc, tx, y + 3, clip(mc, environment, w - 8), GREEN);
-		line(ctx, mc, tx, y + 13, String.format(Locale.ROOT, "TIME: %02d:%02d", hours, minutes), GREEN);
-        if (com.terminaldetector.drmd.world.gravity.MoonGravity.inFlightZone(mc.world, mc.player.getPos())) {
-            int sunlight = Math.round(100 * com.terminaldetector.drmd.world.level.LunarPhase.illumination(mc.world, mc.player.getPos()));
-            String phase = Text.translatable("hud.drmd.moon.phase." + mc.world.getMoonPhase()).getString();
-            line(ctx, mc, tx, y + 23, clip(mc, phase + " " + sunlight + "%", w - 8), sunlight < 20 ? AMBER : GREEN);
-        } else {
-            line(ctx, mc, tx, y + 23, "LIGHT: " + (day ? "DAY" : dusk ? "DUSK" : "NIGHT"), day ? GREEN : AMBER);
-        }
-		return y;
-	}
-
-	private static String biomeName(MinecraftClient mc) {
-		return mc.world.getBiome(mc.player.getBlockPos()).getKey()
-				.map(k -> k.getValue().getPath().replace('_', ' ').toUpperCase(Locale.ROOT))
-				.orElse("UNKNOWN");
-	}
-
-	private static String airName(AtmosphereColumn.Sample air) {
-		if (air.vacuum() >= 1f) return "VACUUM";
-		return air.thinning() >= .5f ? "THIN AIR" : "AIR";
+	private static int drawEnvironment(DrawContext ctx, MinecraftClient mc, int x, int y, FlightEnvironment env) {
+		int h = env.clearance().isEmpty() ? 27 : 38;
+		panel(ctx, x, y, COLUMN, h);
+		long time = Math.floorMod(mc.world.getTimeOfDay()+6000, 24000);
+		String clock = String.format(Locale.ROOT,"%02d:%02d",time/1000, time%1000*60/1000);
+		line(ctx,mc,x+5,y+4,clip(mc,env.location(),COLUMN-16-mc.textRenderer.getWidth(clock)),colors.text());
+		right(ctx,mc,x+COLUMN-5,y+4,clock,colors.muted());
+		line(ctx,mc,x+5,y+15,clip(mc,env.conditions(),COLUMN-10),colors.secondary());
+		if (!env.clearance().isEmpty())
+			line(ctx,mc,x+5,y+26,clip(mc,env.clearance(),COLUMN-10),env.urgent() ? colors.alert() : colors.text());
+		return y+h;
 	}
 
 	// =============================================================== minimap
 
 	private static final int MAP_CELLS = 36;
 	private static final int MAP_STEP = 3;
-	private static final int MAP_H = MAP_CELLS * 2 + 8 + 18; // terrain + armament strip
+	private static final int MAP_H = MAP_CELLS * 2 + 8;
 	/** North-up height/color cache — rotated on blit by live ship yaw (no full rescan per turn). */
 	private static final int[] mapColors = new int[MAP_CELLS * MAP_CELLS];
 	private static final int[] mapHeights = new int[MAP_CELLS * MAP_CELLS];
 	private static final boolean[] mapReady = new boolean[MAP_CELLS * MAP_CELLS];
 	private static int mapCursor;
+	private static boolean surfaceVisible;
 	private static double mapOx, mapOz;
 	private static boolean mapAnchored;
 	private static long lastMapTick = Long.MIN_VALUE;
 	private static final int MAP_BUDGET = 48; // heightmap samples per game tick
 
-	private static int drawMinimap(DrawContext ctx, MinecraftClient mc, int x, int y, List<Entity> contacts) {
+	private static void drawMinimap(DrawContext ctx, MinecraftClient mc, int x, int y, List<Entity> contacts) {
 		int size = MAP_CELLS * 2;
-		panel(ctx, x, y, size + 8, size + 8);
+
 		int ox = x + 4, oy = y + 4;
 		boolean local = TerrainMap3d.usesLocalSections(mc);
 		var sections = local ? TerrainMap3d.sections(mc) : null;
 		if (local) mapAnchored = false;
 		else pumpMapScan(mc);
+		if (local ? !sections.hasTerrain(LocalTerrainSections.Plane.XZ) : !surfaceVisible) return;
+		panel(ctx, x, y, size + 8, size + 8);
 		float yaw = DescentClientState.attitudeValid
 				? ShipAttitudeClient.get().yawDegrees()
 				: mc.player.getYaw();
@@ -451,26 +388,16 @@ public final class DescentHud {
 				if (Math.abs(lx) > span || Math.abs(lz) > span) continue;
 				int px = ox + (int) ((lx + span) / (span * 2) * size);
 				int pz = oy + (int) ((-lz + span) / (span * 2) * size);
-				ctx.fill(px - 1, pz - 1, px + 2, pz + 2, hostile(e) ? RED : CYAN);
+				ctx.fill(px - 1, pz - 1, px + 2, pz + 2, hostile(e) ? colors.alert() : colors.secondary());
 			}
 			// Own ship always centred — terrain slides under the marker as the cache reanchors.
 			int mx = ox + size / 2;
 			int my = oy + size / 2;
-			ctx.fill(mx - 1, my - 2, mx + 2, my + 3, 0xFFFFFFFF);
-			ctx.fill(mx, my - 4, mx + 1, my - 1, GREEN);
+			ctx.fill(mx - 1, my - 2, mx + 2, my + 3, colors.text());
+			ctx.fill(mx, my - 4, mx + 1, my - 1, colors.text());
 			// Heading notch.
-			ctx.fill(mx, my - 6, mx + 1, my - 4, AMBER);
+			ctx.fill(mx, my - 6, mx + 1, my - 4, colors.primary());
 		});
-		// Armament strip under the wireframe terrain (not only contact blips).
-		int stripY = y + size + 10;
-		int rockets = countAll(mc, ArsenalCatalog.hudMissileOrder());
-		int mines = countAll(mc, ArsenalCatalog.hudMineOrder());
-		String strip = String.format(Locale.ROOT, "RKT %02d  MINE %02d  NRG %03d",
-				Math.min(99, rockets), Math.min(99, mines),
-				(int) MathHelper.clamp(DescentClientState.energy, 0f, 999f));
-		panel(ctx, x, stripY, Math.max(size + 8, mc.textRenderer.getWidth(strip) + 8), 14);
-		line(ctx, mc, x + 4, stripY + 3, strip, GREEN);
-		return y;
 	}
 
 	/**
@@ -511,22 +438,28 @@ public final class DescentHud {
 			int gz = idx / MAP_CELLS;
 			int bx = MathHelper.floor(mapOx + (gx - half) * MAP_STEP);
 			int bz = MathHelper.floor(mapOz + (gz - half) * MAP_STEP);
-			if (!mc.world.isChunkLoaded(bx >> 4, bz >> 4)) {
-				mapReady[idx] = false;
-				mapColors[idx] = 0;
-				continue;
+			int color = 0, top = mc.world.getBottomY();
+			if (mc.world.isChunkLoaded(bx >> 4, bz >> 4)) {
+				top = mc.world.getTopY(Heightmap.Type.MOTION_BLOCKING, bx, bz);
+				if (top > mc.world.getBottomY() && CubicAvailability.available(mc.world, D6ChunkPos.ofBlock(bx, top-1, bz))) {
+					probe.set(bx, top-1, bz);
+					var state = mc.world.getBlockState(probe);
+					if (!state.isAir()) color = state.getMapColor(mc.world, probe).color;
+				}
 			}
-			int top = mc.world.getTopY(Heightmap.Type.WORLD_SURFACE, bx, bz);
-			probe.set(bx, Math.max(mc.world.getBottomY(), top - 1), bz);
-			var state = mc.world.getBlockState(probe);
+			// Outside the local cube window, reuse measured terrain only. Never
+			// generate substitute terrain or synchronously request another column.
+			if (color == 0 && mc.world.getRegistryKey() == net.minecraft.world.World.OVERWORLD) {
+				color = PlanetClientState.INSTANCE.observedColour(bx,bz,0);
+				if (color != 0) top = Math.round(PlanetClientState.INSTANCE.observedSurfaceY(bx,bz,0));
+			}
 			mapHeights[idx] = top;
-			if (state.isAir()) {
-				mapColors[idx] = 0xFF061018;
-			} else {
-				int base = state.getMapColor(mc.world, probe).color;
-				mapColors[idx] = 0xFF000000 | base;
-			}
-			mapReady[idx] = true;
+			mapReady[idx] = color != 0;
+			mapColors[idx] = color == 0 ? 0 : 0xff000000 | color;
+		}
+		surfaceVisible = false;
+		for (boolean present : mapReady) {
+			if (present) { surfaceVisible = true; break; }
 		}
 	}
 
@@ -564,21 +497,21 @@ public final class DescentHud {
 		int r = size / 2 - 4;
 
 		ctx.draw(() -> {
-			ring(ctx, ox, oy, r, GREEN_DIM);
-			ring(ctx, ox, oy, r * 2 / 3, GREEN_DIM);
-			ring(ctx, ox, oy, r / 3, GREEN_DIM);
-			ctx.fill(ox - r, oy, ox + r + 1, oy + 1, GREEN_DIM);
-			ctx.fill(ox, oy - r, ox + 1, oy + r + 1, GREEN_DIM);
+			ring(ctx, ox, oy, r, colors.muted());
+			ring(ctx, ox, oy, r * 2 / 3, colors.muted());
+			ring(ctx, ox, oy, r / 3, colors.muted());
+			ctx.fill(ox - r, oy, ox + r + 1, oy + 1, colors.muted());
+			ctx.fill(ox, oy - r, ox + 1, oy + r + 1, colors.muted());
 
 		});
 		var tr = mc.textRenderer;
-		ctx.drawText(tr, Text.literal("+Y"), ox - 5, y + 4, GREEN, false);
-		ctx.drawText(tr, Text.literal("-Y"), ox - 5, oy + r + 1, GREEN, false);
-		ctx.drawText(tr, Text.literal("-X"), x + 1, oy - 4, GREEN, false);
-		ctx.drawText(tr, Text.literal("+X"), x + size + 7 - tr.getWidth("+X"), oy - 4, GREEN, false);
+		ctx.drawText(tr, Text.literal("+Y"), ox - 5, y + 4, colors.text(), false);
+		ctx.drawText(tr, Text.literal("-Y"), ox - 5, oy + r + 1, colors.text(), false);
+		ctx.drawText(tr, Text.literal("-X"), x + 1, oy - 4, colors.text(), false);
+		ctx.drawText(tr, Text.literal("+X"), x + size + 7 - tr.getWidth("+X"), oy - 4, colors.text(), false);
 
 		if (!DescentClientState.radar) {
-			ctx.drawText(tr, Text.literal("OFF"), ox - tr.getWidth("OFF") / 2, oy - 4, AMBER, false);
+			ctx.drawText(tr, Text.literal("OFF"), ox - tr.getWidth("OFF") / 2, oy - 4, colors.primary(), false);
 			return y + h;
 		}
 
@@ -590,7 +523,7 @@ public final class DescentHud {
 		if (right.lengthSquared() < 1e-8) right = new Vec3d(1, 0, 0);
 		right = right.normalize();
 
-		double range = 96 * (1.0 - DescentClientState.smokeObscurity * 0.7);
+		double range = radarRange();
 		Vec3d eye = mc.player.getEyePos();
 		for (Entity e : contacts) {
 			Vec3d rel = e.getPos().subtract(eye);
@@ -600,14 +533,14 @@ public final class DescentHud {
 			double lx = rel.dotProduct(right) / range;
 			double ly = rel.dotProduct(up) / range;
 			double lf = rel.dotProduct(fwd) / range;
-			int px = ox - (int) (lx * r);
+			int px = ox + (int) (lx * r);
 			int py = oy - (int) (ly * r);
 			if (px < ox - r || px > ox + r || py < oy - r || py > oy + r) continue;
-			int col = hostile(e) ? RED : CYAN;
+			int col = hostile(e) ? colors.alert() : colors.secondary();
 			int s = lf > 0 ? 2 : 1;
 			ctx.fill(px - s / 2, py - s / 2, px - s / 2 + s + 1, py - s / 2 + s + 1, col);
 		}
-		ctx.fill(ox - 1, oy - 1, ox + 2, oy + 2, 0xFFFFFFFF);
+		ctx.fill(ox - 1, oy - 1, ox + 2, oy + 2, colors.text());
 		return y + h;
 	}
 
@@ -637,103 +570,75 @@ public final class DescentHud {
     private static ItemStack shownArmament(MinecraftClient mc){
         return com.terminaldetector.drmd.client.input.DroneCombatInput.weapon(mc,activeBank(mc));
     }
-    private static int drawWeapons(DrawContext ctx,MinecraftClient mc,int x,int y,int w){
-        int banks=com.terminaldetector.drmd.inventory.DroneArsenal.hasRightWeapon(mc.player)?4:3;
-        int h=78+(banks-3)*11;panel(ctx,x,y,w,h);line(ctx,mc,x+4,y+4,"WEAPONS",GREEN);
-        var keys=new net.minecraft.client.option.KeyBinding[]{mc.options.attackKey,mc.options.useKey,com.terminaldetector.drmd.client.input.DescentKeybinds.auxiliary,com.terminaldetector.drmd.client.input.DescentKeybinds.solRightWeapon};
-        for(int bank=0;bank<banks;bank++){
-            var stack=com.terminaldetector.drmd.client.input.DroneCombatInput.weapon(mc,bank);
-            String resource=armamentResource(stack);int width=mc.textRenderer.getWidth(resource);
-            int color=com.terminaldetector.drmd.inventory.DroneArsenal.supported(stack)?(activeBank(mc)==bank?GREEN:CYAN):GREEN_DIM;
-            String key = switch (keys[bank].getBoundKeyTranslationKey()) {
-                case "key.mouse.left" -> Text.translatable("hud.drmd.key_left").getString();
-                case "key.mouse.right" -> Text.translatable("hud.drmd.key_right").getString();
-                case "key.mouse.middle" -> Text.translatable("hud.drmd.key_middle").getString();
-                default -> clip(mc, keys[bank].getBoundKeyLocalizedText().getString(), 22);
-            };
-            int nameX = x + 8 + mc.textRenderer.getWidth(key);
-            int rowY = y + 15 + 11 * bank;
-            line(ctx, mc, x + 4, rowY, key, GREEN_DIM);
-            line(ctx, mc, nameX, rowY, clip(mc, armamentName(stack), x + w - 8 - width - nameX), color);
-            line(ctx,mc,x+w-4-width,y+15+11*bank,resource,color);
-        }
-        String[] names={"BOMB RESERVE","SHIELD"};
-        int[] counts={countAll(mc,bombItems()),countAll(mc,new Item[]{ModItems.SHIELD_ORB})};
-        for(int i=0;i<2;i++){
-            String count=String.format(Locale.ROOT,"%02d",Math.min(99,counts[i]));
-            line(ctx,mc,x+4,y+15+11*(banks+i),clip(mc,names[i],w-mc.textRenderer.getWidth(count)-14),GREEN_DIM);
-            line(ctx,mc,x+w-4-mc.textRenderer.getWidth(count),y+15+11*(banks+i),count,GREEN_DIM);
-        }
-        return y+h;
-    }
+	private static String bindingLabel(MinecraftClient mc, net.minecraft.client.option.KeyBinding binding) {
+		return switch (binding.getBoundKeyTranslationKey()) {
+			case "key.mouse.left" -> Text.translatable("hud.drmd.key_left").getString();
+			case "key.mouse.right" -> Text.translatable("hud.drmd.key_right").getString();
+			case "key.mouse.middle" -> Text.translatable("hud.drmd.key_middle").getString();
+			default -> clip(mc, binding.getBoundKeyLocalizedText().getString(), 22);
+		};
+	}
+
+	private static int drawWeapons(DrawContext ctx, MinecraftClient mc, int x, int y, int w) {
+		int banks = com.terminaldetector.drmd.inventory.DroneArsenal.hasRightWeapon(mc.player) ? 4 : 3;
+		int active = activeBank(mc);
+		var input = com.terminaldetector.drmd.client.input.DroneCombatInput.primary(mc);
+		boolean shared = !input.isEmpty() && input == com.terminaldetector.drmd.client.input.DroneCombatInput.weapon(mc,1);
+		int visible = 0;
+		for (int i = shared ? 1 : 0; i < banks; i++)
+			if (!com.terminaldetector.drmd.client.input.DroneCombatInput.weapon(mc, i).isEmpty()) visible++;
+		updateReserves(mc);
+		boolean first = rockets + mines > 0, second = bombs + orbs > 0;
+		if (visible == 0 && !first && !second) return y;
+		int h = 7 + 11 * (visible + (first ? 1 : 0) + (second ? 1 : 0));
+		panel(ctx, x, y, w, h);
+		int row = y + 5;
+		for (int bank = 0; bank < banks; bank++) {
+			var stack = com.terminaldetector.drmd.client.input.DroneCombatInput.weapon(mc, bank);
+			if (stack.isEmpty() || shared && bank == 1) continue;
+			var binding = switch (bank) {
+				case 0 -> mc.options.attackKey;
+				case 1 -> mc.options.useKey;
+				case 2 -> com.terminaldetector.drmd.client.input.DescentKeybinds.auxiliary;
+				default -> com.terminaldetector.drmd.client.input.DescentKeybinds.solRightWeapon;
+			};
+			String key = bindingLabel(mc, binding);
+			if (shared && bank == 0) key += "/" + bindingLabel(mc, mc.options.useKey);
+			String resource = armamentResource(stack);
+			int start = x + 10 + mc.textRenderer.getWidth(key);
+			boolean highlighted = active == bank || shared && bank == 0 && active == 1;
+			int color = highlighted ? colors.primary() : colors.text();
+			if (highlighted) ctx.fill(x, row, x+2, row+8, colors.primary());
+			line(ctx, mc, x + 5, row, key, colors.muted());
+			line(ctx, mc, start, row, clip(mc, armamentName(stack), x + w - start - 10 - mc.textRenderer.getWidth(resource)), color);
+			right(ctx, mc, x+w-5, row, resource, color);
+			row += 11;
+		}
+		if (first) {
+			line(ctx,mc,x+5,row,"RKT " + rockets, colors.muted());
+			right(ctx,mc,x+w-5,row,"MINE " + mines, colors.muted());
+			row += 11;
+		}
+		if (second) {
+			line(ctx,mc,x+5,row,"BOMB " + bombs, colors.muted());
+			right(ctx,mc,x+w-5,row,"ORB " + orbs, colors.muted());
+		}
+		return y+h;
+	}
 
 	private static int drawDefense(DrawContext ctx, MinecraftClient mc, int x, int y, int w) {
-		int available = mc.getWindow().getScaledHeight() - SIDE_MARGIN - y;
-		int h = available < 68 ? 43 : Math.min(available, 74);
-		panel(ctx, x, y, w, h);
-		float shield = DescentClientState.shield / Math.max(1f, DescentClientState.shieldMax);
-		float armor = mc.player.getHealth() / Math.max(1f, mc.player.getMaxHealth());
-		line(ctx, mc, x + 4, y + 4, String.format(Locale.ROOT, "SHIELD: %d%%", Math.round(shield * 100)), CYAN);
-		segBar(ctx, x + 4, y + 14, w - 8, 5, shield, CYAN);
-		line(ctx, mc, x + 4, y + 23, String.format(Locale.ROOT, "ARMOR: %d%%", Math.round(armor * 100)),
-				armor < 0.34f ? RED : GREEN);
-		segBar(ctx, x + 4, y + 33, w - 8, 5, armor, armor < 0.34f ? RED : GREEN);
-		if (h >= 68) ctx.draw(() -> drawShipWireframe(ctx, x + w / 2, y + (h + 40) / 2));
-		return y + h;
+		panel(ctx, x, y, w, 41);
+		meter(ctx, mc, x, y+5, "SHD", DescentClientState.shield / Math.max(1f, DescentClientState.shieldMax), colors.secondary());
+		meter(ctx, mc, x, y+17, "NRG", DescentClientState.energy / Math.max(1f, DescentClientState.energyMax), colors.primary());
+		meter(ctx, mc, x, y+29, "HP", mc.player.getHealth() / Math.max(1f, mc.player.getMaxHealth()), colors.text());
+		return y+41;
 	}
 
-	/** Wireframe hull that banks with the ship — doubles as an attitude read-out. */
-	private static void drawShipWireframe(DrawContext ctx, int cx, int cy) {
-		float roll = DescentCamera.hudRoll();
-		float pitch = DescentClientState.pitch;
-		double rr = Math.toRadians(roll);
-		double sinR = Math.sin(rr), cosR = Math.cos(rr);
-		double squash = Math.cos(Math.toRadians(MathHelper.clamp(pitch, -80f, 80f))) * 0.55 + 0.45;
-		// Nose, wingtips, tail — local (x = right, y = down-on-screen).
-		double[][] pts = {{0, -11}, {-13, 5}, {-4, 2}, {0, 9}, {4, 2}, {13, 5}};
-		int[] px = new int[pts.length];
-		int[] py = new int[pts.length];
-		for (int i = 0; i < pts.length; i++) {
-			double lx = pts[i][0];
-			double ly = pts[i][1] * squash;
-			px[i] = cx + (int) Math.round(lx * cosR - ly * sinR);
-			py[i] = cy + (int) Math.round(lx * sinR + ly * cosR);
-		}
-		for (int i = 0; i < pts.length; i++) {
-			int j = (i + 1) % pts.length;
-			lineTo(ctx, px[i], py[i], px[j], py[j], GREEN);
-		}
-		lineTo(ctx, px[1], py[1], px[5], py[5], GREEN_DIM);
-	}
-
-	private static int drawProjection(DrawContext ctx, MinecraftClient mc, int x, int y, int w,
-									  WorldLayer.Display layer, AtmosphereColumn.Sample air) {
-		int h = 34;
-		panel(ctx, x, y, w, h);
-		line(ctx, mc, x + 4, y + 3, "PROJECTION: 6DOF", GREEN);
-		if (air != null) {
-			line(ctx, mc, x + 4, y + 13, "ATM: " + airName(air), GREEN);
-			// A top-of-column height is useful here only when it describes nearby ground.
-			if (layer.hasTerrainBiome() && !TerrainMap3d.usesLocalSections(mc)) {
-				int bx = mc.player.getBlockX(), bz = mc.player.getBlockZ();
-				if (mc.world.isChunkLoaded(bx >> 4, bz >> 4)) {
-					int surface = mc.world.getTopY(Heightmap.Type.WORLD_SURFACE, bx, bz);
-					double clearance = mc.player.getY() - surface;
-					if (surface > mc.world.getBottomY() && clearance >= 0 && clearance <= 64
-							&& CubicAvailability.available(mc.world, D6ChunkPos.ofBlock(bx, surface - 1, bz))) {
-						line(ctx, mc, x + 4, y + 23, String.format(Locale.ROOT, "AGL: %.0fm", clearance),
-								clearance < 8 ? AMBER : GREEN);
-					}
-				}
-			}
-			return y;
-		}
-		int top = mc.world.getTopY(Heightmap.Type.WORLD_SURFACE, mc.player.getBlockX(), mc.player.getBlockZ());
-		int alt = (int) Math.round(mc.player.getY() - top);
-		var band = com.terminaldetector.drmd.world.atmosphere.AtmosphereBand.at(mc.player.getY());
-		line(ctx, mc, x + 4, y + 13, "ATM: " + band.label.toUpperCase(Locale.ROOT), GREEN);
-		line(ctx, mc, x + 4, y + 23, String.format(Locale.ROOT, "ALT: %dm", alt), alt < 8 ? AMBER : GREEN);
-		return y;
+	private static void meter(DrawContext ctx, MinecraftClient mc, int x, int y, String name, float value, int color) {
+		int tint = value < .25f ? colors.alert() : color;
+		line(ctx, mc, x+5, y, name, colors.muted());
+		segBar(ctx, x+30, y+2, 54, 4, value, tint);
+		right(ctx, mc, x+COLUMN-5, y, Math.round(value*100)+"%", tint);
 	}
 
 	/** Card for whatever is in hand: real ordnance or weapon stats, never invented numbers. */
@@ -743,34 +648,29 @@ public final class DescentHud {
 		panel(ctx, x, y, w, h);
 		if (held.getItem() instanceof BombardmentItems.BombBayItem bomb) {
 			OrdnanceType o = bomb.getOrdnance();
-			line(ctx, mc, x + 4, y + 4, "BOMB", AMBER);
+			line(ctx, mc, x + 4, y + 4, "BOMB", colors.primary());
 			line(ctx, mc, x + 4, y + 15, o.payload == OrdnanceType.SubmunitionPayload.VIRUS_NETHER ? "NETHER VIRUS"
 					: o.payload == OrdnanceType.SubmunitionPayload.VIRUS_SCULK ? "SCULK VIRUS"
 					: o.payload == OrdnanceType.SubmunitionPayload.LASER ? "LASER CLUSTER"
 					: o.heavyCluster ? "HEAVY CLUSTER"
 					: o.cluster ? "CLUSTER SPREAD"
 					: o.rocket ? "ROCKET STRIKE"
-					: o.incendiary ? "INCENDIARY" : "AREA DAMAGE", GREEN);
-			if(bomb.programmable())line(ctx,mc,x+4,y+26,bomb.program(held).map(p->p.pattern().name()+" / "+p.stages()).orElse("PROGRAM UNAVAILABLE"),GREEN);
+					: o.incendiary ? "INCENDIARY" : "AREA DAMAGE", colors.text());
+			if(bomb.programmable())line(ctx,mc,x+4,y+26,clip(mc,bomb.program(held).map(p->p.pattern().name()+" / "+p.stages()).orElse("PROGRAM UNAVAILABLE"),w-8),colors.text());
             else line(ctx, mc, x + 4, y + 26, "BLAST: " + (o.blastPower >= 1.2f ? "HIGH"
-					: o.blastPower >= 0.8f ? "MEDIUM" : "LOW"), GREEN);
-			line(ctx, mc, x + 4, y + 36, String.format(Locale.ROOT, "RADIUS: %.0fm", o.blastPower * 8f), GREEN);
-			line(ctx, mc, x + 4, y + 46, String.format(Locale.ROOT, "COUNT: %02d", held.getCount()), GREEN);
+					: o.blastPower >= 0.8f ? "MEDIUM" : "LOW"), colors.text());
+			line(ctx, mc, x + 4, y + 36, String.format(Locale.ROOT, "RADIUS: %.0fm", o.blastPower * 8f), colors.text());
+			line(ctx, mc, x + 4, y + 46, String.format(Locale.ROOT, "COUNT: %02d", held.getCount()), colors.text());
 			ctx.drawItem(held, x + w - 20, y + h - 22);
 		} else if (held.getItem() instanceof DescentWeaponItem weapon) {
 			var def = weapon.getDef();
-			line(ctx, mc, x + 4, y + 4, clip(mc, def.displayName.toUpperCase(Locale.ROOT), w - 8), AMBER);
-			line(ctx, mc, x + 4, y + 15, def.category.toUpperCase(Locale.ROOT) + " · " + def.dmgClass.name(), GREEN);
-			line(ctx, mc, x + 4, y + 26, String.format(Locale.ROOT, "DAMAGE: %.0f", def.damage), GREEN);
-			line(ctx, mc, x + 4, y + 36, String.format(Locale.ROOT, "RADIUS: %.0fm", com.terminaldetector.drmd.weapon.core.WeaponCore.radiusBlocks(def.splashRadius)), GREEN);
+			line(ctx, mc, x + 4, y + 4, clip(mc, def.displayName.toUpperCase(Locale.ROOT), w - 8), colors.primary());
+			line(ctx, mc, x + 4, y + 15, clip(mc,def.category.toUpperCase(Locale.ROOT) + " · " + def.dmgClass.name(),w-8), colors.text());
+			line(ctx, mc, x + 4, y + 26, String.format(Locale.ROOT, "DAMAGE: %.0f", def.damage), colors.text());
+			line(ctx, mc, x + 4, y + 36, String.format(Locale.ROOT, "RADIUS: %.0fm", com.terminaldetector.drmd.weapon.core.WeaponCore.radiusBlocks(def.splashRadius)), colors.text());
 			line(ctx, mc, x + 4, y + 46, String.format(Locale.ROOT, "ENERGY: %.0f", def.energyCost),
-					def.energyCost > DescentClientState.energy ? RED : GREEN);
+					def.energyCost > DescentClientState.energy ? colors.alert() : colors.text());
 			ctx.drawItem(held, x + w - 20, y + h - 22);
-		} else {
-			line(ctx, mc, x + 4, y + 4, "ARMAMENT", GREEN_DIM);
-			line(ctx, mc, x + 4, y + 18, "NO ORDNANCE", GREEN_DIM);
-			line(ctx, mc, x + 4, y + 30, "SELECT A DRMD", GREEN_DIM);
-			line(ctx, mc, x + 4, y + 40, "WEAPON OR BOMB", GREEN_DIM);
 		}
 	}
 
@@ -780,92 +680,45 @@ public final class DescentHud {
 		int x = cx - w / 2;
 		panel(ctx, x, y, w, 24);
 		ctx.drawCenteredTextWithShadow(mc.textRenderer, Text.literal(clip(mc, t.name.toUpperCase(Locale.ROOT), w - 8)),
-				cx, y + 3, GREEN);
+				cx, y + 3, colors.text());
 		float pct = MathHelper.clamp(t.hp / (float) t.hpMax, 0f, 1f);
 		int bx = x + 5, by = y + 14, bw = w - 10, bh = 6;
-		ctx.fill(bx, by, bx + bw, by + bh, BAR_EMPTY);
-		ctx.fill(bx, by, bx + (int) (bw * pct), by + bh, pct < 0.34f ? RED : 0xFFCC2233);
+		ctx.fill(bx, by, bx + bw, by + bh, colors.track());
+		ctx.fill(bx, by, bx + (int) (bw * pct), by + bh, pct < 0.34f ? colors.alert() : colors.dimAlert());
 		String hp = t.hp + "/" + t.hpMax;
-		ctx.drawText(mc.textRenderer, Text.literal(hp), cx - mc.textRenderer.getWidth(hp) / 2, by - 1, 0xFFFFFFFF, true);
+		ctx.drawText(mc.textRenderer, Text.literal(hp), cx - mc.textRenderer.getWidth(hp) / 2, by - 1, colors.text(), true);
 	}
 
-	private static void drawInstrumentCluster(DrawContext ctx, MinecraftClient mc, int cx, int y) {
-		int w = INSTRUMENT_WIDTH, h = 44, gap = INSTRUMENT_GAP;
-		int x0 = cx - (w * 3 + gap * 2) / 2;
-
-		// Left plate — thrust + afterburner state.
-		panel(ctx, x0, y, w, h);
-		ctx.drawCenteredTextWithShadow(mc.textRenderer, Text.literal("THRUST"), x0 + w / 2, y + 3, GREEN);
-		float thrust = commandedThrust();
-		ctx.drawCenteredTextWithShadow(mc.textRenderer,
-				Text.literal(Math.round(thrust * 100) + "%"), x0 + w / 2, y + 14, AMBER);
-		vertBar(ctx, x0 + 8, y + 24, 8, 16, thrust, GREEN);
-		int boostTier = com.terminaldetector.drmd.flight.AfterburnerTiers.clamp(DescentClientState.afterburnerTier);
-		ctx.drawText(mc.textRenderer, Text.literal("BOOST "
-						+ com.terminaldetector.drmd.flight.AfterburnerTiers.shortLabel(boostTier)),
-				x0 + 20, y + 30,
-				DescentClientState.alwaysRun
-						? com.terminaldetector.drmd.flight.AfterburnerTiers.colorArgb(boostTier)
-						: GREEN_DIM, false);
-
-		// Middle plate — attitude MFD.
-		int mx = x0 + w + gap;
-		panel(ctx, mx, y, w, h);
-		int mcx = mx + w / 2, mcy = y + 20;
+	private static void drawReticle(DrawContext ctx, int cx, int cy, TargetInfo t) {
+		boolean lock = t != null && t.hpMax > 0;
+		int c = lock ? colors.alert() : colors.primary();
+		// Keep the vanilla centre pixel and its attack cooldown unobstructed.
 		ctx.draw(() -> {
-			ring(ctx, mcx, mcy, 13, GREEN_DIM);
-			ctx.fill(mcx - 13, mcy, mcx + 14, mcy + 1, GREEN_DIM);
-			ctx.fill(mcx, mcy - 13, mcx + 1, mcy + 14, GREEN_DIM);
-			float roll = DescentCamera.hudRoll();
-			double rr = Math.toRadians(roll);
-			int hx = (int) (Math.cos(rr) * 11);
-			int hy = (int) (Math.sin(rr) * 11);
-			lineTo(ctx, mcx - hx, mcy - hy, mcx + hx, mcy + hy, GREEN);
+			for (int s = -1; s <= 1; s += 2) {
+				int x = cx + s*12;
+				ctx.fill(x-3,cy+1,x+4,cy+2,0x9908151d);
+				ctx.fill(x-3,cy,x+4,cy+1,c);
+				lineTo(ctx, x, cy-1, x-s*2, cy-5, c);
+				lineTo(ctx, x, cy+1, x-s*2, cy+5, c);
+			}
+			ctx.fill(cx-2,cy-11,cx+3,cy-10,c);
+			if (lock) ring(ctx, cx, cy, 18, FlightPalette.alpha(colors.alert(), 0xca));
 		});
-		boolean lock = lastTargetId != -1;
-		ctx.drawCenteredTextWithShadow(mc.textRenderer, Text.literal("LOCK"), mcx, y + h - 11,
-				lock ? RED : GREEN_DIM);
-
-		// Right plate — energy + dampeners.
-		int ex = mx + w + gap;
-		panel(ctx, ex, y, w, h);
-		ctx.drawCenteredTextWithShadow(mc.textRenderer, Text.literal("ENERGY"), ex + w / 2, y + 3, GREEN);
-		float energy = DescentClientState.energy / Math.max(1f, DescentClientState.energyMax);
-		ctx.drawCenteredTextWithShadow(mc.textRenderer,
-				Text.literal(Math.round(energy * 100) + "%"), ex + w / 2, y + 14, AMBER);
-		vertBar(ctx, ex + 8, y + 24, 8, 16, energy, 0xFF44FFAA);
-		ctx.drawText(mc.textRenderer, Text.literal("DAMP."), ex + 20, y + 30,
-				DescentClientState.flightAssist ? GREEN : GREEN_DIM, false);
-	}
-
-	private static void drawReticle(DrawContext ctx, MinecraftClient mc, int cx, int cy, TargetInfo t) {
-		boolean lock = t != null;
-		int c = lock ? RED : GREEN;
-		ctx.draw(() -> {
-			ring(ctx, cx, cy, 11, c);
-			ctx.fill(cx - 16, cy, cx - 12, cy + 1, c);
-			ctx.fill(cx + 13, cy, cx + 17, cy + 1, c);
-			ctx.fill(cx, cy - 16, cx + 1, cy - 12, c);
-			ctx.fill(cx, cy + 13, cx + 1, cy + 17, c);
-			ctx.fill(cx, cy, cx + 1, cy + 1, 0xFFFFFFFF);
-			if (lock) ring(ctx, cx, cy, 17, RED_DARK);
-		});
-		if (lock) {
-			ctx.drawCenteredTextWithShadow(mc.textRenderer, Text.literal("LOCK"), cx, cy - 30, RED);
-		}
 	}
 
 	private static void drawAttitudeLadder(DrawContext ctx, int cx, int cy) {
 		if (!DescentClientState.attitudeValid) return;
-		float roll = DescentCamera.hudRoll();
-		float pitch = DescentClientState.pitch;
-		double rad = Math.toRadians(roll);
-		int hw = 40;
-		int hx = (int) (Math.cos(rad) * hw);
-		int hy = (int) (Math.sin(rad) * hw);
-		int py = (int) MathHelper.clamp(pitch * 0.35f, -22, 22);
-		ctx.fill(cx - hx - 24, cy + py - hy, cx - hx + 1, cy + py - hy + 1, GREEN_DIM);
-		ctx.fill(cx + hx, cy + py + hy, cx + hx + 25, cy + py + hy + 1, GREEN_DIM);
+		double a = Math.toRadians(DescentCamera.hudRoll());
+		double cos = Math.cos(a), sin = Math.sin(a);
+		double pitch = MathHelper.clamp(DescentClientState.pitch * .35f, -22, 22);
+		int x = cx - (int)Math.round(pitch*sin), y = cy + (int)Math.round(pitch*cos);
+		ctx.draw(() -> {
+			for (int side = -1; side <= 1; side += 2) {
+				int u = x + (int)Math.round(34*side*cos), v = y + (int)Math.round(34*side*sin);
+				lineTo(ctx, u, v, x+(int)Math.round(49*side*cos), y+(int)Math.round(49*side*sin), FlightPalette.alpha(colors.secondary(), 0xd8));
+				lineTo(ctx, u, v, u+(int)Math.round(3*sin), v-(int)Math.round(3*cos), colors.secondary());
+			}
+		});
 	}
 
 	// =============================================================== targeting
@@ -874,7 +727,10 @@ public final class DescentHud {
 	private static long contactStamp = Long.MIN_VALUE;
 
 	/** Radar + minimap share one sweep, refreshed on a tick budget rather than per frame. */
-	private static List<Entity> scanContacts(MinecraftClient mc) {
+	public static double radarRange() { return 96 * (1 - .7 * DescentClientState.smokeObscurity); }
+
+	public static List<Entity> scanContacts(MinecraftClient mc) {
+		bind(mc);
 		long now = mc.world.getTime();
 		if (contactStamp != Long.MIN_VALUE && now >= contactStamp && now - contactStamp < 4) return contactCache;
 		contactStamp = now;
@@ -889,7 +745,7 @@ public final class DescentHud {
 		return out;
 	}
 
-	private static boolean hostile(Entity e) {
+	public static boolean hostile(Entity e) {
 		// DroneEntity extends HostileEntity, so the whole DRMD roster is covered here.
 		return e instanceof net.minecraft.entity.mob.HostileEntity;
 	}
@@ -907,13 +763,13 @@ public final class DescentHud {
 		Vec3d dir = DescentClientState.attitudeValid
 				? ShipAttitudeClient.get().forward()
 				: mc.player.getRotationVec(1f);
-		Vec3d end = eye.add(dir.multiply(160));
+		Vec3d end = com.terminaldetector.drmd.world.edit.WorldEditSafety.loadedEnd(mc.world, eye, eye.add(dir.multiply(160)));
 
 		BlockHitResult blockHit = mc.world.raycast(new RaycastContext(eye, end,
 				RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, mc.player));
-		double blockDist = blockHit.getType() == HitResult.Type.BLOCK ? eye.distanceTo(blockHit.getPos()) : Double.MAX_VALUE;
+		double blockDist = blockHit.getType() == HitResult.Type.BLOCK ? eye.distanceTo(blockHit.getPos()) : eye.distanceTo(end);
 
-		EntityHitResult hit = rayEntity(mc, eye, end, Math.min(blockDist + 0.5, 160));
+		EntityHitResult hit = rayEntity(mc, eye, end, Math.min(blockDist + 0.5, eye.distanceTo(end)));
 		if (hit != null && hit.getEntity() instanceof LivingEntity living) {
 			String name = living.getName().getString();
 			if (living.getId() != lastTargetId) {
@@ -995,16 +851,37 @@ public final class DescentHud {
 		return bombItems;
 	}
 
-    private static int countAll(MinecraftClient mc,Item[] items){
-        // Both are real inventories. Count an aliased physical stack only once.
-        var seen=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<ItemStack,Boolean>());
-        int total=0;var inventories=java.util.List.of(mc.player.getInventory(),com.terminaldetector.drmd.inventory.DroneLoadout.of(mc.player));
-        for(var inventory:inventories)for(int i=0;i<inventory.size();i++){
-            var stack=inventory.getStack(i);if(stack.isEmpty()||!seen.add(stack))continue;
-            for(var item:items)if(item!=null&&stack.isOf(item)){total+=stack.getCount();break;}
-        }
-        return total;
-    }
+	private static Item lastShown;
+	private static long lastSelection;
+	private static long reserveTick = Long.MIN_VALUE;
+	private static int rockets, mines, bombs, orbs;
+
+	// Hand and loadout can alias the same stack. Count each once and share the
+	// snapshot across all frames of a game tick.
+	private static void updateReserves(MinecraftClient mc) {
+		long now = mc.world.getTime();
+		if (reserveTick == now) return;
+		reserveTick = now;
+		rockets = mines = bombs = orbs = 0;
+		var seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<ItemStack,Boolean>());
+		var missiles = ArsenalCatalog.hudMissileOrder();
+		var mineTypes = ArsenalCatalog.hudMineOrder();
+		for (var inventory : List.of(mc.player.getInventory(), com.terminaldetector.drmd.inventory.DroneLoadout.of(mc.player))) {
+			for (int i = 0; i < inventory.size(); i++) {
+				var stack = inventory.getStack(i);
+				if (stack.isEmpty() || !seen.add(stack)) continue;
+				if (stack.isOf(ModItems.SHIELD_ORB)) orbs += stack.getCount();
+				if (contains(stack, missiles)) rockets += stack.getCount();
+				if (contains(stack, mineTypes)) mines += stack.getCount();
+				if (contains(stack, bombItems())) bombs += stack.getCount();
+			}
+		}
+	}
+
+	private static boolean contains(ItemStack stack, Item[] types) {
+		for (var type : types) if (type != null && stack.isOf(type)) return true;
+		return false;
+	}
 
 	// =============================================================== primitives
 
@@ -1013,11 +890,17 @@ public final class DescentHud {
 	// stay outside these scopes so that their layer/depth ordering is unchanged.
 
 	private static void panel(DrawContext ctx, int x, int y, int w, int h) {
-		ctx.fill(x, y, x + w, y + h, PANEL);
-		ctx.fill(x, y, x + w, y + 1, PANEL_EDGE);
-		ctx.fill(x, y + h - 1, x + w, y + h, PANEL_EDGE);
-		ctx.fill(x, y, x + 1, y + h, PANEL_EDGE);
-		ctx.fill(x + w - 1, y, x + w, y + h, PANEL_EDGE);
+		ctx.draw(() -> {
+			ctx.fill(x, y+2, x+w, y+h-2, colors.background());
+			ctx.fill(x+2, y, x+w-2, y+2, colors.background());
+			ctx.fill(x+2, y+h-2, x+w-2, y+h, colors.background());
+			ctx.fill(x+2, y, x+w-2, y+1, FlightPalette.alpha(colors.secondary(), 0x44));
+			ctx.fill(x+2, y, x+Math.min(18,w/3), y+1, colors.primary());
+		});
+	}
+
+	private static void right(DrawContext ctx, MinecraftClient mc, int right, int y, String s, int color) {
+		line(ctx, mc, right - mc.textRenderer.getWidth(s), y, s, color);
 	}
 
 	private static void line(DrawContext ctx, MinecraftClient mc, int x, int y, String s, int color) {
@@ -1031,35 +914,17 @@ public final class DescentHud {
 	}
 
 	private static void segBar(DrawContext ctx, int x, int y, int w, int h, float pct, int color) {
-		int segs = 12;
+		int segs = w < 36 ? 8 : 12;
 		int filled = Math.round(segs * MathHelper.clamp(pct, 0f, 1f));
-		ctx.draw(() -> {
-			ctx.fill(x, y, x + w, y + h, BAR_EMPTY);
-			int segW = Math.max(1, (w - (segs - 1)) / segs);
-			for (int i = 0; i < segs; i++) {
-				int sx = x + i * (segW + 1);
-				ctx.fill(sx, y, sx + segW, y + h, i < filled ? color : 0xFF1A2A22);
-			}
-		});
-	}
-
-	private static void vertBar(DrawContext ctx, int x, int y, int w, int h, float pct, int color) {
-		pct = MathHelper.clamp(pct, 0f, 1f);
-		ctx.fill(x, y, x + w, y + h, BAR_EMPTY);
-		int fill = Math.round(h * pct);
-		ctx.fill(x, y + h - fill, x + w, y + h, color);
-		wireBox(ctx, x - 1, y - 1, w + 2, h + 2, GREEN_DIM);
+		for (int i = 0; i < segs; i++) {
+			int start = x + i * (w+1) / segs;
+			int end = x + (i+1) * (w+1) / segs - 1;
+			ctx.fill(start,y,end,y+h,i < filled ? color : colors.track());
+		}
 	}
 
 	private static void ring(DrawContext ctx, int cx, int cy, int r, int color) {
 		HudRaster.ring(ctx::fill, cx, cy, r, color);
-	}
-
-	private static void wireBox(DrawContext ctx, int x, int y, int w, int h, int color) {
-		ctx.fill(x, y, x + w, y + 1, color);
-		ctx.fill(x, y + h - 1, x + w, y + h, color);
-		ctx.fill(x, y, x + 1, y + h, color);
-		ctx.fill(x + w - 1, y, x + w, y + h, color);
 	}
 
 	/** Bresenham segment — the GUI layer only gives axis-aligned rectangles. */
@@ -1081,7 +946,7 @@ public final class DescentHud {
 	private static long lastImpactTick, nearestImpact = PendingImpactMap.NONE;
 
 	/** Column / End / orbit aftermath cue — visible even outside 6DoF. */
-	private static boolean renderReactorSyncStrip(DrawContext ctx, MinecraftClient mc) {
+	private static boolean renderReactorSyncStrip(DrawContext ctx, MinecraftClient mc, int sw) {
 		var sync = com.terminaldetector.drmd.client.sync.ClientReactorSync.INSTANCE;
 		int breachSec = sync.nearestBreachSeconds(
 				mc.player.getX(), mc.player.getY(), mc.player.getZ());
@@ -1097,41 +962,43 @@ public final class DescentHud {
 			lastImpacts = impacts;
 			nearestImpact = impacts.nearest(mc.player.getX(), mc.player.getZ());
 		}
-		if (!fateActive && breachSec < 0 && falls <= 0 && sync.lastGameTime() < 0
+		long age = mc.world.getTime() - sync.lastGameTime();
+		boolean recent = sync.lastGameTime() >= 0 && age >= 0 && age < 160;
+		if (!fateActive && breachSec < 0 && falls <= 0 && !recent
 				&& nearestImpact == PendingImpactMap.NONE) return false;
 
-		int sw = mc.getWindow().getScaledWidth();
 		String line;
 		int color;
 		if (campaign) {
 			line = Text.translatable("message.drmd.campaign." +
 					DescentClientState.worldFate.substring(9).toLowerCase(java.util.Locale.ROOT)).getString();
-			color = AMBER;
+			color = colors.primary();
 		} else if (DescentClientState.isVoidEnding()) {
 			line = "NOTHING REMAINS";
 			color = 0xFFAA66FF;
 		} else if ("SILENCE".equals(DescentClientState.worldFate)) {
 			line = "MACHINE SILENCE  decay " + DescentClientState.fateDecayTicks;
-			color = GREEN_DIM;
+			color = colors.muted();
 		} else if (breachSec >= 0) {
 			line = "REACTOR BREACH  " + breachSec + "s";
-			color = breachSec <= 15 ? RED : AMBER;
+			color = breachSec <= 15 ? colors.alert() : colors.primary();
 		} else if (falls > 0) {
 			line = "METEOR FALLS  " + falls;
-			color = AMBER;
+			color = colors.primary();
 		} else if (nearestImpact != PendingImpactMap.NONE) {
 			line = Text.translatable("hud.drmd.pending_impact", (int)(nearestImpact >> 32), (int)nearestImpact).getString();
 			if (mc.textRenderer.getWidth(line) > sw - 8)
 				line = Text.translatable("hud.drmd.pending_impact_short").getString();
-			color = AMBER;
+			color = colors.primary();
 		} else {
 			line = sync.lastOrbital() ? "ORBITAL DETONATION LOGGED" : "FACILITY DETONATION LOGGED";
-			color = GREEN_DIM;
+			color = colors.muted();
 		}
+		line = clip(mc, line, sw - 12);
 		int tw = mc.textRenderer.getWidth(line);
 		int x = (sw - tw) / 2;
 		int y = 6;
-		ctx.fill(x - 4, y - 2, x + tw + 4, y + 11, 0x88000C10);
+		ctx.fill(x - 4, y - 2, x + tw + 4, y + 11, colors.background());
 		ctx.drawText(mc.textRenderer, Text.literal(line), x, y, color, false);
 		return true;
 	}

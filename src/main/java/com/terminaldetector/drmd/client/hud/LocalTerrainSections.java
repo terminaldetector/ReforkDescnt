@@ -17,6 +17,9 @@ final class LocalTerrainSections {
     enum Plane { XZ, XY, ZY }
 
     private final int[][] colors = new int[Plane.values().length][SIDE * SIDE];
+    private final boolean[] terrain = new boolean[Plane.values().length];
+    boolean hasTerrain(Plane plane) { return terrain[plane.ordinal()]; }
+
     private final BlockPos[] centers = new BlockPos[Plane.values().length];
     private ClientWorld world;
     private long lastTick = Long.MIN_VALUE;
@@ -25,6 +28,7 @@ final class LocalTerrainSections {
     void clear() {
         world = null;
         java.util.Arrays.fill(centers, null);
+        java.util.Arrays.fill(terrain, false);
         lastTick = Long.MIN_VALUE;
         nextPlane = 0;
     }
@@ -45,6 +49,7 @@ final class LocalTerrainSections {
         var sections = new HashMap<D6ChunkPos, ChunkSection>(12);
         var pos = new BlockPos.Mutable();
         int[] pixels = colors[plane.ordinal()];
+        terrain[plane.ordinal()] = false;
         int lastX = Integer.MIN_VALUE, lastY = 0, lastZ = 0;
         ChunkSection section = null;
         for (int v = 0; v < SIDE; v++) {
@@ -65,6 +70,7 @@ final class LocalTerrainSections {
                     int rgb = state.isAir() ? 0 : state.getMapColor(world, pos).color;
                     color = state.isAir() ? AIR : (rgb == 0 ? 0xff777777 : 0xff000000 | rgb);
                 }
+                if (color != AIR && color != UNKNOWN) terrain[plane.ordinal()] = true;
                 pixels[v * SIDE + u] = color;
             }
         }

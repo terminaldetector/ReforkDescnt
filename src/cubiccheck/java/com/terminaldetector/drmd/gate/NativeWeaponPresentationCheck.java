@@ -224,7 +224,8 @@ public final class NativeWeaponPresentationCheck {
         }catch(Exception io){io.printStackTrace();status="FAIL";}
         System.out.println("ITEM_MODEL_REGISTRY_OUTCOME "+status+" "+failure);c.scheduleStop();
     }
-    public static void beforeFrame(){if(!ENABLED)return;gui.clear();hand.clear();cockpit.clear();projected.clear();previewItem=null;preview=-1;handPixels=null;
+    private static boolean sideFairing;
+    public static void beforeFrame(){if(!ENABLED)return;sideFairing=false;gui.clear();hand.clear();cockpit.clear();projected.clear();previewItem=null;preview=-1;handPixels=null;
         if(beforeHand!=null){beforeHand.close();beforeHand=null;}}
     public static void beforeHand(){
         if(!ENABLED||done||phase<1||phase>3||settled==0||age-settled<8||view==null
@@ -267,6 +268,13 @@ public final class NativeWeaponPresentationCheck {
     public static void endCockpit(){if(ENABLED)cockpitDepth--;}
     private static boolean cockpitLive(){var c=MinecraftClient.getInstance();return ENABLED&&!done&&cockpitDepth>0&&c.player!=null&&c.currentScreen==null&&DescentClientState.enabled&&!com.terminaldetector.drmd.client.portal.OffscreenWorldView.busy();}
     public static void cockpitBox(net.minecraft.client.util.math.MatrixStack matrices){if(!cockpitLive())return;cockpit.add(id(DroneCombatInput.primary(MinecraftClient.getInstance())));var vertices=new ArrayList<org.joml.Vector3f>();for(int i=0;i<8;i++)vertices.add(new org.joml.Vector3f((i&1)==0?-.5f:.5f,(i&2)==0?-.5f:.5f,(i&4)==0?-.5f:.5f));project(matrices,vertices);}
+    public static void fairing(List<org.joml.Vector3f> points) {
+        var c = MinecraftClient.getInstance();
+        if (!ENABLED || done || !com.terminaldetector.drmd.client.render.WeaponViewRenderer.standardMounts(c)) return;
+        sideFairing = true;
+        cockpit.add(id(DroneCombatInput.primary(c)));
+        project(new net.minecraft.client.util.math.MatrixStack(), points);
+    }
     public static void cockpitMesh(net.minecraft.client.util.math.MatrixStack matrices,com.terminaldetector.drmd.workshop.ClusterModule module,float recoil){if(!cockpitLive())return;
         var selected=DroneCombatInput.primary(MinecraftClient.getInstance());
         // This mesh has already returned from the local weapon's actual render call. Layout
@@ -285,7 +293,11 @@ public final class NativeWeaponPresentationCheck {
     private static int delta(int a,int b){return Math.max(Math.abs(channel(a,0)-channel(b,0)),Math.max(Math.abs(channel(a,8)-channel(b,8)),Math.abs(channel(a,16)-channel(b,16))));}
     private static int[] difference(NativeImage image,NativeImage base){int minX=image.getWidth(),minY=image.getHeight(),maxX=-1,maxY=-1,count=0;
         require(base!=null&&base.getWidth()==image.getWidth()&&base.getHeight()==image.getHeight(),"fresh same-size actual empty-hand background");
-        for(int x=image.getWidth()*15/100;x<image.getWidth()*98/100;x+=2)for(int y=image.getHeight()*35/100;y<image.getHeight()*87/100;y+=2){boolean inside=false;for(var box:projected)if(x+.5>=box[0]-1&&x+.5<=box[2]+1&&y+.5>=box[1]-1&&y+.5<=box[3]+1){inside=true;break;}
+        // The fixed-lens fairings are entirely below the historical hand rectangle.
+        // Keep counting only changed pixels inside the actual projected mesh regions.
+        int x0 = sideFairing ? 0 : image.getWidth()*15/100, x1 = sideFairing ? image.getWidth() : image.getWidth()*98/100;
+        int y0 = image.getHeight() * (sideFairing ? 84 : 35)/100, y1 = sideFairing ? image.getHeight() : image.getHeight()*87/100;
+        for(int x=x0;x<x1;x+=2)for(int y=y0;y<y1;y+=2){boolean inside=false;for(var box:projected)if(x+.5>=box[0]-1&&x+.5<=box[2]+1&&y+.5>=box[1]-1&&y+.5<=box[3]+1){inside=true;break;}
             if(inside&&delta(image.getColor(x,y),base.getColor(x,y))>=32){count++;minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);}}
         return new int[]{count,minX,minY,maxX,maxY};
     }

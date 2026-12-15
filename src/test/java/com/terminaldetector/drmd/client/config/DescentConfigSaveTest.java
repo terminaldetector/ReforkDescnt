@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.client.config;
 
+import com.terminaldetector.drmd.client.hud.FlightPalette;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -13,6 +14,41 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 class DescentConfigSaveTest {
 	@TempDir
 	Path folder;
+
+	@Test
+	void cockpitPaletteAndScaleRoundTripWithoutChangingOtherSettings() throws Exception {
+		Path previous = folder.resolve("before.properties");
+		Path config = folder.resolve("pilot.properties");
+		DescentConfig.save(previous);
+		try {
+			Files.writeString(config, "flight=test\nhudScale=NaN\nhudPrimary=invalid\nhudAlert=000000\n");
+			DescentConfig.reload(config);
+			assertEquals(.75f, DescentConfig.hudScale);
+			assertEquals(FlightPalette.preset(0, 0), DescentConfig.hudPrimary);
+			assertEquals(0xff000000, FlightPalette.current().alert());
+			DescentConfig.hudPrimary = 0x0077aa;
+			DescentConfig.hudSecondary = 0xdeadbe;
+			DescentConfig.hudText = 0xeeddff;
+			DescentConfig.hudAlert = 0xff1234;
+			DescentConfig.hudScale = .67f;
+			DescentConfig.save(config);
+			var stored = new Properties();
+			try (var stream = Files.newInputStream(config)) { stored.load(stream); }
+			assertEquals("test", stored.getProperty("flight"));
+			assertEquals("0077AA", stored.getProperty("hudPrimary"));
+			DescentConfig.reload(folder.resolve("missing.properties"));
+			assertEquals(FlightPalette.preset(0, 0), DescentConfig.hudPrimary);
+			DescentConfig.reload(config);
+			var palette = FlightPalette.current();
+			assertEquals(0xff0077aa, palette.primary());
+			assertEquals(0xffdeadbe, palette.secondary());
+			assertEquals(0xffeeddff, palette.text());
+			assertEquals(0xffff1234, palette.alert());
+			assertEquals(.67f, DescentConfig.hudScale);
+		} finally {
+			DescentConfig.reload(previous);
+		}
+	}
 
 	@Test
 	void directVoxelsAreOptInAndLimitsSurviveReload() throws Exception {

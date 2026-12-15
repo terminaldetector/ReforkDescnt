@@ -72,14 +72,23 @@ public final class DescentConfig {
     public static com.terminaldetector.drmd.client.presentation.Ps1FramePacingOptions ps1Pacing = new com.terminaldetector.drmd.client.presentation.Ps1FramePacingOptions(0);
     /** Additive client cloud settings; missing old-file fields use the bounded altitude preset. */
     public static volatile com.terminaldetector.drmd.client.cloud.AltitudeCloudPolicy cloudPolicy = new com.terminaldetector.drmd.client.cloud.AltitudeCloudPolicy(true,384,512,4096);
-	/** Draw the 3D cockpit frame in first person. */
+	/** Show the compact 3D panel at the bottom of the first-person view. */
 	public static boolean cockpit = true;
-	/** Cockpit opacity, 0.2..1.0. */
+	/** Lower panel opacity, 0.2..1.0. */
 	public static float cockpitOpacity = 1.0f;
-	/** Draw the instrument panel inside the cockpit. */
+	/** Display instruments on the lower panel. */
 	public static boolean cockpitInstruments = true;
 	/** Draw the flat telemetry HUD. */
 	public static boolean hud = true;
+	public static final float HUD_SCALE_MIN = 0.60f, HUD_SCALE_MAX = 1.0f;
+	private static final float DEFAULT_HUD_SCALE = 0.75f;
+	/** Relative size of flight telemetry, independent of the Minecraft GUI scale. */
+	public static float hudScale = DEFAULT_HUD_SCALE;
+	/** RGB only. The HUD controls opacity separately from the selected colours. */
+	private static final int DEFAULT_PRIMARY = 0xffb25a, DEFAULT_SECONDARY = 0x65e5ff,
+			DEFAULT_TEXT = 0xecf6ff, DEFAULT_ALERT = 0xff735f;
+	public static int hudPrimary = DEFAULT_PRIMARY, hudSecondary = DEFAULT_SECONDARY,
+			hudText = DEFAULT_TEXT, hudAlert = DEFAULT_ALERT;
 	/** Blend sky and fog by level band. */
 	public static boolean levelSky = true;
 	/**
@@ -172,6 +181,8 @@ public final class DescentConfig {
 		try {
 			props = readProperties(configFile);
 		} catch (NoSuchFileException e) {
+			hudScale = DEFAULT_HUD_SCALE;
+			readHudColors(new Properties());
 			hybridRender = true;
             dynamicLights = true;
 			readVoxelOptions(new Properties());
@@ -207,6 +218,8 @@ public final class DescentConfig {
 		cockpitOpacity = clamp(num(props, "cockpitOpacity", cockpitOpacity), 0.2f, 1f);
 		cockpitInstruments = bool(props, "cockpitInstruments", cockpitInstruments);
 		hud = bool(props, "hud", hud);
+		hudScale = boundedHudScale(num(props, "hudScale", DEFAULT_HUD_SCALE));
+		readHudColors(props);
 		levelSky = bool(props, "levelSky", levelSky);
 		planetFloor = bool(props, "planetFloor", planetFloor);
 		planetFloorWithDistantHorizons = bool(props, "planetFloorWithDistantHorizons", planetFloorWithDistantHorizons);
@@ -259,6 +272,11 @@ public final class DescentConfig {
 		props.setProperty("cockpitOpacity", Float.toString(cockpitOpacity));
 		props.setProperty("cockpitInstruments", Boolean.toString(cockpitInstruments));
 		props.setProperty("hud", Boolean.toString(hud));
+		props.setProperty("hudScale", Float.toString(boundedHudScale(hudScale)));
+		props.setProperty("hudPrimary", rgbHex(hudPrimary));
+		props.setProperty("hudSecondary", rgbHex(hudSecondary));
+		props.setProperty("hudText", rgbHex(hudText));
+		props.setProperty("hudAlert", rgbHex(hudAlert));
 		props.setProperty("levelSky", Boolean.toString(levelSky));
 		props.setProperty("planetFloor", Boolean.toString(planetFloor));
 		props.setProperty("planetFloorWithDistantHorizons", Boolean.toString(planetFloorWithDistantHorizons));
@@ -342,6 +360,26 @@ public final class DescentConfig {
 		} catch (NumberFormatException e) {
 			return def;
 		}
+	}
+
+	private static void readHudColors(Properties props) {
+		hudPrimary = readRgb(props, "hudPrimary", DEFAULT_PRIMARY);
+		hudSecondary = readRgb(props, "hudSecondary", DEFAULT_SECONDARY);
+		hudText = readRgb(props, "hudText", DEFAULT_TEXT);
+		hudAlert = readRgb(props, "hudAlert", DEFAULT_ALERT);
+	}
+
+	private static int readRgb(Properties props, String key, int fallback) {
+		String value = props.getProperty(key);
+		return value != null && value.matches("[0-9a-fA-F]{6}") ? Integer.parseInt(value, 16) : fallback;
+	}
+
+	public static String rgbHex(int color) {
+		return String.format(java.util.Locale.ROOT, "%06X", color & 0xffffff);
+	}
+
+	private static float boundedHudScale(float value) {
+		return Float.isFinite(value) ? clamp(value, HUD_SCALE_MIN, HUD_SCALE_MAX) : DEFAULT_HUD_SCALE;
 	}
 
 	private static float clamp(float v, float lo, float hi) {

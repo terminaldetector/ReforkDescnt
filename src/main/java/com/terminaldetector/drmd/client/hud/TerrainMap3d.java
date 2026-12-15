@@ -63,7 +63,7 @@ public final class TerrainMap3d {
 		} else {
 			MinecraftClient mc = MinecraftClient.getInstance();
 			if (mc.player != null) {
-				mc.player.sendMessage(Text.literal("§7PYRO GX · 3D MAP OFF"), true);
+				mc.player.sendMessage(Text.literal("§7SOL  /  3D MAP OFF"), true);
 			}
 		}
 	}
@@ -169,15 +169,15 @@ public final class TerrainMap3d {
 
 		// Panel
 		ctx.fill(px - 2, py - 14, px + PANEL_W + 2, py + PANEL_H + 2, 0xEB000810);
-		ctx.fill(px - 2, py - 14, px + PANEL_W + 2, py - 13, 0xFF1AFF7A);
-		ctx.fill(px - 2, py + PANEL_H + 1, px + PANEL_W + 2, py + PANEL_H + 2, 0xFF1AFF7A);
-		ctx.drawText(mc.textRenderer, Text.literal("PYRO GX · 3D MAP"), px, py - 11, 0xFF33FF88, false);
-		ctx.drawText(mc.textRenderer, Text.literal("Tab+H"), px + PANEL_W - 36, py - 11, 0xAA22AA55, false);
+		ctx.fill(px - 2, py - 14, px + PANEL_W + 2, py - 13, FlightPalette.current().primary());
+		ctx.fill(px - 2, py + PANEL_H + 1, px + PANEL_W + 2, py + PANEL_H + 2, FlightPalette.current().primary());
+		ctx.drawText(mc.textRenderer, Text.literal("SOL  /  3D MAP"), px, py - 11, FlightPalette.current().primary(), false);
+		ctx.drawText(mc.textRenderer, Text.literal("Tab+H"), px + PANEL_W - 36, py - 11, FlightPalette.current().muted(), false);
 
 		if (hasImpacts(mc)) {
 			var newest = impactMap.markers().getLast().contact();
 			ctx.drawText(mc.textRenderer, Text.translatable("hud.drmd.impact_xyz",
-					newest.getX(), newest.getY(), newest.getZ()), px, py - 23, 0xffffb966, true);
+					newest.getX(), newest.getY(), newest.getZ()), px, py - 23, FlightPalette.current().alert(), true);
 		}
 		if (local) {
 			drawLocalSections(ctx, mc, px, py);
@@ -187,9 +187,9 @@ public final class TerrainMap3d {
 		ctx.draw(() -> drawMesh(ctx, mc, px, py));
 
 		var layer = WorldRules.practicalLayer(mc.player.getY());
-		ctx.drawText(mc.textRenderer, Text.literal(WorldRules.biomeLabel(layer)), px + 4, py + PANEL_H - 10, 0xAA22AA55, false);
+		ctx.drawText(mc.textRenderer, Text.literal(WorldRules.biomeLabel(layer)), px + 4, py + PANEL_H - 10, FlightPalette.current().muted(), false);
 		String mode = mc.player.getVehicle() instanceof PyroShipEntity ? "PILOT" : "LINK";
-		ctx.drawText(mc.textRenderer, Text.literal(mode), px + PANEL_W - 28, py + PANEL_H - 10, 0xFF33FF88, false);
+		ctx.drawText(mc.textRenderer, Text.literal(mode), px + PANEL_W - 28, py + PANEL_H - 10, FlightPalette.current().primary(), false);
 	}
 
 	private static void drawMesh(DrawContext ctx, MinecraftClient mc, int px, int py) {
@@ -243,16 +243,16 @@ public final class TerrainMap3d {
 						contact.getY() - center.getY() - offset, cos, sin, sx, sy, ox, oy);
 				int x = (int)(point >> 32), y = (int)point;
 				if (x > px && x < px + PANEL_W - 1 && y > py && y < py + PANEL_H - 1)
-					ctx.fill(x-1, y-1, x+2, y+2, 0xffffa345);
+					ctx.fill(x-1, y-1, x+2, y+2, FlightPalette.current().alert());
 			}
 		}
 
 		// A capped height difference keeps distant ground on the chart.
 		int floorY = oy - (int)((ground - offset) * 0.45f);
 		if (kinds[GRID / 2][GRID / 2] != 0)
-			ctx.fill(ox, Math.min(oy, floorY), ox + 1, Math.max(oy, floorY) + 1, 0xff88ddff);
+			ctx.fill(ox, Math.min(oy, floorY), ox + 1, Math.max(oy, floorY) + 1, FlightPalette.current().secondary());
 		ctx.fill(ox - 2, oy - 2, ox + 3, oy + 3, 0xFFFFFFFF);
-		ctx.fill(ox - 1, oy - 5, ox + 2, oy - 2, 0xFF33FF88);
+		ctx.fill(ox - 1, oy - 5, ox + 2, oy - 2, FlightPalette.current().primary());
 	}
 
 	private static void drawLocalSections(DrawContext ctx, MinecraftClient mc, int x, int y) {
@@ -262,11 +262,11 @@ public final class TerrainMap3d {
 		int pixel = 4;
 		int side = LocalTerrainSections.SIDE;
 		var layer = WorldLayer.display(mc.world, mc.player.getPos());
-		ctx.drawText(mc.textRenderer, layer.title(), x + 4, y + 7, 0xff99ffbb, false);
+		ctx.drawText(mc.textRenderer, layer.title(), x + 4, y + 7, FlightPalette.current().secondary(), false);
 		for (var plane : LocalTerrainSections.Plane.values()) {
 			int left = x + 4 + plane.ordinal() * (side * pixel + 4);
 			int top = y + 39;
-			ctx.drawText(mc.textRenderer, Text.literal(plane.name()), left, top - 12, 0xff99ffbb, false);
+			ctx.drawText(mc.textRenderer, Text.literal(plane.name()), left, top - 12, FlightPalette.current().secondary(), false);
 			ctx.draw(() -> {
 				for (int v = 0; v < side; v++) {
 					int run = 0, color = 0;
@@ -290,16 +290,16 @@ public final class TerrainMap3d {
 								contact.getY() - center.getY(), contact.getZ() - center.getZ());
 						if (index < 0) continue;
 						int u = left + index % side * pixel, v = top + index / side * pixel;
-						ctx.fill(u, v, u+pixel, v+pixel, 0xffffa345);
+						ctx.fill(u, v, u+pixel, v+pixel, FlightPalette.current().alert());
 					}
 				}
 				int mid = side / 2 * pixel + 1;
-				ctx.fill(left + mid, top + mid, left + mid + 2, top + mid + 2, 0xffffffff);
+				ctx.fill(left + mid, top + mid, left + mid + 2, top + mid + 2, FlightPalette.current().text());
 			});
 		}
-		ctx.drawText(mc.textRenderer, Text.translatable("hud.drmd.local_sections"), x + 4, y + 116, 0xff99ffbb, false);
+		ctx.drawText(mc.textRenderer, Text.translatable("hud.drmd.local_sections"), x + 4, y + 116, FlightPalette.current().secondary(), false);
 		ctx.fill(x + 4, y + 132, x + 12, y + 140, LocalTerrainSections.UNKNOWN);
-		ctx.drawText(mc.textRenderer, Text.translatable("hud.drmd.unobserved"), x + 15, y + 132, 0xffb7bfcc, false);
+		ctx.drawText(mc.textRenderer, Text.translatable("hud.drmd.unobserved"), x + 15, y + 132, FlightPalette.current().muted(), false);
 	}
 
 	private static boolean hasImpacts(MinecraftClient mc) {

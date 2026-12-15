@@ -26,12 +26,13 @@ import org.lwjgl.opengl.GL13;
 import java.nio.file.*;
 import java.util.*;
 
-/** Observer only: actual gold strider boxes, their GPU flush, cockpit ordering and final pixels.
+/** Observer only: lit side fairings and gold legacy boxes, their GPU flush, cockpit ordering and final pixels.
  * It neither moves the camera/model nor changes the cockpit, world, raster or depth policy. */
 public final class NativeViewmodelCheck {
     public static final boolean ENABLED=Boolean.getBoolean("drmd.gate.viewmodel");
     private static final int[][] FACES={{0,2,3,1},{4,5,7,6},{0,1,5,4},{2,6,7,3},{0,4,6,2},{1,3,7,5}};
     private static final Identifier WHITE=Identifier.of("minecraft","textures/misc/white.png");
+    private static final List<double[][]> FAIRINGS=new ArrayList<>();
     private static final List<float[][]> BOXES=new ArrayList<>();
     private static final List<Map<String,Object>> TRACE=new ArrayList<>();
     private static Map<String,NativeImage> images=new LinkedHashMap<>(),nativeImages=new LinkedHashMap<>();
@@ -45,7 +46,7 @@ public final class NativeViewmodelCheck {
     private static boolean live(){return ENABLED&&!done&&NativePresentationCheck.ENABLED&&!OffscreenWorldView.busy();}
     public static void beforeFrame(){
         if(!ENABLED||done)return;
-        close(images);images=new LinkedHashMap<>();BOXES.clear();TRACE.clear();polygons=List.of();pendingGold=false;inGoldFlush=false;overlay=flush=0;epoch++;
+        close(images);images=new LinkedHashMap<>();BOXES.clear();FAIRINGS.clear();TRACE.clear();polygons=List.of();pendingGold=false;inGoldFlush=false;overlay=flush=0;epoch++;
     }
     private static void close(Map<String,NativeImage> map){for(var image:map.values())image.close();map.clear();}
     private static float[] matrix(Matrix4f matrix){return matrix.get(new float[16]);}
@@ -66,7 +67,7 @@ public final class NativeViewmodelCheck {
         d.put("mainFbo",c.getFramebuffer().fbo);d.put("drawFbo",GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));d.put("readFbo",GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));d.put("viewport",viewport);
         d.put("depthTest",GL11.glIsEnabled(GL11.GL_DEPTH_TEST));d.put("depthWrite",GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK));d.put("depthFunction",GL11.glGetInteger(GL11.GL_DEPTH_FUNC));d.put("polygonModes",polygon);
         d.put("projection",matrix(RenderSystem.getProjectionMatrix()));d.put("modelView",matrix(RenderSystem.getModelViewMatrix()));d.put("camera",camera());d.put("modules",modules());
-        d.put("goldBoxCount",BOXES.size());d.put("inPresentationWorld",ScenePresentation.stats().inWorldPass());return d;
+        d.put("goldBoxCount",BOXES.size());d.put("fairingQuads",FAIRINGS.size());d.put("inPresentationWorld",ScenePresentation.stats().inWorldPass());return d;
     }
     public static void box(MatrixStack matrices,int argb,int light){
         if(!live()||(argb&0xffffff)!=0xffd070)return;
@@ -76,6 +77,20 @@ public final class NativeViewmodelCheck {
             points[i]=new float[]{p.x,p.y,p.z,p.w};
         }
         BOXES.add(points);pendingGold=true;var d=state("actual-gold-box-emission");d.put("argb",Integer.toUnsignedString(argb,16));d.put("light",light);d.put("entryPosition",matrix(matrices.peek().getPositionMatrix()));d.put("transformedVertices",points);TRACE.add(d);
+    }
+    public static void fairing(List<org.joml.Vector3f> points, int rgb) {
+        if (!live() || (rgb & 0xffffff) != DescentConfig.hudPrimary) return;
+        var window = MinecraftClient.getInstance().getWindow();
+        var combined = new Matrix4f(RenderSystem.getProjectionMatrix()).mul(RenderSystem.getModelViewMatrix());
+        double[][] polygon = new double[4][2];
+        for (int i=0; i<4; i++) {
+            var p = new Vector4f(points.get(i),1).mul(combined);
+            if (p.w <= 1e-6) return;
+            polygon[i][0] = (p.x/p.w*.5+.5)*window.getFramebufferWidth();
+            polygon[i][1] = (.5-p.y/p.w*.5)*window.getFramebufferHeight();
+        }
+        FAIRINGS.add(polygon);
+        polygons = FAIRINGS;
     }
     private static List<double[][]> project(){
         var c=MinecraftClient.getInstance();int width=c.getWindow().getFramebufferWidth(),height=c.getWindow().getFramebufferHeight();
@@ -153,7 +168,7 @@ public final class NativeViewmodelCheck {
     }
     private static void require(boolean value,String message){if(!value){done=true;MinecraftClient.getInstance().scheduleStop();throw new IllegalStateException("VIEWMODEL_NATIVE "+message);}}
     public static void rendered(){
-        if(!live()||BOXES.isEmpty())return;
+        if(!live()||(BOXES.isEmpty() && FAIRINGS.isEmpty()))return;
         var c=MinecraftClient.getInstance();if(c.currentScreen!=null||!WeaponViewRenderer.replacesVanillaHand(c))return;
         if(DescentConfig.presentationProfile==PresentationProfile.RENDER_DEBUG)return;
         var mirror=PortalViewDiagnostics.lastSummary("mirror");if(mirror==null||!mirror.startsWith("drawing"))return;
