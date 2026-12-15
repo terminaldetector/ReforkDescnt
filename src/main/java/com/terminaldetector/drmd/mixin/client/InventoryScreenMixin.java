@@ -31,6 +31,7 @@ public abstract class InventoryScreenMixin extends AbstractInventoryScreen<Playe
     @Shadow @Final private RecipeBookWidget recipeBook;
     @Shadow private boolean narrow;
     @Unique private boolean drmd$announced;
+    @Unique private net.minecraft.entity.Entity drmd$menuVehicle;
     @Unique private boolean drmd$openingChild;
     @Unique private ButtonWidget drmd$map,drmd$journal,drmd$expedition,drmd$bestiary;
     @Unique private DroneInventoryPanel drmd$panel;
@@ -64,6 +65,7 @@ public abstract class InventoryScreenMixin extends AbstractInventoryScreen<Playe
             break;
         }
         if(!drmd$announced){
+            drmd$menuVehicle=client.player.getVehicle();
             ClientPlayNetworking.send(new ModNetworking.ActionPayload("drone_inventory"));
             drmd$announced=true;
         }
@@ -91,6 +93,16 @@ public abstract class InventoryScreenMixin extends AbstractInventoryScreen<Playe
             else client.setScreen(new WireMapScreen(parent,client.world));
         }
         finally{drmd$openingChild=false;}
+    }
+
+    // The server revokes the original rack on dismount. Close via vanilla so
+    // the cursor stack is returned and a stale panel cannot predict new swaps.
+    @Inject(method="handledScreenTick",at=@At("HEAD"),cancellable=true)
+    private void drmd$checkVehicle(CallbackInfo ci){
+        if(drmd$announced && client.player!=null && client.player.getVehicle()!=drmd$menuVehicle){
+            close();
+            ci.cancel();
+        }
     }
 
     @Override public void removed(){

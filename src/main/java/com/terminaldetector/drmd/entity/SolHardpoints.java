@@ -5,6 +5,7 @@ import com.terminaldetector.drmd.flight.AcceleratorModuleItem;
 import com.terminaldetector.drmd.inventory.DroneArsenal;
 import com.terminaldetector.drmd.inventory.DroneInventory;
 import com.terminaldetector.drmd.inventory.DroneSlot;
+import com.terminaldetector.drmd.inventory.FlightRack;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.inventory.Inventory;
 import net.minecraft.item.ItemStack;
@@ -32,8 +33,11 @@ public final class SolHardpoints {
         if (bank == 4) return stack.getItem() instanceof AcceleratorModuleItem ? stack : ItemStack.EMPTY;
         if (!stack.isEmpty()) return DroneArsenal.supported(stack) ? stack : ItemStack.EMPTY;
         if (bank >= 4 || bank < 2 && !rack.getStack(bank + 5).isEmpty()) return ItemStack.EMPTY;
-        var fallback = DroneArsenal.weapon(pilot, bank, true);
-        return DroneArsenal.sector(fallback) == bank ? fallback : ItemStack.EMPTY;
+        // A hand item belongs to just its native sector. Reusing the supplied rack avoids
+        // reacquiring an inventory adapter once per empty socket on every observation tick.
+        var held = pilot.getMainHandStack();
+        if (DroneArsenal.sector(held) == bank) return held;
+        return bank == FlightRack.UPPER ? FlightRack.first(pilot, FlightRack.UPPER) : ItemStack.EMPTY;
     }
 
     /** Physical Sol mounts are independent of the historical inventory/NBT storage order. */

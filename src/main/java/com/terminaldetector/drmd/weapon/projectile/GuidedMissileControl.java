@@ -197,8 +197,13 @@ public final class GuidedMissileControl {
             lastReceived = launchedAt;
         }
 
+        boolean expired(long tick) {
+            return tick < lastReceived || tick - lastReceived > LINK_TIMEOUT;
+        }
+
         boolean accept(Input command, long tick) {
-            if (!token.equals(command.token) || command.sequence <= sequence) return false;
+            // Packet handling can run before END_SERVER_TICK retires a timed-out link.
+            if (expired(tick) || !token.equals(command.token) || command.sequence <= sequence) return false;
             if (!command.release && (tick == lastTurn || !validAxis(command.yaw) || !validAxis(command.pitch))) {
                 return false;
             }
@@ -279,7 +284,7 @@ public final class GuidedMissileControl {
         }
 
         boolean timedOut() {
-            return world.getTime() - commands.lastReceived > LINK_TIMEOUT;
+            return commands.expired(world.getTime());
         }
 
         boolean interrupted() {

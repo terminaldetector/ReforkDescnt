@@ -239,6 +239,8 @@
   "message.drmd.local_gravity_released": "Local gravity released",
   "key.category.drmd": "DRMD 6DOF",
   "key.drmd.toggle": "Toggle 6DOF",
+  "message.drmd.flight_controls": "%1$s 6DoF · %2$s loadout · %3$s boost",
+  "message.drmd.module_controls": "%1$s / %2$s rows 1 and 2 · %3$s lower · %4$s upper · %5$s mines",
   "key.drmd.flight_precision": "Precision cut in personal flight (hold + attack)",
   "key.drmd.dash": "Dash",
   "key.drmd.alwaysrun": "Afterburner Cruise (hold)",

@@ -314,9 +314,16 @@ public final class GravyPhysics {
 			release(player);
 			return;
 		}
-		if (active.size() != grab.targets().size()) {
+		boolean changed = active.size() != grab.targets().size();
+		if (changed) {
 			grab = new Grab(grab.mode(), active);
 			GRABS.put(player.getUuid(), grab);
+		}
+
+		// Refresh nearby observers who entered range after capture, staggering different pilots.
+		if (changed || ((player.age + player.getId()) & 15) == 0) {
+			com.terminaldetector.drmd.network.ModNetworking.weaponLoad(player,
+					(float) Math.min(1, grab.totalMass() / grab.mode().maxMass()));
 		}
 
 		for (int index = 0; index < active.size(); index++) {

@@ -43,6 +43,26 @@ public final class FlightSystem {
 		public boolean dash, hook, alwaysRunToggle;
 		/** Descent afterburner — held (not toggled). Drives cruise when stick is idle. */
 		public boolean afterburner;
+        // The pilot sends an unchanged stick every four ticks. A stalled
+        // client must not keep consuming boost or accelerate indefinitely.
+        private int updated;
+        private boolean live;
+        public void receive(int tick, float f, float s, float v, float r, boolean boost, boolean pulse) {
+            forward = axis(f);
+            strafe = axis(s);
+            vertical = axis(v);
+            roll = axis(r);
+            afterburner = boost;
+            dash |= pulse;
+            updated = tick;
+            live = true;
+        }
+        void expire(int tick) {
+            if (live && (tick - updated >= 20 || tick - updated < 0)) {
+                forward = strafe = vertical = roll = 0;
+                dash = hook = afterburner = live = false;
+            }
+        }
 	}
 
 	public record Steering(float forward, float strafe, float vertical, float roll, boolean afterburner,
@@ -53,7 +73,10 @@ public final class FlightSystem {
 	private FlightSystem() {}
 
 	public static InputState input(PlayerEntity player) {
-		return INPUTS.computeIfAbsent(player.getUuid(), id -> new InputState());
+		var state = INPUTS.computeIfAbsent(player.getUuid(), id -> new InputState());
+        if (player instanceof ServerPlayerEntity serverPlayer)
+            state.expire(serverPlayer.getServerWorld().getServer().getTicks());
+        return state;
 	}
 
 	public static void clearInput(java.util.UUID id) {

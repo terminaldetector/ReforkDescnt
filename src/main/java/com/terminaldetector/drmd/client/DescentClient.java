@@ -137,7 +137,7 @@ public class DescentClient {
         com.terminaldetector.drmd.client.flight.GuidedMissileClient.register();
 		registerRenderLayers();
 		ClientPlayNetworking.registerGlobalReceiver(ModNetworking.WeaponLoadPayload.ID, (payload, context) ->
-                context.client().execute(() -> com.terminaldetector.drmd.client.render.WeaponLoadState.accept(payload.ownerId(),payload.load())));
+                context.client().execute(() -> com.terminaldetector.drmd.client.render.WeaponLoadState.accept(payload.ownerId(),payload.owner(),payload.load())));
         ClientPlayNetworking.registerGlobalReceiver(ModNetworking.BlastChipPayload.ID, (payload, context) ->
                 context.client().execute(() -> com.terminaldetector.drmd.client.render.terrain.MicroDebris.blast(
                         new net.minecraft.util.math.Vec3d(payload.x(), payload.y(), payload.z()),

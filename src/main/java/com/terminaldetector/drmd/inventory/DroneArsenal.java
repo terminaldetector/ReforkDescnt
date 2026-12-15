@@ -18,6 +18,9 @@ public final class DroneArsenal {
  public static boolean exclusive(ItemStack stack){return FlightRack.exclusive(stack);}
  private static final Map<UUID,Controls> STATES=new HashMap<>();
  private static final class Controls {
+  final DroneLoadout.Pilot pilot;
+  final boolean flying;
+  Controls(ServerPlayerEntity p){pilot=new DroneLoadout.Pilot(p);flying=DescentPlayerData.get(p).isEnabled();}
   int mask,edges,moduleEdges;long received;
   final int[] lastCycles={-1,-1,-1,-1,-1,-1,-1};
   int lastMine=-1;
@@ -52,16 +55,29 @@ public final class DroneArsenal {
   return player!=null && (DescentPlayerData.get(player).isEnabled()
     || player.getVehicle() instanceof PyroShipEntity ship && ship.isSolGlider());
  }
+ private static Controls controls(ServerPlayerEntity p,boolean create){
+  var state=STATES.get(p.getUuid());
+  if(state!=null && (!state.pilot.matches(p) || state.flying!=DescentPlayerData.get(p).isEnabled())){
+   STATES.remove(p.getUuid());
+   cancel(p,state);
+   GuidedMissileControl.release(p);
+   state=null;
+  }
+  if(state==null && create)STATES.put(p.getUuid(),state=new Controls(p));
+  return state;
+ }
  private static boolean canMix(ServerPlayerEntity p){
-  return DescentPlayerData.get(p).isEnabled() && p.isAlive() && !p.isSpectator()
+  return DescentPlayerData.get(p).isEnabled() && canUse(p) && !p.isUsingItem();
+ }
+ private static boolean canUse(ServerPlayerEntity p){
+  return DroneLoadout.pilotValid(p)
     && !com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p) && !DroneLoadout.menuOpen(p)
-    && p.currentScreenHandler==p.playerScreenHandler && p.currentScreenHandler.getCursorStack().isEmpty()
-    && !p.isUsingItem();
+    && p.currentScreenHandler==p.playerScreenHandler && p.currentScreenHandler.getCursorStack().isEmpty();
  }
  public static void cycle(ServerPlayerEntity p,int bank){
   if(bank<0||bank==4||bank>=DroneSlot.COUNT||!canMix(p))return;
   if(bank>=5 && p.getVehicle() instanceof PyroShipEntity ship && !ship.isSolGlider())return;
-  var s=STATES.computeIfAbsent(p.getUuid(),id->new Controls());
+  var s=controls(p,true);
   int tick=p.getServerWorld().getServer().getTicks();
   if(s.lastCycles[bank]==tick)return;
   s.lastCycles[bank]=tick;
@@ -87,7 +103,7 @@ public final class DroneArsenal {
  }
  public static void mine(ServerPlayerEntity p){
   if(!canMix(p))return;
-  var s=STATES.computeIfAbsent(p.getUuid(),id->new Controls());
+  var s=controls(p,true);
   int tick=p.getServerWorld().getServer().getTicks();
   if(s.lastMine==tick)return;
   s.lastMine=tick;
@@ -105,9 +121,9 @@ public final class DroneArsenal {
    withHand(p,stack,()->stack.getItem().use(p.getWorld(),p,Hand.MAIN_HAND));
  }
  public static void receive(ServerPlayerEntity p,int mask){
-  var s=STATES.computeIfAbsent(p.getUuid(),id->new Controls());
+  var s=controls(p,true);
    s.received=p.getWorld().getTime();
-   if(com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p)||!p.isAlive()||p.isSpectator()||DroneLoadout.menuOpen(p)||p.currentScreenHandler!=p.playerScreenHandler){s.mask=0;clearEdges(s);return;}
+   if(!canUse(p)){cancel(p,s);return;}
    int banks = hasRightWeapon(p) ? DroneSlot.COUNT : 3;
    int next=(banks==3?mask&3:FlightRack.expand(mask)),rising=next&~s.mask;
    for(int i=0;i<banks;i++){
@@ -134,17 +150,31 @@ public final class DroneArsenal {
   try{action.run();}finally{p.setStackInHand(Hand.MAIN_HAND,previous);}
  }
  private static void stop(ServerPlayerEntity p,Controls state,int i){var h=state.holds[i];if(h==null)return;
-  withHand(p,h.stack,()->h.stack.getItem().onStoppedUsing(h.stack,p.getWorld(),p,Math.max(0,h.max-h.age)));
   state.holds[i]=null;
+  // A transfer may move a charged stack directly into another player's hands.
+  // Never re-equip that reference or complete its release from the old pilot.
+  if(h.stack.isEmpty() || h.stack!=weapon(p,i)){
+   if(pulling(h,h.stack))com.terminaldetector.drmd.world.contraption.GravityBlockPull.cancel(p);
+   com.terminaldetector.drmd.network.ModNetworking.weaponLoad(p,0);
+   return;
+  }
+  withHand(p,h.stack,()->h.stack.getItem().onStoppedUsing(h.stack,p.getWorld(),p,Math.max(0,h.max-h.age)));
+ }
+ private static void cancel(ServerPlayerEntity p,Controls state){
+   for (var hold : state.holds) if (hold!=null && pulling(hold,hold.stack))
+       com.terminaldetector.drmd.world.contraption.GravityBlockPull.cancel(p);
+   if(p.isAlive() && java.util.Arrays.stream(state.holds).anyMatch(java.util.Objects::nonNull))com.terminaldetector.drmd.network.ModNetworking.weaponLoad(p,0);
+    state.mask=0;clearEdges(state);java.util.Arrays.fill(state.holds,null);
  }
  public static void tick(ServerPlayerEntity p){
-  var state=STATES.get(p.getUuid());if(state==null)return;
+  // Expire a detached menu even for pilots who never used a trigger.
+  DroneLoadout.menuOpen(p);
+  var state=controls(p,false);if(state==null)return;
   long silent = p.getWorld().getTime()-state.received;
-  if(com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p)||!p.isAlive()||p.isSpectator()||DroneLoadout.menuOpen(p)||p.currentScreenHandler!=p.playerScreenHandler||silent>6){
+  if(!canUse(p)||silent>6||silent<0){
    // A paused charge cannot finish without a fresh held input. This keeps a
    // low-frame-rate client from starting again at zero on every heartbeat.
-   if(silent>6 && silent<=100 && p.isAlive() && !p.isSpectator() && p.currentScreenHandler==p.playerScreenHandler
-       && !DroneLoadout.menuOpen(p) && !com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p)) {
+   if(silent>6 && silent<=100 && canUse(p)) {
      int paused=0;
      for (int i=0;i<state.holds.length;i++) {
        if ((state.mask&(1<<i))!=0 && pulling(state.holds[i],weapon(p,i))) paused|=1<<i;
@@ -152,10 +182,7 @@ public final class DroneArsenal {
      }
      if(paused!=0){state.mask=paused;clearEdges(state);return;}
    }
-   for (var hold : state.holds) if (hold!=null && pulling(hold,hold.stack))
-       com.terminaldetector.drmd.world.contraption.GravityBlockPull.cancel(p);
-   if(p.isAlive() && java.util.Arrays.stream(state.holds).anyMatch(java.util.Objects::nonNull))com.terminaldetector.drmd.network.ModNetworking.weaponLoad(p,0);
-    state.mask=0;clearEdges(state);java.util.Arrays.fill(state.holds,null);return;
+   cancel(p,state);return;
   }
    int banks = hasRightWeapon(p) ? DroneSlot.COUNT : 3;
    if(banks == 3){
@@ -239,6 +266,6 @@ public final class DroneArsenal {
     }
   }
  }
- public static void clear(UUID id){STATES.remove(id);}
- public static void clear(){STATES.clear();}
+ public static void clear(UUID id){STATES.remove(id);DroneLoadout.clear(id);}
+ public static void clear(){STATES.clear();DroneLoadout.clear();}
 }

@@ -10,7 +10,7 @@ import com.terminaldetector.drmd.inventory.DroneArsenal;
 import com.terminaldetector.drmd.inventory.DroneInventory;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
 import com.terminaldetector.drmd.physics.OrientationFrame;
-import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
+import com.terminaldetector.drmd.flight.GliderFrames;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.world.LocalOrientation;
@@ -62,8 +62,12 @@ public class PyroShipEntity extends VehicleEntity {
  private static final TrackedData<Boolean> SOL = DataTracker.registerData(PyroShipEntity.class, TrackedDataHandlerRegistry.BOOLEAN);
  private static final TrackedData<Long> SOL_FRAME = DataTracker.registerData(PyroShipEntity.class, TrackedDataHandlerRegistry.LONG);
  private static final TrackedData<Boolean> PERSONAL = DataTracker.registerData(PyroShipEntity.class, TrackedDataHandlerRegistry.BOOLEAN);
- private Quat previousSolFrame, currentSolFrame;
- private int solFrameAge;
+ private GliderFrames observedSol;
+ private DroneInventory solLoadout;
+ public DroneInventory solLoadout() {
+     if (solLoadout == null) solLoadout = new DroneInventory(this);
+     return solLoadout;
+ }
  @Override protected void initDataTracker(DataTracker.Builder builder){
      super.initDataTracker(builder);
      builder.add(LOADOUT,new NbtCompound());
@@ -75,15 +79,8 @@ public class PyroShipEntity extends VehicleEntity {
  private void writeLoadout(NbtCompound n){Inventories.writeNbt(n,weaponSlots,getWorld().getRegistryManager());if(!propulsionModule.isEmpty())n.put("Propulsion",propulsionModule.encode(getWorld().getRegistryManager()));}
  @Override public void onTrackedDataSet(TrackedData<?> key){super.onTrackedDataSet(key);
   if (key == SOL_FRAME && getWorld().isClient) {
-      long packed = dataTracker.get(SOL_FRAME);
-      if (packed == 0) {
-          currentSolFrame = previousSolFrame = null;
-      } else {
-          Quat next = unpackFrame(packed);
-          previousSolFrame = currentSolFrame == null ? next : solOrientation(0);
-          currentSolFrame = next;
-          solFrameAge = age;
-      }
+      if (observedSol == null) observedSol = new GliderFrames();
+      observedSol.sample(dataTracker.get(SOL_FRAME), age, 0);
   }
   if(key==LOADOUT && getWorld().isClient && weaponSlots!=null){
   weaponSlots.clear();Inventories.readNbt(dataTracker.get(LOADOUT),weaponSlots,getWorld().getRegistryManager());
@@ -191,13 +188,12 @@ public class PyroShipEntity extends VehicleEntity {
     }
 
     public Quat solOrientation(float tickDelta) {
-        if (getWorld().isClient && currentSolFrame != null) {
-            double elapsed = (age - solFrameAge + tickDelta) / 2.0;
-            if (elapsed < 1) return ImmPtlQuaternions.interpolate(previousSolFrame, currentSolFrame, Math.max(0, elapsed));
-            return currentSolFrame;
-        }
         long packed = dataTracker.get(SOL_FRAME);
-        if (packed != 0) return unpackFrame(packed);
+        if (packed != 0) {
+            if (!getWorld().isClient) return unpackFrame(packed);
+            if (observedSol == null) observedSol = new GliderFrames();
+            return observedSol.sample(packed, age, tickDelta);
+        }
         Vec3d forward = getRotationVec(1);
         return OrientationFrame.decode(forward, ShipAttitude.levelUpOf(forward)).orElse(Quat.IDENTITY);
     }
@@ -213,25 +209,14 @@ public class PyroShipEntity extends VehicleEntity {
 
     @Override public void handleStatus(byte status) {
         if (isSolGlider() && status == DroneEntity.PORTAL_DISCONTINUITY_STATUS) {
-            previousSolFrame = currentSolFrame;
+            if (observedSol != null) observedSol.reset();
             return;
         }
         super.handleStatus(status);
     }
 
-    // Both signs encode the same rotation. Choose one so equivalent frames stay clean in the tracker.
-    public static long packFrame(Quat frame) {
-        double scale = frame.w() < 0 ? -32767.0 : 32767.0;
-        return (Math.round(frame.x() * scale) & 0xffffL) << 48
-                | (Math.round(frame.y() * scale) & 0xffffL) << 32
-                | (Math.round(frame.z() * scale) & 0xffffL) << 16
-                | (Math.round(frame.w() * scale) & 0xffffL);
-    }
-
-    public static Quat unpackFrame(long packed) {
-        return new Quat((short)(packed >>> 48), (short)(packed >>> 32),
-                (short)(packed >>> 16), (short)packed).normalized();
-    }
+    public static long packFrame(Quat frame) { return GliderFrames.pack(frame); }
+    public static Quat unpackFrame(long packed) { return GliderFrames.unpack(packed); }
 
 	/** {@code VehicleEntity}'s own hook — the item this entity corresponds to for drop/give
 	 *  purposes. Same idiom as {@link LaserBarrierCartEntity#asItem()}: the real placeable item
@@ -281,6 +266,15 @@ public class PyroShipEntity extends VehicleEntity {
 		return WorldRules.practicalLayer(getY()) == WorldRules.Layer.END_SPACE;
 	}
 
+    // Vanilla already tracks position and sends current velocity on pairing. Do not force
+    // another velocity packet every server tick for a stationary or steadily cruising Sol.
+    // Compare against the pre-move step as collision clipping may have changed getVelocity().
+    private void updateFlightVelocity(Vec3d step, Vec3d target, double scale) {
+        Vec3d next = target.lengthSquared() == 0 ? Vec3d.ZERO : target.multiply(scale);
+        setVelocity(next);
+        if (!isSolGlider() || !step.equals(next)) velocityModified = true;
+    }
+
 	@Override
 	public void tick() {
 		super.tick();
@@ -320,14 +314,15 @@ public class PyroShipEntity extends VehicleEntity {
             }
 			FootGravitySystem.clear(pilot.getUuid());
 			Vec3d vel = data.getFlightVelocity();
-			this.setVelocity(vel.multiply(1.0 / DescentMod.TICKS_PER_SECOND));
-			this.velocityModified = true;
+			updateFlightVelocity(step, vel, 1.0 / DescentMod.TICKS_PER_SECOND);
 			this.setYaw(pilot.getYaw());
 			this.setPitch(pilot.getPitch());
-            if (isSolGlider() && data.hasShipAttitude()) dataTracker.set(SOL_FRAME, packFrame(data.shipOrientation()));
+            if (isSolGlider() && data.hasShipAttitude()) {
+                long packed = packFrame(data.shipOrientation());
+                if (packed != dataTracker.get(SOL_FRAME)) dataTracker.set(SOL_FRAME, packed);
+            }
 		} else if (isZeroGZone()) {
-			this.setVelocity(getVelocity().multiply(0.997));
-			this.velocityModified = true;
+			updateFlightVelocity(step, getVelocity(), 0.997);
 			wasPiloted = false;
 			landTicks = 0;
 		} else {

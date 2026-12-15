@@ -3,6 +3,8 @@ package com.terminaldetector.drmd.network;
 import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.forge.networking.v1.ServerPlayNetworking;
 import com.terminaldetector.drmd.inventory.DroneLoadout;
+import net.minecraft.component.DataComponentTypes;
+import net.minecraft.component.type.NbtComponent;
 import net.minecraft.inventory.Inventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.network.ClientConnection;
@@ -12,7 +14,7 @@ import java.lang.ref.WeakReference;
 import java.util.Map;
 import java.util.WeakHashMap;
 
-/** Server thread only. Avoid serializing five slots on every steering sync. */
+/** Server thread only. Avoid serializing all slots on every steering sync. */
 final class DroneLoadoutSync {
     private static final Map<ClientConnection, Snapshot> SENT = new WeakHashMap<>();
 
@@ -44,11 +46,31 @@ final class DroneLoadoutSync {
         private int cargoTier;
         private boolean parked;
 
-        Snapshot(Session session, Inventory inventory) {
+        Snapshot(Session session, Inventory inventory, Snapshot previous) {
             this.session = session;
             // Counts and components may change in place after sending a packet.
             slots = new ItemStack[inventory.size()];
-            for (int i = 0; i < slots.length; ++i) slots[i] = inventory.getStack(i).copy();
+            for (int i = 0; i < slots.length; ++i) {
+                var source = inventory.getStack(i);
+                // An ammo count change should not re-copy every other mounted component.
+                if (previous != null && i < previous.slots.length && ItemStack.areEqual(previous.slots[i], source)) {
+                    slots[i] = previous.slots[i];
+                    continue;
+                }
+                var copy = source.copy();
+                // Stack copies share component values. Detach mutable custom tags from
+                // third-party items so in-place edits also invalidate the snapshot.
+                if (!copy.isEmpty()) {
+                    var tag = copy.get(DataComponentTypes.CUSTOM_DATA);
+                    if (tag != null) copy.set(DataComponentTypes.CUSTOM_DATA, detached(tag));
+                }
+                slots[i] = copy;
+            }
+        }
+
+        static NbtComponent detached(NbtComponent tag) {
+            // apply() copies before calling the editor. Avoid two full copies via of(copyNbt()).
+            return tag.apply(ignored -> {});
         }
 
         boolean matches(Inventory inventory) {
@@ -79,7 +101,7 @@ final class DroneLoadoutSync {
                 && last.session.current(player, world, tick, menu) && last.matches(inventory)) return;
 
         // An empty inventory is still a full, authoritative replacement on the wire.
-        var current = new Snapshot(new Session(player, world, tick, menu), inventory);
+        var current = new Snapshot(new Session(player, world, tick, menu), inventory, last);
         current.cargoTier = cargoTier;
         current.parked = data.isGliderParked();
         ServerPlayNetworking.send(player, new ModNetworking.DroneLoadoutPayload(DroneLoadout.save(player)));

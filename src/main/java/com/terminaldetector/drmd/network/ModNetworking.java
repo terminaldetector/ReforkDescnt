@@ -583,15 +583,15 @@ public final class ModNetworking {
 	private ModNetworking() {}
 
 	/** Cosmetic events survive even when the projectile hits and is removed in its first tick. */
-    public record WeaponLoadPayload(int ownerId, float load) implements CustomPayload {
+    public record WeaponLoadPayload(int ownerId, java.util.UUID owner, float load) implements CustomPayload {
         public static final Id<WeaponLoadPayload> ID=new Id<>(Identifier.of(DescentMod.MOD_ID,"weapon_load"));
         public static final PacketCodec<RegistryByteBuf,WeaponLoadPayload> CODEC=PacketCodec.of(
-                (p,b)->{ b.writeVarInt(p.ownerId); b.writeFloat(p.load); },
-                b->new WeaponLoadPayload(b.readVarInt(),b.readFloat()));
+                (p,b)->{ b.writeVarInt(p.ownerId); b.writeUuid(p.owner); b.writeFloat(p.load); },
+                b->new WeaponLoadPayload(b.readVarInt(),b.readUuid(),b.readFloat()));
         @Override public Id<? extends CustomPayload> getId() { return ID; }
     }
     public static void weaponLoad(ServerPlayerEntity player,float load) {
-        var event=new WeaponLoadPayload(player.getId(),load);
+        var event=new WeaponLoadPayload(player.getId(),player.getUuid(),load);
         for(var watcher:com.terminaldetector.drmd.forge.networking.v1.PlayerLookup.around(player.getServerWorld(),player.getPos(),128))
             ServerPlayNetworking.send(watcher,event);
     }
@@ -705,12 +705,8 @@ public final class ModNetworking {
                 return;
             }
             FlightSystem.InputState in = FlightSystem.input(player);
-			in.forward = payload.forward();
-			in.strafe = payload.strafe();
-			in.vertical = payload.vertical();
-			in.roll = payload.roll();
-			in.afterburner = payload.afterburner();
-			if (payload.dash()) in.dash = true;
+			in.receive(context.server().getTicks(), payload.forward(), payload.strafe(),
+                    payload.vertical(), payload.roll(), payload.afterburner(), payload.dash());
 			if (payload.hook()) FlightSystem.toggleHook(player);
 			if (payload.attitude() && payload.portalEpoch() == DescentPlayerData.get(player).portalEpoch()) {
 				DescentPlayerData data = DescentPlayerData.get(player);
@@ -899,7 +895,7 @@ public final class ModNetworking {
 			return;
 		}
 		if (ship.isSolGlider()) {
-			var rack = new com.terminaldetector.drmd.inventory.DroneInventory(ship);
+			var rack = ship.solLoadout();
 			int socket = java.util.Arrays.asList(com.terminaldetector.drmd.inventory.DroneInventory.ORDER).indexOf(slot);
 			if (!com.terminaldetector.drmd.inventory.FlightRack.accepts(rack, socket, held)) {
 				player.sendMessage(net.minecraft.text.Text.translatable("container.drmd.drone_inventory.exclusive"), true);
@@ -924,6 +920,8 @@ public final class ModNetworking {
 	}
 
 	public static void syncPlayer(ServerPlayerEntity player, DescentPlayerData data) {
+        if (player.networkHandler == null) return;
+        // Counts, components and menu transitions can change independently of the HUD.
         DroneLoadoutSync.sync(player);
 		// Ship velocity in blocks/tick, ready for the client to move on.
 		//
@@ -931,9 +929,9 @@ public final class ModNetworking {
 		// a player is never in its own entity tracker, so that packet reaches every client EXCEPT
 		// the pilot's; and its wire format is a short scaled by 8000, capping at 4.09 blocks/tick,
 		// which a dash overruns.
-		net.minecraft.util.math.Vec3d shipVel = data.getFlightVelocity()
-				.multiply(1.0 / com.terminaldetector.drmd.DescentMod.TICKS_PER_SECOND);
-		float speed = (float) data.getFlightVelocity().length();
+		var velocity = data.getFlightVelocity();
+		double scale = 1.0 / DescentMod.TICKS_PER_SECOND;
+		float speed = (float) velocity.length();
 		var up = com.terminaldetector.drmd.world.LocalOrientation.getUp(player.getUuid());
 		boolean foot = com.terminaldetector.drmd.world.gravity.FootGravitySystem.isActive(player.getUuid());
 		if (foot) {
@@ -944,7 +942,7 @@ public final class ModNetworking {
 		float syncDrag = ship != null ? ship.getDrag() : data.getDrag();
 		float syncMaxSpeed = ship != null ? ship.getMaxSpeed() : data.getMaxSpeed();
 		int syncAbTier = ship != null ? ship.getAfterburnerTier() : data.getAfterburnerTier();
-		ServerPlayNetworking.send(player, new SyncPayload(
+		PlayerStateSync.sync(player, new SyncPayload(
 				data.isEnabled(),
 				data.getEnergy(), data.getEnergyMax(),
 				data.getShield(), data.getShieldMax(),
@@ -959,7 +957,7 @@ public final class ModNetworking {
 				data.isRadarEnabled(),
 				foot,
 				(float) up.x, (float) up.y, (float) up.z,
-				(float) shipVel.x, (float) shipVel.y, (float) shipVel.z,
+				(float) (velocity.x * scale), (float) (velocity.y * scale), (float) (velocity.z * scale),
 				syncAccel, syncDrag, syncMaxSpeed, data.getAllocEngines(),
 				syncAbTier
 		));

@@ -18,6 +18,7 @@ public final class ServerPlayNetworking {
                                                                       BiConsumer<T, Context> receiver) {
         PayloadTypeRegistry.playC2S().receive(id, (message, context) -> {
             if (context.player() instanceof ServerPlayerEntity player
+                    && player.networkHandler != null && player.networkHandler.player == player && !player.isRemoved()
                     && player.networkHandler == context.connection().getPacketListener())
                 receiver.accept(message, new Context(player));
         });

@@ -4,6 +4,18 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FlightRackTest {
+    @Test void aMenuOrHeldInputCannotFollowAReplacedPilotOrHull() {
+        Object player=new Object(), world=new Object(), ship=new Object();
+        var mounted=new DroneLoadout.Pilot(player,world,ship);
+        assertTrue(mounted.matches(player,world,ship));
+        assertFalse(mounted.matches(new Object(),world,ship));
+        assertFalse(mounted.matches(player,new Object(),ship));
+        assertFalse(mounted.matches(player,world,new Object()));
+        assertFalse(mounted.matches(player,world,null));
+        var free=new DroneLoadout.Pilot(player,world,null);
+        assertTrue(free.matches(player,world,null));
+        assertFalse(free.matches(player,world,ship));
+    }
     @Test void inputsActivatePairsAndNeverTouchTheEngine(){
         for(int mask=0;mask<256;mask++){
             int physical=FlightRack.expand(mask);

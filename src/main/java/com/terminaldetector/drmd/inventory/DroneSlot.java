@@ -36,7 +36,8 @@ public final class DroneSlot extends Slot {
     @Override public boolean canBeHighlighted() { return false; }
     @Override public int getMaxItemCount() { return 1; }
     @Override public boolean canTakeItems(PlayerEntity player) {
-        return player == owner && player.currentScreenHandler instanceof PlayerScreenHandler && inventory.canPlayerUse(player);
+        return player == owner && player.currentScreenHandler == player.playerScreenHandler
+                && (player.getWorld().isClient || DroneLoadout.menuOpen(player)) && inventory.canPlayerUse(player);
     }
     @Override public boolean canInsert(ItemStack stack) {
         if (!canTakeItems(owner)) return false;
@@ -58,26 +59,16 @@ public final class DroneSlot extends Slot {
         // into a client-side ship while mount packets are still arriving.
         if (player.getWorld().isClient) return new SimpleInventory(COUNT);
         return new Inventory() {
-            private PyroShipEntity lastShip;
-            private Inventory mounted;
-            private Inventory current() {
-                if (player.getVehicle() instanceof PyroShipEntity ship) {
-                    if (lastShip!=ship) { mounted=new DroneInventory(ship); lastShip=ship; }
-                    return mounted;
-                }
-                lastShip=null;
-                mounted=null;
-                return DroneLoadout.of(player);
-            }
+            private Inventory current() { return DroneLoadout.of(player); }
             public int size(){return COUNT;}
-            public boolean isEmpty(){return current().isEmpty();}
-            public ItemStack getStack(int i){return current().getStack(i);}
-            public void setStack(int i,ItemStack stack){current().setStack(i,stack);}
-            public ItemStack removeStack(int i,int n){return current().removeStack(i,n);}
-            public ItemStack removeStack(int i){return current().removeStack(i);}
-            public void markDirty(){current().markDirty();}
-            public boolean canPlayerUse(PlayerEntity p){return p==player && p.isAlive() && !p.isSpectator() && current().canPlayerUse(p);}
-            public void clear(){current().clear();}
+            public boolean isEmpty(){return !DroneLoadout.pilotValid(player) || current().isEmpty();}
+            public ItemStack getStack(int i){return DroneLoadout.pilotValid(player)?current().getStack(i):ItemStack.EMPTY;}
+            public void setStack(int i,ItemStack stack){if(canPlayerUse(player))current().setStack(i,stack);}
+            public ItemStack removeStack(int i,int n){return canPlayerUse(player)?current().removeStack(i,n):ItemStack.EMPTY;}
+            public ItemStack removeStack(int i){return canPlayerUse(player)?current().removeStack(i):ItemStack.EMPTY;}
+            public void markDirty(){if(canPlayerUse(player))current().markDirty();}
+            public boolean canPlayerUse(PlayerEntity p){return p==player && DroneLoadout.menuOpen(p) && current().canPlayerUse(p);}
+            public void clear(){if(canPlayerUse(player))current().clear();}
         };
     }
 }

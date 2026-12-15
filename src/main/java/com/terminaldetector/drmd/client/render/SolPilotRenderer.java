@@ -10,7 +10,6 @@ import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.entity.SolHardpoints;
 import com.terminaldetector.drmd.flight.GliderObserver;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
-import com.terminaldetector.drmd.inventory.DroneInventory;
 import com.terminaldetector.drmd.inventory.DroneSlot;
 import com.terminaldetector.drmd.physics.OrientationFrame;
 import net.minecraft.client.MinecraftClient;
@@ -75,7 +74,7 @@ public final class SolPilotRenderer {
         var owner = pilot == client.player && DescentClientState.enabled ? client.player : null;
         var lights = pilot == null ? SolGliderModel.Lights.PARKED
                 : owner != null && DescentCamera.ownsView() ? pilotLights(client) : SolGliderModel.Lights.PREVIEW;
-        var rack = new DroneInventory(ship);
+        var rack = ship.solLoadout();
         draw(matrices, consumers, light, forward, up, 0, distant, true, i -> {
             if (owner != null) return SolHardpoints.displayed(owner, rack, i);
             var equipped = rack.getStack(i);

@@ -99,6 +99,21 @@ class GuidedMissileControlTest {
     }
 
     @Test
+    void latePacketsCannotReviveAnExpiredSessionOrControlAReconnectedPilot() {
+        UUID token = UUID.randomUUID();
+        var old = new Commands(token, 10);
+        var heartbeat = new Input(token, 0, false, 0, 0);
+        int deadline = 10 + GuidedMissileControl.LINK_TIMEOUT;
+        assertTrue(old.accept(heartbeat, deadline));
+        int late = deadline + GuidedMissileControl.LINK_TIMEOUT + 1;
+        assertFalse(old.accept(new Input(token, 1, false, 1, 0), late));
+        assertFalse(old.accept(new Input(token, 2, true, 0, 0), late));
+        assertTrue(old.expired(late));
+        var replacement = new Commands(UUID.randomUUID(), late);
+        assertFalse(replacement.accept(heartbeat, late));
+    }
+
+    @Test
     void admitsOnlyFreshBoundedCommandsAndConsumesEachTurnOnce() {
         UUID token = UUID.randomUUID();
         var commands = new Commands(token, 10);

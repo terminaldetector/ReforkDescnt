@@ -51,9 +51,9 @@ public final class FlightRack {
     }
 
     public static boolean accepts(Inventory rack,int slot,ItemStack candidate) {
-        if(slot<0||slot==4||slot>=rack.size()||sector(candidate)<0)return false;
+        if(slot<0||slot==4||slot>=DroneSlot.COUNT||slot>=rack.size()||sector(candidate)<0)return false;
         int other=partner(slot);
-        if(other<0)return true;
+        if(other<0 || other>=rack.size())return true;
         var peer=rack.getStack(other);
         return peer.isEmpty() || (!exclusive(peer)&&!exclusive(candidate));
     }
@@ -105,23 +105,29 @@ public final class FlightRack {
 
     /** Refuse the exchange before splitting if the old item has nowhere to go. */
     static boolean equip(Inventory rack,int bank,Inventory inventory,int slot) {
+        int limit=Math.min(MAIN_SLOTS,inventory.size());
+        if(rack==inventory || slot<0 || slot>=limit || bank<0 || bank>=rack.size())return false;
         var old=rack.getStack(bank);
+        if(!old.isEmpty() && old.getCount()>inventory.getMaxCount(old))return false;
         var picked=inventory.getStack(slot);
         if (!accepts(rack,bank,picked) || picked==old || (!old.isEmpty() && sector(old)<0))return false;
         int destination=slot;
         if(picked.getCount()>1 && !old.isEmpty()){
             destination=-1;
-            for(int i=0;i<MAIN_SLOTS;i++){
+            for(int i=0;i<limit;i++){
+                if(i==slot || !inventory.isValid(i,old))continue;
                 var other=inventory.getStack(i);
+                if(other==old)return false;
                 if(other.isEmpty()){if(destination<0)destination=i;}
                 else if(ItemStack.areItemsAndComponentsEqual(other,old)
-                        && other.getCount()+old.getCount()<=other.getMaxCount()){
+                        && other.getCount()<=inventory.getMaxCount(other)-old.getCount()){
                     destination=i; break;
                 }
             }
             if(destination<0)return false;
-        }
+        }else if(!old.isEmpty() && !inventory.isValid(slot,old))return false;
         var replacement=inventory.removeStack(slot,1);
+        if(replacement.isEmpty())return false;
         if(!old.isEmpty()){
             var dest=inventory.getStack(destination);
             if(dest.isEmpty())inventory.setStack(destination,old);

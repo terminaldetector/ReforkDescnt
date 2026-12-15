@@ -146,8 +146,7 @@ public final class DescentKeybinds {
 			}
 		}
 		while (dash.wasPressed()) {
-			dashQueued = true;
-			sendAction("dash");
+			dashQueued = en;
 			if (en && ShipAttitudeClient.isPrimed()) {
 				com.terminaldetector.drmd.client.flight.DescentCamera.pulseDash(ShipAttitudeClient.get().forward());
 			}
@@ -165,7 +164,7 @@ public final class DescentKeybinds {
 		while (workshop.wasPressed()) DescentClient.openWorkshop();
 		while (customize.wasPressed()) DescentClient.openShipCustomize();
 		while (settings.wasPressed()) DescentClient.openSettings();
-		if (hook.isPressed()) hookQueued = true;
+		while (hook.wasPressed()) hookQueued = en;
 
 		if (en && client.player != null) {
 			float rollIn = 0;

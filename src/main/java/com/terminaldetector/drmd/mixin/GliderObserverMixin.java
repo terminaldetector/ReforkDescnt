@@ -6,9 +6,8 @@ import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.entity.SolHardpoints;
 import com.terminaldetector.drmd.flight.GliderObserver;
 import com.terminaldetector.drmd.flight.ShipAttitude;
-import com.terminaldetector.drmd.inventory.DroneLoadout;
+import com.terminaldetector.drmd.flight.GliderFrames;
 import com.terminaldetector.drmd.physics.OrientationFrame;
-import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import net.minecraft.entity.data.DataTracker;
 import net.minecraft.entity.data.TrackedData;
 import net.minecraft.entity.data.TrackedDataHandlerRegistry;
@@ -35,10 +34,10 @@ public abstract class GliderObserverMixin implements GliderObserver {
             DataTracker.registerData(PlayerEntity.class, TrackedDataHandlerRegistry.ITEM_STACK),
             DataTracker.registerData(PlayerEntity.class, TrackedDataHandlerRegistry.ITEM_STACK),
             DataTracker.registerData(PlayerEntity.class, TrackedDataHandlerRegistry.ITEM_STACK));
-    @Unique private long drmd$lastFrame;
+    @Unique private GliderFrames drmd$observed;
     @Unique private boolean drmd$mountedModules;
-    @Unique private int drmd$receivedAt;
-    @Unique private Quat drmd$from, drmd$to;
+    @Unique private long drmd$levelFrame;
+    @Unique private float drmd$levelYaw, drmd$levelPitch;
 
     @Inject(method="initDataTracker", at=@At("RETURN"))
     private void drmd$gliderData(DataTracker.Builder builder, CallbackInfo ci) {
@@ -54,21 +53,28 @@ public abstract class GliderObserverMixin implements GliderObserver {
                 && player instanceof net.minecraft.server.network.ServerPlayerEntity serverPilot
                 && !com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(serverPilot);
         boolean show = visible && !pilot.isGliderParked() && !player.hasVehicle();
-        boolean mounted = visible && player.getVehicle() instanceof PyroShipEntity ship
-                && ship.isSolGlider() && ship.getFirstPassenger() == player;
+        var hull = visible && player.getVehicle() instanceof PyroShipEntity ship
+                && ship.isSolGlider() && ship.getFirstPassenger() == player ? ship : null;
+        boolean mounted = hull != null;
         if (!show && !mounted && !drmd$mountedModules && tracker.get(DRMD_FRAME) == 0) return;
         drmd$mountedModules = mounted;
         long frame = 0;
         if (show) {
-            Quat rotation = pilot.shipOrientation();
-            if (!pilot.hasShipAttitude()) {
-                var forward = player.getRotationVec(1);
-                rotation = OrientationFrame.decode(forward, ShipAttitude.levelUpOf(forward)).orElse(Quat.IDENTITY);
+            if (pilot.hasShipAttitude()) frame = GliderFrames.pack(pilot.shipOrientation());
+            else {
+                // The level-flight fallback depends only on vanilla yaw and pitch.
+                if (drmd$levelFrame == 0 || drmd$levelYaw != player.getYaw() || drmd$levelPitch != player.getPitch()) {
+                    drmd$levelYaw = player.getYaw();
+                    drmd$levelPitch = player.getPitch();
+                    var forward = player.getRotationVec(1);
+                    drmd$levelFrame = GliderFrames.pack(OrientationFrame.decode(forward,
+                            ShipAttitude.levelUpOf(forward)).orElse(Quat.IDENTITY));
+                }
+                frame = drmd$levelFrame;
             }
-            frame = PyroShipEntity.packFrame(rotation);
         }
         if (tracker.get(DRMD_FRAME) != frame) tracker.set(DRMD_FRAME, frame);
-        var rack = mounted ? DroneLoadout.of(player) : pilot.droneLoadout();
+        var rack = mounted ? hull.solLoadout() : show ? pilot.droneLoadout() : null;
         for (int i = 0; i < DRMD_MODULES.size(); i++) {
             var key = DRMD_MODULES.get(i);
             // Mounted inventory already travels with the hull. Only temporary fallback
@@ -82,27 +88,14 @@ public abstract class GliderObserverMixin implements GliderObserver {
 
     @Override public boolean drmd$showsGlider() {
         var active = ((PlayerEntity)(Object)this).getDataTracker().get(DRMD_FRAME) != 0;
-        if (!active) drmd$lastFrame = 0;
+        if (!active && drmd$observed != null) drmd$observed.reset();
         return active;
     }
 
     @Override public Quat drmd$gliderFrame(float tickDelta) {
         var p = (PlayerEntity)(Object)this;
-        long frame = p.getDataTracker().get(DRMD_FRAME);
-        if (frame == 0) return Quat.IDENTITY;
-        if (frame != drmd$lastFrame) {
-            var next = PyroShipEntity.unpackFrame(frame);
-            drmd$from = drmd$lastFrame == 0 || p.age - drmd$receivedAt > 8 ? next : drmd$interpolated(p.age, 0);
-            drmd$to = next;
-            drmd$receivedAt = p.age;
-            drmd$lastFrame = frame;
-        }
-        return drmd$interpolated(p.age, tickDelta);
-    }
-
-    @Unique private Quat drmd$interpolated(int age, float delta) {
-        double t = (age - drmd$receivedAt + delta) / 2.0;
-        return t >= 1 ? drmd$to : ImmPtlQuaternions.interpolate(drmd$from, drmd$to, Math.max(0,t));
+        if (drmd$observed == null) drmd$observed = new GliderFrames();
+        return drmd$observed.sample(p.getDataTracker().get(DRMD_FRAME), p.age, tickDelta);
     }
 
     @Override public ItemStack drmd$module(int index) {

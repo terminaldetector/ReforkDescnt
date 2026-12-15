@@ -45,7 +45,9 @@ import org.joml.Vector3f;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL11;
 
+import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.UUID;
 
 /** Missile video from authoritative poses. The main camera remains attached to the local player. */
 public final class GuidedMissileClient {
@@ -55,6 +57,7 @@ public final class GuidedMissileClient {
     private static final long SNAPSHOT_NANOS = FRAME_NANOS * GuidedMissileControl.SNAPSHOT_INTERVAL;
     private static final float MOUSE_GAIN = 0.025f;
     private static KeyBinding controlKey;
+    private static final SessionHistory history = new SessionHistory();
     private static Link link;
     private static Framebuffer video;
     private static ClientWorld videoWorld;
@@ -104,9 +107,27 @@ public final class GuidedMissileClient {
                 && mc.currentScreen == null && mc.isWindowFocused() && !mc.options.hudHidden && DescentCamera.ownsView();
     }
 
+    /** Retain recent tokens after local release, until this connection closes. */
+    static final class SessionHistory {
+        private final LinkedHashSet<UUID> seen = new LinkedHashSet<>();
+
+        boolean remember(UUID token) {
+            if (!seen.add(token)) return false;
+            if (seen.size() > 32) seen.removeFirst();
+            return true;
+        }
+
+        static boolean follows(State previous, State next) {
+            // Remaining lifetime is monotonically decreasing on the server.
+            return previous.token().equals(next.token()) && previous.entityId() == next.entityId()
+                    && next.lifeTicks() < previous.lifeTicks();
+        }
+    }
+
     private static void accept(MinecraftClient client, State state) {
         if (client.world == null || !client.world.getRegistryKey().getValue().equals(state.dimension())) return;
         if (!state.isOpen()) {
+            history.remember(state.token());
             if (link != null && link.state.token().equals(state.token())) {
                 clearLink();
                 if (client.player != null && state.phase() == Phase.LOST) {
@@ -118,9 +139,10 @@ public final class GuidedMissileClient {
         if (client.player == null || !client.player.isAlive() || client.player.isSpectator()
                 || !validPose(state)) return;
         if (state.phase() == Phase.OPEN) {
+            if (!history.remember(state.token())) return;
             clearLink();
             link = new Link(client.player, client.world, state);
-        } else if (link != null && link.isCurrent(client) && link.state.token().equals(state.token())) {
+        } else if (link != null && link.isCurrent(client) && SessionHistory.follows(link.state, state)) {
             link.update(state);
         }
     }
@@ -188,6 +210,7 @@ public final class GuidedMissileClient {
     }
 
     private static void reset() {
+        history.seen.clear();
         clearLink();
         deleteVideo();
     }

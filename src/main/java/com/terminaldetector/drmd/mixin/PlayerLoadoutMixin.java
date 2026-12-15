@@ -36,7 +36,11 @@ public abstract class PlayerLoadoutMixin extends AbstractRecipeScreenHandler<Cra
         if (index<9 || index>=slots.size()) return;
         var source=slots.get(index);
         boolean fromHull=source instanceof DroneSlot;
-        if (!fromHull && (index>=45 || player.currentScreenHandler!=(Object)this)) return;
+        if (player.currentScreenHandler!=(Object)this || player.playerScreenHandler!=(Object)this) {
+            ci.setReturnValue(ItemStack.EMPTY);
+            return;
+        }
+        if (!fromHull && index>=45) return;
         var stack=source.getStack();
         if (stack.isEmpty() || !source.canTakeItems(player)) {
             if(fromHull) ci.setReturnValue(ItemStack.EMPTY);

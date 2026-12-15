@@ -239,6 +239,8 @@
   "message.drmd.local_gravity_released": "Локальная гравитация отключена",
   "key.category.drmd": "DRMD 6DOF",
   "key.drmd.toggle": "Переключить 6DOF",
+  "message.drmd.flight_controls": "%1$s 6DoF · %2$s оснащение · %3$s форсаж",
+  "message.drmd.module_controls": "%1$s / %2$s ряды 1 и 2 · %3$s низ · %4$s верх · %5$s мины",
   "key.drmd.flight_precision": "Точная резка в личном полёте (удерживать + атака)",
   "key.drmd.dash": "Рывок",
   "key.drmd.alwaysrun": "Форсаж / круиз (удерж.)",

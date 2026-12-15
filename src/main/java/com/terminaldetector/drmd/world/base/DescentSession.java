@@ -188,8 +188,13 @@ public final class DescentSession {
 			data.setSessionWelcomed(true);
 			player.sendMessage(Text.literal(
 					"§bDRMD 6DOF §f— Descent session is part of this world."), false);
-			player.sendMessage(Text.literal(
-					"§fH§7 6DoF · §fN§7 оснащение дрона · §fЛКМ/ПКМ§7 оружие · §fB§7 вспомогательное · §fR§7 форсаж"), false);
+			// Resolve each pilot's bindings on their own client, including remapped mouse buttons.
+			player.sendMessage(Text.translatable("message.drmd.flight_controls",
+					Text.keybind("key.drmd.toggle"), Text.keybind("key.drmd.customize"),
+					Text.keybind("key.drmd.alwaysrun")), false);
+			player.sendMessage(Text.translatable("message.drmd.module_controls",
+					Text.keybind("key.attack"), Text.keybind("key.use"), Text.keybind("key.drmd.auxiliary"),
+					Text.keybind("key.drmd.sol_right_weapon"), Text.keybind("key.drmd.flight_mine")), false);
 			if (player.isCreative()) {
 				player.giveItemStack(new ItemStack(ModItems.PYRO_GX));
 				for (Item w : com.terminaldetector.drmd.weapon.registry.ArsenalCatalog.creativeWeapons()) {

@@ -72,7 +72,7 @@ public final class PayloadTypeRegistry {
     /** Fired by the NeoForge mod bus once the shared registration pass has finished. */
     public static void bind(RegisterPayloadHandlersEvent event) {
         if (!installed) throw new IllegalStateException("DRMD network not initialized");
-        var registrar = event.registrar("1").executesOn(HandlerThread.MAIN);
+        var registrar = event.registrar(Integer.toString(FlightProtocol.VERSION)).executesOn(HandlerThread.MAIN);
         ROUTES.values().forEach(route -> route.bind(registrar));
     }
 

@@ -64,7 +64,7 @@ public final class PayloadTypeRegistry {
     public static void install() {
         if (channel != null) throw new IllegalStateException("DRMD network already installed");
         C2S.verifyReceivers();
-        var play = ChannelBuilder.named("drmd:play").networkProtocolVersion(1).payloadChannel().play();
+        var play = ChannelBuilder.named("drmd:play").networkProtocolVersion(FlightProtocol.VERSION).payloadChannel().play();
         ROUTES.values().forEach(route -> route.bind(play));
         channel = play.bidirectional().build();
     }
