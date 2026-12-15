@@ -76,4 +76,62 @@ class RegionalWeatherTest {
         assertTrue(heavy.linearVelocity().x() > 0 && light.linearVelocity().x() < 1);
         assertEquals(wind,coasting.linearVelocity());
     }
+
+    @Test void banksReachGapsBetweenStormCellsAndRainHasADrierEdge() {
+        int radius=64_000;
+        var visible=new ArrayList<StormFront>();
+        // Half-cell centre on this radius, between the original storm nodes.
+        var site=new Vec3d(10.5,.5,11.5).normalize().multiply(radius);
+        boolean bankOnly=false, clearWind=false;
+        for(long tick=0;tick<72_000;tick+=151){
+            RegionalWeather.visibleFronts(visible,218,tick,radius,site,5100);
+            var weather=RegionalWeather.sample(218,tick,radius,site,true);
+            double precipitation=visible.stream().mapToDouble(f->f.precipitationAt(site)).max().orElse(0);
+            assertEquals(precipitation,weather.rain(),1e-6);
+            if(weather.cloud()==0 && weather.wind().lengthSquared()>0)clearWind=true;
+            if(weather.cloud()>.08&&visible.stream().noneMatch(f->!f.stratiform()&&f.intensityAt(site)>0)){
+                assertEquals(0,weather.thunder());
+                bankOnly=true;
+            }
+        }
+        assertTrue(bankOnly);
+        assertTrue(clearWind);
+        var centre=new Vec3d(radius,0,0);
+        var cloud=new StormFront(0,centre,new Vec3d(0,1,0),new Vec3d(0,0,1),
+                4000,2200,.7,.85,false,StormFront.Phase.MATURE);
+        var edge=centre.add(0,3650,0).normalize().multiply(radius);
+        assertTrue(cloud.precipitation()>0);
+        assertTrue(cloud.intensityAt(edge)>0);
+        assertEquals(0,cloud.precipitationAt(edge),1e-8);
+    }
+
+    @Test void windsAndMoistureRemainContinuousAcrossLatticeAndMeridian() {
+        int radius=32_000;
+        for(int x:new int[]{-2048,0,2048}) {
+            var boundary=new Vec3d(x,0,-Math.sqrt((double)radius*radius-x*x));
+            for(int time=0;time<36_000;time+=701) {
+                var a=RegionalWeather.sample(42,time,radius,boundary.add(-.001,0,0),true);
+                var b=RegionalWeather.sample(42,time,radius,boundary.add(.001,0,0),true);
+                assertTrue(a.wind().distanceTo(b.wind())<.001);
+                assertEquals(a.rain(),b.rain(),.0001);
+                assertEquals(a.cloud(),b.cloud(),.0001);
+            }
+        }
+    }
+
+    @Test void polarCapSnowMixUsesPlanetLatitudeAndRespectsLandingBay() {
+        int radius=128_000;
+        var equator=new Vec3d(radius,0,0);
+        var south=new Vec3d(0,-radius,0);
+        var north=new Vec3d(0,radius,0);
+        assertEquals(0,RegionalWeather.snowFraction(equator,radius,0));
+        assertEquals(1,RegionalWeather.snowFraction(south,radius,0));
+        assertEquals(0,RegionalWeather.snowFraction(north,radius,0));
+        assertEquals(1,RegionalWeather.snowFraction(north.add(2048,0,0).normalize().multiply(radius),radius,0));
+        var marginal=new Vec3d(.43589,.9,0).normalize().multiply(radius);
+        var summer=RegionalWeather.snowFraction(marginal,radius,24*24_000L);
+        var winter=RegionalWeather.snowFraction(marginal,radius,72*24_000L);
+        assertTrue(winter>summer);
+        assertTrue(RegionalWeather.snowFraction(marginal.normalize().multiply(radius+80),radius,24*24_000L)>summer);
+    }
 }

@@ -71,6 +71,12 @@ public final class CubismEarthMesh {
         double nx = a * stretch(b*b, c*c);
         double ny = b * stretch(c*c, a*a);
         double nz = c * stretch(a*a, b*b);
+        sample(scale,salt,nx,ny,nz,positions,colours,vertex);
+    }
+
+    static void sample(PlanetScale scale, long salt, double nx, double ny, double nz,
+                       float[] positions, int[] colours, int vertex) {
+        int at = vertex * 3;
         double radius = scale.earthRadius();
         double height = PlanetCoast.height(scale, radius * nx, scale.earthCenterY() + radius * ny,
                 radius * nz, 0, salt);

@@ -85,6 +85,7 @@ public final class DhTerrainCoverage {
         targetWidth = main.textureWidth;
         targetHeight = main.textureHeight;
         copied = DistantHorizonsCompat.currentDepth();
+        DhAirPerspective.capture(copied == null ? null : params);
         DhHorizonProbe.inspect(params,copied);
         if (copied != null && MAIN.entered) verifiedSession = PlanetClientState.INSTANCE.session();
     }

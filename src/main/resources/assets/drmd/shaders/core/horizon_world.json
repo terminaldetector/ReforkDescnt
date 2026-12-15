@@ -10,6 +10,7 @@
   "uniforms": [
     {"name": "DhTarget", "type": "float", "count": 3, "values": [0, 0, -1]},
     {"name": "EarthLimb", "type": "float", "count": 3, "values": [0, 0, 0]},
+    {"name": "WeatherAir", "type": "float", "count": 4, "values": [0, 0, 0, 0]},
     {
       "name": "ModelViewMat",
       "type": "matrix4x4",

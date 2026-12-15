@@ -30,6 +30,26 @@ public final class RegionalWeather {
         return ((WeatherSeedAccessor)world.getBiomeAccess()).drmd$weatherSeed();
     }
 
+    /** Frozen fraction of the total precipitation in Sample.rain(). The polar
+     * thresholds follow PlanetCoast's asymmetric ice margins. The landing bay
+     * grades into the ice shelf, without querying terrain or the global Y axis. */
+    public static float snowFraction(Vec3d relative,int radius,long tick) {
+        double r=relative.length();
+        if(radius<=0||!Double.isFinite(r)||r<1)return 0;
+        double latitude=relative.y/r;
+        double altitude=Math.max(0,r-radius);
+        double cold=Math.abs(latitude)-Math.signum(latitude)*.035*StormFront.season(tick)
+                +.001*Math.min(altitude,220);
+        double border=latitude>0?.919:.902;
+        double snow=StormFront.smooth(border-.065,border+.022,cold);
+        if(latitude>0) {
+            double bay=(relative.x*relative.x+relative.z*relative.z)*(radius/r)*(radius/r);
+            double shelf=StormFront.smooth(900*900,1500*1500,bay);
+            snow*=shelf+(1-shelf)*StormFront.smooth(40,190,altitude);
+        }
+        return (float)snow;
+    }
+
     /** Reuse neighbouring fronts across the many bodies in one physics frame. */
     private static final ThreadLocal<Neighbourhood> NEARBY = ThreadLocal.withInitial(Neighbourhood::new);
     private static final class Neighbourhood {
@@ -41,7 +61,7 @@ public final class RegionalWeather {
             if (seed != salt || tick != time || radius != size || x != i || y != j || z != k) {
                 seed = salt; tick = time; radius = size; x = i; y = j; z = k;
                 fronts.clear();
-                collect(fronts, salt, time, size, i, j, k, 2);
+                collect(fronts,salt,time,size,i,j,k,2,null,0);
             }
             return fronts;
         }
@@ -52,16 +72,23 @@ public final class RegionalWeather {
     public static void visibleFronts(List<StormFront> result, long seed, long time, int radius,
                                      Vec3d surface, double range) {
         result.clear();
-        int reach = (int)Math.ceil(range / StormFront.STEP) + 2;
-        collect(result, seed, time, radius, cell(surface.x), cell(surface.y), cell(surface.z), Math.min(12, reach));
-        result.removeIf(front -> front.centre().squaredDistanceTo(surface) > range * range);
+        if(radius<=0||!Double.isFinite(range)||range<0||!Double.isFinite(surface.lengthSquared()))return;
+        int reach = (int)Math.min(12,Math.ceil(range / StormFront.STEP)+2);
+        collect(result,seed,time,radius,cell(surface.x),cell(surface.y),cell(surface.z),reach,surface,range);
     }
 
     private static void collect(List<StormFront> result, long seed, long tick, int radius,
-                                int x, int y, int z, int n) {
+                                int x, int y, int z, int n,Vec3d surface,double range) {
+        // Cull before constructing, rotating or allocating both kinds of fronts.
+        // The staggered centre is at most sqrt(3)/2 + .52 + .24 cells from the node.
+        double margin=range+1.64*StormFront.STEP;
         for (int i = x-n; i <= x+n; i++) for (int j = y-n; j <= y+n; j++) for (int k = z-n; k <= z+n; k++) {
-            var front = StormFront.at(seed, tick, radius, i, j, k);
-            if (front != null) result.add(front);
+            if(surface!=null&&surface.squaredDistanceTo(i*(double)StormFront.STEP,j*(double)StormFront.STEP,
+                    k*(double)StormFront.STEP)>margin*margin)continue;
+            var front = StormFront.at(seed,tick,radius,i,j,k);
+            if(front!=null&&(surface==null||front.centre().squaredDistanceTo(surface)<=range*range))result.add(front);
+            var bank = StormFront.bank(seed,tick,radius,i,j,k);
+            if(bank!=null&&(surface==null||bank.centre().squaredDistanceTo(surface)<=range*range))result.add(bank);
         }
     }
 
@@ -69,10 +96,16 @@ public final class RegionalWeather {
      * batch so changes to roofs and cube residency are visible next tick. */
     public static final class WindBatch {
         private final World world;
+        private final PlanetScale scale;
+        private final long salt;
         private final D6ChunkPos[] cubes = new D6ChunkPos[16];
         private final WorldChunk[] columns = new WorldChunk[16];
 
-        public WindBatch(World world) { this.world = world; }
+        public WindBatch(World world) {
+            this.world=world;
+            scale=PlanetScale.of(world);
+            salt=scale==null?0:seed(world);
+        }
 
         public Vec3d wind(Vec3d at) {
             return sample(world, at, this).wind();
@@ -93,10 +126,10 @@ public final class RegionalWeather {
     }
 
     private static Sample sample(World world, Vec3d position, WindBatch batch) {
-        var scale = PlanetScale.of(world);
+        var scale=batch==null?PlanetScale.of(world):batch.scale;
         if (scale == null) return CLEAR;
         var relative = position.subtract(0, scale.earthCenterY(), 0);
-        var weather = sample(seed(world), world.getTime(), scale.earthRadius(), relative, true);
+        var weather = sample(batch==null?seed(world):batch.salt, world.getTime(), scale.earthRadius(), relative, true);
         if (weather == CLEAR) return CLEAR;
         return exposed(world, position, relative.normalize(), batch) ? weather : CLEAR;
     }
@@ -108,23 +141,37 @@ public final class RegionalWeather {
         Vec3d surface = up.multiply(radius);
         double cloud = 0, rain = 0, thunder = 0;
         StormFront storm = null;
-        Vec3d wind = Vec3d.ZERO;
+        // Wind persists through cloud breaks. Blend contributions continuously,
+        // even where the strongest rain or thunder switches to another front.
+        var background=PlanetCirculation.wind(seed,time,up);
+        double wx=background.x, wy=background.y, wz=background.z;
         for (var front : NEARBY.get().get(seed, time, radius, surface)) {
             double strength = front.intensityAt(surface);
             if (strength <= 0) continue;
             cloud = Math.max(cloud, strength);
-            rain = Math.max(rain, strength * front.moisture());
+            rain = Math.max(rain, front.precipitation(strength));
             if (front.electrical() && strength > thunder) {
                 thunder = strength;
                 storm = front;
             }
-            wind = wind.add(front.heading().multiply(strength * (front.electrical() ? 16 : 8)));
+            double transport=front.electrical()?14:front.stratiform()?4:7;
+            var delta=surface.subtract(front.centre());
+            double curl=up.y*strength*(front.electrical()?7:3);
+            var heading=front.heading();
+            var across=front.across();
+            double forward=strength*transport-curl*delta.dotProduct(across)/front.width();
+            double lateral=curl*delta.dotProduct(heading)/front.length();
+            wx+=heading.x*forward+across.x*lateral;
+            wy+=heading.y*forward+across.y*lateral;
+            wz+=heading.z*forward+across.z*lateral;
         }
-        if (cloud == 0) return CLEAR;
         double density = AtmosphereColumn.sample(altitude, 0, 2000).density() * StormFront.smooth(-96,-32,altitude);
         double wet = density * (1 - StormFront.smooth(BASE, TOP, altitude));
-        wind = wind.subtract(up.multiply(wind.dotProduct(up)));
-        wind = wind.multiply(density * Math.min(1, 18 / Math.max(1,wind.length())));
+        double normal=wx*up.x+wy*up.y+wz*up.z;
+        wx-=normal*up.x;wy-=normal*up.y;wz-=normal*up.z;
+        double speedSquared=wx*wx+wy*wy+wz*wz;
+        double gain=density*(speedSquared>324?18/Math.sqrt(speedSquared):1);
+        var wind=new Vec3d(wx*gain,wy*gain,wz*gain);
         return new Sample((float)(cloud*density), (float)(rain*wet), (float)(thunder*density),
                 storm == null ? 0 : (float)(storm.flash(time)*thunder*density), wind, storm);
     }
@@ -159,6 +206,13 @@ public final class RegionalWeather {
     }
 
     public static boolean interference(World world, BlockPos pos) {
-        return PlanetScale.of(world) != null && sample(world, Vec3d.ofCenter(pos)).interference(world.getTime());
+        var scale=PlanetScale.of(world);
+        if(scale==null)return false;
+        var point=Vec3d.ofCenter(pos);
+        var relative=point.subtract(0,scale.earthCenterY(),0);
+        long time=world.getTime();
+        // Background wind alone never needs an exposure scan for drill drives.
+        return sample(seed(world),time,scale.earthRadius(),relative,true).interference(time)
+                &&exposed(world,point,relative.normalize());
     }
 }

@@ -46,10 +46,16 @@ vec3 measuredSurface(vec3 normal) {
 
 void main() {
     vec3 n = normalize(radial);
+    // Recover the slope from the actual projected triangle, in planet axes.
+    // Atmosphere and the survey hemisphere still follow the radial direction.
+    vec3 area = cross(dFdx(toEye), dFdy(toEye));
+    float area2 = dot(area, area);
+    vec3 slope = area2 > 1e-16 ? area * inversesqrt(area2) : n;
+    if (dot(slope, n) < 0.0) slope = -slope;
     float cosine = dot(n, EarthSun);
     float day = smoothstep(-0.16, 0.22, cosine);
     float limb = pow(1.0 - clamp(dot(n, normalize(toEye)), 0.0, 1.0), 3.0);
-    vec3 surface = measuredSurface(n) * (0.12 + 0.88 * day * (0.5 + 0.5 * max(0.0, cosine)));
+    vec3 surface = measuredSurface(n) * (0.12 + 0.88 * day * (0.5 + 0.5 * max(0.0, dot(slope, EarthSun))));
     vec3 air = vec3(0.22, 0.51, 0.93) * limb * (0.12 + 0.65 * day);
     fragColor = vec4(surface + air, 1.0) * ColorModulator;
 }

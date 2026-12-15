@@ -22,12 +22,12 @@ record HorizonPatch(HorizonGrid.Bounds outer, HorizonGrid.Bounds inner, int pitc
 
     boolean affected(long key) {
         int level = SectionKey.level(key);
-        if (SectionKey.cellSize(level) > nextPitch) return false;
+        if (SectionKey.cellSize(level) > Math.max(nextPitch, SectionKey.BASE_CELL)) return false;
         // The fine ring samples the next pitch across its edge. At an intermediate
         // seam vertex, even the neighbouring coarse endpoint consults four samples.
         long side = SectionKey.sectionSize(level);
         long x = SectionKey.sectionX(key) * side, z = SectionKey.sectionZ(key) * side;
-        long pad = 2L * nextPitch;
+        long pad = 2L * Math.max(nextPitch, SectionKey.BASE_CELL);
         if (x >= outer.maxX()+pad || z >= outer.maxZ()+pad ||
                 x+side <= outer.minX()-pad || z+side <= outer.minZ()-pad) return false;
         return inner == null || x < inner.minX()+pad || z < inner.minZ()+pad ||

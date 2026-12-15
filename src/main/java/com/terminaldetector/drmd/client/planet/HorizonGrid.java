@@ -61,6 +61,23 @@ public final class HorizonGrid {
 	 */
 	public static final double REFINE_FULL_DROP = 1020.0;
 
+    /** Split only the inside of the first 16-block patch. Its outer edge and
+     * all higher levels retain the same aligned world coordinates and coverage. */
+    static Plan coast(Plan base) {
+        if (base.rings==0 || base.cells[0]!=16 || base.edges[0]!=0 || base.edges[1]<=320)
+            return base;
+        int n=base.rings+3;
+        double[] edges=new double[n+1];
+        int[] cells=new int[n];
+        for (int i=0;i<3;i++) {
+            edges[i+1]=80<<i;
+            cells[i]=2<<i;
+        }
+        System.arraycopy(base.edges,1,edges,4,base.rings);
+        System.arraycopy(base.cells,0,cells,3,base.rings);
+        return new Plan(edges,cells,n);
+    }
+
 	/** A planned field: {@code rings} valid entries, with {@code edges} one longer than {@code cells}. */
 	public record Plan(double[] edges, int[] cells, int rings) {
 		/** Outer radius of the whole field — where the outermost ring has to fade out. */

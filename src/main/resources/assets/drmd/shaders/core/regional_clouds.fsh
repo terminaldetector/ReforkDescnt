@@ -29,6 +29,23 @@ void main() {
         ivec2 pixel = clamp(ivec2(gl_FragCoord.xy * vec2(size) / DhTarget.xy), ivec2(0), size - 1);
         if (texelFetch(DhTerrainDepth, pixel, 0).r != DhTarget.z) discard;
     }
+    // Fair-weather cirrus and molecular haze share one cap, with a filtered
+    // transition from high-frequency wind streaks to orbital-scale cloud bands.
+    if (front.x < -1024.0) {
+        vec2 uv = front + vec2(4096.0,0.0);
+        float fine = 0.5;
+        if (footprint < .65) {
+            fine = .67 * cloud(uv) + .33 * cloud(vec2(uv.x*.8+uv.y*.45, uv.y*3.4));
+            fine = mix(fine,.5,smoothstep(.12,.65,footprint));
+        }
+        float cover = smoothstep(.31,.79,light.b*.65+fine*.53) * min(1.0,light.b*5.0);
+        vec3 dusk = vec3(.54,.18,.04) * light.g;
+        vec3 air = mix(vec3(.05,.085,.17),vec3(.46,.72,.97),light.r) + dusk;
+        vec3 ice = mix(vec3(.11,.16,.26),vec3(.99,.995,1.0),light.r) + dusk;
+        float alpha = light.a + cover*.52;
+        fragColor = vec4(mix(air,ice,cover*.52/max(alpha,.001)),alpha);
+        return;
+    }
     if (front.x < -64.0) { fragColor = light; return; } // distant lightning or rain shaft
 
     // Cold avenue lighting, warm industrial district to the west. A radial falloff

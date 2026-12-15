@@ -11,6 +11,30 @@ import java.util.ArrayList;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RegionalCloudProfileTest {
+    @Test void weatherTintAndDensityAreConfinedToTheAtmosphere() {
+        var clear = RegionalWeather.CLEAR;
+        var wet = new RegionalWeather.Sample(1,1,1,0,Vec3d.ZERO,null);
+        assertTrue(RegionalCloudProfile.haze(0, clear) > 0);
+        assertTrue(RegionalCloudProfile.haze(0, wet) > RegionalCloudProfile.haze(0, clear));
+        assertEquals(0, RegionalCloudProfile.haze(-120, wet));
+        assertEquals(0, RegionalCloudProfile.haze(1152, wet));
+        var noon = RegionalCloudProfile.ambient(1, clear);
+        assertTrue(noon.y > RegionalCloudProfile.ambient(1, wet).y);
+        assertTrue(noon.z > RegionalCloudProfile.ambient(-1, clear).z);
+        assertTrue(RegionalCloudProfile.ambient(0, clear).x > RegionalCloudProfile.ambient(-1, clear).x);
+    }
+
+    @Test void cirrusFollowsTheSphereAtAllWorldScales() {
+        for (double r : new double[]{32000,64000,128000,256000}) {
+            double h = RegionalWeather.TOP + 84;
+            double ground = RegionalCloudProfile.cap(r,0,h);
+            double orbit = RegionalCloudProfile.cap(r,50000,h);
+            assertEquals(r, (r+h)*Math.cos(ground), 1e-7);
+            assertEquals(r+h, (r+50000)*Math.cos(orbit), 1e-7);
+            assertTrue(ground > 0 && ground < orbit && orbit < Math.PI*.5);
+        }
+    }
+
     @Test void industrialHazeFollowsTheCityAtNightAndFadesAtSunrise() {
         int x = TechCity.CENTER_X, z = TechCity.CENTER_Z, y = TechCity.DECK_Y;
         assertEquals(1, RegionalCloudProfile.glow(-1, x, y, z));

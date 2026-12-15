@@ -25,10 +25,15 @@ public final class RegionalCloudShader {
                 shader -> program = shader));
     }
 
-    public static void draw(VertexBuffer buffer, Vec3d anchor, Matrix4f matrix, Matrix4f projection, double glow) {
+    public static boolean needsEarlyPass(MinecraftClient client) {
+        return DistantHorizonsCompat.coverage(client.world) != DistantHorizonsCompat.Coverage.NONE
+                && DhTerrainCoverage.depth(client) == null && !DhTerrainCoverage.skipped(client.world);
+    }
+
+    public static void draw(VertexBuffer buffer, Vec3d anchor, Matrix4f matrix, Matrix4f projection, double glow, boolean sky) {
         var client = MinecraftClient.getInstance();
         if (program == null) return;
-        boolean dh = DistantHorizonsCompat.coverage(client.world) != DistantHorizonsCompat.Coverage.NONE;
+        boolean dh = !sky && DistantHorizonsCompat.coverage(client.world) != DistantHorizonsCompat.Coverage.NONE;
         var depth = dh ? DhTerrainCoverage.depth(client) : null;
         if (dh && depth == null && !DhTerrainCoverage.skipped(client.world)) return;
         var target = program.getUniform("DhTarget");

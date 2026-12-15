@@ -90,4 +90,46 @@ class CubismEarthMeshTest {
         assertEquals(r+4.5,p[north+1]);
         assertEquals(0,p[north+2]);
     }
+
+    @Test void adaptiveReliefIsWatertightAtAThreeFaceApproach() {
+        var scale=PlanetScale.REALISM;
+        double r=scale.earthRadius(), eye=(r+640)/Math.sqrt(3), c=r/Math.sqrt(3);
+        var view=new CubismRelief.Focus(-eye,eye,eye,640);
+        var mesh=CubismRelief.build(scale,SALT,view);
+        float[] xyz=mesh.positions();
+        // Directed edges must cancel pairwise, even between different depths.
+        var open=new HashSet<Edge>();
+        int faces=0;
+        double smallest=Double.POSITIVE_INFINITY, highest=0;
+        for (int i=0; i<mesh.count(); i+=3) {
+            assertTrue(outward(xyz,3*i,3*i+3,3*i+6));
+            for (int j=0;j<3;j++) {
+                Point a=new Point(xyz,i+j), b=new Point(xyz,i+(j+1)%3);
+                if (!open.remove(new Edge(b,a))) assertTrue(open.add(new Edge(a,b)));
+                double x=a.x, y=a.y, z=a.z;
+                double len=Math.sqrt(x*x+y*y+z*z);
+                double elevation=PlanetCoast.height(scale,x*r/len,scale.earthCenterY()+y*r/len,z*r/len,0,SALT);
+                assertEquals(Math.max(-PlanetCoast.SEA_DEPTH,elevation),len-r,.04);
+                highest=Math.max(highest,len-r);
+                if (Math.abs(x)>.99*r) faces |= x>0 ? 1 : 2;
+                if (Math.abs(y)>.99*r) faces |= y>0 ? 4 : 8;
+                if (Math.abs(z)>.99*r) faces |= z>0 ? 16 : 32;
+                if (Math.abs(x+c)<256 && Math.abs(y-c)<256 && Math.abs(z-c)<256) {
+                    double dx=x-b.x,dy=y-b.y,dz=z-b.z;
+                    smallest=Math.min(smallest,Math.sqrt(dx*dx+dy*dy+dz*dz));
+                }
+            }
+        }
+        assertEquals(63,faces);
+        assertTrue(open.isEmpty());
+        assertTrue(highest>5);
+        assertTrue(smallest<64);
+    }
+
+    @Test void nearbyMotionReusesReliefUntilTheViewpointHasMoved() {
+        var start=new CubismRelief.Focus(0,129000,0,1000);
+        assertTrue(start.covers(new CubismRelief.Focus(50,129000,-30,1000)));
+        assertFalse(start.covers(new CubismRelief.Focus(0,130500,0,2500)));
+        assertFalse(start.covers(new CubismRelief.Focus(129000,0,0,1000)));
+    }
 }

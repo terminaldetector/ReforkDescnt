@@ -33,6 +33,7 @@ public final class PlanetFloorRenderer {
         HorizonVertexBuffer.register();
         VoxyCoverage.register();
         DhTerrainCoverage.register();
+        DhAirPerspective.register();
         com.terminaldetector.drmd.client.cloud.AltitudeCloudRenderer.register();
         WorldRenderEvents.BEFORE_ENTITIES.register(PlanetFloorRenderer::render);
 	}

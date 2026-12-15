@@ -139,6 +139,7 @@ public final class PlanetSurfaceMesh {
                 (x,z) -> observedOnly ? PlanetMap.SEA_LEVEL : Math.max(PlanetMap.SEA_LEVEL, PlanetMap.height(seed,x,z)));
 		double drop = camY - ground;
 		HorizonGrid.Plan plan = HorizonGrid.plan(0, HorizonProjection.MAX_TRUE_RADIUS, drop);
+        if (observedOnly && observations.coast()) plan=HorizonGrid.coast(plan);
 		var rings = new HorizonGrid.Bounds[plan.rings()];
 		int terrainQuads = 0;
 		for (int ring = 0; ring < rings.length; ring++) {
@@ -297,6 +298,12 @@ public final class PlanetSurfaceMesh {
 					double y11 = terrainHeight(x1, z1, bounds, cell, outsidePitch);
 					double y01 = terrainHeight(x0, z1, bounds, cell, outsidePitch);
 					if (observedOnly && !Double.isFinite(y00 + y10 + y11 + y01)) continue;
+                    // Sub-chunk vertices already use the measured 8x8 quadrant.
+                    // Reapplying all four quadrants per face repeats one crater 64 times.
+                    if (cell < SectionKey.BASE_CELL) {
+                        quad(x0,y00,z0, x1,y10,z0, x1,y11,z1, x0,y01,z1, 0xff000000|rgb);
+                        continue;
+                    }
 					long relief = measured == SurfaceSection.NO_HEIGHT ? 0L : observations.relief(x0, z0, level);
                     // A full-cell excavation can lose all micro-relief when a new flat
                     // floor is exposed. Do not flatten it back to the four rim heights.
@@ -483,7 +490,8 @@ public final class PlanetSurfaceMesh {
 			int count = 0;
 			int half = cell / 2;
 			for (int dz = -half; dz <= half; dz += cell) for (int dx = -half; dx <= half; dx += cell) {
-				float height = observations.height(x + dx, z + dz, level);
+				float height = cell < SectionKey.BASE_CELL ? observations.fineHeight(x+dx,z+dz)
+                        : observations.height(x + dx, z + dz, level);
 				if (height == SurfaceSection.NO_HEIGHT) continue;
 				sum += height;
 				count++;

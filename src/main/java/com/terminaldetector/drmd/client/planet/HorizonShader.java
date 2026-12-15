@@ -53,6 +53,10 @@ public final class HorizonShader {
     /** The limb is evaluated only on the Earth geometry, in source coordinates. */
     public static void atmosphere(double eyeY, float skyAngle, boolean continuum) {
         if (program == null) return;
+        var world = net.minecraft.client.MinecraftClient.getInstance().world;
+        var air = com.terminaldetector.drmd.client.sky.RegionalCloudRenderer.ambient(world);
+        float density = com.terminaldetector.drmd.client.sky.RegionalCloudRenderer.haze(world);
+        program.getUniform("WeatherAir").set((float)air.x,(float)air.y,(float)air.z,density);
         float strength = continuum ? HorizonExtent.airglow(eyeY) : 0f;
         double angle = skyAngle * 2 * Math.PI;
         program.getUniform("EarthLimb").set(strength, (float) -Math.sin(angle), (float) Math.cos(angle));

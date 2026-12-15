@@ -60,6 +60,7 @@ public class Ps1SkyBackgroundMixin {
             LunarCelestialRenderer.draw(view, projection, delta, camera, exposure);
             BeltCatalogueRenderer.draw(view, projection, delta, camera, exposure);
         }
+        com.terminaldetector.drmd.client.sky.RegionalCloudRenderer.sky(view, projection, delta, camera, foggy);
     }
 
     @ModifyExpressionValue(method = "renderSky", require = 0,

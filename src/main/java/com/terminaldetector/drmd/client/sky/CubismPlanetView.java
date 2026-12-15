@@ -38,12 +38,18 @@ final class CubismPlanetView {
     private static final VertexBuffer[] faces = new VertexBuffer[6];
     private static int uploaded;
     private static boolean failed;
+    private static FutureTask<CubismRelief> refining;
+    private static VertexBuffer relief;
+    private static CubismRelief.Focus focus;
+    private static long nextRefinement;
+    private static boolean announced;
 
     private CubismPlanetView() {}
 
     static void register() {
         CubismRingView.register();
         CubismStationView.register();
+        MeridianView.register();
         CoreShaderRegistrationCallback.EVENT.register(ctx -> ctx.register(
                 Identifier.of("drmd", "cubism_planet"), VertexFormats.POSITION_COLOR, shader -> program = shader));
     }
@@ -53,6 +59,13 @@ final class CubismPlanetView {
         SURVEY.release();
         if (pending != null) pending.cancel(true);
         pending = null;
+        if (refining != null) refining.cancel(true);
+        refining = null;
+        if (relief != null) relief.close();
+        relief = null;
+        focus = null;
+        nextRefinement = 0;
+        announced = false;
         uploading = null;
         scale = null;
         failed = false;
@@ -82,26 +95,47 @@ final class CubismPlanetView {
         if (failed || key.isEmpty()) return;
         double altitude = -current.depth(eye.x, eye.y, eye.z);
         if (!(altitude > 96)) return;
-        if (scale == null) {
-            scale = current;
-            long snapshot = salt = key.getAsLong();
+        scale = current;
+        long snapshot = salt = key.getAsLong();
+        boolean approach = altitude < current.earthRadius()*.30;
+        if (approach) {
+            var target = new CubismRelief.Focus(eye.x, eye.y-current.earthCenterY(), eye.z, altitude);
+            if (refining == null && (focus == null ||
+                    (System.nanoTime()-nextRefinement >= 0 && !focus.covers(target)))) {
+                refining = new FutureTask<>(() -> CubismRelief.build(current,snapshot,target));
+                Thread.ofPlatform().name("drmd-cubism-relief").priority(Thread.MIN_PRIORITY).daemon().start(refining);
+            }
+        } else if (uploaded == 0 && pending == null && uploading == null) {
             pending = new FutureTask<>(() -> CubismEarthMesh.build(current, snapshot));
             Thread.ofPlatform().name("drmd-cubism-earth").priority(Thread.MIN_PRIORITY).daemon().start(pending);
         }
-        if (pending != null && !pending.isDone()) return;
+        if (relief == null && uploaded == 0 && uploading == null &&
+                (pending == null || !pending.isDone()) && (refining == null || !refining.isDone())) return;
         try (var state = new OffscreenGlState()) {
-            if (pending != null) {
+            if (pending != null && pending.isDone()) {
                 if (pending.state() == java.util.concurrent.Future.State.FAILED)
                     throw new IllegalStateException("Planet map failed", pending.exceptionNow());
                 uploading = pending.resultNow();
                 pending = null;
             }
-            // Stage one face per frame. Do not expose a partial planet.
             if (uploading != null) {
                 uploadFace();
-                if (uploaded < faces.length) return;
-                uploading = null;
+                if (uploaded == faces.length) uploading = null;
+            }
+            if (refining != null && refining.isDone()) {
+                if (refining.state() == java.util.concurrent.Future.State.FAILED)
+                    throw new IllegalStateException("Earth relief failed",refining.exceptionNow());
+                uploadRelief(refining.resultNow());
+                refining = null;
+                nextRefinement = System.nanoTime() + 750_000_000L;
+            }
+            // Replace the entire surface at once, never draw a second layer
+            // through a patch boundary. A pending update leaves the old globe intact.
+            boolean detailed = relief != null && (approach || uploaded < faces.length);
+            if (!detailed && uploaded < faces.length) return;
+            if (!announced) {
                 DescentMod.LOGGER.info("Cubism Earth ready for {} (six faces, radius {})", scale.id(), scale.earthRadius());
+                announced = true;
             }
             float alpha = exposure * (float)LunarCelestialRenderer.smoothstep(96, 480, altitude);
             if (!(alpha > 0)) return;
@@ -118,11 +152,15 @@ final class CubismPlanetView {
             GlStateManager._activeTexture(GL13.GL_TEXTURE0);
             state.plainSampler(0);
             program.addSampler("EarthSurvey", SURVEY.update(PlanetClientState.INSTANCE.survey()));
-            program.initializeUniforms(VertexFormat.DrawMode.QUADS, view, projection,
+            program.initializeUniforms(detailed ? VertexFormat.DrawMode.TRIANGLES : VertexFormat.DrawMode.QUADS,
+                    view, projection,
                     net.minecraft.client.MinecraftClient.getInstance().getWindow());
             program.bind();
             try {
-                for (var face : faces) {
+                if (detailed) {
+                    relief.bind();
+                    relief.draw();
+                } else for (var face : faces) {
                     face.bind();
                     face.draw();
                 }
@@ -136,6 +174,20 @@ final class CubismPlanetView {
             DiagProblems.record("sky", "Cubism Earth unavailable: " + ex);
             DescentMod.LOGGER.warn("Cubism Earth overview unavailable", ex);
         }
+    }
+
+    private static void uploadRelief(CubismRelief surface) {
+        if (relief == null) relief = new VertexBuffer(VertexBuffer.Usage.STATIC);
+        int[] rgb = surface.colours();
+        float[] xyz = surface.positions();
+        var data = Tessellator.getInstance().begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
+        for (int i=0; i<surface.count(); i++) {
+            int j=3*i;
+            data.vertex(xyz[j],xyz[j+1],xyz[j+2]).color(0xff000000 | rgb[i]);
+        }
+        relief.bind();
+        relief.upload(data.end());
+        focus = surface.focus;
     }
 
     private static void uploadFace() {

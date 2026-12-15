@@ -72,12 +72,51 @@ final class MeshSurfaceReader {
         return sections[slot];
     }
 
+    boolean coast() { return relief != null && relief.canRefine(); }
+
+    // The row walk visits each corner from four tiles. Share noise and projection
+    // between these visits, not measurements, which always win on the next build.
+    private long[] pairs;
+    private float[] elevations;
+    private float[] projected;
+    private int sample(int x,int z) {
+        if (pairs == null) {
+            pairs=new long[4096];
+            elevations=new float[pairs.length];
+            projected=new float[pairs.length];
+            Arrays.fill(elevations,Float.NaN);
+        }
+        long key=((long)x<<32) | (z&0xffffffffL);
+        int slot=(int)((key*0x9e3779b97f4a7c15L)>>>52);
+        if (pairs[slot]!=key || Float.isNaN(elevations[slot])) {
+            pairs[slot]=key;
+            elevations[slot]=relief.coastElevation(x,z);
+            projected[slot]=relief.surfaceY(x,z,elevations[slot]);
+        }
+        return slot;
+    }
+
+    float fineHeight(int x,int z) {
+        SurfaceSection s=surveyed(x,z,0);
+        if (s==null) return terrain(x,z);
+        int a=SectionKey.cellInSection(x,0), b=SectionKey.cellInSection(z,0);
+        int quadrant=((x&8)>>3) | ((z&8)>>2);
+        return s.surfaceY(a,b) - com.terminaldetector.drmd.world.store.SurfaceRelief.units(
+                s.relief(a,b),quadrant)/256f;
+    }
+
+    private float terrain(int x,int z) {
+        int slot=sample(x,z);
+        return projected[slot];
+    }
+
     float height(double worldX, double worldZ, int level) {
         int x = (int) Math.floor(worldX), z = (int) Math.floor(worldZ);
         SurfaceSection section = section(x, z, level);
         float h = section == null ? SurfaceSection.NO_HEIGHT
                 : section.reliefY(SectionKey.cellInSection(x, level), SectionKey.cellInSection(z, level));
         if (h != SurfaceSection.NO_HEIGHT || relief == null) return h;
+        if (coast()) return terrain(x,z);
         short estimate = relief.height(x, z);
         return relief.flat() || relief.spherical() || estimate == SurfaceSection.NO_HEIGHT ? estimate : (short) Math.max(PlanetMap.SEA_LEVEL, estimate);
     }
@@ -141,7 +180,11 @@ final class MeshSurfaceReader {
         if (section != null && section.known(col, row)) return section.colour(col, row);
         if (relief == null) return 0;
         if (relief.flat()) return relief.flatColour();
-        short h = relief.elevation(x, z);
+        float h;
+        if (coast()) {
+            int slot=sample(x,z);
+            h=elevations[slot];
+        } else h=relief.elevation(x, z);
         if (h == SurfaceSection.NO_HEIGHT) return 0;
         if (relief.spherical()) {
             int colour = h < -12 ? 0x123e68 : h < -1 ? 0x24638a

@@ -31,9 +31,12 @@ public record StormFront(long id, Vec3d centre, Vec3d heading, Vec3d across,
         return t * t * (3 - 2 * t);
     }
 
+    static double season(long tick) {
+        return Math.sin(Math.floorMod(tick,YEAR) * (2*Math.PI/YEAR));
+    }
+
     public static double moistureAt(double latitudeSin,long tick) {
-        double migration = .12 * Math.sin(Math.floorMod(tick,YEAR) * (2*Math.PI/YEAR));
-        double latitude = Math.abs(latitudeSin - migration);
+        double latitude = Math.abs(latitudeSin - .12 * season(tick));
         double aridity = (latitude - .45) * 6;
         return 1 - .7 * Math.exp(-aridity*aridity);
     }
@@ -74,6 +77,55 @@ public record StormFront(long id, Vec3d centre, Vec3d heading, Vec3d across,
         double intensity = peak(id, electrical);
         return new StormFront(id, centre, heading, side, length, width, power * intensity, moisture, electrical, phase);
     }
+
+    /** A second, staggered lattice carries slower stratiform banks. Even at
+     * the seam of the two lattices the furthest offset in cell units is
+     * .5 + .52 (shell) + .24 (travel) + 1.16*sqrt(1.01) < 2.5.
+     * A two-cell neighbourhood therefore never drops a contributing bank. */
+    static StormFront bank(long seed,long tick,double radius,int ix,int iy,int iz) {
+        double x=(ix+.5)*STEP, y=(iy+.5)*STEP, z=(iz+.5)*STEP;
+        double r2=x*x+y*y+z*z, inner=radius-STEP*.52, outer=radius+STEP*.52;
+        if(r2<inner*inner||r2>outer*outer)return null;
+        long cell=mix(seed^0x650d6cb637b1a2b9L^ix*0x9e3779b97f4a7c15L
+                ^iy*0xc2b2ae3d27d4eb4fL^iz*0x165667b19e3779f9L);
+        int cycle=PERIOD*2;
+        long time=tick+Math.floorMod(cell,cycle);
+        double t=Math.floorMod(time,cycle)/(.83*cycle);
+        if(t>=1)return null;
+        double lift=PlanetCirculation.lift(seed,tick,x,y,z);
+        double power=lift*smooth(0,.24,t)*(1-smooth(.66,1,t));
+        if(power<=0)return null;
+        long id=mix(cell+Math.floorDiv(time,cycle));
+        var up=new Vec3d(x,y,z).multiply(1/Math.sqrt(r2));
+        // Follow the prevailing flow at formation. Re-evaluating the bearing
+        // during the life of a bank would spin the whole cloud in place.
+        long birth=tick-Math.floorMod(time,cycle);
+        var flow=PlanetCirculation.wind(seed,birth,up);
+        if(flow.lengthSquared()<1e-8)return null;
+        var tangent=flow.normalize();
+        var side=up.crossProduct(tangent);
+        double angle=(t-.5)*(.48*STEP/radius);
+        double sin=Math.sin(angle),cos=Math.cos(angle);
+        var centre=up.multiply(radius*cos).add(tangent.multiply(radius*sin));
+        var heading=tangent.multiply(cos).subtract(up.multiply(sin));
+        double length=STEP*(.94+((id>>>8)&255)*.00085);
+        double width=STEP*(.54+((id>>>16)&255)*.00095);
+        double moisture=moistureAt(centre.y/radius,tick);
+        var phase=t<.24?Phase.FORMING:t<.66?Phase.MATURE:Phase.DISSIPATING;
+        return new StormFront(id,centre,heading,side,length,width,
+                power*peak(id,false),moisture,false,phase);
+    }
+
+    /** Convective ellipses never exceed .728 cells, sheets start at .94. */
+    public boolean stratiform(){return length>STEP*.84;}
+
+    /** Optical cover extends beyond the rain shaft. Thin cloud produces no
+     * precipitation and the core retains the local climate's moisture. */
+    double precipitation(double cover){
+        return cover*moisture*smooth(.12,.55,cover)*(stratiform()?.66:1);
+    }
+    public double precipitation(){return precipitation(strength);}
+    public double precipitationAt(Vec3d surface){return precipitation(intensityAt(surface));}
 
     private static double peak(long id, boolean electrical) {
         return electrical ? 1 : .46 + ((id >>> 24) & 255) * .0015;

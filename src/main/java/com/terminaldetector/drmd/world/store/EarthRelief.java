@@ -120,6 +120,23 @@ public final class EarthRelief {
         return (x - coordinate(i)) / (double) (coordinate(i + 1) - coordinate(i));
     }
 
+    /** Only a verified server salt can refine unsurveyed terrain. Older packets keep
+     * their original height grid. This is a drawing estimate, never collision data. */
+    public boolean canRefine() { return scale != null && salt.isPresent(); }
+
+    public float coastElevation(int x, int z) {
+        if (!canRefine() || x < -RADIUS || x > RADIUS || z < -RADIUS || z > RADIUS)
+            return elevation(x,z);
+        return (float) PlanetCoast.height(scale,x,project(x,z,0),z,0,salt.getAsLong());
+    }
+
+    public float surfaceY(int x, int z, float elevation) {
+        if (scale == null || elevation == SurfaceSection.NO_HEIGHT) return elevation;
+        // Local relief follows the block lattice. Preserve the continuous sea radius
+        // and do not quantise the planet curvature itself into concentric steps.
+        return (float)project(x,z,Math.max(-1,Math.floor(elevation)));
+    }
+
     public short height(int x, int z) {
         short h = elevation(x,z);
         if (scale == null || h == SurfaceSection.NO_HEIGHT) return h;

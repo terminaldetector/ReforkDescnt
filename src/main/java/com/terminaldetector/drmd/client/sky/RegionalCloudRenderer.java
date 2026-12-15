@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.client.sky;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.config.DescentConfig;
+import com.terminaldetector.drmd.client.compat.OptiFineBridge;
 import com.terminaldetector.drmd.client.cloud.RegionalCloudProfile;
 import com.terminaldetector.drmd.client.cloud.RegionalCloudShader;
 import com.terminaldetector.drmd.world.level.TechCity;
@@ -12,6 +13,7 @@ import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvent
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderContext;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import com.terminaldetector.drmd.world.atmosphere.RegionalWeather;
+import com.terminaldetector.drmd.world.atmosphere.PlanetCirculation;
 import com.terminaldetector.drmd.world.atmosphere.StormFront;
 import com.terminaldetector.drmd.world.level.PlanetScale;
 import net.minecraft.client.MinecraftClient;
@@ -22,6 +24,7 @@ import net.minecraft.client.world.ClientWorld;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.World;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 
@@ -39,11 +42,25 @@ public final class RegionalCloudRenderer {
     private static long built = Long.MIN_VALUE;
     private static long sampled = Long.MIN_VALUE;
     private static ClientWorld source;
+    private static Vec3d ambient = Vec3d.ZERO;
+    private static float haze, snow;
+    private static boolean early, painted;
+
+    public static float haze(World world) {
+        return world == source && !OffscreenWorldView.busy() ? haze : 0;
+    }
+
+    public static Vec3d ambient(World world) {
+        return world == source && !OffscreenWorldView.busy() ? ambient : Vec3d.ZERO;
+    }
 
     private RegionalCloudRenderer() {}
 
     public static void register() {
         RegionalCloudShader.register();
+        WorldRenderEvents.START.register(ctx -> {
+            if (!OffscreenWorldView.busy()) painted = false;
+        });
         ClientTickEvents.END_CLIENT_TICK.register(RegionalCloudRenderer::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> release());
         WorldRenderEvents.AFTER_ENTITIES.register(RegionalCloudRenderer::draw);
@@ -59,6 +76,10 @@ public final class RegionalCloudRenderer {
         local = RegionalWeather.CLEAR;
         built = sampled = Long.MIN_VALUE;
         source = null;
+        haze = snow = 0;
+        ambient = Vec3d.ZERO;
+        painted = false;
+        early = true;
     }
 
     public static boolean active(ClientWorld world) {
@@ -75,6 +96,8 @@ public final class RegionalCloudRenderer {
         if (world != source) release();
         if (client.player == null || !active(world) || DescentClientState.lostEarth() || DescentClientState.isVoidEnding()) {
             local = RegionalWeather.CLEAR;
+            haze = snow = 0;
+            ambient = Vec3d.ZERO;
             return;
         }
         source = world;
@@ -83,12 +106,19 @@ public final class RegionalCloudRenderer {
         sampled = tick;
         var eye = client.gameRenderer.getCamera().getPos();
         local = RegionalWeather.sample(world, eye);
+        var scale = PlanetScale.of(world);
+        var relative = eye.subtract(0, scale.earthCenterY(), 0);
+        var up = relative.normalize();
+        double angle = world.getSkyAngle(0)*Math.PI*2;
+        haze = RegionalCloudProfile.haze(relative.length() - scale.earthRadius(), local);
+        ambient = RegionalCloudProfile.ambient(up.y*Math.cos(angle)-up.x*Math.sin(angle), local);
+        snow = RegionalWeather.snowFraction(relative, scale.earthRadius(), tick);
         // Vanilla's global values would otherwise make the Moon darken in an Earth shower.
         world.setRainGradient(local.rain());
         world.setThunderGradient(local.thunder());
-        if (local.rain() > .05f && tick % 9 == 0) {
+        if (local.rain() * (1 - snow) > .05f && tick % 9 == 0) {
             world.playSound(eye.x, eye.y, eye.z, SoundEvents.WEATHER_RAIN, SoundCategory.WEATHER,
-                    .18f * local.rain(), .86f, false);
+                    .18f * local.rain() * (1 - snow), .86f, false);
         }
         if (local.thunder() > .16f && local.front().pulseAge(tick) == 9) {
             world.playSound(eye.x, eye.y, eye.z, SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER,
@@ -96,45 +126,67 @@ public final class RegionalCloudRenderer {
         }
     }
 
+    /** Draw behind DH on drivers lacking a verifiable depth texture, never over its terrain. */
+    public static void sky(Matrix4f view, Matrix4f projection, float delta, Camera camera, boolean foggy) {
+        var client = MinecraftClient.getInstance();
+        if (!early || painted || OptiFineBridge.shadowPass() || !active(client.world) || client.world != source
+                || Ps1SkyBackground.protectedView(camera, foggy)
+                || DescentClientState.lostEarth() || DescentClientState.isVoidEnding()
+                || !com.terminaldetector.drmd.world.compat.DistantHorizonsCompat.isPresent()) return;
+        render(client.world, camera.getPos(), view, projection, delta, true);
+        painted = true;
+    }
+
     private static void draw(WorldRenderContext ctx) {
         var world = ctx.world();
         if (!active(world) || source != world || DescentClientState.lostEarth() || DescentClientState.isVoidEnding()
                 || Ps1SkyBackground.protectedView(ctx.camera(), false)) return;
-        var scale = PlanetScale.of(world);
+        early = RegionalCloudShader.needsEarlyPass(MinecraftClient.getInstance());
         var eye = ctx.camera().getPos();
+        float delta = ctx.tickCounter().getTickDelta(false);
+        if (!painted && !early) render(world, eye, ctx.positionMatrix(), ctx.projectionMatrix(), delta, false);
+        if (local.rain() > .05f) {
+            try (var state = new LunarCelestialRenderer.DrawState()) {
+                setup();
+                rain(ctx, eye.subtract(0, PlanetScale.of(world).earthCenterY(), 0).normalize(), world.getTime(), delta);
+            }
+        }
+    }
+
+    private static void setup() {
+        RenderSystem.enableDepthTest();
+        RenderSystem.depthFunc(GL11.GL_LEQUAL);
+        RenderSystem.depthMask(false);
+        RenderSystem.disableCull();
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.setShaderColor(1,1,1,1);
+    }
+
+    private static void render(ClientWorld world, Vec3d eye, Matrix4f view, Matrix4f projection, float delta, boolean sky) {
+        var scale = PlanetScale.of(world);
         var relative = eye.subtract(0, scale.earthCenterY(), 0);
         double altitude = relative.length() - scale.earthRadius();
         if (altitude < -96) return;
         boolean show = DescentConfig.cloudPolicy.enabled()
                 && MinecraftClient.getInstance().options.getCloudRenderModeValue() != CloudRenderMode.OFF;
-        double sun = Math.cos(world.getSkyAngle(ctx.tickCounter().getTickDelta(false)) * Math.PI * 2);
+        double sun = Math.cos(world.getSkyAngle(delta) * Math.PI * 2);
         double glow = RegionalCloudProfile.glow(sun, eye.x, eye.y, eye.z);
-        if (!show && glow <= 0 && local.rain() <= .05f) return;
+        if (!show && glow <= 0) return;
         long tick = world.getTime();
         try (var state = new LunarCelestialRenderer.DrawState()) {
-            RenderSystem.enableDepthTest();
-            RenderSystem.depthFunc(GL11.GL_LEQUAL);
-            RenderSystem.depthMask(false);
-            RenderSystem.disableCull();
-            RenderSystem.enableBlend();
-            RenderSystem.defaultBlendFunc();
-            RenderSystem.setShaderColor(1,1,1,1);
-            if (show || glow > 0) {
-                if (anchor == null || builtClouds != show || builtGlow != (glow > 0) || tick < built || tick - built >= (altitude > 1500 ? 6 : 2)
-                        || eye.squaredDistanceTo(anchor) > 128 * 128) {
-                    builtClouds = show;
-                    builtGlow = glow > 0;
-                    build(world, scale, tick, eye, relative, altitude);
-                }
-                if (clouds != null) {
-                    var d = anchor.subtract(eye);
-                    RegionalCloudShader.draw(clouds, anchor,
-                            new Matrix4f(ctx.positionMatrix()).translate((float)d.x,(float)d.y,(float)d.z),
-                            ctx.projectionMatrix(), glow);
-                }
+            setup();
+            if (anchor == null || builtClouds != show || builtGlow != (glow > 0) || tick < built || tick - built >= (altitude > 1500 ? 6 : 2)
+                    || eye.squaredDistanceTo(anchor) > 128 * 128) {
+                builtClouds = show;
+                builtGlow = glow > 0;
+                build(world, scale, tick, eye, relative, altitude);
             }
-            if (local.rain() > .05f && altitude < RegionalWeather.TOP) {
-                rain(ctx, relative.normalize(), tick, ctx.tickCounter().getTickDelta(false));
+            if (clouds != null) {
+                var d = anchor.subtract(eye);
+                RegionalCloudShader.draw(clouds, anchor,
+                        new Matrix4f(view).translate((float)d.x,(float)d.y,(float)d.z),
+                        projection, glow, sky);
             }
         }
     }
@@ -147,25 +199,29 @@ public final class RegionalCloudRenderer {
         // Limit CPU work at orbit, and cull cells behind the horizon before tessellation.
         double horizon = Math.sqrt(Math.max(0, altitude * (2*radius + altitude)))
                 + Math.sqrt(RegionalWeather.TOP * (2.0*radius + RegionalWeather.TOP));
-        double range = Math.min(40_000, horizon + 3100);
+        double range = Math.min(40_000, horizon + 4900);
         if (builtClouds) RegionalWeather.visibleFronts(VISIBLE, RegionalWeather.seed(world), tick, radius, surface, range);
         else VISIBLE.clear();
         VISIBLE.sort(Comparator.comparingDouble((StormFront s) -> s.centre().squaredDistanceTo(relative)).reversed());
         var out = Tessellator.getInstance().begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_TEXTURE_COLOR);
-        double daylight = .17 + .83 * Math.max(0, Math.cos(world.getSkyAngle(0) * Math.PI * 2));
         boolean fancy = MinecraftClient.getInstance().options.getCloudRenderModeValue() == CloudRenderMode.FANCY;
+        double angleSun = world.getSkyAngle(0) * Math.PI * 2;
+        var sun = new Vec3d(-Math.sin(angleSun), Math.cos(angleSun), 0);
+        if (builtClouds) veil(out, relative, radius, altitude, sun, tick, fancy, RegionalWeather.seed(world));
         for (var front : VISIBLE) {
+            double incidence = front.centre().dotProduct(sun) / radius;
+            double daylight = .14 + .86 * RegionalCloudProfile.ramp(-.16,.58,incidence);
             double distance = front.centre().distanceTo(surface);
-            double fade = Math.clamp((range-distance)/3100,0,1);
+            double fade = Math.clamp((range-distance)/4900,0,1);
             double strength = front.strength()*fade;
             if (strength < .015) continue;
             double flash = front.flash(tick);
             if (distance < 11500 && strength > .22) {
-                shower(out, front, relative, radius, strength, distance, daylight, flash, tick);
+                shower(out, front, relative, radius, fade, distance, daylight, flash, tick);
             }
-            volume(out, front, relative, radius, 0, 0, 1, strength, daylight, flash, distance < 7000 ? 24 : 10);
+            volume(out, front, relative, radius, 0, 0, 1, strength, daylight, sun, flash, distance < 7000 ? 24 : 10);
             double reach = Math.min(9000, DescentConfig.cloudPolicy.range() * 2);
-            if (!fancy || distance >= reach || altitude > 12000) continue;
+            if (front.stratiform() || !fancy || distance >= reach || altitude > 12000) continue;
             double detail = (1 - RegionalCloudProfile.ramp(reach * .60, reach, distance))
                     * (1 - RegionalCloudProfile.ramp(5000, 12000, altitude));
             // Stable detail travels with the front. No camera-based randomisation.
@@ -173,7 +229,7 @@ public final class RegionalCloudRenderer {
                 double angle = i*2.399963 + (front.id() & 255);
                 double f = .28 + .093*i;
                 volume(out, front, relative, radius, f*Math.cos(angle), f*Math.sin(angle),
-                        .29 + .08*Math.sin(angle), .68*strength*detail, daylight, flash, 9);
+                        .29 + .08*Math.sin(angle), .68*strength*detail, daylight, sun, flash, 9);
             }
         }
         if (builtGlow) cityHaze(out, eye);
@@ -188,17 +244,79 @@ public final class RegionalCloudRenderer {
         clouds.upload(mesh);
     }
 
+    private record Air(Vec3d at, double u, double v, double light, double dusk, double cloud, double haze) {}
+
+    /** One adaptive spherical cap. Positions are radial, drift and cloud streets live in
+     * planet coordinates, so neither camera rotation nor changing view distance spins the sky. */
+    private static void veil(BufferBuilder out, Vec3d eye, int radius, double altitude, Vec3d sun,
+                             long tick, boolean fancy, long seed) {
+        double height = RegionalWeather.TOP + 84;
+        double clearance = Math.abs(height - altitude);
+        double blend = RegionalCloudProfile.ramp(4, 78, clearance);
+        if (blend <= 0) return;
+        double cap = RegionalCloudProfile.cap(radius, altitude, height);
+        var up = eye.normalize();
+        var east = (Math.abs(up.y) > .92 ? new Vec3d(0,0,1) : new Vec3d(0,1,0)).crossProduct(up).normalize();
+        var north = up.crossProduct(east);
+        int sides = fancy ? 40 : 24;
+        int rows = fancy ? 15 : 10;
+        Air[] last = new Air[sides], row = new Air[sides];
+        double drift = Math.floorMod(tick, 2400000L) * (Math.PI * 2 / 2400000);
+        double phase = drift + (seed & 8191) * .000767;
+        double c = Math.cos(phase), s = Math.sin(phase);
+        double orbital = RegionalCloudProfile.ramp(1900, 21000, altitude);
+        for (int j=0; j<=rows; j++) {
+            double t = (double)j/rows;
+            double angle = cap * (orbital*t + (1-orbital)*t*t*t);
+            double a = Math.sin(angle), b = Math.cos(angle);
+            for (int i=0; i<sides; i++) {
+                double arc = i * (Math.PI*2/sides);
+                var n = up.multiply(b).add(east.multiply(a*Math.cos(arc))).add(north.multiply(a*Math.sin(arc)));
+                double x = n.x*c + n.z*s, y = n.y, z = n.z*c - n.x*s;
+                double sunDot = n.dotProduct(sun);
+                double day = RegionalCloudProfile.ramp(-.13,.42,sunDot);
+                double dusk = 1 - RegionalCloudProfile.ramp(.01,.24,Math.abs(sunDot));
+                double band = Math.sin(31*z + 15*y + 3*Math.sin(x*8 + y*6));
+                double wave = Math.cos(47*x + 26*y + band*2);
+                double humidity = StormFront.moistureAt(y, tick);
+                double lift = PlanetCirculation.lift(seed,tick,n.x*radius,n.y*radius,n.z*radius);
+                double coverage = (.38 + .18*band + .12*wave + .30*lift)*(.53 + .47*humidity);
+                var at = n.multiply(radius + height + 35*coverage).subtract(eye);
+                double grazing = 1 - Math.min(1, Math.abs(n.dotProduct(at))/Math.max(1,at.length()));
+                double taper = blend * (1 - RegionalCloudProfile.ramp(.91,1,t));
+                double scatter = (.018 + .37*grazing*grazing + haze*.09) * taper;
+                double span = radius / 360.;
+                row[i] = new Air(at, (x + .39*y + .12*z)*span, (z - .62*y)*span,
+                        day, dusk, coverage*taper, scatter);
+            }
+            if (j > 0) for (int i=0; i<sides; i++) {
+                int next = (i + 1) % sides;
+                if (j > 1) { air(out,last[i]); air(out,last[next]); air(out,row[i]); }
+                air(out,row[i]); air(out,last[next]); air(out,row[next]);
+            }
+            Air[] swap = row; row = last; last = swap;
+        }
+    }
+
+    private static void air(BufferBuilder out, Air a) {
+        out.vertex((float)a.at.x, (float)a.at.y, (float)a.at.z)
+                .texture((float)(-4096+a.u), (float)a.v)
+                .color((float)a.light, (float)a.dusk, (float)a.cloud, (float)a.haze);
+    }
+
     private static void volume(BufferBuilder out, StormFront front, Vec3d eye, int radius,
                                double along, double across, double width, double intensity,
-                               double day, double flash, int steps) {
+                               double day, Vec3d sun, double flash, int steps) {
         var centre = front.centre().add(front.heading().multiply(front.length()*along))
                 .add(front.across().multiply(front.width()*across));
-        double base = RegionalWeather.BASE + 28*across;
-        double top = RegionalCloudProfile.top(front) + 36*along;
+        double base = RegionalWeather.BASE + 28*across + (front.stratiform() ? 94 : 0);
+        double top = RegionalCloudProfile.top(front) + 36*along + (front.stratiform() ? 88 : 0);
         var lower = centre.normalize().multiply(radius + base).subtract(eye);
         var upper = centre.subtract(front.heading().multiply(front.length() * width * RegionalCloudProfile.tail(front)))
                 .normalize().multiply(radius + top).subtract(eye);
-        double brightness = day * (front.electrical() ? .57 : .78);
+        // Light the rounded lobes by their outward normals, including at the terminator.
+        double facing = front.heading().dotProduct(sun)*along + front.across().dotProduct(sun)*across;
+        double brightness = day * (1 + .38*facing) * (front.electrical() ? .69 : .93) * (1 - .19 * front.precipitation());
         boolean above = upper.lengthSquared() < lower.lengthSquared();
         var near = above ? upper : lower;
         var far = above ? lower : upper;
@@ -223,7 +341,7 @@ public final class RegionalCloudRenderer {
         double u = tangent.dotProduct(front.heading()) / 154, v = tangent.dotProduct(front.across()) / 97;
         out.vertex((float)p.x, (float)p.y, (float)p.z)
                 .texture((float)(64 + (front.id() & 31) + u), (float)v)
-                .color((float)day, (float)underside, (float)flash, (float)alpha);
+                .color((float)Math.min(1,day), (float)underside, (float)flash, (float)alpha);
     }
 
     /** Glow stays in the air over the roofs even between storm systems. */
@@ -247,16 +365,16 @@ public final class RegionalCloudRenderer {
 
     /** Wind-sheared curtains mark the wet core from the side. Reuse the front's
      * actual electrical pulse, so a visible flash and distant thunder share a clock. */
-    private static void shower(BufferBuilder out, StormFront f, Vec3d eye, int radius, double strength,
+    private static void shower(BufferBuilder out, StormFront f, Vec3d eye, int radius, double fade,
                                double distance, double daylight, double flash, long tick) {
         var up = f.centre().normalize();
-        double opacity = strength * f.moisture() * (1 - RegionalCloudProfile.ramp(6500,11500,distance));
-        double glow = Math.min(1, daylight*.56 + flash*.38);
+        double opacity = fade * f.precipitation() * (1 - RegionalCloudProfile.ramp(6500,11500,distance));
+        double glow = Math.min(1, daylight*(.56 + .36 * RegionalWeather.snowFraction(f.centre(),radius,tick)) + flash*.38);
         for (int i = -4; i <= 4; i++) {
             var centre = f.centre().add(f.across().multiply(f.width() * i * .16));
-            var top = centre.normalize().multiply(radius + RegionalWeather.BASE + 38).subtract(eye);
+            var top = centre.normalize().multiply(radius + RegionalWeather.BASE + 38 + (f.stratiform()?94:0)).subtract(eye);
             var wind = f.heading().multiply(f.electrical() ? 72 : 38);
-            var base = top.add(wind).subtract(up.multiply(195));
+            var base = top.add(wind).subtract(up.multiply(f.stratiform()?289:195));
             var span = f.across().multiply(f.width() * .16);
             double a = opacity * (.27 - .04 * Math.abs(i));
             sheet(out, top, top.subtract(span), base, glow, a);
@@ -308,20 +426,23 @@ public final class RegionalCloudRenderer {
     private static void rain(WorldRenderContext ctx, Vec3d up, long tick, float partial) {
         Vec3d x = (Math.abs(up.y) < .9 ? new Vec3d(0,1,0) : new Vec3d(0,0,1)).crossProduct(up).normalize();
         Vec3d z = up.crossProduct(x);
-        var fall = local.wind().multiply(.026).subtract(up.multiply(.94));
+        var fall = local.wind().multiply(.026 - snow*.018).subtract(up.multiply(.94 - .83*snow));
         var eye = ctx.camera().getPos();
         double ax = x.dotProduct(eye), az = z.dotProduct(eye);
         double time = (tick % 20 + partial) * .8 + up.dotProduct(eye);
+        double flakes = (tick % 80 + partial) * .2 + up.dotProduct(eye);
         var out = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
         int count = (int)(112 * local.rain());
-        var width = x.multiply(.022);
+        var width = x.multiply(.022 + snow*.067);
         for (int i=0; i<count; i++) {
             double dx = wrap(i * 3.83 - ax), dz = wrap(i * 7.79 - az);
-            double y = wrap(i * 5.29 - time);
+            boolean ice = ((i * 37) % 113) < snow * 113;
+            if (ice) dx = wrap(dx + .4*Math.sin(i+flakes*.392699));
+            double y = wrap(i * 5.29 - (ice ? flakes : time));
             var top = x.multiply(dx).add(z.multiply(dz)).add(up.multiply(y));
             var bottom = top.add(fall);
-            vertex(out, top, .9, .05);
-            vertex(out, top.add(width), .9, .05);
+            vertex(out, top, .9, ice ? .67 : .05);
+            vertex(out, top.add(width), .9, ice ? .67 : .05);
             vertex(out, bottom.add(width), .9, .48);
             vertex(out, bottom, .9, .48);
         }
