@@ -30,7 +30,8 @@ public final class RegionalCloudShader {
                 && DhTerrainCoverage.depth(client) == null && !DhTerrainCoverage.skipped(client.world);
     }
 
-    public static void draw(VertexBuffer buffer, Vec3d anchor, Matrix4f matrix, Matrix4f projection, double glow, boolean sky) {
+    public static void draw(VertexBuffer buffer, Vec3d anchor, Vec3d eye, int earthCentre,
+                            Matrix4f matrix, Matrix4f projection, double glow, boolean sky) {
         var client = MinecraftClient.getInstance();
         if (program == null) return;
         boolean dh = !sky && DistantHorizonsCompat.coverage(client.world) != DistantHorizonsCompat.Coverage.NONE;
@@ -38,7 +39,11 @@ public final class RegionalCloudShader {
         if (dh && depth == null && !DhTerrainCoverage.skipped(client.world)) return;
         var target = program.getUniform("DhTarget");
         var city = program.getUniform("City");
-        if (target == null || city == null) return;
+        var offset = program.getUniform("EyeOffset");
+        var anchorUp = program.getUniform("PlanetAnchor");
+        if (target == null || city == null || offset == null || anchorUp == null) return;
+        offset.set((float)(eye.x-anchor.x), (float)(eye.y-anchor.y), (float)(eye.z-anchor.z));
+        anchorUp.set((float)anchor.x, (float)(anchor.y-earthCentre), (float)anchor.z);
         city.set((float)(anchor.x - TechCity.CENTER_X), (float)(anchor.y - TechCity.DECK_Y),
                 (float)(anchor.z - TechCity.CENTER_Z), (float)glow);
         buffer.bind();

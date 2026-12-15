@@ -187,7 +187,7 @@ public final class RegionalCloudRenderer {
             }
             if (clouds != null) {
                 var d = anchor.subtract(eye);
-                RegionalCloudShader.draw(clouds, anchor,
+                RegionalCloudShader.draw(clouds, anchor, eye, scale.earthCenterY(),
                         new Matrix4f(view).translate((float)d.x,(float)d.y,(float)d.z),
                         projection, glow, sky);
             }
@@ -229,7 +229,7 @@ public final class RegionalCloudRenderer {
             if (distance < 11500 && strength > .22) {
                 shower(out, front, relative, radius, fade, distance, daylight, flash, tick);
             }
-            volume(out, front, relative, radius, 0, 0, 1, strength, daylight, sun, flash, distance < 7000 ? 24 : 10);
+            volume(out, front, relative, radius, 0, 0, 1, strength, daylight, sun, flash);
             double reach = Math.min(9000, DescentConfig.cloudPolicy.range() * 2);
             if (front.stratiform() || !fancy || distance >= reach || altitude > 12000) continue;
             double detail = (1 - RegionalCloudProfile.ramp(reach * .60, reach, distance))
@@ -239,7 +239,7 @@ public final class RegionalCloudRenderer {
                 double angle = i*2.399963 + (front.id() & 255);
                 double f = .28 + .093*i;
                 volume(out, front, relative, radius, f*Math.cos(angle), f*Math.sin(angle),
-                        .29 + .08*Math.sin(angle), .68*strength*detail, daylight, sun, flash, 9);
+                        .29 + .08*Math.sin(angle), .68*strength*detail, daylight, sun, flash);
             }
         }
         if (builtGlow) cityHaze(out, eye);
@@ -314,44 +314,45 @@ public final class RegionalCloudRenderer {
                 .color((float)a.light, (float)a.dusk, (float)a.cloud, (float)a.haze);
     }
 
+    // Winding is outward. The exit faces alone cover the entire visible interval,
+    // even if the pilot flies through the front. One batch with the upper veil.
+    private static final int[] BOX = {
+            4,5,7, 4,7,6,  0,2,3, 0,3,1,
+            1,3,7, 1,7,5,  0,4,6, 0,6,2,
+            2,6,7, 2,7,3,  0,1,5, 0,5,4
+    };
+
     private static void volume(BufferBuilder out, StormFront front, Vec3d eye, int radius,
                                double along, double across, double width, double intensity,
-                               double day, Vec3d sun, double flash, int steps) {
-        var centre = front.centre().add(front.heading().multiply(front.length()*along))
-                .add(front.across().multiply(front.width()*across));
+                               double day, Vec3d sun, double flash) {
+        if (intensity < .004) return;
         double base = RegionalWeather.BASE + 28*across + (front.stratiform() ? 94 : 0);
         double top = RegionalCloudProfile.top(front) + 36*along + (front.stratiform() ? 88 : 0);
-        var lower = centre.normalize().multiply(radius + base).subtract(eye);
-        var upper = centre.subtract(front.heading().multiply(front.length() * width * RegionalCloudProfile.tail(front)))
-                .normalize().multiply(radius + top).subtract(eye);
-        // Light the rounded lobes by their outward normals, including at the terminator.
+        double shift = along - .5 * width * RegionalCloudProfile.tail(front);
+        var up = front.centre().add(front.heading().multiply(front.length()*shift))
+                .add(front.across().multiply(front.width()*across)).normalize();
+        var centre = up.multiply(radius + (top + base) * .5).subtract(eye);
+        var pole = Math.abs(up.y) > .92 ? new Vec3d(0,0,1) : new Vec3d(0,1,0);
+        var east = pole.crossProduct(up).normalize();
+        double yaw = Math.atan2(front.heading().dotProduct(up.crossProduct(east)), front.heading().dotProduct(east));
         double facing = front.heading().dotProduct(sun)*along + front.across().dotProduct(sun)*across;
         double brightness = day * (1 + .38*facing) * (front.electrical() ? .69 : .93) * (1 - .19 * front.precipitation());
-        boolean above = upper.lengthSquared() < lower.lengthSquared();
-        var near = above ? upper : lower;
-        var far = above ? lower : upper;
-        var previous = edge(front, centre, width, radius + (base+top)*.5, eye, 0);
-        // Coordinates stay in the moving tangent frame through a roll or mesh rebuild.
-        var tangentOrigin = eye.subtract(front.centre());
-        for (int i=1; i<=steps; i++) {
-            var next = edge(front, centre, width, radius + (base+top)*.5, eye, 2*Math.PI*i/steps);
-            cloud(out, front, tangentOrigin, far, brightness * (above ? .64 : 1.26), above ? 1 : 0, flash, intensity*.51);
-            cloud(out, front, tangentOrigin, previous, brightness, .3, flash, 0);
-            cloud(out, front, tangentOrigin, next, brightness, .3, flash, 0);
-            cloud(out, front, tangentOrigin, near, brightness * (above ? 1.26 : .64), above ? 0 : 1, flash, intensity*.93);
-            cloud(out, front, tangentOrigin, next, brightness, .3, flash, 0);
-            cloud(out, front, tangentOrigin, previous, brightness, .3, flash, 0);
-            previous = next;
+        // UVs are two exact 24-bit integers. Two-block horizontal units, half-block
+        // vertical units. Store the basis choice too, to avoid a float seam at .92.
+        int length = Math.clamp(Math.round(front.length()*width*.5), 1, 4095);
+        int breadth = Math.clamp(Math.round(front.width()*width*.5), 1, 4095);
+        int height = Math.clamp(Math.round(top - base), 2, 1023);
+        int angle = ((int)Math.round(yaw * (8192 / (Math.PI * 2)))) & 8191;
+        int axes = length + 4096*breadth;
+        int tilt = height + 1024*angle + (Math.abs(up.y) > .92 ? 8388608 : 0);
+        int tint = Math.clamp(Math.round(brightness*255), 0, 255);
+        int glow = Math.clamp(Math.round(flash*255), 0, 255);
+        int density = Math.clamp(Math.round(intensity*255), 0, 255);
+        int seed = ((int)front.id() & 31) << 3;
+        for (int corner : BOX) {
+            out.vertex((float)centre.x,(float)centre.y,(float)centre.z)
+                    .texture(axes,tilt).color(tint, seed | corner, glow, density);
         }
-    }
-
-    private static void cloud(BufferBuilder out, StormFront front, Vec3d origin, Vec3d p,
-                              double day, double underside, double flash, double alpha) {
-        var tangent = origin.add(p);
-        double u = tangent.dotProduct(front.heading()) / 154, v = tangent.dotProduct(front.across()) / 97;
-        out.vertex((float)p.x, (float)p.y, (float)p.z)
-                .texture((float)(64 + (front.id() & 31) + u), (float)v)
-                .color((float)Math.min(1,day), (float)underside, (float)flash, (float)alpha);
     }
 
     /** Glow stays in the air over the roofs even between storm systems. */
@@ -419,13 +420,6 @@ public final class RegionalCloudRenderer {
 
     private static void spark(BufferBuilder out, Vec3d p, float alpha) {
         out.vertex((float)p.x,(float)p.y,(float)p.z).texture(-80,0).color(.78f,.88f,1f,alpha);
-    }
-
-    private static Vec3d edge(StormFront front, Vec3d centre, double width, double radius, Vec3d eye, double angle) {
-        double f = width * (.98 + .08*Math.cos(5*angle + (front.id() & 63)));
-        return centre.add(front.heading().multiply(front.length() * f * Math.cos(angle)))
-                .add(front.across().multiply(front.width() * f * Math.sin(angle)))
-                .normalize().multiply(radius).subtract(eye);
     }
 
     private static void vertex(BufferBuilder out, Vec3d p, double brightness, double alpha) {

@@ -5,6 +5,10 @@ uniform vec4 City;
 in vec2 front;
 in vec4 light;
 in vec3 district;
+uniform vec3 EyeOffset;
+flat in vec3 origin;
+flat in vec3 extent;
+in vec3 segment;
 out vec4 fragColor;
 
 // Interpolate value noise in the moving front's own basis. No screen or camera seed.
@@ -18,6 +22,24 @@ float cloud(vec2 p) {
     f = f*f*(3.0 - 2.0*f);
     return mix(mix(hash(i), hash(i+vec2(1,0)), f.x),
                mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y);
+}
+
+// Interpolated noise slices in the travelling cloud frame. Each sample
+// changes in all three axes and stays fixed under camera roll.
+float vapour(vec3 p) {
+    float z = floor(p.z);
+    vec2 uv = p.xy + vec2(17.,37.) * z;
+    float f = p.z - z;
+    return mix(cloud(uv),cloud(uv + vec2(17.,37.)), f*f*(3.-2.*f));
+}
+
+vec3 reflectedCity(vec2 xz) {
+    if (City.w <= 0.) return vec3(0.);
+    vec2 p = xz / 160.;
+    vec2 warm = p + vec2(.64, -.24);
+    vec2 cool = p - vec2(.46, -.18);
+    return City.w * (vec3(1.,.39,.17) * exp(-dot(warm,warm)*.87)
+                  + vec3(.12,.64,.97) * exp(-dot(cool,cool)*.68));
 }
 
 void main() {
@@ -48,27 +70,51 @@ void main() {
     }
     if (front.x < -64.0) { fragColor = light; return; } // distant lightning or rain shaft
 
-    // Cold avenue lighting, warm industrial district to the west. A radial falloff
-    // leaves clear night sky outside the city. The same light reaches passing clouds.
-    vec2 p = district.xz / 160.0;
-    vec2 warm = p + vec2(.64, -.24);
-    vec2 cool = p - vec2(.46, -.18);
-    vec3 reflected = vec3(0.0);
-    if (City.w > 0.0) reflected = City.w * (vec3(1.0,.39,.17) * exp(-dot(warm,warm)*.87)
-                            + vec3(.12,.64,.97) * exp(-dot(cool,cool)*.68));
     if (front.x < -32.0) {
+        vec3 reflected = reflectedCity(district.xz);
         float power = max(reflected.x,max(reflected.y,reflected.z));
         fragColor = vec4(reflected / max(power,.001), light.a * power);
         return;
     }
 
-    float grain = .5;
-    if (footprint < .6) grain = .62 * cloud(front) + .26 * cloud(front*2.23+18.0) + .12 * cloud(front*5.9);
-    grain = mix(grain,.5,smoothstep(.09,.6,footprint));
-    float puff = smoothstep(.23, .72, grain);
-    float alpha = light.a * mix(.45, 1.0, puff);
-    vec3 daylight = mix(vec3(.48,.56,.71),vec3(.98,.985,1.0),puff);
-    vec3 lit = daylight*light.r + vec3(.61,.74,1.0)*light.b;
-    lit += reflected * (.16 + .65 * light.g);
+    // Only the back of the box emits. Intersect the view ray with the unit
+    // sphere in scaled local space. Closest approach avoids cancellation
+    // between squared distances in the orbital view.
+    if (gl_FrontFacing) discard;
+    float toExit = length(segment);
+    vec3 ray = segment / max(toExit, .00001);
+    float t = -dot(origin,ray);
+    vec3 closest = origin + t * ray;
+    float halfChord = sqrt(max(0.,1. - dot(closest,closest)));
+    float start = max(-t,-halfChord);
+    float path = halfChord - start;
+    if (path <= .00001) discard;
+    float mid = start + .5 * path;
+    vec3 samplePoint = closest + mid*ray;
+    vec3 local = samplePoint * extent;
+    vec3 coords = local / vec3(225.,166.,88.) + front.x;
+    // Use two additional density samples only for broad paths close by.
+    float distanceToFront = max(0., t + start) * length(ray * extent);
+    float detail = 1. - smoothstep(3600.,12500.,distanceToFront);
+    float grain = vapour(coords);
+    if (detail > 0.) {
+        vec3 offset = ray * extent * min(path*.26, 100./length(ray * extent));
+        float nearGrain = vapour(coords * 2.21 - offset/126.);
+        float farGrain = vapour(coords * 4.83 + offset/97.);
+        grain = mix(grain, .55*grain+.29*nearGrain+.16*farGrain, detail);
+    }
+    grain = mix(grain,.5,smoothstep(11200.,27000.,distanceToFront));
+    float billow = smoothstep(.21,.8,grain);
+    float edge = smoothstep(.01, .92, halfChord + .43 * (grain-.5));
+    float thickness = path * (.36 + .91*billow) * edge;
+    float alpha = 1. - exp(-light.a * thickness * 1.12);
+    float top = clamp(.5+.5*(closest.z + ray.z*start), 0., 1.);
+    vec3 lit = mix(vec3(.43,.51,.65),vec3(1.,.995,.96),.47*top+.53*billow)*light.r;
+    lit += vec3(.61,.74,1.)*light.b;
+    if (City.w > 0.) {
+        vec2 eye = City.xz + EyeOffset.xz;
+        vec2 pos = mix(eye,district.xz,clamp((t+start+.14*path)/toExit,0.,1.));
+        lit += reflectedCity(pos)*(.81-.64*top);
+    }
     fragColor = vec4(lit,alpha);
 }
