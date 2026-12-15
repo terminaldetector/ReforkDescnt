@@ -51,7 +51,11 @@ final class SolToolDeck {
         } else if (item instanceof PortalProjectorItem || item instanceof PortalGunItem) {
             deck.projector(cooldown);
         } else if (item instanceof DescentWeaponItem weapon && weapon.gravityMode() != null) {
-            deck.grip(weapon.getDef().behavior, WeaponLoadState.get(mc.player.getId()), pressed);
+            float load = WeaponLoadState.get(mc.player.getId());
+            if ("gravity_rail".equals(weapon.getDef().behavior)) {
+                float time = mc.player.age % 1200 + delta;
+                deck.gravityRail(time, load, pressed, WeaponLoadState.capturePulse(mc.player.getId(), delta));
+            } else deck.grip(weapon.getDef().behavior, load, pressed);
         } else {
             deck.repair(pressed);
         }
@@ -154,18 +158,50 @@ final class SolToolDeck {
         housing(STEEL, light, pressed);
     }
 
+    /** Twin vanes with recessed live rails. Pulses travel up the windings to the two tips. */
+    private void gravityRail(float t, float load, boolean pressed, float surge) {
+        float charge = load > 0 ? .65f + .35f * load : pressed ? .4f : 0;
+        float gap = 31 - 7 * charge;
+        spindle(0, 24, 269, 100, 8, 24, BLACK);
+        for (int i = 0; i < 8; ++i) {
+            float z = 260 - 17 * i, radius = 12 + 1.6f * i;
+            int lit = SolRailField.winding(t, i, charge);
+            spindle(0, 24, z, z - 12, radius, radius + 2, i % 2 == 0 ? SLATE : STEEL);
+            spindle(0, 24, z - 12, z - 17, radius, radius, lit);
+        }
+        for (int s = -1; s <= 1; s += 2) {
+            float root = s * 25, tip = s * gap;
+            plate(root-10, 50, root+10, 50, 262, 107, s*6, -15, STEEL, RUBBER);
+            plate(root-s*10, 50, root-s*10, 20, 262, 107, s*6, -15, SLATE, BLACK);
+            plate(root-s*8, 51, root-s*4, 51, 261, 112, s*6, -15, 0xac8bff, 0x385fb3);
+            for (int i = 0; i < 6; ++i) {
+                float x = root + s*i, y = 52 - i*2.4f, z = 249 - i*21;
+                plate(x, y, x+s*12, y-3, z, z-15, s, -2, SLATE, BLACK);
+                plate(x, y, x+s*9, y-2, z, z-3, 0, 0, SolRailField.winding(t,i+1,charge), STEEL);
+            }
+            // Conductive shoes remain in contact with the field as the jaws close.
+            float shift = root - tip - s*6;
+            plate(tip, 79, tip+s*10, 79, 335, 260, shift, -28, EDGE, SLATE);
+            plate(tip+s*10, 79, tip+s*16, 70, 335, 260, shift, -28, STEEL, RUBBER);
+            plate(tip, 79, tip, 49, 335, 260, shift, -28, 0x495995, BLACK);
+            plate(tip, 72, tip, 62, 332, 281, shift*.7f, -19, 0xe7fcff, 0x7954ed);
+            plate(tip+s*2, 80, tip+s*6, 80, 329, 270, shift*.86f, -24, 0x8efcff, 0xb451ff);
+        }
+        housing(SLATE, charge > 0 ? 0x86fcff : 0xb18aff, charge > 0);
+        SolRailField.draw(buffer, lift, gap, t, charge, surge);
+    }
+
     private void grip(String type, float load, boolean pressed) {
-        boolean rail = "gravity_rail".equals(type);
-        int light = rail ? 0xc095ff : "gravity_swarm".equals(type) ? BLUE : 0x59ffbd;
+        int light = "gravity_swarm".equals(type) ? BLUE : 0x59ffbd;
         float close = Math.max(pressed ? .4f : 0, load);
-        float gap = rail ? 18 : 29 - close * 12;
+        float gap = 29 - close * 12;
         spindle(0, 23, 228, 124, 10, 17, RUBBER);
         for (int i = 0; i < 5; i++) {
             float z = 210 - i*15, radius = 13+i;
             spindle(0, 23, z, z-10, radius, radius, i < 5 * close ? light : COPPER);
         }
         for (int s = -1; s <= 1; s += 2) {
-            float fork = rail ? 258 : 223;
+            float fork = 223;
             // Two mechanical jaws and their captive illuminated contact shoes.
             plate(s*(gap-8), 47, s*(gap+5), 47, 295, fork, s*(26-gap), -9, STEEL, SLATE);
             plate(s*(gap-8), 47, s*(gap-8), 30, 295, fork, s*(26-gap), -9, RUBBER, BLACK);

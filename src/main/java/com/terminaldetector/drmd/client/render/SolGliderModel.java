@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.client.render;
 
+import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.entity.SolHardpoints;
 import com.terminaldetector.drmd.flight.AcceleratorModuleItem;
 import com.terminaldetector.drmd.flight.AfterburnerTiers;
@@ -24,7 +25,7 @@ import java.util.IdentityHashMap;
 /** Original faceted Sol airframe. The world and inventory draw the same material groups and mounts. */
 public final class SolGliderModel {
     private static final Identifier WHITE = Identifier.of("drmd", "textures/entity/sol_material.png");
-    private enum Lamp { NONE, FIXED, RING, CORE, THROAT, RESERVE }
+    private enum Lamp { NONE, FIXED, RING, CORE, THROAT, RESERVE, CONDUIT }
     private record Surface(FlatObjMesh.Face face, int tint, Lamp lamp, int grade, int cell) {}
 
     /** Observers and the equipment preview know the installed grade, never the pilot's energy. */
@@ -44,7 +45,43 @@ public final class SolGliderModel {
     private static final Surface[] PULSE = load("module_pulse");
     private static final Surface[] TUBE = load("module_tube");
     private static final Surface[] TOOL = load("module_tool");
-    private record Module(Surface[] mesh, int copies, float width, float height) {}
+    private record Module(Surface[] mesh, int copies, float width, float height, Surface[] second) {
+        Module(Surface[] mesh, int copies, float width, float height) {
+            this(mesh, copies, width, height, mesh);
+        }
+    }
+    // The GUI caches transformed vertices. Preserve only the phase on luminous parts
+    // there, so the travelling wave doesn't invalidate the cached mesh or its projection.
+    interface ConduitPreview { void conduit(int phase); }
+    private static final int[] WAVE = new int[256];
+    static {
+        int[] stops = {0xff9e67fc, 0xff714de0, 0xff646af6, 0xff419dff, 0xff34faef,
+                       0xffdeffff, 0xff75edff, 0xffc38aff, 0xff9e67fc};
+        for (int i = 0; i < WAVE.length; i++) {
+            int a = stops[i / 32], b = stops[i / 32 + 1], f = i % 32;
+            int rb = ((a & 0xff00ff) * (32 - f) + (b & 0xff00ff) * f) >>> 5;
+            int g = ((a & 0xff00) * (32 - f) + (b & 0xff00) * f) >>> 5;
+            WAVE[i] = 0xff000000 | (rb & 0xff00ff) | (g & 0xff00);
+        }
+    }
+
+    static int energyTime() { return (int)(System.nanoTime() / 5_000_000L); }
+    static int energyColour(int time, int phase) { return WAVE[(time - phase) & 255]; }
+
+    private static Surface[] rail() {
+        var result = TOOL.clone();
+        for (int i = 0; i < result.length; i++) {
+            var part = result[i];
+            if (part.lamp != Lamp.FIXED && !part.face.material().startsWith("coat_ochre_")) continue;
+            float z = 0;
+            for (var v : part.face.vertices()) z += v.position().z();
+            int phase = Math.round((.19f - z * .25f) * 360);
+            result[i] = new Surface(part.face, part.tint, Lamp.CONDUIT, 0, phase);
+        }
+        return result;
+    }
+
+    private static final Surface[] RAIL = rail();
     // Only the item type is shared with observers. Keep the same silhouette in the menu and world.
     private static final IdentityHashMap<Item, Module> MODULES = new IdentityHashMap<>();
 
@@ -109,16 +146,24 @@ public final class SolGliderModel {
             profile = rocket == MissileAppearance.DUAL
                     ? new Module(accent(TUBE, rocket.rgb()), 2, .55f, .78f)
                     : new Module(accent(TUBE, rocket.rgb()), 1, rocket.width(), Math.min(1, rocket.width()));
-        } else if (item instanceof BombardmentItems.BombBayItem) {
-            profile = new Module(accent(TUBE, 0xffba55), 3, .40f, .78f);
+        } else if (item instanceof BombardmentItems.BombBayItem bay) {
+            profile = bay.getOrdnance().heavyCluster
+                    ? new Module(accent(TUBE, 0xff912e), 3, .48f, .95f)
+                    : new Module(accent(TUBE, 0x4edaef), 3, .40f, .78f);
         } else if (item instanceof PortalProjectorItem) {
-            profile = new Module(accent(TOOL, 0x51d4ff), 2, .62f, .96f);
+            profile = new Module(accent(TOOL, 0x40c6ff), 2, .62f, .96f, accent(TOOL, 0xff912e));
         } else if (item instanceof DescentWeaponItem weapon) {
-            if (weapon.gravityMode() != null) profile = new Module(accent(TOOL, 0xcf79fe), 2, .66f, 1);
+            if (weapon.gravityMode() != null) profile = switch (weapon.gravityMode()) {
+                case RAIL -> new Module(RAIL, 2, .58f, 1);
+                case SWARM -> new Module(accent(TOOL, 0x40c6ff), 3, .45f, .76f);
+                case SHIFT -> new Module(accent(TOOL, 0x59ffbd), 2, .7f, .88f);
+            };
             else if ("mine".equals(weapon.getDef().category)) profile = new Module(TUBE, 1, 1, 1);
             else profile = new Module(PULSE, 1, 1, 1);
         } else if (item instanceof EngineerTools.TunnelLaserItem) {
-            profile = new Module(TOOL, 1, 1.27f, 1.10f);
+            profile = new Module(accent(TOOL, 0xff6531), 1, 1.27f, 1.10f);
+        } else if (item == ModWorldBlocks.PILOT_DRILL_LASER) {
+            profile = new Module(accent(TOOL, 0x40c6ff), 1, .73f, .78f);
         } else if (item instanceof EngineerTools.RepairLaserItem) {
             profile = new Module(accent(TOOL, 0x96ffad), 1, .8f, .8f);
         } else profile = new Module(TOOL, 1, 1, 1);
@@ -147,11 +192,13 @@ public final class SolGliderModel {
         matrices.push();
         try {
             matrices.translate(x, y, z);
-            matrices.scale(module.width, module.height, 1);
-            matrices.translate(-.125 * (module.copies - 1), 0, 0);
+            boolean rail = module.mesh == RAIL;
+            matrices.scale(module.width, module.height, rail ? 1.25f : 1);
+            double spacing = rail ? .39 : .25;
+            matrices.translate(-.5 * spacing * (module.copies - 1), 0, 0);
             for (int i = 0; i < module.copies; i++) {
-                if (i > 0) matrices.translate(.25, 0, 0);
-                emit(matrices, consumers, light, module.mesh, 0, Lights.PREVIEW);
+                if (i > 0) matrices.translate(spacing, 0, 0);
+                emit(matrices, consumers, light, i == 1 ? module.second : module.mesh, 0, Lights.PREVIEW);
             }
         } finally {
             matrices.pop();
@@ -162,6 +209,7 @@ public final class SolGliderModel {
                              int grade, Lights lights) {
         var buffer = consumers.getBuffer(RenderLayer.getEntityCutoutNoCull(WHITE));
         var transform = matrices.peek();
+        int time = surfaces == RAIL ? energyTime() : 0;
         int ring = grade == 0 ? 0 : AfterburnerTiers.colorArgb(grade);
         for (Surface surface : surfaces) {
             if (surface.grade > grade) continue;
@@ -171,6 +219,7 @@ public final class SolGliderModel {
             if (surface.lamp != Lamp.NONE) {
                 illumination = LightmapTextureManager.MAX_LIGHT_COORDINATE;
                 switch (surface.lamp) {
+                    case CONDUIT -> tint = energyColour(time, surface.cell);
                     case RING -> {
                         if (ring != 0) tint = ring;
                         if (lights.parked) illumination = light;
@@ -199,6 +248,8 @@ public final class SolGliderModel {
                 buffer.vertex(transform.getPositionMatrix(), point.x(), point.y(), point.z())
                         .color(tint).texture(.5f, .5f).overlay(OverlayTexture.DEFAULT_UV).light(illumination)
                         .normal(transform, face.nx(), face.ny(), face.nz());
+                if (surface.lamp == Lamp.CONDUIT && buffer instanceof ConduitPreview preview)
+                    preview.conduit(surface.cell);
             }
         }
     }

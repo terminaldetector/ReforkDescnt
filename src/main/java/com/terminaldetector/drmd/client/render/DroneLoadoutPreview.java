@@ -28,7 +28,7 @@ public final class DroneLoadoutPreview {
     private static final Identifier HULL_TEXTURE = Identifier.of(DescentMod.MOD_ID, "textures/entity/pyro_ship.png");
     private static final int LIGHT = LightmapTextureManager.MAX_LIGHT_COORDINATE, MAX_FACES = 32_768;
     private static final double DEFAULT_YAW = 145, DEFAULT_PITCH = 22;
-    private record Vertex(DronePreviewProjection.Point point, float u, float v, int colour) {}
+    private record Vertex(DronePreviewProjection.Point point, float u, float v, int colour, int phase) {}
     private record Face(List<Vertex> vertices, boolean textured, double depth) {}
     private record Mesh(List<Face> faces, DronePreviewProjection.Bounds bounds) {}
 
@@ -101,6 +101,7 @@ public final class DroneLoadoutPreview {
             Boolean lastTextured = null;
             VertexConsumer buffer = null;
             var matrix = context.getMatrices().peek().getPositionMatrix();
+            int time = solEquipment == null ? 0 : SolGliderModel.energyTime();
             for (Face face : mesh.faces) {
                 // Normal GUI buffers only. Flush switches to preserve the sorted face order.
                 if (lastTextured == null || lastTextured != face.textured) {
@@ -112,7 +113,7 @@ public final class DroneLoadoutPreview {
                 for (Vertex vertex : face.vertices) {
                     var point = vertex.point;
                     var out = buffer.vertex(matrix, (float) (x + fit.x(point)), (float) (y + fit.y(point)), 100)
-                            .color(vertex.colour);
+                            .color(vertex.phase < 0 ? vertex.colour : SolGliderModel.energyColour(time, vertex.phase));
                     if (face.textured) out.texture(vertex.u, vertex.v).light(LIGHT);
                 }
             }
@@ -188,7 +189,7 @@ public final class DroneLoadoutPreview {
                 var p = DronePreviewProjection.orbit(vertex.point, yaw, pitch);
                 minX = Math.min(minX, p.x()); minY = Math.min(minY, p.y());
                 maxX = Math.max(maxX, p.x()); maxY = Math.max(maxY, p.y()); depth += p.z();
-                vertices.add(new Vertex(p, vertex.u, vertex.v, vertex.colour));
+                vertices.add(new Vertex(p, vertex.u, vertex.v, vertex.colour, vertex.phase));
             }
             projected.add(new Face(List.copyOf(vertices), face.textured, depth / 4));
         }
@@ -219,14 +220,15 @@ public final class DroneLoadoutPreview {
     private static final class PreviewLimitException extends RuntimeException {}
 
     /** Capture real private hull/shared weapon vertices without invoking a world/entity renderer. */
-    private static final class Collector implements VertexConsumer {
+    private static final class Collector implements VertexConsumer, SolGliderModel.ConduitPreview {
         private final boolean textured, modelSpace;
         private final List<Face> faces = new ArrayList<>();
         private final List<Vertex> quad = new ArrayList<>(4);
         private boolean pending;
         private DronePreviewProjection.Point point;
         private float u, v;
-        private int colour = 0xffffffff;
+        private int colour = 0xffffffff, phase = -1;
+        @Override public void conduit(int phase) { this.phase = phase; }
         Collector(boolean textured, boolean modelSpace) {
             this.textured = textured;
             this.modelSpace = modelSpace;
@@ -248,7 +250,7 @@ public final class DroneLoadoutPreview {
 
         private void flushVertex() {
             if (!pending) return;
-            pending = false; quad.add(new Vertex(point, u, v, colour));
+            pending = false; quad.add(new Vertex(point, u, v, colour, phase)); phase = -1;
             if (quad.size() == 4) {
                 List<Vertex> vertices = List.copyOf(quad); quad.clear();
                 // World mesh emits both windings for culling; GUI has none. Avoid double alpha.
