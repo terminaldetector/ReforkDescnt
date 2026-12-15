@@ -1,8 +1,79 @@
 {
-  "parent": "drmd:block/portal_panel",
+  "parent": "minecraft:block/block",
+  "ambientocclusion": false,
   "textures": {
-    "panel": "minecraft:block/orange_stained_glass",
-    "edge": "minecraft:block/orange_concrete",
-    "particle": "minecraft:block/orange_concrete"
-  }
+    "panel": "drmd:block/portal_panel_orange",
+    "particle": "drmd:block/portal_panel_orange"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        0,
+        15
+      ],
+      "to": [
+        16,
+        16,
+        16
+      ],
+      "shade": false,
+      "faces": {
+        "north": {
+          "texture": "#panel",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "south": {
+          "texture": "#panel",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "east": {
+          "texture": "#panel",
+          "uv": [
+            0,
+            0,
+            16,
+            0.5
+          ]
+        },
+        "west": {
+          "texture": "#panel",
+          "uv": [
+            0,
+            0,
+            16,
+            0.5
+          ]
+        },
+        "up": {
+          "texture": "#panel",
+          "uv": [
+            0,
+            0,
+            16,
+            0.5
+          ]
+        },
+        "down": {
+          "texture": "#panel",
+          "uv": [
+            0,
+            0,
+            16,
+            0.5
+          ]
+        }
+      }
+    }
+  ]
 }

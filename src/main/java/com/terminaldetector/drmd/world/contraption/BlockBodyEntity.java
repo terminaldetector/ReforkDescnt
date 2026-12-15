@@ -6,6 +6,9 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.d6.*;
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
+import com.terminaldetector.drmd.world.reactor.BodyReactors;
+import com.terminaldetector.drmd.world.reactor.ReactorCoreBlock;
+import com.terminaldetector.drmd.world.reactor.ReactorPartBlock;
 import com.terminaldetector.drmd.flight.FlightEnvironment;
 import com.terminaldetector.drmd.physics.PhysicsTarget;
 import com.terminaldetector.drmd.physics.collision.*;
@@ -107,6 +110,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         @Override public int getBottomY() { return MIN_LOCAL; }
     };
     private List<Cell> cells = List.of();
+    private final BodyReactors reactors = new BodyReactors();
     private final BodyControlCore controlCore = new BodyControlCore();
     public BodyControlCore controlCore() { return controlCore; }
     private final com.terminaldetector.drmd.world.contraption.mechanism.BodyMountedWeapons mountedWeapons=new com.terminaldetector.drmd.world.contraption.mechanism.BodyMountedWeapons();
@@ -247,7 +251,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     public static boolean supports(BlockState state) {
         var create = CreateAssembly.classify(state);
         if (create != CreateAssembly.Kind.OTHER) return create == CreateAssembly.Kind.MATERIAL;
-        if (state.getBlock() instanceof OrganicBlock || state.getBlock() instanceof RigidTerrainBlock) return true;
+        if (state.getBlock() instanceof OrganicBlock || state.getBlock() instanceof RigidTerrainBlock
+                || state.getBlock() instanceof ReactorPartBlock) return true;
         return state.isOf(Blocks.LEVER) || BodyLocalHatches.supports(state) || BodyLocalDoors.supports(state) || state.getBlock() instanceof com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingBlock || SUPPORTED.contains(state.getBlock()) || BlastStructuralCollapse.buildingMaterial(state) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.UNSTABLE_REACTOR) || state.isOf(ModWorldBlocks.SHIP_CAMERA) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_CONTROL_CORE) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_THRUSTER) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_LASER) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_ROCKET) || state.isIn(BlockTags.LOGS) || state.isIn(BlockTags.LEAVES) || state.isIn(BlockTags.PLANKS);
     }
 
@@ -395,7 +400,10 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                 }
             }
         }
+        reactors.reset();
         for(var cell:next) {
+            if (!getWorld().isClient && cell.state().getBlock() instanceof ReactorCoreBlock)
+                reactors.loaded(cell.pos(),cell.state(),getWorld().getTime());
             var pos=cell.pos();nextVolume.set(pos.getX(),pos.getY(),pos.getZ(),cell.state());
             var point=new Vec3(pos.getX()+.5,pos.getY()+.5,pos.getZ()+.5);
             if(cell.cut()==null)mass.addBlock(point,blockMass(cell.state()));
@@ -767,12 +775,18 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     }
     /** Owner modules observe committed material edits, after the rollback boundary. */
     protected void onLocalMaterialChanged(List<BlockBodyEntity> fragments) {}
-    public boolean canUseLocalBlock(BlockPos local){return getLocalBlock(local).isOf(ModWorldBlocks.SHIP_CAMERA)||BodyControlCore.isCore(getLocalBlock(local))||getLocalBlock(local).isOf(Blocks.LEVER)||BodyLocalHatches.supports(getLocalBlock(local))||BodyLocalGates.supports(getLocalBlock(local))||BodyLocalDoors.supports(getLocalBlock(local))||com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingSystem.usable(getLocalBlock(local));}
+    public boolean canUseLocalBlock(BlockPos local){return getLocalBlock(local).getBlock() instanceof ReactorPartBlock || getLocalBlock(local).isOf(ModWorldBlocks.SHIP_CAMERA)||BodyControlCore.isCore(getLocalBlock(local))||getLocalBlock(local).isOf(Blocks.LEVER)||BodyLocalHatches.supports(getLocalBlock(local))||BodyLocalGates.supports(getLocalBlock(local))||BodyLocalDoors.supports(getLocalBlock(local))||com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingSystem.usable(getLocalBlock(local));}
     /** Client routing hint only. Ordinary gun placement/empty-hand behavior is
      * unchanged; the server repeats the real wrench/ownership/material checks. */
-    public boolean canUseLocalBlock(BlockPos local,net.minecraft.item.ItemStack held){return canUseLocalBlock(local)
+    public boolean canUseLocalBlock(BlockPos local,net.minecraft.item.ItemStack held){
+        if (getLocalBlock(local).getBlock() instanceof ReactorPartBlock && held.getItem() instanceof net.minecraft.item.BlockItem) return false;
+        return canUseLocalBlock(local)
         ||getLocalBlock(local).isOf(ModWorldBlocks.SHIP_LASER)&&held.isOf(ModWorldBlocks.MECHANISM_WRENCH);}
     public boolean useLocalBlock(net.minecraft.server.network.ServerPlayerEntity player,BlockPos local){
+        if (getLocalBlock(local).getBlock() instanceof ReactorPartBlock) {
+            ReactorPartBlock.inspect(player,local,this::getLocalBlock);
+            return true;
+        }
         if(BodyLocalHatches.supports(getLocalBlock(local)) || BodyLocalGates.supports(getLocalBlock(local)))return BodyLocalHatches.use(player,this,local);
         if(BodyLocalDoors.supports(getLocalBlock(local)))return BodyLocalDoors.use(player,this,local);
         if(getLocalBlock(local).isOf(ModWorldBlocks.SHIP_LASER))return mountedWeapons.defenseClaims().toggle(player,this,local);
@@ -997,6 +1011,9 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                 cutParts.put(pos,cutBounds(pos,edit.cut()));
             } else if(!edit.state().isAir()) massProperties.addBlock(point,blockMass(edit.state()));
             volume.set(pos.getX(),pos.getY(),pos.getZ(),edit.state());
+            if (!getWorld().isClient && (before.getBlock() instanceof ReactorPartBlock
+                    || edit.state().getBlock() instanceof ReactorPartBlock))
+                reactors.changed(this,pos,before,edit.state());
             if (damage>0) materialDamage.put(pos,damage); else materialDamage.remove(pos);
             markGeometryNeighbours(dirty,pos);
         }
@@ -1436,6 +1453,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         if(com.terminaldetector.drmd.world.contraption.boarding.BoardingRestore.waiting(this)) {
             physicsTick=Long.MIN_VALUE;body.clearAccumulators();controlCore.discardFrame();pendingTorque=new Vec3(0,0,0);publishPhysicsState();return;
         }
+        reactors.tick(this,(ServerWorld)getWorld());
         controlCore.prepareMech(this);
         // Sky retains its existing subclass drive phase. Generic control queues forces only;
         // they are accumulated below AFTER the ordinary/joint rollback snapshot.

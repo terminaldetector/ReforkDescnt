@@ -84,6 +84,26 @@ public final class PortalPlacementPolicy {
             facing = Direction.UP;
             back = plantBase(back, hitState.get()).down();
         }
+        Assessment result = assessAt(player, access, back, facing, ignoredPanel);
+        // At eye height a four-block opening often clips the floor by half a block.
+        // Slide along the same wall only if the obstruction is at its bottom edge.
+        if (result.failure() == Failure.OBSTRUCTED && facing.getAxis().isHorizontal()) {
+            for (int lift = 1; lift <= 2; lift++) {
+                BlockPos low = back.offset(facing).up(lift).down(3);
+                var floor = access.readIfLoaded(low);
+                if (floor.isEmpty() || floor.get().isAir() || floor.get().hasBlockEntity()
+                        || !floor.get().getFluidState().isEmpty()) break;
+                var raised = assessAt(player, access, back.up(lift), facing, ignoredPanel);
+                if (raised.failure() == null) return raised;
+                if (raised.failure() != Failure.OBSTRUCTED) break;
+            }
+        }
+        return result;
+    }
+
+    private static Assessment assessAt(ServerPlayerEntity player, WorldAccess access, BlockPos back,
+                                       Direction facing, BlockPos ignoredPanel) {
+        ServerWorld world = player.getServerWorld();
         BlockPos anchor = back.offset(facing);
         Box panel = PortalPanelBlock.panelBox(anchor, facing);
         var plants = new LinkedHashMap<BlockPos, ServerBlockEdits.Cell>();
@@ -106,6 +126,9 @@ public final class PortalPlacementPolicy {
                 Failure plantFailure = collectPlant(player, access, front, opening, plants);
                 if (plantFailure != null) return Assessment.rejected(plantFailure);
             }
+            // The magnetic centre needs a real face. Unsupported air around it is
+            // harmless, but never cut through a protruding collider or a container.
+            if (!front.equals(anchor) && backing.isAir()) continue;
             if (!supports(world, support, backing, facing, panel)) return Assessment.rejected(Failure.UNSUPPORTED_SURFACE);
         }
         Failure overlap = panelConflict(world, access, panel, ignoredPanel);
@@ -189,7 +212,7 @@ public final class PortalPlacementPolicy {
     private static boolean coversHybridFace(VoxelShape shape, Direction face, double u0, double v0, double u1, double v1) {
         // Rounded edges can move a few collider cells from the nominal backing plane. Every
         // column under the clipped footprint must still have support close to that plane.
-        // This tolerance leaves the entry face, a block farther out, free of the backing mesh.
+
         Direction.Axis axis = face.getAxis();
         boolean positive = face.getDirection() == Direction.AxisDirection.POSITIVE;
         double nominal = positive ? 1 : 0;

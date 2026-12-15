@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.contraption.mech;
 
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
+import com.terminaldetector.drmd.world.reactor.ReactorControlBlock;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockRenderType;
@@ -41,7 +42,7 @@ public final class MechChassis {
             'G', material(create, walker ? Blocks.TINTED_GLASS : Blocks.CYAN_STAINED_GLASS, "framed_glass"),
             '*', Blocks.SEA_LANTERN.getDefaultState(),
             'T', ModWorldBlocks.SHIP_THRUSTER.getDefaultState(),
-            'C', ModWorldBlocks.SHIP_CONTROL_CORE.getDefaultState(),
+            'C', ModWorldBlocks.SHIP_CONTROL_CORE.getDefaultState().with(ReactorControlBlock.LINKED,true),
             'V', ModWorldBlocks.SHIP_CAMERA.getDefaultState().with(Properties.FACING, Direction.NORTH),
             'D', ModWorldBlocks.ROTARY_DRIVE.getDefaultState().with(Properties.FACING, Direction.UP).with(Properties.POWER, 4),
             'B', ModWorldBlocks.MECHANICAL_BEARING.getDefaultState().with(Properties.FACING, Direction.UP)
@@ -68,7 +69,8 @@ public final class MechChassis {
                 char symbol = row.charAt(x);
                 if (symbol == '.') continue;
                 BlockPos pos = new BlockPos(x - row.length() / 2, y, firstZ + i);
-                cells.add(new BlockBodyEntity.Cell(pos, palette.get(symbol)));
+                var state=symbol=='R' ? ModWorldBlocks.REACTOR_CORE.getDefaultState() : palette.get(symbol);
+                cells.add(new BlockBodyEntity.Cell(pos,state));
             }
         }
     }
@@ -85,7 +87,7 @@ public final class MechChassis {
             "....*A*....",
             "...+AAA+...",
             "..A#####A..",
-            ".A+..#..+A.",
+            ".A+..R..+A.",
             "*A..AAA..A*",
             ".+...+...+.");
         layer(2, -2,
@@ -108,7 +110,7 @@ public final class MechChassis {
     private void walker() {
         layer(9, -2,
             "###",
-            "A###A",
+            "A#R#A",
             "+#####+",
             "A#####A",
             "T###T",
@@ -189,7 +191,7 @@ public final class MechChassis {
             ".....+V+.....",
             "...*AAAAA*...",
             "..AA#####AA..",
-            ".AA#AAAAA#AA.",
+            ".AA#AARAA#AA.",
             ".+#A#####A#+.",
             ".A#A#####A#A.",
             ".+#A#####A#+.",

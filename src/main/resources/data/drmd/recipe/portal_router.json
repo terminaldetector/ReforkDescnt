@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": ["ICI", "RPR", "ICI"],
+  "key": {
+    "I": { "item": "minecraft:iron_ingot" },
+    "C": { "item": "minecraft:comparator" },
+    "R": { "item": "minecraft:redstone" },
+    "P": { "item": "drmd:portal_stabilizer" }
+  },
+  "result": { "id": "drmd:portal_router", "count": 1 }
+}

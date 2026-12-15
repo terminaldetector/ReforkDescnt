@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:block",
+  "pools": [{
+    "rolls": 1,
+    "entries": [{ "type": "minecraft:item", "name": "drmd:portal_panel" }],
+    "conditions": [
+      { "condition": "minecraft:block_state_property", "block": "drmd:portal_panel", "properties": { "channel": "0" } },
+      { "condition": "minecraft:survives_explosion" }
+    ]
+  }]
+}

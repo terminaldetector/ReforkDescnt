@@ -22,8 +22,11 @@ public class PortalMotionMixin implements PortalMotionAccess {
     @Inject(method="move",at=@At("HEAD"))
     private void before(MovementType type,Vec3d movement,CallbackInfo ci) {
         Entity entity=(Entity)(Object)this;
-        if(entity.getWorld() instanceof ServerWorld world && (entity instanceof net.minecraft.server.network.ServerPlayerEntity||PortalGunState.hasActivePairs(world))) {
-            if(entity instanceof net.minecraft.server.network.ServerPlayerEntity){
+        if(entity.getWorld() instanceof ServerWorld world) {
+            boolean track=entity instanceof net.minecraft.server.network.ServerPlayerEntity || entity instanceof ItemEntity
+                    || entity instanceof net.minecraft.entity.mob.MobEntity;
+            if(!track && !PortalGunState.hasActivePairs(world))return;
+            if(track){
                 long tick=world.getServer().getTicks();
                 if(drmd$travelTick!=tick||!world.getRegistryKey().equals(drmd$travelWorld)||!drmd$travelEnd.equals(entity.getPos()))drmd$travelStart=entity.getPos();
                 drmd$travelTick=tick;drmd$travelWorld=world.getRegistryKey();drmd$travelEnd=entity.getPos();
@@ -37,12 +40,13 @@ public class PortalMotionMixin implements PortalMotionAccess {
         Entity entity=(Entity)(Object)this;
         if(entity.getWorld() instanceof ServerWorld world && drmd$portalTick==world.getServer().getTicks()){
             drmd$portalAfter=entity.getVelocity();
-            if(entity instanceof net.minecraft.server.network.ServerPlayerEntity&&drmd$travelTick==world.getServer().getTicks())drmd$travelEnd=entity.getPos();
+            if(drmd$travelTick==world.getServer().getTicks())drmd$travelEnd=entity.getPos();
         }
     }
     @Override public Vec3d drmd$portalMovementStart(long tick){
         Entity entity=(Entity)(Object)this;
-        return entity instanceof net.minecraft.server.network.ServerPlayerEntity&&drmd$travelTick!=Long.MIN_VALUE&&tick>=drmd$travelTick&&tick-drmd$travelTick<=1
+        return drmd$travelTick!=Long.MIN_VALUE && (tick==drmd$travelTick ||
+            entity instanceof net.minecraft.server.network.ServerPlayerEntity && tick==drmd$travelTick+1)
             &&entity.getWorld().getRegistryKey().equals(drmd$travelWorld)&&entity.getPos().equals(drmd$travelEnd)?drmd$travelStart:null;
     }
     @Override public Vec3d drmd$portalVelocity(long tick) {

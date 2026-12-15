@@ -11,19 +11,19 @@ import net.minecraft.server.world.*;
 import net.minecraft.util.math.*;
 import java.util.*;
 
-/** Nearby real users grant a small asynchronous destination lease, never permission to traverse.
+/** Nearby users and real crossings grant a small asynchronous destination lease, never permission to traverse.
  * PortalTransfer still requires actual FULL for the complete actor/group destination and sweeps. */
 public final class PortalExitInterest {
     public static final int MAX_CANDIDATES=256,MAX_LINKS=8,MAX_COLUMNS_PER_LINK=9,MAX_CUBES_PER_LINK=27;
     public static final int PROBES_PER_TICK=32,REQUESTS_PER_TICK=16,NEARBY_DISTANCE=32;
-    private static final int EXPIRY_TICKS=2;
+    private static final int EXPIRY_TICKS=2, TRANSIT_TICKS=20;
     // Optional prefetch needs FULL data only. Radius2 additionally requests entity ticking
     // and a two-column FULL halo; travellers acquire ordinary interest after transfer.
     private static final int FULL_TICKET_RADIUS=0;
     private static final ChunkTicketType<UUID> TICKET=ChunkTicketType.create("drmd_portal_exit",Comparator.<UUID>naturalOrder());
     private record NativeOwner(UUID link,long column) {}
     private static final class Candidate {
-        final BlockPos source;BlockPos destination;double halfSpan;long observed;
+        final BlockPos source;BlockPos destination;double halfSpan;long observed,transitUntil=Long.MIN_VALUE;
         Candidate(BlockPos source){this.source=source;}
     }
     private static final class Lease {
@@ -53,7 +53,17 @@ public final class PortalExitInterest {
             if(state.queue.size()>=2*MAX_CANDIDATES){state.queue.clear();state.queue.addAll(state.candidates.values());}
             candidate=new Candidate(source.toImmutable());state.candidates.put(candidate.source,candidate);state.queue.addLast(candidate);
         }
+        if(!destination.equals(candidate.destination)||halfSpan!=candidate.halfSpan)candidate.transitUntil=Long.MIN_VALUE;
         candidate.destination=destination.toImmutable();candidate.halfSpan=halfSpan;candidate.observed=world.getServer().getTicks();
+    }
+
+    /** The ticking block owns the link. A real traveller can keep that exact lease warm
+     * beyond the viewer's range, without creating a ticket from a saved link alone. */
+    static void transit(ServerWorld world,BlockPos source,BlockPos destination,double span) {
+        var state=WORLDS.get(world);
+        var candidate=state==null?null:state.candidates.get(source);
+        if(candidate!=null && destination.equals(candidate.destination) && span==candidate.halfSpan)
+            candidate.transitUntil=world.getServer().getTicks()+TRANSIT_TICKS;
     }
     private static Map<Long,List<Vec3d>> connectedPlayersByCell(ServerWorld world) {
         var positions = new HashMap<Long,List<Vec3d>>();
@@ -95,7 +105,7 @@ public final class PortalExitInterest {
         var checked=new HashSet<BlockPos>();
         for(var source:List.copyOf(state.active.keySet())){
             checked.add(source);var candidate=state.candidates.get(source);
-            if(candidate==null||!nearby(players,source))releaseLease(world,state,source);
+            if(candidate==null || candidate.transitUntil<=now && !nearby(players,source))releaseLease(world,state,source);
             else plan(world,state,candidate);
         }
         int probes=MAX_LINKS; // Active leases above consume at most8 proximity probes.
@@ -104,7 +114,7 @@ public final class PortalExitInterest {
             var candidate=state.queue.removeFirst();if(state.candidates.get(candidate.source)!=candidate)continue;
             state.queue.addLast(candidate);
             if(checked.contains(candidate.source)||state.active.size()>=MAX_LINKS)continue;
-            probes++;if(nearby(players,candidate.source))plan(world,state,candidate);
+            probes++;if(candidate.transitUntil>now||nearby(players,candidate.source))plan(world,state,candidate);
         }
         var leases=new ArrayList<>(state.active.values());int budget=REQUESTS_PER_TICK;
         int start=leases.isEmpty()?0:Math.floorMod(state.cursor++,leases.size());
@@ -129,6 +139,13 @@ public final class PortalExitInterest {
         catch(IllegalArgumentException unsupported){releaseLease(world,state,candidate.source);return;}
         long cubes=0;for(var column:wanted)cubes+=(long)column.maxY()-column.minY()+1;
         if(wanted.isEmpty()||wanted.size()>MAX_COLUMNS_PER_LINK||cubes>MAX_CUBES_PER_LINK){releaseLease(world,state,candidate.source);return;}
+        // Adjacent tiles commonly request the same exit cubes. One real FULL lease
+        // can serve all of them while their own reciprocal links are still validated.
+        if(lease==null && candidate.halfSpan==.5) {
+            for(var existing:state.active.values()) {
+                if(existing.halfSpan==.5 && existing.wanted.containsAll(wanted))return;
+            }
+        }
         if(lease==null){if(state.active.size()>=MAX_LINKS)return;lease=new Lease();state.active.put(candidate.source,lease);}
         for(var column:List.copyOf(lease.held.values()))drop(world,lease,column);
         lease.wanted=wanted;lease.destination=candidate.destination;lease.halfSpan=candidate.halfSpan;
@@ -149,6 +166,38 @@ public final class PortalExitInterest {
         if(CubicAvailability.backend(world)!=CubicAvailability.Backend.STOCK)
             BodyVolumeLeases.releaseNativeInterest(world,new NativeOwner(lease.owner,column.key()));
         lease.held.remove(column.key());
+    }
+    /** Moving, strictly bounded FULL interest for the next projector segment.
+     * Never promotes a requested column to "available" until the actual backend does. */
+    public static final class BeamWindow {
+        private final Lease lease=new Lease();
+        public boolean request(ServerWorld world,Vec3d from,Vec3d to,int budget) {
+            if(!world.getServer().isOnThread() || from.squaredDistanceTo(to)>13*13)return false;
+            var a=BlockPos.ofFloored(from);
+            var b=BlockPos.ofFloored(to);
+            if(world.isOutOfHeightLimit(a) || !world.getWorldBorder().contains(a))return false;
+            int y0=Math.max(world.getBottomY()>>4,(Math.min(a.getY(),b.getY())>>4)-1);
+            int y1=Math.min((world.getTopY()-1)>>4,(Math.max(a.getY(),b.getY())>>4)+1);
+            if(y0>y1 || y1-y0>3)return false;
+            var wanted=new LinkedHashMap<Long,BodyVolumePlan.Column>();
+            for(int x=(Math.min(a.getX(),b.getX())>>4)-1;x<=(Math.max(a.getX(),b.getX())>>4)+1;x++)
+                for(int z=(Math.min(a.getZ(),b.getZ())>>4)-1;z<=(Math.max(a.getZ(),b.getZ())>>4)+1;z++) {
+                    var column=new BodyVolumePlan.Column(x,z,y0,y1);
+                    wanted.put(column.key(),column);
+                }
+            for(var column:List.copyOf(lease.held.values()))
+                if(!column.equals(wanted.get(column.key())))drop(world,lease,column);
+            for(var column:wanted.values()) {
+                if(lease.held.containsKey(column.key()))continue;
+                if(budget--<=0)break;
+                if(!hold(world,lease.owner,column))return false;
+                lease.held.put(column.key(),column);
+            }
+            return true;
+        }
+        public void close(ServerWorld world) {
+            for(var column:List.copyOf(lease.held.values()))drop(world,lease,column);
+        }
     }
     private static void releaseLease(ServerWorld world,State state,BlockPos source){
         var lease=state.active.remove(source);if(lease==null)return;

@@ -1,0 +1,5 @@
+{
+  "variants": {
+    "": { "model": "drmd:block/portal_router" }
+  }
+}

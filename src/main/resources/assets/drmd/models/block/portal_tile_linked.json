@@ -1,0 +1,4 @@
+{
+  "parent": "drmd:block/portal_tile",
+  "textures": { "panel": "drmd:block/charged_mirror_linked" }
+}

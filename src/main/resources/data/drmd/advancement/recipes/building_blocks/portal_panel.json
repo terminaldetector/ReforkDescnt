@@ -1,0 +1,15 @@
+{
+  "parent": "minecraft:recipes/root",
+  "criteria": {
+    "has_portal_tile": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": { "items": [{ "items": "drmd:portal_tile" }] }
+    },
+    "has_the_recipe": {
+      "trigger": "minecraft:recipe_unlocked",
+      "conditions": { "recipe": "drmd:portal_panel" }
+    }
+  },
+  "requirements": [["has_portal_tile", "has_the_recipe"]],
+  "rewards": { "recipes": ["drmd:portal_panel"] }
+}

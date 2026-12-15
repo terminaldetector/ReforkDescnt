@@ -31,11 +31,18 @@ public final class PortalProjectorItem extends Item {
             || player.getItemCooldownManager().isCoolingDown(ModWorldBlocks.PORTAL_PROJECTOR))return;
         player.getItemCooldownManager().set(ModWorldBlocks.PORTAL_PROJECTOR,PortalProjector.COOLDOWN);
         var result=reset?PortalProjector.clear(player):PortalProjector.fire(player,slot,aim.normalize());
+        if(!reset) {
+            var world=player.getServerWorld();
+            world.playSound(null,player.getBlockPos(),SoundEvents.BLOCK_RESPAWN_ANCHOR_CHARGE,SoundCategory.PLAYERS,.65f,slot==1?1.55f:.93f);
+        }
+        report(player,slot,result);
+    }
+    static void report(ServerPlayerEntity player,int slot,PortalProjector.Result result) {
         player.sendMessage(Text.translatable("message.drmd.projector."+result.name().toLowerCase(java.util.Locale.ROOT)),true);
         if(result==PortalProjector.Result.PLACED) {
             var world=player.getServerWorld();
-            world.playSound(null,player.getBlockPos(),SoundEvents.BLOCK_RESPAWN_ANCHOR_CHARGE,SoundCategory.PLAYERS,.7f,slot==1?1.5f:.9f);
-            com.terminaldetector.drmd.network.ModNetworking.shotFx(world,player.getEyePos(),slot==1?0x35adff:0xff9b26,.3f,false);
+            var anchor=PortalGunState.get(world).pair(player.getUuid()).at(slot);
+            if(anchor!=null)world.playSound(null,anchor,SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME,SoundCategory.BLOCKS,1f,slot==1?1.7f:1.15f);
         }
     }
     @Override public void appendTooltip(ItemStack stack,TooltipContext context,java.util.List<Text> tooltip,net.minecraft.item.tooltip.TooltipType type) {

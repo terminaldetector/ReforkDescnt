@@ -19,7 +19,7 @@ import java.util.ArrayList;
 
 /** Open, nested wire prisms. The white point stays on the actual direction of the dive (+Z). */
 public final class SubspaceFormRenderer extends EntityRenderer<SubspaceFormEntity> {
-    private static final Identifier FILAMENT = Identifier.of("drmd","textures/entity/subspace_filament.png");
+    public static final Identifier FILAMENT = Identifier.of("drmd","textures/entity/subspace_filament.png");
     private enum Band { SPINE, RIM, SIGNAL, TIP }
     private record Wire(Vector3f start, Vector3f end, Band band) {}
     private record Section(float z, float offset, float rx, float ry, Band band) {}
@@ -115,9 +115,21 @@ public final class SubspaceFormRenderer extends EntityRenderer<SubspaceFormEntit
         if (!powered) charge = 0;
         float collapse = entity.deathTime == 0 ? 0 : Math.min(.99f, (entity.deathTime + delta) / 20f);
         float spin = (age * (boss ? 1.5f : 2.5f) + entity.getId() * 37f) % 360;
-        float size = 1 - collapse;
         float distance = (float)Math.sqrt(dispatcher.getSquaredDistanceToCamera(entity));
-        boolean close = distance < 13*entity.getScale();
+        drawModel(matrices, vertices, boss, phase, powered, entity.hurtTime>5, age, charge, collapse,
+                spin, distance, entity.getScale());
+    }
+
+    /** The inventory uses the same near mesh at rest, without an actor or world camera. */
+    public static void drawPreview(MatrixStack matrices, VertexConsumer vertices, boolean boss) {
+        drawModel(matrices, vertices, boss, 1, true, false, 0, 0, 0, 0, 5, 1);
+    }
+
+    private static void drawModel(MatrixStack matrices, VertexConsumer vertices, boolean boss, int phase,
+                                  boolean powered, boolean hurt, float age, float charge, float collapse,
+                                  float spin, float distance, float scale) {
+        float size = 1 - collapse;
+        boolean close = distance < 13*scale;
         int hue = !boss ? 0xff92ff30 : switch (phase) {
             case 1 -> 0xffff44a9;
             case 2 -> 0xffffb527;
@@ -132,9 +144,9 @@ public final class SubspaceFormRenderer extends EntityRenderer<SubspaceFormEntit
         int spine = ColorHelper.Argb.lerp(pulse*.45f, hue, accent);
         int rim = ColorHelper.Argb.lerp(.28f + charge*.60f, accent, 0xffffffff);
         int signal = ColorHelper.Argb.lerp(charge * charge, hue, 0xffffffff);
-        if (entity.hurtTime>5) spine=0xffff6656;
+        if (hurt) spine=0xffff6656;
         if (!powered) { spine=0xff58436a; rim=0xff967bb5; signal=0xff72618e; }
-        float halfWidth = MathHelper.clamp(.0029f*distance, .019f*entity.getScale(), .080f*entity.getScale());
+        float halfWidth = MathHelper.clamp(.0029f*distance, .019f*scale, .080f*scale);
         var ink = new Ink(vertices, spine, rim, signal, powered ? 0xfffefff4 : rim, halfWidth*size);
 
         matrices.push();
@@ -162,7 +174,7 @@ public final class SubspaceFormRenderer extends EntityRenderer<SubspaceFormEntit
             matrices.pop();
         }
         if (boss) orbit(close ? CROWN : FAR_CROWN, 9, -spin * 2, charge * .22f - .11f, size, ink, matrices);
-        if (distance < 8*entity.getScale())
+        if (distance < 8*scale)
             orbit(SPLINTER, vanes, spin + 180f / vanes, -.08f * charge, size, ink, matrices);
     }
 

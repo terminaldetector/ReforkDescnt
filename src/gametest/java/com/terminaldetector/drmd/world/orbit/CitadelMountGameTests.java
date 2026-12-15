@@ -3,6 +3,18 @@ package com.terminaldetector.drmd.world.orbit;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
 import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
+import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
+import com.terminaldetector.drmd.world.contraption.BodyShapeCodec;
+import com.terminaldetector.drmd.world.contraption.mech.MechPilot;
+import com.terminaldetector.drmd.world.level.PlanetScale;
+import com.terminaldetector.drmd.world.reactor.ReactorControlBlock;
+import com.terminaldetector.drmd.world.reactor.ReactorCoreBlock;
+import com.terminaldetector.drmd.world.reactor.ReactorCycle;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
+import net.minecraft.nbt.NbtElement;
+import net.minecraft.util.math.Direction;
+import java.util.LinkedHashMap;
 import com.terminaldetector.drmd.world.contraption.BodyBlockInteraction;
 import net.minecraft.util.Hand;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
@@ -19,6 +31,128 @@ import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 
 @GameTestPrefix("drmd.supportlossgametests")
 public final class CitadelMountGameTests {
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="citadel-reactor",tickLimit=220)
+    public void galleryAndMovingReactorLoseAndRecoverPowerTogether(TestContext c) {
+        var world=c.getWorld();
+        var plot=c.getAbsolutePos(new BlockPos(4,70,4));
+        var at=new BlockPos((plot.getX()&~15)+8,plot.getY(),(plot.getZ()&~15)+8);
+        var scale=PlanetScale.LIGHT;
+        var station=HaloCitadel.auxiliaryCore(scale);
+        var blueprint=new ArrayList<BlockBodyEntity.Cell>();
+        var cells=new ArrayList<BlockPos>();
+        cells.add(BlockPos.ORIGIN);
+        for (var dir : Direction.values()) {
+            cells.add(BlockPos.ORIGIN.offset(dir));
+            if (dir.getAxis()!=Direction.Axis.X) cells.add(BlockPos.ORIGIN.offset(dir,2));
+        }
+        for (var local : cells) {
+            var p=station.add(local);
+            var state=EarthHalo.sample(scale,p.getX(),p.getY(),p.getZ());
+            blueprint.add(new BlockBodyEntity.Cell(local,state));
+        }
+        var end=BlockPos.ORIGIN.south(2);
+        var lamp=at.east(2);
+        var prior=new LinkedHashMap<BlockPos,BlockState>();
+        c.runAtEveryTick(new Runnable() {
+            BlockBodyEntity body;
+            int ticks, wait;
+            boolean finished;
+
+            void close() {
+                finished=true;
+                if (body!=null) body.discard();
+                prior.forEach((p,state)->world.setBlockState(p,state));
+            }
+
+            void checkPower(int stage, boolean lit) {
+                c.assertTrue(world.getBlockState(at).get(ReactorCoreBlock.STAGE)==stage
+                        && body.getLocalBlock(BlockPos.ORIGIN).get(ReactorCoreBlock.STAGE)==stage,
+                        "both grids reach the expected power state");
+                c.assertTrue(world.getBlockState(lamp).get(Properties.LIT)==lit,
+                        "the axial power socket drives the gallery lamp");
+            }
+
+            @Override public void run() {
+                if (finished) return;
+                try {
+                    world.resetIdleTimeout();
+                    if (body==null) {
+                        c.assertTrue(++wait<80,"the test column becomes entity-ticking");
+                        if (!world.shouldTickEntity(at)) return;
+                        for (var cell : blueprint) {
+                            var pos=at.add(cell.pos());
+                            prior.put(pos,world.getBlockState(pos));
+                            world.setBlockState(pos,cell.state());
+                        }
+                        prior.put(lamp,world.getBlockState(lamp));
+                        world.setBlockState(lamp,Blocks.REDSTONE_LAMP.getDefaultState().with(Properties.LIT,true));
+                        body=BlockBodyEntity.createLocal(world,blueprint,Vec3d.of(at.up(12)));
+                        body.setPhysicsGravity(false);
+                    }
+                    switch (++ticks) {
+                        case 5 -> {
+                            checkPower(ReactorCycle.STATION,true);
+                            var empty=Blocks.AIR.getDefaultState();
+                            c.assertTrue(world.setBlockState(at.add(end),empty) && body.setLocalBlock(end,empty),
+                                    "remove a second-ring emitter on each grid");
+                        }
+                        case 16 -> {
+                            checkPower(ReactorCycle.CRITICAL,false);
+                            var saved=BodyShapeCodec.read(BodyShapeCodec.write(body.cells()));
+                            c.assertTrue(saved.equals(body.cells()),"the critical clock survives palette encoding");
+                            var repair=ModWorldBlocks.REACTOR_EMITTER.getDefaultState();
+                            c.assertTrue(world.setBlockState(at.add(end),repair) && body.setLocalBlock(end,repair),
+                                    "put both emitters back before the next pulse");
+                        }
+                        case 120 -> {
+                            checkPower(ReactorCycle.STATION,true);
+                            close();
+                            c.complete();
+                        }
+                    }
+                } catch (RuntimeException | Error failure) {
+                    close();
+                    throw failure;
+                }
+            }
+        });
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="citadel-reactor-legacy")
+    public void legacyControlPaletteAndStationKeepTheirOwnSupply(TestContext c) {
+        var grid=new ArrayList<BlockBodyEntity.Cell>();
+        var old=OrbitalStationEngineering.POWER_CELL;
+        var control=old.down();
+        grid.add(new BlockBodyEntity.Cell(control,ModWorldBlocks.SHIP_CONTROL_CORE.getDefaultState()));
+        grid.add(new BlockBodyEntity.Cell(old,ModWorldBlocks.UNSTABLE_REACTOR.getDefaultState()));
+        grid.add(new BlockBodyEntity.Cell(old.up(),Blocks.LEVER.getDefaultState()
+                .with(Properties.BLOCK_FACE,net.minecraft.block.enums.BlockFace.FLOOR).with(Properties.POWERED,true)));
+        for (var dir : Direction.Type.HORIZONTAL)
+            grid.add(new BlockBodyEntity.Cell(control.offset(dir),ModWorldBlocks.SHIP_THRUSTER.getDefaultState()));
+        var saved=BodyShapeCodec.write(grid);
+        saved.getList("palette",NbtElement.COMPOUND_TYPE).getCompound(0).remove("Properties");
+        var body=BlockBodyEntity.createLocal(c.getWorld(),BodyShapeCodec.read(saved),
+                Vec3d.of(c.getAbsolutePos(new BlockPos(4,75,4))));
+        try {
+            c.assertTrue(!body.getLocalBlock(control).get(ReactorControlBlock.LINKED)
+                    && OrbitalStationEngineering.powered(body),"legacy controls and station survive reload");
+            var pilot=new MechPilot(UUID.randomUUID(),control,false);
+            var zero=new Vec3(0,0,0);
+            var drive=body.controlCore();
+            drive.attachMech(pilot);
+            drive.requestPilot(body,pilot,zero,zero);
+            c.assertTrue(drive.layoutStatus().equals("READY"),"old craft require no new module");
+            c.assertTrue(body.setLocalBlock(control,body.getLocalBlock(control).with(ReactorControlBlock.LINKED,true)),
+                    "a new controller can opt into reactor power");
+            drive.requestPilot(body,pilot,zero,zero);
+            c.assertTrue(drive.layoutStatus().equals("REACTOR_OFFLINE"),"legacy station material is not a modular supply");
+            c.assertTrue(body.setLocalBlock(control.down(),ModWorldBlocks.REACTOR_CORE.getDefaultState()),"fit a compact module");
+            drive.requestPilot(body,pilot,zero,zero);
+            c.assertTrue(drive.layoutStatus().equals("READY"),"the real module now supplies all four motors");
+        } finally { body.discard(); }
+        c.complete();
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="citadel-interface",tickLimit=180)
     public void districtPowerSurvivesUnloadAndSupportsRepair(TestContext c) {
         var world=c.getWorld();

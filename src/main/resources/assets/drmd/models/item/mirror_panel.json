@@ -1,0 +1,29 @@
+{
+  "parent": "drmd:block/mirror_panel",
+  "elements": [
+    {
+      "from": [0, 0, 7],
+      "to": [16, 16, 9],
+      "faces": {
+        "north": { "texture": "#panel", "uv": [1, 1, 15, 15] },
+        "south": { "texture": "#back" },
+        "west":  { "texture": "#back" },
+        "east":  { "texture": "#back" },
+        "up":    { "texture": "#back" },
+        "down":  { "texture": "#back" }
+      }
+    }
+  ],
+  "display": {
+    "gui": {
+      "rotation": [20, 145, 0],
+      "translation": [0, 0, 0],
+      "scale": [0.79, 0.79, 0.79]
+    },
+    "firstperson_righthand": {
+      "rotation": [0, 135, 0],
+      "translation": [0, 0, 0],
+      "scale": [0.5, 0.5, 0.5]
+    }
+  }
+}

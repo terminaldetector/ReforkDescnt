@@ -2,6 +2,8 @@ package com.terminaldetector.drmd.world.contraption;
 
 import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
+import com.terminaldetector.drmd.world.reactor.ReactorControlBlock;
+import com.terminaldetector.drmd.world.reactor.ReactorPartBlock;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
@@ -111,7 +113,7 @@ public final class BodyBlockInteraction {
     }
 
     public static boolean flightControl(BlockState state) {
-        return state.isOf(ModWorldBlocks.SHIP_CAMERA) || state.isOf(net.minecraft.block.Blocks.LEVER) || BodyLocalDoors.supports(state) || BodyLocalHatches.supports(state);
+        return state.getBlock() instanceof ReactorPartBlock || state.isOf(ModWorldBlocks.SHIP_CAMERA) || state.isOf(net.minecraft.block.Blocks.LEVER) || BodyLocalDoors.supports(state) || BodyLocalHatches.supports(state);
     }
     public static Optional<Target> target(PlayerEntity p,Vec3d from,Vec3d direction,double reach,java.util.function.Function<BlockBodyEntity,BodyPose> pose) {
         return Optional.ofNullable(sight(p,from,direction,reach,pose,false).body());
@@ -358,6 +360,9 @@ public final class BodyBlockInteraction {
     private static boolean place(ServerPlayerEntity p,Target t) {
         var stack=p.getMainHandStack();if(!(stack.getItem() instanceof BlockItem item)||stack.isEmpty())return false;
         var state=item.getBlock().getDefaultState();
+        if (state.isOf(ModWorldBlocks.SHIP_CONTROL_CORE)
+                && t.body().getLocalBlock(t.hit().localBlock()).getBlock() instanceof ReactorPartBlock)
+            state=state.with(ReactorControlBlock.LINKED,true);
         // Orient existing vanilla pillar states in the local grid; world UP cannot orient a ship log.
         if(state.contains(net.minecraft.state.property.Properties.AXIS))state=state.with(net.minecraft.state.property.Properties.AXIS,t.hit().localFace().getAxis());
         state=OrganicMaterials.forConstruction(p.getServerWorld(),state);

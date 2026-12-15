@@ -99,13 +99,13 @@ public final class PortalProjectorGameTests {
             Vec3d start=Vec3d.ofCenter(a).add(0,-.6,-1.3);cow.setPosition(start);c.getWorld().spawnEntity(cow);
             placed(c,p,1,wall(c,a,Direction.NORTH));
             cow.move(net.minecraft.entity.MovementType.SELF,new Vec3d(0,0,1.8));
-            c.assertTrue(cow.getZ()<a.getZ(),"inactive face blocks ordinary movement");
+            c.assertTrue(cow.getBoundingBox().maxZ<=a.getZ()+1-1.0/16+1e-6,"inactive flush panel blocks ordinary movement");
             placed(c,p,2,wall(c,b,Direction.EAST));
             cow.setPosition(start);cow.prevX=start.x;cow.prevY=start.y;cow.prevZ=start.z;
             cow.setVelocity(0,0,1.3);cow.move(net.minecraft.entity.MovementType.SELF,new Vec3d(0,0,1.8));
-            c.assertTrue(cow.getZ()>a.getZ(),"linked face can actually be entered");
+            c.assertTrue(cow.getBoundingBox().maxZ>a.getZ()+1-1.0/16,"linked face can actually be entered");
             com.terminaldetector.drmd.world.portal.PortalTravel.carry(c.getWorld(),a,Direction.NORTH,b,Direction.EAST,PortalPanelBlock.HALF_SPAN);
-            c.assertTrue(cow.getX()>b.getX()+1 && cow.getVelocity().x>1.2,"existing native engine transfers actual mover and momentum");
+            c.assertTrue(cow.getX()>b.getX() && cow.getVelocity().x>1.2,"existing native engine transfers actual mover and momentum");
         } finally {PortalProjector.clear(p);cow.discard();p.discard();}
         c.complete();
     }
@@ -194,8 +194,8 @@ public final class PortalProjectorGameTests {
         var p=player(c);BlockPos a=at(c,8,8),b=at(c,24,8),next=at(c,8,24);
         try {
             placed(c,p,1,wall(c,a,Direction.NORTH));placed(c,p,2,wall(c,b,Direction.SOUTH));
-            var hit=wall(c,next,Direction.NORTH);c.getWorld().setBlockState(next.south().up(2),Blocks.AIR.getDefaultState(),2);
-            c.assertTrue(PortalProjector.place(p,1,hit)==PortalProjector.Result.INVALID_SURFACE,"hole in backing rejected");
+            var hit=wall(c,next,Direction.NORTH);c.getWorld().setBlockState(next.south(),Blocks.AIR.getDefaultState(),2);
+            c.assertTrue(PortalProjector.place(p,1,hit)==PortalProjector.Result.INVALID_SURFACE,"missing centre attachment rejected");
             wall(c,next,Direction.NORTH);c.getWorld().setBlockState(next.east(2),Blocks.CHEST.getDefaultState(),2);
             c.assertTrue(PortalProjector.place(p,1,hit)==PortalProjector.Result.BLOCKED,"occupied front never replaced");
             c.assertTrue(c.getWorld().getBlockState(next.east(2)).isOf(Blocks.CHEST),"container retained");
@@ -393,6 +393,37 @@ public final class PortalProjectorGameTests {
         } finally {PortalProjector.clear(p);p.discard();}
         c.complete();
     }
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-dormant-colours")
+    public void remotePairCanMoveInEitherOrderAndClearWithoutGeneratingChunks(TestContext c) {
+        var p=player(c);
+        var world=c.getWorld();
+        var state=PortalGunState.get(world);
+        var owner=p.getUuid();
+        var a=at(c,8,8);var b=at(c,24,8);
+        var far=a.add(500000,0,500000);
+        try {
+            for(int slot=1;slot<=2;slot++) {
+                var asleep=new PortalGunState.Pair(far,far.east(9));
+                state.put(owner,asleep);
+                var hit=wall(c,a,Direction.NORTH);
+                world.setBlockState(a.south().up(2),Blocks.AIR.getDefaultState(),2);
+                placed(c,p,slot,hit);
+                c.assertTrue(asleep.at(3-slot).equals(state.pair(owner).at(3-slot)),"sleeping partner retained");
+                placed(c,p,3-slot,wall(c,b,Direction.EAST));
+                c.assertTrue(b.equals(((PortalPanelBlockEntity)world.getBlockEntity(a)).getLinkPartnerPos()),"second shot relinks first");
+                // Simulate a late load of old A after both endpoints were changed elsewhere.
+                state.put(owner,asleep);
+                PortalPanelBlockEntity.tick(world,a,world.getBlockState(a),(PortalPanelBlockEntity)world.getBlockEntity(a));
+                PortalPanelBlockEntity.tick(world,b,world.getBlockState(b),(PortalPanelBlockEntity)world.getBlockEntity(b));
+                c.assertTrue(world.getBlockState(a).isAir() && world.getBlockState(b).isAir(),"late-loaded anchors retired");
+                c.assertTrue(PortalProjector.clear(p)==PortalProjector.Result.CLEARED && state.pair(owner).blue()==null
+                    && state.pair(owner).orange()==null,"both sleeping colours cleared");
+                c.assertTrue(!world.isChunkLoaded(far) && !world.isChunkLoaded(far.east(9)),"old locations not generated");
+            }
+        } finally { PortalProjector.clear(p);p.discard(); }
+        c.complete();
+    }
+
     /** Fresh projectors must be live world BEs, not merely linked map entries. No direct travel calls. */
     private final class FreshGunFixture implements AutoCloseable {
         final TestContext c;final BlockPos a,b;final AiFixtureChunks chunks;
@@ -447,7 +478,7 @@ public final class PortalProjectorGameTests {
                 if(++age<5)return;phase=3;age=0;
             }
             if(phase==3){
-                if(player.getX()>b.getX()-1.25&&player.getX()<b.getX()){
+                if(player.getX()>b.getX()-1.25&&player.getX()<b.getX()+.75){
                     c.assertTrue(steps>=2&&Math.abs(player.getZ()-(b.getZ()+.5))<1e-6
                         &&Math.abs(player.getY()-staged.y)<1e-6,
                         "the real inward Z moves carry the player onto the exit X axis in the normal world phase");

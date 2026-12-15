@@ -1,0 +1,15 @@
+{
+  "parent": "minecraft:recipes/root",
+  "criteria": {
+    "has_portal_stabilizer": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": { "items": [{ "items": "drmd:portal_stabilizer" }] }
+    },
+    "has_the_recipe": {
+      "trigger": "minecraft:recipe_unlocked",
+      "conditions": { "recipe": "drmd:portal_router" }
+    }
+  },
+  "requirements": [["has_portal_stabilizer", "has_the_recipe"]],
+  "rewards": { "recipes": ["drmd:portal_router"] }
+}

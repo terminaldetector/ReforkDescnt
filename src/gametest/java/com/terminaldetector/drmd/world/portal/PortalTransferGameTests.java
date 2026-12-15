@@ -6,6 +6,9 @@ import com.terminaldetector.drmd.d6.D6PortalTransform;
 import com.terminaldetector.drmd.physics.collision.BodyJointConstraint;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem;
+import com.terminaldetector.drmd.world.contraption.boarding.LooseItemBodyAccess;
+import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
+import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlockEntity;
 import com.terminaldetector.drmd.network.BoardingNetworking;
 import net.minecraftforge.gametest.GameTestPrefix;
 import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
@@ -230,6 +233,87 @@ public final class PortalTransferGameTests {
         w.setBlockState(exit,block.getDefaultState().with(com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock.FACING,exitNormal).with(com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock.LINKED,true),2);
         ((com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlockEntity)w.getBlockEntity(source)).setLink(null,exit,w.getRegistryKey());
         ((com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlockEntity)w.getBlockEntity(exit)).setLink(null,source,w.getRegistryKey());
+    }
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-tile-passengers")
+    public void ridingGroupRequiresActualReciprocalTilesAcrossInternalSeams(TestContext c){
+        var w=c.getWorld();var source=origin(c);var exit=source.east(24);
+        room(c,source,4,5,4);room(c,exit,5,5,5);
+        var state=com.terminaldetector.drmd.entity.ModWorldBlocks.PORTAL_TILE.getDefaultState().with(PortalPanelBlock.LINKED,true);
+        var pig=EntityType.PIG.create(w);var cow=EntityType.COW.create(w);
+        try{
+            for(int i=0;i<3;i++){
+                var a=source.up(i);var b=exit.up(i);
+                w.setBlockState(a,state.with(PortalPanelBlock.FACING,Direction.NORTH),2);
+                w.setBlockState(b,state.with(PortalPanelBlock.FACING,Direction.EAST),2);
+                ((PortalPanelBlockEntity)w.getBlockEntity(a)).setLink(null,b,w.getRegistryKey());
+                ((PortalPanelBlockEntity)w.getBlockEntity(b)).setLink(null,a,w.getRegistryKey());
+            }
+            pig.setNoGravity(true);pig.setAiDisabled(true);cow.setNoGravity(true);cow.setAiDisabled(true);
+            pig.setPosition(Vec3d.ofCenter(source).add(0,-.45,-.5));cow.setPosition(pig.getPos().add(0,1,0));
+            w.spawnEntity(pig);w.spawnEntity(cow);
+            c.assertTrue(cow.startRiding(pig,true),"actual riding tree");
+            cow.setPosition(pig.getPos().add(0,1,0));
+            var t=mapping(p(Vec3d.ofCenter(source).add(0,0,-.5)),p(Vec3d.ofCenter(exit).add(.5,0,0)));
+            var middle=(PortalPanelBlockEntity)w.getBlockEntity(exit.up());
+            middle.setLink(null,source.up(2),w.getRegistryKey());
+            long tick=w.getServer().getTicks();
+            c.assertTrue(PortalTransfer.prepare(w,pig,t,ZERO,t.sourcePoint(),.5,false,tick,id->false,false).accepted()==null,
+                    "a mismatched middle tile cannot admit a passenger");
+            middle.setLink(null,source.up(),w.getRegistryKey());
+            var plan=PortalTransfer.prepare(w,pig,t,ZERO,t.sourcePoint(),.5,false,tick,id->false,false).accepted();
+            c.assertTrue(plan!=null&&plan.apply()&&pig.getX()>exit.getX()&&cow.getVehicle()==pig,
+                    "one coherent, three-tile aperture admits a tall riding group");
+        }finally{
+            cow.stopRiding();cow.discard();pig.discard();
+            for(int i=0;i<3;i++)for(var base:List.of(source,exit))w.setBlockState(base.up(i),Blocks.AIR.getDefaultState(),2);
+            PortalTravel.clear();
+        }
+        c.complete();
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-live-drop")
+    public void firstRealDropMovementTransfersOnceAndForgetsUnrelatedDeck(TestContext c){
+        var w=c.getWorld();var source=origin(c);var exit=source.east(24);
+        room(c,source,4,5,4);room(c,exit,5,5,5);pair(c,source,Direction.NORTH,exit,Direction.EAST);
+        var item=new ItemEntity(w,source.getX()+.5,source.getY()+.25,source.getZ()-.7,new ItemStack(Items.IRON_INGOT,7));
+        item.setNoGravity(true);w.spawnEntity(item);
+        try{
+            var access=(LooseItemBodyAccess)item;
+            access.drmd$rememberDeck(123,456);
+            item.setVelocity(0,0,.9);item.move(MovementType.SELF,item.getVelocity());
+            PortalTravel.enqueue(w,source,Direction.NORTH,exit,Direction.EAST,2);PortalTravel.drain(w);
+            c.assertTrue(item.getX()>exit.getX()&&item.getVelocity().x>.8&&item.getStack().getCount()==7,
+                    "a genuine movement in the spawn tick retains the stack and turns its velocity");
+            c.assertTrue(access.drmd$dropField()==-1&&access.drmd$dropSupport()==-1,"old support cannot bind the drop after transfer");
+            var end=item.getPos();PortalTravel.drain(w);c.assertTrue(end.equals(item.getPos()),"no replay");
+        }finally{
+            item.discard();for(var at:List.of(source,exit))w.setBlockState(at,Blocks.AIR.getDefaultState(),2);PortalTravel.clear();
+        }
+        c.complete();
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-trace-order")
+    public void thrownEntityCrossesBeforeBackingButNeverThroughANearerObstacle(TestContext c){
+        var w=c.getWorld();var source=origin(c);var exit=source.east(24);
+        room(c,source,4,5,4);room(c,exit,5,5,5);pair(c,source,Direction.NORTH,exit,Direction.EAST);
+        var first=EntityType.SNOWBALL.create(w);var second=EntityType.SNOWBALL.create(w);
+        try{
+            w.setBlockState(source.south(),Blocks.STONE.getDefaultState(),2);
+            PortalTravel.enqueue(w,source,Direction.NORTH,exit,Direction.EAST,2);
+            first.setPosition(Vec3d.ofCenter(source).add(0,0,-1));first.setVelocity(0,0,2);
+            w.spawnEntity(first);first.tick();
+            c.assertTrue(first.isAlive()&&first.getX()>exit.getX()+2&&first.getVelocity().x>1.9,
+                    "the opening consumes the trace first and carries the unspent displacement");
+            w.setBlockState(source.north(),Blocks.STONE.getDefaultState(),2);
+            second.setPosition(Vec3d.ofCenter(source).add(0,0,-2));second.setVelocity(0,0,2);
+            w.spawnEntity(second);second.tick();
+            c.assertTrue(second.isRemoved()&&second.getX()<exit.getX(),"a nearer wall retains ordinary contact");
+        }finally{
+            first.discard();second.discard();
+            for(var at:List.of(source,exit,source.south(),source.north()))w.setBlockState(at,Blocks.AIR.getDefaultState(),2);
+            PortalTravel.clear();
+        }
+        c.complete();
     }
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-dispatch-face-refusal")
     public void refusedHullCannotLeakItsDropThroughThatFaceButAnotherCrossedFaceCanCommit(TestContext c){

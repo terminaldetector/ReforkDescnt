@@ -1,0 +1,37 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "drmd:block/ship_control_core",
+    "top": "drmd:block/nav_node",
+    "side": "drmd:block/subspace_violet",
+    "screen": "drmd:block/ship_control_core",
+    "base": "drmd:block/subspace_frame"
+  },
+  "elements": [
+    {
+      "from": [0, 0, 0], "to": [16, 16, 16],
+      "faces": {
+        "up": {"texture": "#top", "cullface": "up"},
+        "down": {"texture": "#base", "cullface": "down"},
+        "north": {"texture": "#side", "cullface": "north"},
+        "south": {"texture": "#side", "cullface": "south"},
+        "east": {"texture": "#side", "cullface": "east"},
+        "west": {"texture": "#side", "cullface": "west"}
+      }
+    },
+    {
+      "from": [3, 3, -0.0625], "to": [13, 13, 16.0625], "shade": false,
+      "faces": {
+        "north": {"texture": "#screen", "uv": [0, 0, 16, 16], "cullface": "north"},
+        "south": {"texture": "#screen", "uv": [0, 0, 16, 16], "cullface": "south"}
+      }
+    },
+    {
+      "from": [-0.0625, 3, 3], "to": [16.0625, 13, 13], "shade": false,
+      "faces": {
+        "east": {"texture": "#screen", "uv": [0, 0, 16, 16], "cullface": "east"},
+        "west": {"texture": "#screen", "uv": [0, 0, 16, 16], "cullface": "west"}
+      }
+    }
+  ]
+}

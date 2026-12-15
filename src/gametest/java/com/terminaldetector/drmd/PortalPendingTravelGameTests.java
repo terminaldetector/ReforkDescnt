@@ -11,6 +11,9 @@ import net.minecraftforge.gametest.GameTestPrefix;
 import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Block;
 import net.minecraft.entity.MovementType;
+import net.minecraft.entity.ItemEntity;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
 import net.minecraft.network.*;
 import net.minecraft.network.packet.s2c.play.PlayerPositionLookS2CPacket;
 import net.minecraft.server.network.*;
@@ -98,6 +101,44 @@ public final class PortalPendingTravelGameTests {
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-pending-cold-exit",tickLimit=400)
     public void aRealSavedUnknownExitWarmsThenTransfersTheWaitingCrossingExactlyOnceAndRetreatCancels(TestContext c){
         var f=new Fixture(c);c.runAtEveryTick(()->{if(f.closed)return;try{f.tick();}catch(RuntimeException|Error failure){f.close();throw failure;}});
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-pending-cold-drop",tickLimit=400)
+    public void aDropAloneWarmsAndTraversesARealSavedLink(TestContext c) {
+        var f=new Fixture(c);
+        var world=c.getWorld();
+        for(var player:List.of(f.stays.entity,f.retreats.entity))player.setPosition(player.getPos().add(80,0,0));
+        var drop=new ItemEntity(world,f.source.getX()+.5,f.source.getY()+.25,f.source.getZ()-.7,
+                new ItemStack(Items.IRON_INGOT,5));
+        drop.setNoGravity(true);drop.setVelocity(Vec3d.ZERO);
+        c.runAtEveryTick(()->{
+            if(f.closed)return;
+            try {
+                c.assertTrue(++f.ticks<360,"bounded real eviction and reload");
+                if(!f.chunks.entityTicking(f.source))return;
+                if(f.phase==0){
+                    if(WorldAccess.of(world).readIfLoaded(f.exit).isPresent()){
+                        c.assertTrue(f.ticks<220,"saved exit must really unload");return;
+                    }
+                    var state=world.getBlockState(f.source).with(PortalPanelBlock.LINKED,true);
+                    world.setBlockState(f.source,state,Block.NOTIFY_LISTENERS);
+                    var source=(PortalPanelBlockEntity)world.getBlockEntity(f.source);
+                    source.setLink(null,f.exit,world.getRegistryKey());
+                    PortalPanelBlockEntity.tick(world,f.source,state,source);
+                    c.assertTrue(world.spawnEntity(drop),"real drop spawned");
+                    drop.move(MovementType.SELF,new Vec3d(0,0,.9));
+                    PortalTravel.drain(world);
+                    c.assertTrue(WorldAccess.of(world).readIfLoaded(f.exit).isEmpty(),"no synchronous generation");
+                    f.phase=1;
+                } else {
+                    c.assertTrue(drop.isAlive()&&drop.getStack().getCount()==5,"the same stack survives the wait");
+                    if(drop.getX()<=f.exit.getX())return;
+                    c.assertTrue(WorldAccess.of(world).readIfLoaded(f.exit).isPresent()
+                            &&world.getEntity(drop.getUuid())==drop,"one waiting drop reuses its live identity at the saved exit");
+                    drop.discard();f.close();c.complete();
+                }
+            } catch(RuntimeException|Error failure){drop.discard();f.close();throw failure;}
+        });
     }
 
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="portal-pending-after-retired-roster",tickLimit=400)

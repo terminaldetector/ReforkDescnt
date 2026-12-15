@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "stage=0": {
+      "model": "drmd:block/reactor_core"
+    },
+    "stage=1": {
+      "model": "drmd:block/reactor_core_drive"
+    },
+    "stage=2": {
+      "model": "drmd:block/reactor_core_station"
+    },
+    "stage=3": {
+      "model": "drmd:block/reactor_core_breach"
+    },
+    "stage=4": {
+      "model": "drmd:block/reactor_core_spent"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "parent": "minecraft:block/block",
+  "render_type": "minecraft:solid",
+  "textures": {
+    "panel": "drmd:block/mirror",
+    "back": "drmd:block/mirror_frame",
+    "particle": "#panel"
+  },
+  "elements": [
+    {
+      "from": [0, 0, 14],
+      "to": [16, 16, 16],
+      "faces": {
+        "north": { "texture": "#panel", "uv": [1, 1, 15, 15] },
+        "south": { "texture": "#back", "cullface": "south" },
+        "west":  { "texture": "#back", "cullface": "west" },
+        "east":  { "texture": "#back", "cullface": "east" },
+        "up":    { "texture": "#back", "cullface": "up" },
+        "down":  { "texture": "#back", "cullface": "down" }
+      }
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "type": "minecraft:block",
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:alternatives",
+          "children": [
+            {
+              "type": "minecraft:item",
+              "name": "drmd:alloy_plate",
+              "conditions": [
+                {
+                  "condition": "minecraft:block_state_property",
+                  "block": "drmd:reactor_core",
+                  "properties": {
+                    "stage": "3"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "minecraft:item",
+              "name": "drmd:alloy_plate",
+              "conditions": [
+                {
+                  "condition": "minecraft:block_state_property",
+                  "block": "drmd:reactor_core",
+                  "properties": {
+                    "stage": "4"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "minecraft:item",
+              "name": "drmd:reactor_core"
+            }
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "minecraft:survives_explosion"
+        }
+      ]
+    }
+  ]
+}

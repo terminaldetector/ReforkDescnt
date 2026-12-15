@@ -22,10 +22,15 @@ public final class ModBlockEntities {
 	public static BlockEntityType<com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlockEntity> PORTAL_PANEL;
 
 	public static BlockEntityType<SubspaceCache.Storage> SUBSPACE_CACHE;
+	public static BlockEntityType<com.terminaldetector.drmd.world.portal.mirror.PortalRouterBlock.Router> PORTAL_ROUTER;
 
 	private ModBlockEntities() {}
 
 	public static void register() {
+		PORTAL_ROUTER = ForgeRegistries.register(Registries.BLOCK_ENTITY_TYPE,
+				Identifier.of(DescentMod.MOD_ID, "portal_router"),
+				BlockEntityType.Builder.create(com.terminaldetector.drmd.world.portal.mirror.PortalRouterBlock.Router::new,
+						ModWorldBlocks.PORTAL_ROUTER).build(null));
         SUBSPACE_CACHE=ForgeRegistries.register(Registries.BLOCK_ENTITY_TYPE,
                 Identifier.of(DescentMod.MOD_ID,"subspace_cache"),
                 BlockEntityType.Builder.create(SubspaceCache.Storage::new,ModBlocks.SUBSPACE_CACHE).build(null));
@@ -47,7 +52,7 @@ public final class ModBlockEntities {
 				Identifier.of(DescentMod.MOD_ID, "mirror"),
 				BlockEntityType.Builder.create(
 						com.terminaldetector.drmd.world.portal.mirror.MirrorBlockEntity::new,
-						ModWorldBlocks.MIRROR, ModWorldBlocks.MIRROR_CUBE,
+						ModWorldBlocks.MIRROR, ModWorldBlocks.MIRROR_PANEL, ModWorldBlocks.MIRROR_CUBE,
 						ModWorldBlocks.MIRROR_PRISM, ModWorldBlocks.MIRROR_AXIS).build(null));
 		CHARGED_MIRROR = ForgeRegistries.register(Registries.BLOCK_ENTITY_TYPE,
 				Identifier.of(DescentMod.MOD_ID, "charged_mirror"),
@@ -58,7 +63,7 @@ public final class ModBlockEntities {
 				Identifier.of(DescentMod.MOD_ID, "portal_panel"),
 				BlockEntityType.Builder.create(
 						com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlockEntity::new,
-						ModWorldBlocks.PORTAL_PANEL).build(null));
+						ModWorldBlocks.PORTAL_PANEL, ModWorldBlocks.PORTAL_TILE).build(null));
 		DescentMod.LOGGER.info("Registered DRMD block entities");
 	}
 }

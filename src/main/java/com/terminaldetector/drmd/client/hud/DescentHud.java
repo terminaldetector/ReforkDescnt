@@ -5,6 +5,9 @@ import com.terminaldetector.drmd.client.flight.DescentCamera;
 import com.terminaldetector.drmd.client.planet.PendingImpactMap;
 import com.terminaldetector.drmd.client.planet.PlanetClientState;
 import com.terminaldetector.drmd.client.flight.ShipAttitudeClient;
+import com.terminaldetector.drmd.energy.EnergySystem;
+import com.terminaldetector.drmd.entity.PyroShipEntity;
+import com.terminaldetector.drmd.flight.AfterburnerTiers;
 import com.terminaldetector.drmd.flight.ShipAttitude;
 import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
 import com.terminaldetector.drmd.weapon.items.ModItems;
@@ -108,7 +111,7 @@ public final class DescentHud {
 			ctx.getMatrices().scale(scale, scale, 1f);
 			int top = renderReactorSyncStrip(ctx, mc, sw) ? 22 : SIDE_MARGIN;
 			top = InfrastructureNavigation.draw(ctx, mc, top, tickDelta, sw);
-			maybeCombatLog();
+			maybeCombatLog(mc);
 			if (chart) {
 				if (width > TerrainMap3d.PANEL_W + (COLUMN + SIDE_MARGIN) * scale * 2) {
 					var pos = mc.player.getPos();
@@ -136,13 +139,12 @@ public final class DescentHud {
 		int centre = sw - 2 * (SIDE_MARGIN + COLUMN + 6);
 		int lx = SIDE_MARGIN, rx = sw - SIDE_MARGIN - COLUMN;
 		boolean console = CockpitRenderer.visible(mc);
-		boolean compact = sw < 430 || sh < 290;
 		int lower = sh - SIDE_MARGIN;
 		// Reserve both pods if a side column reaches them, and the vanilla hotbar on narrow displays.
 		float recess = mc.player.getOffHandStack().isEmpty() ? 96 : 122;
-		int gap = console ? (int)(recess / scale + sh * .29f) : (int)(recess / scale);
+		int gap = console ? (int)(recess / scale + sh * .26f) : (int)(recess / scale);
 		if (cx - gap < COLUMN + SIDE_MARGIN + 3)
-			lower -= Math.max((int)((console ? .14f : 0f) * sh), (int)(47 / scale));
+			lower -= Math.max((int)((console ? .12f : 0f) * sh), (int)(47 / scale));
 
 		if (WeaponViewRenderer.standardMounts(mc)) lower = Math.min(lower, sh - SIDE_MARGIN - Math.round(.155f * sh));
 		int left = drawFlightStatus(ctx, mc, lx, top, layer) + 4;
@@ -205,8 +207,6 @@ public final class DescentHud {
 		}
 		drawReticle(ctx, cx, cy, target);
 		if (centre >= 114) drawAttitudeLadder(ctx, cx, cy);
-		if (!mc.options.getPerspective().isFirstPerson() && !compact)
-			tag(ctx, mc, cx, sh - Math.round(68 / scale), "SOL  /  CAM", colors.muted());
 	}
 
 	private static void tag(DrawContext ctx, MinecraftClient mc, int cx, int y, String label, int color) {
@@ -222,30 +222,50 @@ public final class DescentHud {
         return Math.min(1f, (float) Math.sqrt(forward * forward + strafe * strafe + vertical * vertical));
     }
 
+	/** Whole dashes affordable now, shared with the six lamps on the local Sol. */
+	public static int dashReserve() {
+		return Math.max(0, (int)(DescentClientState.energy / EnergySystem.DASH_COST));
+	}
+
+	private static int boostTier(MinecraftClient mc) {
+		// A physical ship with an empty engine bay has no afterburner. Free flight has a stock grade.
+		return mc.player.getVehicle() instanceof PyroShipEntity ship ? ship.getAfterburnerTier()
+				: AfterburnerTiers.clamp(DescentClientState.afterburnerTier);
+	}
+
+	public static boolean boosting(MinecraftClient mc) {
+		return DescentClientState.alwaysRun && boostTier(mc) > 0 && DescentClientState.energy > 0;
+	}
+
 	private static String speedLabel(float speed) {
 		return speed >= 1000 ? String.format(Locale.ROOT,"%.1f km/s",speed / 1000)
 				: String.format(Locale.ROOT,"%.1f m/s",speed);
 	}
 
 	private static int drawFlightStatus(DrawContext ctx, MinecraftClient mc, int x, int y, WorldLayer.Display layer) {
-		panel(ctx, x, y, COLUMN, 41);
-		for (int d = 0; d < 2; d++) {
-			int xx = x + 5 + d*4;
-			for (int i = 0; i < 3; i++) ctx.fill(xx+i, y+10-3*i, xx+2+i, y+13-3*i, colors.primary());
-		}
-		line(ctx,mc,x+17,y+5,"SOL",colors.primary());
-		line(ctx,mc,x+39,y+5,"6DOF",colors.muted());
-		right(ctx,mc,x+COLUMN-5,y+5,speedLabel(DescentClientState.speed),colors.text());
-		line(ctx,mc,x+5,y+17,clip(mc, layer.title().getString().toUpperCase(Locale.ROOT), 74),colors.secondary());
-		right(ctx,mc,x+COLUMN-5,y+17,DescentClientState.flightAssist ? "FA ON" : "FA OFF",
+		panel(ctx, x, y, COLUMN, 37);
+		int end = x + COLUMN - 5;
+		line(ctx,mc,x+5,y+4,"SOL",colors.primary());
+		line(ctx,mc,x+29,y+4,mc.options.getPerspective().isFirstPerson() ? "6DOF" : "CAM",colors.muted());
+		right(ctx,mc,end,y+4,speedLabel(DescentClientState.speed),colors.text());
+		line(ctx,mc,x+5,y+15,clip(mc, layer.title().getString().toUpperCase(Locale.ROOT), 74),colors.secondary());
+		right(ctx,mc,end,y+15,DescentClientState.flightAssist ? "FA ON" : "FA OFF",
 				DescentClientState.flightAssist ? colors.muted() : colors.primary());
-		int tier = com.terminaldetector.drmd.flight.AfterburnerTiers.clamp(DescentClientState.afterburnerTier);
+		int tier = boostTier(mc);
 		float thrust = commandedThrust();
-		line(ctx,mc,x+5,y+29,"THR",colors.muted());
-		right(ctx,mc,x+48,y+29,Math.round(100 * thrust) + "%",colors.text());
-		segBar(ctx,x+53,y+31,32,4,thrust,colors.primary());
-		right(ctx,mc,x+COLUMN-5,y+29,"AB " + tier,DescentClientState.alwaysRun ? colors.primary() : colors.muted());
-		return y + 41;
+		ctx.draw(() -> {
+			for (int i = 0; i < 4; i++) {
+				int xx = x + 5 + i * 3;
+				ctx.fill(xx, y+32-i*2, xx+2, y+34, i < Math.round(thrust*4) ? colors.primary() : colors.track());
+			}
+		});
+		right(ctx,mc,x+43,y+26,Math.round(100 * thrust) + "%",colors.text());
+		line(ctx,mc,x+47,y+26,tier == 0 ? "AB–" : "AB" + tier,boosting(mc) ? colors.primary() : colors.muted());
+		int reserve = dashReserve();
+		String label = Text.translatable("hud.drmd.dash_reserve", reserve).getString();
+		if (mc.textRenderer.getWidth(label) > 46) label = "×" + reserve;
+		right(ctx,mc,end,y+26,label,reserve == 0 ? colors.alert() : colors.secondary());
+		return y + 37;
 	}
 
 	private static void drawCoords(DrawContext ctx, MinecraftClient mc, int x, int y, AtmosphereColumn.Sample air) {
@@ -627,11 +647,11 @@ public final class DescentHud {
 	}
 
 	private static int drawDefense(DrawContext ctx, MinecraftClient mc, int x, int y, int w) {
-		panel(ctx, x, y, w, 41);
-		meter(ctx, mc, x, y+5, "SHD", DescentClientState.shield / Math.max(1f, DescentClientState.shieldMax), colors.secondary());
-		meter(ctx, mc, x, y+17, "NRG", DescentClientState.energy / Math.max(1f, DescentClientState.energyMax), colors.primary());
-		meter(ctx, mc, x, y+29, "HP", mc.player.getHealth() / Math.max(1f, mc.player.getMaxHealth()), colors.text());
-		return y+41;
+		panel(ctx, x, y, w, 37);
+		meter(ctx, mc, x, y+4, "SHD", DescentClientState.shield / Math.max(1f, DescentClientState.shieldMax), colors.secondary());
+		meter(ctx, mc, x, y+15, "NRG", DescentClientState.energy / Math.max(1f, DescentClientState.energyMax), colors.primary());
+		meter(ctx, mc, x, y+26, "HP", mc.player.getHealth() / Math.max(1f, mc.player.getMaxHealth()), colors.text());
+		return y+37;
 	}
 
 	private static void meter(DrawContext ctx, MinecraftClient mc, int x, int y, String name, float value, int color) {
@@ -825,10 +845,10 @@ public final class DescentHud {
 		return focused == null ? null : new EntityHitResult(focused);
 	}
 
-	private static void maybeCombatLog() {
+	private static void maybeCombatLog(MinecraftClient mc) {
 		float shield = DescentClientState.shield;
 		boolean critical = shield > 0 && shield < (shieldCritical ? 35 : 30);
-		boolean engaged = DescentClientState.alwaysRun;
+		boolean engaged = boosting(mc);
 		if (critical && !shieldCritical) pushNotice(Text.translatable("hud.drmd.shield_critical"), true);
 		if (engaged && !afterburnerEngaged) pushNotice(Text.translatable("hud.drmd.afterburner_engaged"), false);
 		shieldCritical = critical;

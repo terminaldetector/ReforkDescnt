@@ -50,7 +50,7 @@ public final class CockpitRenderer {
         // Match the vanilla 182 px hotbar and allow for the offhand cell. The two
         // consoles have a common scale even on narrow windows and ultrawide displays.
         float recess = mc.player.getOffHandStack().isEmpty() ? 96 : 122;
-        float unit = Math.min(height / 600f, (width * .5f - recess - 4) / 170f);
+        float unit = Math.min(height / 680f, (width * .5f - recess - 4) / 170f);
         float h = height / unit;
         var projection = new Matrix4f(RenderSystem.getProjectionMatrix());
         var sorting = RenderSystem.getVertexSorting();
@@ -80,7 +80,7 @@ public final class CockpitRenderer {
                         MathHelper.clamp(DescentConfig.cockpitOpacity, .2f, 1f));
                 mesh.housing();
                 if (DescentConfig.cockpitInstruments) {
-                    mesh.instruments(DescentHud.commandedThrust(), DescentClientState.alwaysRun,
+                    mesh.instruments(DescentHud.commandedThrust(), DescentHud.boosting(mc),
                             DescentClientState.energy / Math.max(1f, DescentClientState.energyMax),
                             DescentClientState.shield / Math.max(1f, DescentClientState.shieldMax),
                             DescentCamera.hudRoll(), DescentClientState.pitch, DescentClientState.radar);

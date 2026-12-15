@@ -83,13 +83,13 @@ public final class MirrorReflectionRenderer {
         record Candidate(MirrorSurface surface, MirrorScreenBounds.Box box, double distance) {}
         List<Candidate> visible = new ArrayList<>();
         for (var mirror : cachedMirrors) {
-            if (mirror.cube() && !mirror.faces(cameraPos)) continue;
+            if (mirror.frameless() && !mirror.faces(cameraPos)) continue;
             facing++;
             double distance = Math.sqrt(mirror.squaredDistance(cameraPos));
             if (!MirrorRenderGate.shouldRender(OffscreenWorldView.depth(), MirrorRenderGate.DEFAULT_MAX_RECURSION_DEPTH,
                     distance, BASE_RENDER_RANGE)) continue;
             inRange++;
-            var box = screenBox(outerProjection, outerPosition, mirror, cameraPos);
+            var box = screenBox(outerProjection, outerPosition, mirror.apertures(), cameraPos);
             if (box.valid()) visible.add(new Candidate(mirror,box,distance));
         }
         int w=MirrorFramebuffer.width(),h=MirrorFramebuffer.height();
@@ -142,11 +142,11 @@ public final class MirrorReflectionRenderer {
 	 * projecting, and the matrix is {@code projection × positionMatrix} — the same pair
 	 * {@code WorldRenderer.render} itself is handed, taken straight off the context rather than rebuilt.
 	 */
-    private static MirrorScreenBounds.Box screenBox(Matrix4f projection, Matrix4f view,
-            MirrorSurface surface, Vec3d camera) {
+    static MirrorScreenBounds.Box screenBox(Matrix4f projection, Matrix4f view,
+            List<PortalTransform.Vec3[]> masks, Vec3d camera) {
         float[] matrix=new float[16];new Matrix4f(projection).mul(view).get(matrix);
         int x0=Integer.MAX_VALUE,y0=Integer.MAX_VALUE,x1=0,y1=0;
-        for(var polygon:surface.apertures()) {
+        for(var polygon:masks) {
             var relative=new PortalTransform.Vec3[4];
             for(int i=0;i<4;i++)relative[i]=polygon[i].minus(toPure(camera));
             var box=MirrorScreenBounds.project(relative,matrix,MirrorFramebuffer.width(),MirrorFramebuffer.height(),0);

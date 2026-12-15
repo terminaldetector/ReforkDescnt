@@ -5,6 +5,7 @@ import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.flight.DescentCamera;
 import com.terminaldetector.drmd.client.flight.ShipAttitudeClient;
 import com.terminaldetector.drmd.client.flight.UfoControlClient;
+import com.terminaldetector.drmd.client.hud.DescentHud;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.entity.SolHardpoints;
 import com.terminaldetector.drmd.flight.GliderObserver;
@@ -49,7 +50,7 @@ public final class SolPilotRenderer {
             var attitude = ShipAttitudeClient.get();
             var inventory = DescentPlayerData.get(pilot).droneLoadout();
             return draw(matrices, consumers, light, attitude.forward(), attitude.up(), pilot.getStandingEyeHeight(),
-                    false, null, inventory::getStack);
+                    false, null, inventory::getStack, pilotLights(client));
         }
         if (!(pilot instanceof GliderObserver remote) || !remote.drmd$showsGlider()
                 || (view.camera().getFocusedEntity() == pilot && !view.camera().isThirdPerson())) return false;
@@ -58,17 +59,27 @@ public final class SolPilotRenderer {
         var forward = OrientationFrame.toWorld(attitude, new Vec3d(0, 0, 1));
         var up = OrientationFrame.toWorld(attitude, new Vec3d(0, 1, 0));
         return draw(matrices, consumers, light, forward, up, pilot.getStandingEyeHeight(),
-                pilot.squaredDistanceTo(view.camera().getPos()) > 32 * 32, null, remote::drmd$module);
+                pilot.squaredDistanceTo(view.camera().getPos()) > 32 * 32, null, remote::drmd$module,
+                SolGliderModel.Lights.PREVIEW);
+    }
+
+    private static SolGliderModel.Lights pilotLights(MinecraftClient client) {
+        return new SolGliderModel.Lights(DescentHud.dashReserve(), DescentHud.boosting(client), false);
     }
 
     static void drawVehicle(MatrixStack matrices, VertexConsumerProvider consumers, int light,
                             Vec3d forward, Vec3d up, boolean distant, PyroShipEntity ship) {
-        draw(matrices, consumers, light, forward, up, 0, distant, ship, null);
+        var client = MinecraftClient.getInstance();
+        var pilot = ship.getFirstPassenger();
+        var lights = pilot == null ? SolGliderModel.Lights.PARKED
+                : pilot == client.player && DescentClientState.enabled && DescentCamera.ownsView()
+                ? pilotLights(client) : SolGliderModel.Lights.PREVIEW;
+        draw(matrices, consumers, light, forward, up, 0, distant, ship, null, lights);
     }
 
     private static boolean draw(MatrixStack matrices, VertexConsumerProvider consumers, int light,
                                 Vec3d forward, Vec3d up, double eyeHeight, boolean distant, PyroShipEntity ship,
-                                IntFunction<ItemStack> inventory) {
+                                IntFunction<ItemStack> inventory, SolGliderModel.Lights lights) {
         var rotation = ModelOrientation.basisRotation(180f, forward, up);
         if (rotation == null) return false;
         matrices.push();
@@ -80,7 +91,7 @@ public final class SolPilotRenderer {
             if (ship != null) matrices.translate(0, SolHardpoints.CENTRE_HEIGHT, 0);
             matrices.scale(1, -1, 1);
             var engine = ship != null ? ship.getPropulsionModule() : inventory.apply(4);
-            SolGliderModel.draw(matrices, consumers, light, distant, engine);
+            SolGliderModel.draw(matrices, consumers, light, distant, engine, lights);
             // Slot 3 on a wearable hull is reserve cargo, even when it contains a weapon.
             int slots = ship != null && !ship.isPersonalGlider() ? DroneInventory.ORDER.length : 3;
             for (int i = 0; i < slots; i++) {

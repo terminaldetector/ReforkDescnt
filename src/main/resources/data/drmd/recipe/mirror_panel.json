@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "building",
+  "ingredients": [{ "item": "drmd:mirror_cube" }],
+  "result": { "id": "drmd:mirror_panel", "count": 6 }
+}

@@ -29,8 +29,7 @@ const red = [0xfa483e, 0xffd593];
 const violet = [0xaa8aff, 0xf6ddff];
 const panels = {
     locator_panel: green, locator_core: ice, locator_resonator: violet, ship_control_core: ice,
-    checkpoint: green, dock: ice, nav_node: sun, enclave_herald: sun, hermetic_gate: sun,
-    unstable_reactor: red
+    checkpoint: green, dock: ice, nav_node: sun, enclave_herald: sun, hermetic_gate: sun
 };
 const consoles = { babel_terminal: ice, babel_lift: sun, babel_relay: red, babel_relay_powered: green };
 const grids = ['frame', 'cyan', 'violet', 'gold', 'light', 'energy', 'vault', 'cache'];

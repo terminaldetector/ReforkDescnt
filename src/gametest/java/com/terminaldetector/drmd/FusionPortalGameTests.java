@@ -95,7 +95,250 @@ public final class FusionPortalGameTests {
     }
     @GameTest(templateName="drmd:portal_lab")
     public void placementAloneDoesNotActivateAPortalPair(TestContext c) {
-        var p=pair(c,true);c.assertTrue(!linked(c,p),"panels stay inactive without a Fusion impact");
+        var p=pair(c,true);c.assertTrue(!linked(c,p),"placement alone leaves panels inactive");
+        c.complete();
+    }
+
+    private void clickPanel(TestContext c, ServerPlayerEntity player, BlockPos anchor) {
+        var world = c.getWorld();
+        var facing = world.getBlockState(anchor).get(PortalPanelBlock.FACING);
+        var normal = Vec3d.of(facing.getVector());
+        var face = Vec3d.ofCenter(anchor).add(normal.multiply(.5));
+        player.setPosition(face.add(normal.multiply(2)).add(player.getPos().subtract(player.getEyePos())));
+        // Load the fixture's ray/shape halo independently of other GameTests.
+        for (var point : new Vec3d[]{player.getEyePos(), Vec3d.ofCenter(anchor)}) {
+            var at = BlockPos.ofFloored(point);
+            for (int x=-1; x<=1; x++) for (int z=-1; z<=1; z++)
+                world.getChunk((at.getX() >> 4) + x, (at.getZ() >> 4) + z);
+        }
+        var hit = new BlockHitResult(face, facing, anchor, false);
+        var result = player.interactionManager.interactBlock(player, world, player.getMainHandStack(), Hand.MAIN_HAND, hit);
+        c.assertTrue(result.isAccepted(), "ordinary block interaction reached the panel at " + anchor);
+    }
+
+    private void assertFree(TestContext c, BlockPos pos) {
+        c.assertTrue(!c.getWorld().getBlockState(pos).get(PortalPanelBlock.LINKED)
+                && c.getWorld().getBlockEntity(pos) instanceof PortalPanelBlockEntity panel
+                && !panel.isLinked() && panel.getLinkPartnerPos() == null && panel.getLinkPartnerDim() == null,
+                "no partial block or block entity link at " + pos);
+    }
+
+    @GameTest(templateName="drmd:portal_lab")
+    public void twoClicksJoinWholeTileWallsAndRemovalOnlyUnlinksOneCell(TestContext c) {
+        var p = pair(c, true);
+        var world = c.getWorld();
+        var player = player(c, p);
+        try {
+            var tile = ModWorldBlocks.PORTAL_TILE.getDefaultState();
+            for (int x = 0; x < 2; x++) for (int y = 0; y < 2; y++) {
+                world.setBlockState(p.near().add(x,y,0), tile.with(PortalPanelBlock.FACING, Direction.NORTH), 3);
+                world.setBlockState(p.far().add(x,y,0), tile.with(PortalPanelBlock.FACING, Direction.SOUTH), 3);
+            }
+            var corner = p.near().west();
+            world.setBlockState(corner, tile.with(PortalPanelBlock.FACING, Direction.EAST), 3);
+            player.setStackInHand(Hand.MAIN_HAND, ItemStack.EMPTY);
+            clickPanel(c, player, p.near().east().up());
+            clickPanel(c, player, p.far());
+            assertFree(c, corner);
+            for (int x = 0; x < 2; x++) for (int y = 0; y < 2; y++) {
+                var a = p.near().add(x,y,0);
+                var b = p.far().add(x,y,0);
+                c.assertTrue(PortalPanelBlock.span(world.getBlockState(a)) == .5
+                        && world.getBlockEntity(a) instanceof PortalPanelBlockEntity source
+                        && world.getBlockEntity(b) instanceof PortalPanelBlockEntity target
+                        && b.equals(source.getLinkPartnerPos()) && a.equals(target.getLinkPartnerPos()),
+                        "the two clicks can address different corners of the walls");
+            }
+            world.setBlockState(p.near().east(), Blocks.AIR.getDefaultState(), 3);
+            assertFree(c, p.far().east());
+            c.assertTrue(linked(c, p), "removing one tile preserves the rest of the wall");
+        } finally { player.discard(); }
+        c.complete();
+    }
+
+    @GameTest(templateName="drmd:portal_lab")
+    public void tileSelectionRejectsChangedGeometryAndSameStateReplacement(TestContext c) {
+        var p = pair(c, true);
+        var world = c.getWorld();
+        var player = player(c, p);
+        try {
+            var tile = ModWorldBlocks.PORTAL_TILE.getDefaultState();
+            var a = tile.with(PortalPanelBlock.FACING, Direction.NORTH);
+            var b = tile.with(PortalPanelBlock.FACING, Direction.SOUTH);
+            world.setBlockState(p.near(), a, 3);
+            world.setBlockState(p.near().east(), a, 3);
+            world.setBlockState(p.far(), b, 3);
+            world.setBlockState(p.far().up(), b, 3);
+            player.setStackInHand(Hand.MAIN_HAND, ItemStack.EMPTY);
+            clickPanel(c, player, p.near());
+            clickPanel(c, player, p.far());
+            assertFree(c, p.near());
+            assertFree(c, p.far().up());
+            world.setBlockState(p.far().up(), Blocks.AIR.getDefaultState(), 3);
+            world.setBlockState(p.far().east(), b, 3);
+            clickPanel(c, player, p.near());
+            world.setBlockState(p.near().east(), Blocks.AIR.getDefaultState(), 3);
+            world.setBlockState(p.near().east(), a, 3);
+            clickPanel(c, player, p.far());
+            for (var cell : new BlockPos[]{p.near(), p.near().east(), p.far(), p.far().east()}) assertFree(c, cell);
+        } finally { player.discard(); }
+        c.complete();
+    }
+
+    @GameTest(templateName="drmd:portal_lab")
+    public void emptyHandLinksOnlyTheTwoClickedAnchors(TestContext c) {
+        var p = pair(c, true);
+        var player = player(c, p);
+        var world = c.getWorld();
+        try {
+            var neighbour = p.near().east(4);
+            world.setBlockState(neighbour, world.getBlockState(p.near()), 3);
+            world.setBlockState(p.far(), world.getBlockState(p.far()).with(PortalPanelBlock.FACING, Direction.EAST), 3);
+            world.setBlockState(p.far().east(2), Blocks.AIR.getDefaultState(), 3);
+            player.setStackInHand(Hand.MAIN_HAND, ItemStack.EMPTY);
+            clickPanel(c, player, p.near());
+            clickPanel(c, player, p.near());
+            assertFree(c, p.near());
+            clickPanel(c, player, p.far());
+            c.assertTrue(linked(c, p), "perpendicular panels activate using empty-hand interactions");
+            assertFree(c, neighbour);
+            for (var at : new BlockPos[]{p.near(), p.far()}) {
+                var other = at.equals(p.near()) ? p.far() : p.near();
+                var panel = (PortalPanelBlockEntity)world.getBlockEntity(at);
+                c.assertTrue(panel.isLinked() && other.equals(panel.getLinkPartnerPos())
+                        && world.getRegistryKey().equals(panel.getLinkPartnerDim()), "reciprocal native link at " + at);
+            }
+            world.setBlockState(p.near(), Blocks.AIR.getDefaultState(), 3);
+            assertFree(c, p.far());
+        } finally { player.discard(); }
+        c.complete();
+    }
+
+    @GameTest(templateName="drmd:portal_lab")
+    public void sneakCancelsAndOrdinaryItemsAreNotConsumed(TestContext c) {
+        var p = pair(c, true);
+        var player = player(c, p);
+        try {
+            player.setStackInHand(Hand.MAIN_HAND, ItemStack.EMPTY);
+            clickPanel(c, player, p.near());
+            player.setSneaking(true);
+            clickPanel(c, player, p.near());
+            player.setSneaking(false);
+            clickPanel(c, player, p.far());
+            assertFree(c, p.near());
+            assertFree(c, p.far());
+            player.setStackInHand(Hand.MAIN_HAND, new ItemStack(Items.STICK, 3));
+            clickPanel(c, player, p.near());
+            c.assertTrue(linked(c, p) && player.getMainHandStack().getCount() == 3, "inert held item preserved");
+        } finally { player.discard(); }
+        c.complete();
+    }
+
+    @GameTest(templateName="drmd:portal_lab")
+    public void selectionDoesNotFollowReplacementOrExpeditionSurvivor(TestContext c) {
+        var p = pair(c, true);
+        var player = player(c, p);
+        var world = c.getWorld();
+        try {
+            player.setStackInHand(Hand.MAIN_HAND, ItemStack.EMPTY);
+            clickPanel(c, player, p.near());
+            var original = world.getBlockState(p.near());
+            world.setBlockState(p.near(), Blocks.AIR.getDefaultState(), 3);
+            world.setBlockState(p.near(), original, 3);
+            clickPanel(c, player, p.far());
+            assertFree(c, p.near());
+            assertFree(c, p.far());
+            clickPanel(c, player, p.near());
+            var survivor = (PortalPanelBlockEntity)world.getBlockEntity(p.near());
+            var token = java.util.UUID.randomUUID();
+            survivor.linkExpedition(token, p.far());
+            survivor.clearLink();
+            clickPanel(c, player, p.far());
+            assertFree(c, p.near());
+            assertFree(c, p.far());
+            c.assertTrue(survivor.belongsToExpedition(token), "surviving expedition anchor keeps repair provenance");
+        } finally { player.discard(); }
+        c.complete();
+    }
+
+    @GameTest(templateName="drmd:portal_lab")
+    public void panelUseHonoursToolsAndPermissionLoss(TestContext c) {
+        var p = pair(c, true);
+        var player = player(c, p);
+        var world = c.getWorld();
+        try {
+            var hit = new BlockHitResult(Vec3d.ofCenter(p.near()), Direction.NORTH, p.near(), false);
+            for (var item : new Item[]{ModWorldBlocks.MIRROR_LINKER_SAME_DIMENSION, ModWorldBlocks.PORTAL_PROJECTOR,
+                    ModWorldBlocks.PORTAL_GUN, Items.STONE, Items.APPLE}) {
+                player.setStackInHand(Hand.MAIN_HAND, new ItemStack(item));
+                c.assertTrue(world.getBlockState(p.near()).onUse(world, player, hit) == net.minecraft.util.ActionResult.PASS,
+                        "item interaction remains available for " + item);
+            }
+            player.setStackInHand(Hand.MAIN_HAND, ItemStack.EMPTY);
+            clickPanel(c, player, p.near());
+            player.getAbilities().allowModifyWorld = false;
+            clickPanel(c, player, p.far());
+            assertFree(c, p.near());
+            assertFree(c, p.far());
+        } finally { player.getAbilities().allowModifyWorld = true; player.discard(); }
+        c.complete();
+    }
+
+    private void clickRouter(TestContext c, ServerPlayerEntity player, BlockPos pos) {
+        var face = Vec3d.ofCenter(pos).add(0, 0, -.5);
+        player.setPosition(face.add(0, 0, -1).add(player.getPos().subtract(player.getEyePos())));
+        var hit = new BlockHitResult(face, Direction.NORTH, pos, false);
+        var result = player.interactionManager.interactBlock(player, c.getWorld(), player.getMainHandStack(), Hand.MAIN_HAND, hit);
+        c.assertTrue(result.isAccepted(), "router accepted ordinary interaction");
+    }
+
+    @GameTest(templateName="drmd:portal_lab")
+    public void routerStoresSwitchesAndDisconnectsOnlyItsOwnEndpoints(TestContext c) {
+        var p = pair(c, true);
+        var player = player(c, p);
+        var world = c.getWorld();
+        var alternate = p.far().east(4);
+        var controller = alternate.south(4);
+        try {
+            world.setBlockState(alternate, world.getBlockState(p.far()), 3);
+            for (int i=1; i<=3; i++) world.setBlockState(alternate.south(i), Blocks.AIR.getDefaultState(), 3);
+            player.setStackInHand(Hand.MAIN_HAND, new ItemStack(ModWorldBlocks.PORTAL_ROUTER));
+            clickPanel(c, player, p.near());
+            clickPanel(c, player, p.far());
+            clickPanel(c, player, alternate);
+            assertFree(c, p.near());
+            var state = ModWorldBlocks.PORTAL_ROUTER.getDefaultState();
+            world.setBlockState(controller, state, 3);
+            ModWorldBlocks.PORTAL_ROUTER.onPlaced(world, controller, state, player, player.getMainHandStack());
+            c.assertTrue(linked(c, p), "first recorded exit activated on placement");
+            assertFree(c, alternate);
+            var router = world.getBlockEntity(controller);
+            var tag = router.createNbt(world.getRegistryManager());
+            router.read(tag, world.getRegistryManager());
+            player.setStackInHand(Hand.MAIN_HAND, ItemStack.EMPTY);
+            clickRouter(c, player, controller);
+            assertFree(c, p.far());
+            var source = (PortalPanelBlockEntity)world.getBlockEntity(p.near());
+            c.assertTrue(alternate.equals(source.getLinkPartnerPos()) && p.near().equals(
+                    ((PortalPanelBlockEntity)world.getBlockEntity(alternate)).getLinkPartnerPos()),
+                    "reload retained the second exit and reciprocal routing");
+            c.assertTrue(!source.toInitialChunkDataNbt(world.getRegistryManager()).contains("portalAddress"),
+                    "private address is not in client data");
+            player.setSneaking(true);
+            clickRouter(c, player, controller);
+            assertFree(c, p.near());
+            assertFree(c, alternate);
+            player.setSneaking(false);
+            var old = world.getBlockState(p.far());
+            world.setBlockState(p.far(), Blocks.AIR.getDefaultState(), 3);
+            world.setBlockState(p.far(), old, 3);
+            clickRouter(c, player, controller);
+            assertFree(c, p.far());
+            c.assertTrue(alternate.equals(source.getLinkPartnerPos()), "replacement skipped even at the same address coordinates");
+            world.setBlockState(controller, Blocks.AIR.getDefaultState(), 3);
+            assertFree(c, p.near());
+            assertFree(c, alternate);
+        } finally { player.discard(); }
         c.complete();
     }
     @GameTest(templateName="drmd:portal_lab",tickLimit=200)

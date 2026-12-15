@@ -1,0 +1,19 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "panel": "drmd:block/charged_mirror",
+    "edge": "drmd:block/mirror_frame",
+    "particle": "#panel"
+  },
+  "elements": [{
+    "from": [0, 0, 0], "to": [16, 16, 1.6],
+    "faces": {
+      "north": { "texture": "#panel" },
+      "south": { "texture": "#panel" },
+      "east": { "texture": "#edge" },
+      "west": { "texture": "#edge" },
+      "up": { "texture": "#edge" },
+      "down": { "texture": "#edge" }
+    }
+  }]
+}

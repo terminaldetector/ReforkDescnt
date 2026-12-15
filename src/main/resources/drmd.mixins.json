@@ -69,6 +69,8 @@
     "LocalSurfacePounceMixin",
     "LocalSurfaceJumpMixin",
     "PortalMotionMixin",
+    "PortalThrownMixin",
+    "PortalPersistentMixin",
     "CarvedFluidTickMixin",
     "MultiNoiseBiomeSourceMixin",
     "FootGravityGeometryMixin",

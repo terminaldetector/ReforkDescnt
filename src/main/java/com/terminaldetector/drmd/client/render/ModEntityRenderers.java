@@ -3,7 +3,6 @@ package com.terminaldetector.drmd.client.render;
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.entity.model.DescentDroneModel;
 import com.terminaldetector.drmd.entity.model.PyroShipModel;
-import com.terminaldetector.drmd.entity.model.ReactorCoreModel;
 import com.terminaldetector.drmd.forge.client.rendering.v1.EntityModelLayerRegistry;
 import com.terminaldetector.drmd.forge.client.rendering.v1.EntityRendererRegistry;
 
@@ -18,7 +17,7 @@ public final class ModEntityRenderers {
 		EntityModelLayerRegistry.registerModelLayer(PyroShipRenderer.LAYER, PyroShipModel::getTexturedModelData);
 		EntityModelLayerRegistry.registerModelLayer(PyroShipRenderer.LOW_POLY_LAYER, PyroShipModel::getLowPolyTexturedModelData);
 		EntityModelLayerRegistry.registerModelLayer(DroneRenderer.LAYER, DescentDroneModel::getTexturedModelData);
-		EntityModelLayerRegistry.registerModelLayer(ReactorDisplayRenderer.LAYER, ReactorCoreModel::getTexturedModelData);
+		HaloReactorRenderer.register();
 		EntityModelLayerRegistry.registerModelLayer(TripodRenderer.LAYER,
 				com.terminaldetector.drmd.entity.model.TripodModel::getTexturedModelData);
 		EntityModelLayerRegistry.registerModelLayer(SupporterRenderer.LAYER,

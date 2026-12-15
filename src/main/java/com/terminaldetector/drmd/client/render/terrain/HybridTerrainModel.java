@@ -233,6 +233,8 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
     private List<BakedQuad> panel(BlockState state, Random random, ModelData data, RenderLayer layer) {
         var out = new ArrayList<BakedQuad>();
         int normal = state.get(PortalPanelBlock.FACING).getAxis().ordinal();
+        boolean luminous=state.get(PortalPanelBlock.CHANNEL)!=0;
+        float span=(float)(2 * PortalPanelBlock.span(state));
         for (int index = 0; index <= DIRECTIONS.length; index++) {
             var side = index == DIRECTIONS.length ? null : DIRECTIONS[index];
             for (var quad : super.getQuads(state, side, random, data, layer)) {
@@ -241,10 +243,11 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
                     if (axis == normal) continue;
                     int offset = i * (packed.length / 4) + axis;
                     float p = Float.intBitsToFloat(packed[offset]);
-                    packed[offset] = Float.floatToRawIntBits(.5f + (p - .5f) * (float)(2 * PortalPanelBlock.HALF_SPAN));
+                    packed[offset] = Float.floatToRawIntBits(.5f + (p - .5f) * span);
                 }
+                if(luminous)for(int i=0;i<4;i++)packed[i*(packed.length/4)+6]=0x00f000f0;
                 out.add(new BakedQuad(packed, quad.getColorIndex(), quad.getFace(), quad.getSprite(),
-                        quad.hasShade(), quad.hasAmbientOcclusion()));
+                        !luminous && quad.hasShade(), !luminous && quad.hasAmbientOcclusion()));
             }
         }
         return out;

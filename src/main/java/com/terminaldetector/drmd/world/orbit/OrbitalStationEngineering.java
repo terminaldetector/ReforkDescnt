@@ -3,6 +3,8 @@ package com.terminaldetector.drmd.world.orbit;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
+import com.terminaldetector.drmd.world.reactor.ReactorCoreBlock;
+import com.terminaldetector.drmd.world.reactor.ReactorCycle;
 import com.terminaldetector.drmd.physics.collision.BodyJointConstraint;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodyJointLink;
@@ -74,14 +76,20 @@ final class OrbitalStationEngineering {
         grid.put(TOP_SOCKET.down(), Blocks.IRON_BLOCK.getDefaultState());
         grid.put(TOP_SOCKET, Blocks.IRON_BLOCK.getDefaultState());
         grid.put(HATCH, Blocks.OAK_TRAPDOOR.getDefaultState().with(Properties.HORIZONTAL_FACING, Direction.WEST));
-        grid.put(POWER_CELL, ModWorldBlocks.UNSTABLE_REACTOR.getDefaultState());
+        grid.put(POWER_CELL, ReactorCoreBlock.withCycle(ModWorldBlocks.REACTOR_CORE.getDefaultState(),
+                ReactorCycle.stable(ReactorCycle.SHIP)));
+        for (var direction : Direction.Type.HORIZONTAL)
+            grid.put(POWER_CELL.offset(direction),ModWorldBlocks.REACTOR_COIL.getDefaultState());
+        grid.put(POWER_CELL.down(),ModWorldBlocks.REACTOR_STABILIZER.getDefaultState());
         grid.put(POWER_SWITCH, Blocks.LEVER.getDefaultState().with(Properties.BLOCK_FACE, BlockFace.FLOOR).with(Properties.POWERED, true));
         return grid.entrySet().stream().map(e -> new BlockBodyEntity.Cell(e.getKey(), e.getValue())).toList();
     }
 
     static boolean powered(BlockBodyEntity section) {
         var lever = section.getLocalBlock(POWER_SWITCH);
-        return section.getLocalBlock(POWER_CELL).isOf(ModWorldBlocks.UNSTABLE_REACTOR)
+        var core=section.getLocalBlock(POWER_CELL);
+        return (core.isOf(ModWorldBlocks.UNSTABLE_REACTOR)
+                || ReactorCoreBlock.powered(core) && core.get(ReactorCoreBlock.STAGE)>=ReactorCycle.SHIP)
                 && lever.isOf(Blocks.LEVER) && lever.get(Properties.POWERED)
                 && BodyMountedWeapons.support(POWER_SWITCH, lever).equals(POWER_CELL);
     }

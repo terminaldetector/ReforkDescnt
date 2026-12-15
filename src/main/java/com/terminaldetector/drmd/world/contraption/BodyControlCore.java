@@ -5,6 +5,9 @@ import com.terminaldetector.drmd.d6.D6ControlFrame;
 import com.terminaldetector.drmd.world.contraption.mech.MechPilot;
 import com.terminaldetector.drmd.d6.D6ThrusterMixer;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
+import com.terminaldetector.drmd.world.reactor.ReactorControlBlock;
+import com.terminaldetector.drmd.world.reactor.ReactorCoreBlock;
+import com.terminaldetector.drmd.world.reactor.ReactorCycle;
 import com.terminaldetector.drmd.world.mega.UfoControlSystem;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
@@ -34,6 +37,7 @@ public final class BodyControlCore {
     private List<BlockPos> motors = List.of();
     private D6ControlFrame frame;
     private String layoutStatus = "NO_LAYOUT";
+    private int motorCapacity;
 
     public static boolean isCore(net.minecraft.block.BlockState state) {
         return state.isOf(ModWorldBlocks.SHIP_CONTROL_CORE);
@@ -93,6 +97,12 @@ public final class BodyControlCore {
         layoutRevision = body.shapeRevision(); mixer = null;
         motors = body.cells().stream().filter(c -> c.state().isOf(ModWorldBlocks.SHIP_THRUSTER))
                 .map(BlockBodyEntity.Cell::pos).sorted().toList();
+        motorCapacity=0;
+        for (var cell : body.cells()) {
+            if (!ReactorCoreBlock.powered(cell.state())) continue;
+            motorCapacity+=cell.state().get(ReactorCoreBlock.STAGE)==ReactorCycle.COMPACT ? 8 : 16;
+            if (motorCapacity>=16) break;
+        }
         if (motors.size() < 3 || motors.size() > 16) { layoutStatus = "REQUIRES_3_TO_16_MOTORS"; return; }
         var points = motors.stream().map(p -> new Vec3(p.getX()+.5,p.getY()+.5,p.getZ()+.5)).toList();
         try { mixer = new D6ThrusterMixer(points, FORCE_PER_MOTOR); layoutStatus = "READY"; }
@@ -126,6 +136,12 @@ public final class BodyControlCore {
     }
     private void queue(BlockBodyEntity body,D6ControlFrame.Key key,Vec3 worldForce,Vec3 worldTorque) {
         layout(body); if (mixer == null) return; // Explicit unsupported layout; no synthetic force/torque.
+        if (motorCapacity<motors.size()
+                && body.getLocalBlock(BlockPos.fromLong(key.coreCell())).get(ReactorControlBlock.LINKED)) {
+            layoutStatus="REACTOR_OFFLINE";
+            return;
+        }
+        layoutStatus="READY";
         var inverse = body.rotation().inverse();
         var outputs = mixer.mix(body.localCentre(),inverse.rotate(worldForce),inverse.rotate(worldTorque),
                 i -> body.getLocalBlock(motors.get(i)).isOf(ModWorldBlocks.SHIP_THRUSTER));

@@ -3,11 +3,15 @@ package com.terminaldetector.drmd.entity;
 import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
 
 import com.terminaldetector.drmd.DescentMod;
+import com.terminaldetector.drmd.world.reactor.ReactorControlBlock;
+import com.terminaldetector.drmd.world.reactor.ReactorCoreBlock;
+import com.terminaldetector.drmd.world.reactor.ReactorPartBlock;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.build.BuildToolItem;
 import com.terminaldetector.drmd.world.engineer.EngineerTools;
 import com.terminaldetector.drmd.world.soil.SixDSoilBlock;
 import com.terminaldetector.drmd.world.portal.mirror.MirrorCubeBlock;
+import com.terminaldetector.drmd.world.portal.mirror.MirrorPanelBlock;
 import com.terminaldetector.drmd.world.trap.DefenseTurrets;
 import com.terminaldetector.drmd.world.trap.TrapBlocks;
 import net.minecraft.block.AbstractBlock;
@@ -65,12 +69,20 @@ public final class ModWorldBlocks {
             new com.terminaldetector.drmd.world.mega.BridgeCameraBlock(
                     AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).strength(3.5f).luminance(s -> 5)));
     public static final Block SHIP_CONTROL_CORE = registerBlock("ship_control_core",
-            new Block(AbstractBlock.Settings.copy(Blocks.LODESTONE).strength(4.5f).luminance(state -> 4)));
+            new ReactorControlBlock(AbstractBlock.Settings.copy(Blocks.LODESTONE).strength(4.5f).luminance(state -> 4)));
 	public static final Block SHIP_THRUSTER = registerBlock("ship_thruster",
 			new Block(AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).strength(4.5f).luminance(state -> 6)));
 
 	public static final Block UNSTABLE_REACTOR = registerBlock("unstable_reactor",
-			new TrapBlocks.UnstableReactorBlock(AbstractBlock.Settings.copy(Blocks.RESPAWN_ANCHOR).ticksRandomly()));
+			new TrapBlocks.UnstableReactorBlock(AbstractBlock.Settings.copy(Blocks.RESPAWN_ANCHOR).nonOpaque().ticksRandomly()));
+    public static final Block REACTOR_CORE = registerBlock("reactor_core",
+            new ReactorCoreBlock(AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).nonOpaque().strength(4.5f)));
+    public static final Block REACTOR_COIL = registerBlock("reactor_coil",
+            new ReactorPartBlock(AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).nonOpaque().luminance(s -> 4)));
+    public static final Block REACTOR_STABILIZER = registerBlock("reactor_stabilizer",
+            new ReactorPartBlock(AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).nonOpaque().luminance(s -> 5)));
+    public static final Block REACTOR_EMITTER = registerBlock("reactor_emitter",
+            new ReactorPartBlock(AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).nonOpaque().luminance(s -> 7)));
 
 	public static final Block GRAVITY_GENERATOR = registerBlock("gravity_generator",
 			new com.terminaldetector.drmd.world.gravity.GravityGeneratorBlock(
@@ -106,6 +118,8 @@ public final class ModWorldBlocks {
 					AbstractBlock.Settings.copy(Blocks.GLASS).nonOpaque().strength(3f)
 							.sounds(net.minecraft.sound.BlockSoundGroup.GLASS)));
 
+	public static final Block MIRROR_PANEL = registerBlock("mirror_panel",
+			new MirrorPanelBlock(AbstractBlock.Settings.copy(Blocks.GLASS).nonOpaque().strength(1f)));
 	public static final Block MIRROR_CUBE = registerBlock("mirror_cube",
 			new MirrorCubeBlock(AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).strength(3f)
 					.sounds(net.minecraft.sound.BlockSoundGroup.GLASS)));
@@ -116,17 +130,29 @@ public final class ModWorldBlocks {
 			new MirrorCubeBlock.Axial(AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).strength(3f)
 					.sounds(net.minecraft.sound.BlockSoundGroup.GLASS)));
 
+	public static final Block PORTAL_ROUTER = registerBlock("portal_router",
+			new com.terminaldetector.drmd.world.portal.mirror.PortalRouterBlock(
+					AbstractBlock.Settings.copy(Blocks.LODESTONE).strength(3f).luminance(s -> 7)
+							.pistonBehavior(net.minecraft.block.piston.PistonBehavior.BLOCK)));
+
 	/** A Fusion impact activates a loaded pair of these reflective portal surfaces. */
 	public static final Block CHARGED_MIRROR = registerBlock("charged_mirror",
 			new com.terminaldetector.drmd.world.portal.mirror.ChargedMirrorBlock(
 					AbstractBlock.Settings.copy(Blocks.GLASS).nonOpaque().strength(3.5f).luminance(s -> 5)
 							.sounds(net.minecraft.sound.BlockSoundGroup.AMETHYST_CLUSTER)));
 
+	public static final Block PORTAL_TILE = registerBlock("portal_tile",
+			new com.terminaldetector.drmd.world.portal.mirror.PortalTileBlock(
+					AbstractBlock.Settings.copy(Blocks.GLASS).nonOpaque().strength(2f).luminance(s -> 6)
+							.sounds(net.minecraft.sound.BlockSoundGroup.AMETHYST_CLUSTER)));
+
 	/** {@link com.terminaldetector.drmd.world.portal.mirror.PortalGunItem}'s payload — see that class's own doc. */
 	public static final Block PORTAL_PANEL = registerBlock("portal_panel",
 			new com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock(
-					AbstractBlock.Settings.copy(Blocks.GLASS).nonOpaque().strength(2f).luminance(s -> 6)
-							.sounds(net.minecraft.sound.BlockSoundGroup.AMETHYST_CLUSTER)));
+					AbstractBlock.Settings.copy(Blocks.GLASS).nonOpaque().strength(2f).luminance(s ->
+                            s.get(com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock.CHANNEL)==0 ? 6 :
+                            s.get(com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock.LINKED) ? 14 : 11)
+                            .sounds(net.minecraft.sound.BlockSoundGroup.AMETHYST_CLUSTER)));
 
 	/**
 	 * Diggable replacement for world-border bedrock — hard, blast-resistant, but breakable.
@@ -274,14 +300,21 @@ public final class ModWorldBlocks {
 			entries.add(POINT_DEFENSE_TURRET);
 			entries.add(MAGNETIC_ANOMALY);
 			entries.add(UNSTABLE_REACTOR);
+            entries.add(REACTOR_CORE);
+            entries.add(REACTOR_COIL);
+            entries.add(REACTOR_STABILIZER);
+            entries.add(REACTOR_EMITTER);
 			entries.add(SHIP_CONTROL_CORE);entries.add(SHIP_CAMERA);entries.add(SHIP_THRUSTER);
             entries.add(SHIP_LASER);entries.add(SHIP_ROCKET);entries.add(SHIP_TURRET_KIT);
 			entries.add(MIRROR);
+			entries.add(MIRROR_PANEL);
 			entries.add(MIRROR_CUBE);
 			entries.add(MIRROR_PRISM);
 			entries.add(MIRROR_AXIS);
 			entries.add(CHARGED_MIRROR);
+			entries.add(PORTAL_ROUTER);
 			entries.add(PORTAL_PANEL);
+			entries.add(PORTAL_TILE);
 			entries.add(PORTAL_GUN);
 			entries.add(PORTAL_PROJECTOR);
 			entries.add(GRAVITY_GENERATOR);

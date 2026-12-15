@@ -38,7 +38,7 @@ import java.util.List;
  * face too. Without that check the back of a portal would show the destination as well, which is not
  * what a portal is and does not match what walking into the back of one does (nothing).
  *
- * <p>Off by default ({@link DescentConfig#portalSeeThrough}), like the mirror, and for the same reason:
+ * <p>The view is controlled by {@link DescentConfig#portalSeeThrough}.
  * CI cannot tell whether any of this paints the right picture. The diagnosis for a wrong result splits
  * the same four ways as the mirror's — see {@code docs/PORTAL_RENDERING.md} — with one addition
  * specific to a portal: a view that looks like the <em>back</em> of the destination block, rather than
@@ -52,11 +52,11 @@ public final class PortalSeeThroughRenderer {
 	private static final double BASE_RENDER_RANGE = 24.0;
 	private static final int SCAN_CHUNK_RADIUS = 2;
 	private static final int SCAN_PERIOD_TICKS = 20;
-	private static final int SCISSOR_PAD = 2;
+	private static List<PortalMosaic> views = List.of();
 	/**
 	 * Portals drawn through per frame. Each is a whole extra world render, and this cap — not the
 	 * distance gate — is what bounds the cost. With the mirror's own cap that is four extra renders in
-	 * the worst frame, which is why both features default off.
+	 * the worst frame, with both features enabled.
 	 */
 	private static final int MAX_PORTALS_PER_FRAME = 2;
 
@@ -84,15 +84,17 @@ public final class PortalSeeThroughRenderer {
 	private static void onClientTick(MinecraftClient mc) {
         if (mc.world != scannedWorld || mc.player == null || !DescentConfig.portalSeeThrough || !DescentClientState.enabled)
             approach = null;
-        if(mc.world!=scannedWorld){cachedPortals=List.of();scanAge=SCAN_PERIOD_TICKS;scannedWorld=mc.world;}
-        if(!DescentConfig.portalSeeThrough){cachedPortals=List.of();scanAge=SCAN_PERIOD_TICKS;return;}
+        if(mc.world!=scannedWorld){cachedPortals=List.of();views=List.of();scanAge=SCAN_PERIOD_TICKS;scannedWorld=mc.world;}
+        if(!DescentConfig.portalSeeThrough){cachedPortals=List.of();views=List.of();scanAge=SCAN_PERIOD_TICKS;return;}
 		if (mc.player == null || mc.world == null) {
 			cachedPortals = List.of();
+            views=List.of();
 			return;
 		}
 		if (++scanAge < SCAN_PERIOD_TICKS) return;
 		scanAge = 0;
 		cachedPortals = MirrorScanner.findLinkedNearby(mc.world, mc.player.getBlockPos(), SCAN_CHUNK_RADIUS);
+        views = PortalMosaic.collect(cachedPortals);
 	}
 
 	static void renderFrame(OffscreenWorldView.Frame frame) {
@@ -112,7 +114,7 @@ public final class PortalSeeThroughRenderer {
         // position still belongs to this side. Reuse the one live pass and the real rotated
         // camera. No extra framebuffer, full-screen copy, or mutation of the flight controller.
         var transit = passage(camera);
-        if (transit != null && renderThrough(frame, accessor, camera, outerProjection, outerPosition, transit)) {
+        if (transit != null && renderThrough(frame, accessor, camera, outerProjection, outerPosition, transit, PortalMosaic.single(transit).masks())) {
             // Hovering just inside the projection near plane still counts as being
             // in front. Start the timeout on the final front-facing sample.
             if (cameraPos.subtract(approach.face.planePoint()).dotProduct(approach.face.normal()) > 0)
@@ -123,26 +125,27 @@ public final class PortalSeeThroughRenderer {
         approach = null;
 		int facing = 0;
 		int inRange = 0;
-		List<MirrorScanner.PortalFace> visible = new ArrayList<>();
-		for (MirrorScanner.PortalFace portal : cachedPortals) {
-			// In front of the face, not behind it: a portal is looked through the way it is entered.
-			if (cameraPos.subtract(portal.planePoint()).dotProduct(portal.normal()) <= 0) continue;
-			facing++;
-			double distance = cameraPos.distanceTo(portal.planePoint());
-			if (!MirrorRenderGate.shouldRender(OffscreenWorldView.depth(),
-					MirrorRenderGate.DEFAULT_MAX_RECURSION_DEPTH, distance, BASE_RENDER_RANGE)) {
-				continue;
-			}
-			inRange++;
-			if (!hasLineOfSight(camera, portal)) continue;
-			visible.add(portal);
-		}
-		visible.sort(Comparator.comparingDouble(p -> cameraPos.squaredDistanceTo(p.planePoint())));
-
-		int drawn = 0;
-		for (MirrorScanner.PortalFace portal : visible) {
-			if (drawn >= MAX_PORTALS_PER_FRAME) break;
-            if (renderThrough(frame, accessor, camera, outerProjection, outerPosition, portal)) {
+        record Visible(MirrorScanner.PortalFace portal, PortalMosaic view, double distance) {}
+        List<Visible> visible = new ArrayList<>();
+        for (var view : views) {
+            var anchor = view.faces().getFirst();
+            if (cameraPos.subtract(anchor.planePoint()).dotProduct(anchor.normal()) <= 0) continue;
+            facing++;
+            var nearest = view.nearest(cameraPos);
+            double distance = cameraPos.distanceTo(nearest.planePoint());
+            if (!MirrorRenderGate.shouldRender(OffscreenWorldView.depth(),
+                    MirrorRenderGate.DEFAULT_MAX_RECURSION_DEPTH, distance, BASE_RENDER_RANGE)) continue;
+            inRange++;
+            // Real depth-tested masks clip individual tiles, including holes in a wall.
+            if (!nearest.tile() && !hasLineOfSight(camera,nearest)) continue;
+            visible.add(new Visible(nearest,view,distance));
+        }
+        visible.sort(Comparator.comparingDouble(Visible::distance));
+        int drawn = 0;
+        for (var item : visible) {
+            if (drawn >= MAX_PORTALS_PER_FRAME) break;
+            var portal = item.portal();
+            if (renderThrough(frame, accessor, camera, outerProjection, outerPosition, portal, item.view().masks())) {
                 drawn++;
                 if (approach == null && pilotView(camera) && portal.faceSize() == 2 * PortalPanelBlock.HALF_SPAN) {
                     double depth = cameraPos.subtract(portal.planePoint()).dotProduct(portal.normal());
@@ -177,7 +180,7 @@ public final class PortalSeeThroughRenderer {
         // the first open block at the exit until the server confirms the actual travel.
         var mask = face.planePoint().subtract(n.multiply(shift));
         var exit = face.destPoint().add(face.destNormal().multiply(Math.min(shift,1)));
-        return new MirrorScanner.PortalFace(face.pos(),face.facing(),mask,n,face.faceSize(),exit,face.destNormal());
+        return new MirrorScanner.PortalFace(face.pos(),face.facing(),mask,n,face.faceSize(),exit,face.destNormal(),false);
     }
 
     private static boolean fixedLink(MirrorScanner.PortalFace face) {
@@ -203,7 +206,7 @@ public final class PortalSeeThroughRenderer {
 	/** @return true when the view actually reached the screen, false when it was skipped. */
 	private static boolean renderThrough(OffscreenWorldView.Frame frame, CameraAccessor accessor, Camera camera,
 			Matrix4f outerProjection, Matrix4f outerPosition,
-			MirrorScanner.PortalFace portal) {
+			MirrorScanner.PortalFace portal, List<PortalTransform.Vec3[]> masks) {
 		Vec3d cameraPos = camera.getPos();
 
 		PortalTransform.Vec3 srcPlane = toPure(portal.planePoint());
@@ -221,7 +224,7 @@ public final class PortalSeeThroughRenderer {
 
 		// This end's face on screen, measured with the outer camera before anything moves. Bailing here
 		// also skips a whole world render, which is the expensive half.
-		MirrorScreenBounds.Box box = screenBox(outerProjection, outerPosition, portal, cameraPos);
+		MirrorScreenBounds.Box box = MirrorReflectionRenderer.screenBox(outerProjection, outerPosition, masks, cameraPos);
 		if (!box.valid()) return false;
 
 		// The destination's own plane is the clip plane: the moved camera stands behind it, so without
@@ -231,30 +234,10 @@ public final class PortalSeeThroughRenderer {
             return OffscreenWorldView.render(frame,accessor,fromPure(movedPos),
                     (float)movedAngles.yawDegrees(),(float)movedAngles.pitchDegrees(),
                     portal.destPoint(),portal.destNormal(),box,
-                    PortalViewMatrix.through(outerPosition,PortalTransform.cameraRotation(srcNormal,dstNormal)),false,
-                    java.util.Collections.singletonList(MirrorScreenBounds.faceCorners(
-                            toPure(portal.planePoint().add(portal.normal().multiply(.002))),srcNormal,portal.faceSize()-.25)),false);
+                    PortalViewMatrix.through(outerPosition,PortalTransform.cameraRotation(srcNormal,dstNormal)),false, masks, false);
         } finally {
             activeSource=null;
         }
-	}
-
-	/** The portal face's pixel bounding box under the current view — the mirror's own method, at this face's size. */
-	private static MirrorScreenBounds.Box screenBox(Matrix4f outerProjection, Matrix4f outerPosition,
-			MirrorScanner.PortalFace portal, Vec3d cameraPos) {
-		Matrix4f viewProjection = new Matrix4f(outerProjection).mul(outerPosition);
-		float[] m = new float[16];
-		viewProjection.get(m);
-
-		PortalTransform.Vec3 centre = new PortalTransform.Vec3(
-				portal.planePoint().x - cameraPos.x,
-				portal.planePoint().y - cameraPos.y,
-				portal.planePoint().z - cameraPos.z);
-		PortalTransform.Vec3[] corners =
-				MirrorScreenBounds.faceCorners(centre, toPure(portal.normal()), portal.faceSize()*0.75);
-
-		return MirrorScreenBounds.project(corners, m,
-				MirrorFramebuffer.width(), MirrorFramebuffer.height(), SCISSOR_PAD);
 	}
 
     // A pillar in front of the centre need not hide the whole aperture. Keep the

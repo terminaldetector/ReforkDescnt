@@ -131,6 +131,7 @@ public class DescentClient {
 		// First, so the frame's matrices are captured before either view can overwrite the context.
 		com.terminaldetector.drmd.client.portal.OffscreenWorldView.register();
 		com.terminaldetector.drmd.client.portal.MirrorReflectionRenderer.register();
+		com.terminaldetector.drmd.client.portal.PortalShotRenderer.register();
 		com.terminaldetector.drmd.client.portal.PortalSeeThroughRenderer.register();
         com.terminaldetector.drmd.client.flight.GuidedMissileClient.register();
 		registerRenderLayers();

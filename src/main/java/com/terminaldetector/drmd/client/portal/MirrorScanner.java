@@ -3,6 +3,8 @@ package com.terminaldetector.drmd.client.portal;
 import com.terminaldetector.drmd.world.portal.mirror.ChargedMirrorBlock;
 import com.terminaldetector.drmd.world.portal.mirror.ChargedMirrorBlockEntity;
 import com.terminaldetector.drmd.world.portal.mirror.MirrorBlock;
+import com.terminaldetector.drmd.world.portal.mirror.MirrorPanelBlock;
+import com.terminaldetector.drmd.world.portal.mirror.MirrorPanelGeometry;
 import com.terminaldetector.drmd.world.portal.mirror.MirrorReflection;
 import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
 import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlockEntity;
@@ -43,7 +45,9 @@ public final class MirrorScanner {
 
     private static void addSide(List<MirrorFace> out, BlockPos pos, Direction dir, Block kind) {
         Vec3d normal=MirrorReflection.normalFor(dir);
-        out.add(new MirrorFace(pos.toImmutable(),dir,Vec3d.ofCenter(pos).add(normal.multiply(.5)),normal,kind));
+        Vec3d plane = kind instanceof MirrorPanelBlock ? MirrorPanelGeometry.front(pos, normal)
+                : Vec3d.ofCenter(pos).add(normal.multiply(.5));
+        out.add(new MirrorFace(pos.toImmutable(),dir,plane,normal,kind));
     }
 
 	/**
@@ -88,7 +92,7 @@ public final class MirrorScanner {
 	}
 
 	private static Direction mirrorFacing(BlockState state) {
-		if (state.getBlock() instanceof MirrorBlock) {
+		if (state.getBlock() instanceof MirrorBlock || state.getBlock() instanceof MirrorPanelBlock) {
 			return state.get(Properties.FACING);
 		}
 		if (state.getBlock() instanceof ChargedMirrorBlock && !state.get(ChargedMirrorBlock.LINKED)) {
@@ -107,7 +111,7 @@ public final class MirrorScanner {
 	 *                   normal — together the plane the second view is clipped at.
 	 */
 	public record PortalFace(BlockPos pos, Direction facing, Vec3d planePoint, Vec3d normal,
-			double faceSize, Vec3d destPoint, Vec3d destNormal) {}
+			double faceSize, Vec3d destPoint, Vec3d destNormal, boolean tile) {}
 
 	/**
 	 * Linked charged mirrors and portal panels near {@code center} whose partner is loaded and in this
@@ -153,7 +157,7 @@ public final class MirrorScanner {
 			if (!panel.isLinked()) return null;
 			partnerPos = panel.getLinkPartnerPos();
 			partnerDim = panel.getLinkPartnerDim();
-			faceSize = PortalPanelBlock.HALF_SPAN * 2.0;
+			faceSize = PortalPanelBlock.span(panel.getCachedState()) * 2.0;
 			blockType = PortalPanelBlock.class;
 		} else {
 			return null;
@@ -172,7 +176,10 @@ public final class MirrorScanner {
 		if (!blockType.isInstance(state.getBlock()) || !blockType.isInstance(partnerState.getBlock())) {
 			return null;
 		}
-		if(be instanceof PortalPanelBlockEntity panel && panel.projectorOwner()!=null
+		if (be instanceof PortalPanelBlockEntity && (!(world.getBlockEntity(partnerPos) instanceof PortalPanelBlockEntity reverse)
+                || !reverse.isLinked() || !pos.equals(reverse.getLinkPartnerPos())
+                || PortalPanelBlock.span(partnerState)!=faceSize/2)) return null;
+        if(be instanceof PortalPanelBlockEntity panel && panel.projectorOwner()!=null
 			&& (!(world.getBlockEntity(partnerPos) instanceof PortalPanelBlockEntity partner)
 				|| !partner.ownedBy(panel.projectorOwner(),3-panel.projectorSlot()) || !partner.isLinked()
 				|| !pos.equals(partner.getLinkPartnerPos())))return null;
@@ -182,7 +189,8 @@ public final class MirrorScanner {
 		Vec3d normal = MirrorReflection.normalFor(facing);
 		Vec3d partnerNormal = MirrorReflection.normalFor(partnerFacing);
 		return new PortalFace(pos, facing,
-				Vec3d.ofCenter(pos).add(normal.multiply(0.5)), normal, faceSize,
-				Vec3d.ofCenter(partnerPos).add(partnerNormal.multiply(0.5)), partnerNormal);
+				PortalPanelBlock.face(pos,normal,state), normal, faceSize,
+				PortalPanelBlock.face(partnerPos,partnerNormal,partnerState), partnerNormal,
+                state.getBlock() instanceof com.terminaldetector.drmd.world.portal.mirror.PortalTileBlock);
 	}
 }

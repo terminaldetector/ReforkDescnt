@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.client.portal;
 
 import com.terminaldetector.drmd.world.portal.mirror.MirrorEdges;
 import com.terminaldetector.drmd.world.portal.mirror.MirrorCubeBlock;
+import com.terminaldetector.drmd.world.portal.mirror.MirrorPanelBlock;
 import net.minecraft.util.math.*;
 import java.util.*;
 
@@ -16,6 +17,7 @@ public final class MirrorSurface {
     public List<PortalTransform.Vec3[]> apertures() {return apertures;}
     public MirrorScanner.MirrorFace anchor() {return panes.getFirst();}
     public boolean cube() {return anchor().kind() instanceof MirrorCubeBlock;}
+    public boolean frameless() {return cube() || anchor().kind() instanceof MirrorPanelBlock;}
     public boolean prism() {return anchor().kind() instanceof MirrorCubeBlock c && c.prismatic();}
     public boolean faces(Vec3d eye) {
         var face=anchor();
@@ -56,7 +58,7 @@ public final class MirrorSurface {
     }
     /** Each pane reaches its joined neighbours; only boundary edges retain a 2/16 frame. */
     private List<PortalTransform.Vec3[]> buildApertures() {
-        if (cube()) return cubeApertures(panes);
+        if (frameless()) return cubeApertures(panes);
         var positions=new HashSet<BlockPos>();for(var pane:panes)positions.add(pane.pos());
         var result=new ArrayList<PortalTransform.Vec3[]>();
         for(var pane:panes) {

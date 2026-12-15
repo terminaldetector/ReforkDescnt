@@ -10,6 +10,7 @@ import com.terminaldetector.drmd.weapon.core.WeaponCore;
 import com.terminaldetector.drmd.weapon.fx.WeaponFx;
 import com.terminaldetector.drmd.world.LocalOrientation;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
+import com.terminaldetector.drmd.world.portal.PortalTravel;
 import com.terminaldetector.drmd.world.portal.mirror.MirrorReflection;
 import com.terminaldetector.drmd.world.portal.mirror.ReflectiveBlock;
 import net.minecraft.block.BlockState;
@@ -375,6 +376,7 @@ public class ProjectileEntity extends Entity {
 					||eHit.getPos().squaredDistanceTo(getPos())<hit.getPos().squaredDistanceTo(getPos()));
 			if(isPointDefenseMissile()&&com.terminaldetector.drmd.world.trap.PointDefenseInterception.intercept(this,getPos(),next,
 					entityFirst?eHit:hit.getType()==HitResult.Type.BLOCK?hit:null))return;
+			if (PortalTravel.crossTrace(this, entityFirst ? eHit : hit)) return;
 			if (entityFirst) {
 				onEntityHit(eHit);
 				return;
@@ -383,6 +385,8 @@ public class ProjectileEntity extends Entity {
 				onBlockHit((BlockHitResult) hit);
 				return;
 			}
+		} else if (PortalTravel.crossTrace(this,hit)) {
+			return;
 		} else if (hit.getType() == HitResult.Type.BLOCK
 				&& fuse == com.terminaldetector.drmd.weapon.projectile.FuseType.PROXIMITY) {
 			// Mines settle where they land and wait for a customer.

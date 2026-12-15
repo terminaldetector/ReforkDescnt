@@ -7,6 +7,8 @@ import com.terminaldetector.drmd.weapon.fx.WeaponFx;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.terminaldetector.drmd.world.level.PlanetScale;
+import com.terminaldetector.drmd.world.reactor.ReactorCoreBlock;
+import com.terminaldetector.drmd.world.reactor.ReactorCycle;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
@@ -25,6 +27,7 @@ import java.util.UUID;
 /** One fixed, destructible equatorial harbour. Sampling is local, independent of cube order. */
 public final class HaloCitadel {
     private HaloCitadel() {}
+    private static final int AUXILIARY_X = -12;
     private static final int CORE = CitadelOptics.AXIS, LENS = CitadelOptics.LENS;
     private static final UUID STATION = UUID.fromString("6c26c036-e946-4da2-8710-8629f78dca11");
     private static final Vec3d WEST = new Vec3d(-1,0,0);
@@ -53,6 +56,8 @@ public final class HaloCitadel {
 
     public static BlockState sample(int x, int y, int z) {
         if (x < -176 || x > 176 || z < -176 || z > 176 || y < -76 || y > 244) return null;
+        if (Math.abs(x-AUXILIARY_X)<=6 && Math.abs(z)<=6 && Math.abs(y-CORE)<=6)
+            return auxiliaryChamber(x-AUXILIARY_X,y-CORE,z);
         int ax = Math.abs(x), az = Math.abs(z);
         int u = Math.max(ax,az), v = Math.min(ax,az), r = span(ax,az);
         if (x == 0 && y == LENS && z == 0)
@@ -60,6 +65,31 @@ public final class HaloCitadel {
         var block = material(x,y,z,u,v,r);
         if (block == Blocks.LADDER) return block.getDefaultState().with(Properties.HORIZONTAL_FACING, Direction.NORTH);
         return block == null ? null : block.getDefaultState();
+    }
+
+    /** Independent gallery on the engineering floor. Its axial stack points
+     * along world -X, leaving the original mission core and its feed intact. */
+    public static BlockPos auxiliaryCore(PlanetScale scale) {
+        return EarthHalo.worldPos(scale,0,AUXILIARY_X,CORE,0);
+    }
+
+    private static BlockState auxiliaryChamber(int x,int y,int z) {
+        int h=Math.abs(y), u=Math.max(Math.abs(x),Math.abs(z)), v=Math.min(Math.abs(x),Math.abs(z));
+        int radius=span(u,v);
+        if (u==0) {
+            if (h==0) return ReactorCoreBlock.withCycle(ModWorldBlocks.REACTOR_CORE.getDefaultState(),
+                    ReactorCycle.stable(ReactorCycle.STATION));
+            if (h==1) return ModWorldBlocks.REACTOR_STABILIZER.getDefaultState();
+            if (h==2) return Blocks.REDSTONE_LAMP.getDefaultState().with(Properties.LIT,true);
+            return (h==3 ? STRIPE : SHELL).getDefaultState();
+        }
+        if (h==0 && v==0 && u<=2)
+            return (u==1 ? ModWorldBlocks.REACTOR_COIL : ModWorldBlocks.REACTOR_EMITTER).getDefaultState();
+        if (h==6) return (radius==5 ? LIGHT : radius==4 ? STRIPE : FRAME).getDefaultState();
+        if (h>=4 && radius<=h-2) return (radius==h-2 ? GLASS : FRAME).getDefaultState();
+        if (h==4 && radius==6) return (v<=1 ? LIGHT : STRIPE).getDefaultState();
+        if (u==5 && v>=3 && v<=4) return (h==0 ? LIGHT : h==3 ? STRIPE : SHELL).getDefaultState();
+        return Blocks.AIR.getDefaultState();
     }
 
     private static Block material(int x, int y, int z, int u, int v, int r) {

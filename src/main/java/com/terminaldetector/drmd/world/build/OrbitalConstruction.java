@@ -133,7 +133,8 @@ public final class OrbitalConstruction {
             || !state.isFullCube(EmptyBlockView.INSTANCE, BlockPos.ORIGIN) || !BlockBodyEntity.supports(state)
             || state.isOf(ModWorldBlocks.SHIP_THRUSTER) || state.isOf(ModWorldBlocks.SHIP_CONTROL_CORE)
             || state.isOf(ModWorldBlocks.SHIP_LASER) || state.isOf(ModWorldBlocks.SHIP_ROCKET)
-            || state.isOf(ModWorldBlocks.UNSTABLE_REACTOR)) return null;
+            || state.isOf(ModWorldBlocks.UNSTABLE_REACTOR)
+            || state.getBlock() instanceof com.terminaldetector.drmd.world.reactor.ReactorPartBlock) return null;
         return state;
     }
 

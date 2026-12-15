@@ -7,6 +7,8 @@ import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
+import com.terminaldetector.drmd.world.reactor.ReactorCoreBlock;
+import com.terminaldetector.drmd.world.reactor.ReactorCycle;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import net.minecraft.block.BlockState;
@@ -307,6 +309,13 @@ public final class BlockLights {
                     case 2 -> 0xff8028;
                     default -> 0xb965ff;
                 };
+            } else if (state.getBlock() instanceof ReactorCoreBlock) {
+                rgb=switch (state.get(ReactorCoreBlock.STAGE)) {
+                    case ReactorCycle.SHIP -> 0x35e7ff;
+                    case ReactorCycle.STATION -> 0xc775ff;
+                    case ReactorCycle.CRITICAL -> 0xff3348;
+                    default -> 0xffae4a;
+                };
             } else rgb=colour(Registries.BLOCK.getId(state.getBlock()).getPath());
         }
         void emit(LightCollector lights,Vec3d at) {
@@ -323,12 +332,12 @@ public final class BlockLights {
             case "sea_lantern","sea_pickle","verdant_froglight","checkpoint","enclave_herald" -> 0x67ffbf;
             case "end_rod","pearlescent_froglight","supporter_flare_light" -> 0xffe6fa;
             case "nether_portal","respawn_anchor","crying_obsidian","amethyst_cluster","portal_panel",
-                    "charged_mirror","mirror_prism","subspace_vault" -> 0xb965ff;
+                    "charged_mirror","mirror_prism","subspace_vault","reactor_emitter" -> 0xb965ff;
             case "subspace_light","subspace_energy","gravity_torch","gravity_generator",
                     "ship_control_core","ship_thruster","plasma_turret","locator_core",
-                    "locator_panel","locator_resonator","babel_terminal","babel_lift","babel_relay" -> 0x46caff;
+                    "locator_panel","locator_resonator","babel_terminal","babel_lift","babel_relay","reactor_stabilizer" -> 0x46caff;
             case "torch","wall_torch","lantern","candle","jack_o_lantern","glowstone",
-                    "redstone_lamp","shroomlight","drill_rig","tunnel_drill_rig" -> 0xffae4a;
+                    "redstone_lamp","shroomlight","drill_rig","tunnel_drill_rig","reactor_coil" -> 0xffae4a;
             default -> 0xffdb94;
         };
     }

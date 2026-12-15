@@ -14,7 +14,7 @@ import org.joml.Matrix4f;
  * Reactor Keeper — procedural sentinel silhouette (placeholder mega-mob).
  */
 public class ReactorKeeperRenderer extends EntityRenderer<ReactorKeeperEntity> {
-	private static final Identifier TEXTURE = Identifier.of(com.terminaldetector.drmd.DescentMod.MOD_ID, "textures/entity/reactor_keeper.png");
+	public static final Identifier TEXTURE = Identifier.of(com.terminaldetector.drmd.DescentMod.MOD_ID, "textures/entity/reactor_keeper.png");
 
 	public ReactorKeeperRenderer(EntityRendererFactory.Context ctx) {
 		super(ctx);
@@ -24,7 +24,10 @@ public class ReactorKeeperRenderer extends EntityRenderer<ReactorKeeperEntity> {
 	public void render(ReactorKeeperEntity entity, float yaw, float tickDelta, MatrixStack matrices,
 					   VertexConsumerProvider consumers, int light) {
 		super.render(entity, yaw, tickDelta, matrices, consumers, light);
-		VertexConsumer buf = consumers.getBuffer(RenderLayer.getEntityTranslucent(TEXTURE));
+		drawModel(matrices, consumers.getBuffer(RenderLayer.getEntityTranslucent(TEXTURE)), light);
+	}
+
+	public static void drawModel(MatrixStack matrices, VertexConsumer buf, int light) {
 		Matrix4f mat = matrices.peek().getPositionMatrix();
 		float s = 2.2f;
 		cube(buf, mat, s, light, 60, 220, 255, 200);

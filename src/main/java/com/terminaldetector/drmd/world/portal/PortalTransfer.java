@@ -117,6 +117,10 @@ final class PortalTransfer {
             return new Attempt(List.of(pilot),null);
         return prepare(world,pilot,base,remainder,halfSpan,true,tick,cooling,true,true,requestedMove);
     }
+    static Attempt prepareTrace(ServerWorld world, Entity actor, D6PortalTransform base, Vec3 remainder,
+                                Vec3 requestedMove, double halfSpan, boolean strict, long tick, Predicate<UUID> cooling) {
+        return prepare(world,actor,base,remainder,halfSpan,strict,tick,cooling,true,true,requestedMove);
+    }
     private static Attempt prepare(ServerWorld world,Entity root,D6PortalTransform base,Vec3 remainder,double halfSpan,
                            boolean strictAperture,long tick,Predicate<UUID> cooling,boolean solverComplete,boolean currentVelocity,Vec3 projectedMove){
         if(!world.getServer().isOnThread()||base.scale()!=1)return new Attempt(List.of(root),null);
@@ -136,8 +140,9 @@ final class PortalTransfer {
         var atPlane=sourceRemainder.minus(projectedMove);
         // Project real geometry; radius alone rejects a long narrow hull that fits a portal head-on.
         if(strictAperture||!hulls.isEmpty()||members.size()>1){
-            for(var h:hulls)for(var local:h.shapes())if(!fits(OrientedBox.local(local,h.entity.massPosition(),h.entity.localCentre(),h.entity.rotation()),base,halfSpan-.125,atPlane))return new Attempt(List.copyOf(members.values()),null);
-            for(var a:actors)if(!fits(currentBox(a),base,halfSpan-.125,atPlane))return new Attempt(List.copyOf(members.values()),null);
+            var tiles=halfSpan==.5 && !strictAperture ? new PortalTileOpening(world,base) : null;
+            for(var h:hulls)for(var local:h.shapes())if(!fits(OrientedBox.local(local,h.entity.massPosition(),h.entity.localCentre(),h.entity.rotation()),base,halfSpan-.125,atPlane,tiles))return new Attempt(List.copyOf(members.values()),null);
+            for(var a:actors)if(!fits(currentBox(a),base,halfSpan-.125,atPlane,tiles))return new Attempt(List.copyOf(members.values()),null);
         }
         // A leading-edge crossing extracts the entire group in front of the destination plane.
         // This is ONE shared translation: joint anchors and rider-relative positions cannot diverge.
@@ -235,7 +240,11 @@ final class PortalTransfer {
         if(a.entity instanceof com.terminaldetector.drmd.entity.RagdollEntity){var old=PortalDestinationCollision.bounds(a.entity.getBoundingBox());return new OrientedBox(feet.plus(t.rotation().rotate(old.centre().minus(a.before))),old.half(),t.rotation());}
         var b=a.entity.getBoundingBox().offset(mc(feet.minus(a.before)));return OrientedBox.axisAligned(PortalDestinationCollision.bounds(b));
     }
-    private static boolean fits(OrientedBox shape,D6PortalTransform t,double span,Vec3 remainder){for(var corner:corners(shape))if(!PortalCrossing.withinFace(corner.minus(remainder),t.sourcePoint(),t.sourceNormal(),span))return false;return true;}
+    private static boolean fits(OrientedBox shape,D6PortalTransform t,double span,Vec3 remainder,PortalTileOpening tiles){
+        if(tiles!=null)return tiles.fits(shape,remainder);
+        for(var corner:corners(shape))if(!PortalCrossing.withinFace(corner.minus(remainder),t.sourcePoint(),t.sourceNormal(),span))return false;
+        return true;
+    }
     private static double minimum(OrientedBox shape,Vec3 point,Vec3 normal){return shape.supportCentre(normal.scaled(-1)).minus(point).dot(normal);}
     private static List<Vec3> corners(OrientedBox box){var out=new ArrayList<Vec3>(8);for(int x:new int[]{-1,1})for(int y:new int[]{-1,1})for(int z:new int[]{-1,1})out.add(box.centre().plus(box.basis(0).scaled(x*box.half().x())).plus(box.basis(1).scaled(y*box.half().y())).plus(box.basis(2).scaled(z*box.half().z())));return out;}
     static Vec3 pure(Vec3d v){return new Vec3(v.x,v.y,v.z);}
@@ -350,6 +359,13 @@ final class PortalTransfer {
             if(a.foot==null&&movedUp.lengthSquared()>.5)((ActorFrameAccess)e).drmd$setActorUp(mc(movedUp));
             if(e instanceof LivingEntity living&&!(e instanceof net.minecraft.entity.player.PlayerEntity)){living.bodyYaw=yaw;living.prevBodyYaw=yaw;living.setHeadYaw((float)Math.toDegrees(Math.atan2(-head.x(),head.z())));living.prevHeadYaw=living.getHeadYaw();}
             e.setVelocity(mc(transform.transformVelocity(a.velocity)));e.velocityModified=true;e.fallDistance=0;
+            if(e instanceof com.terminaldetector.drmd.entity.ProjectileEntity effect)effect.synchronizeVisualVelocity();
+            if(e instanceof ItemEntity && e instanceof LooseItemBodyAccess drop){
+                // A deck moving with the group is still the drop's support. Other IDs belong to the old location.
+                drop.drmd$rememberDeck(bodyIds.contains(drop.drmd$dropField()) ? drop.drmd$dropField() : -1,
+                        bodyIds.contains(drop.drmd$dropSupport()) ? drop.drmd$dropSupport() : -1);
+            }
+            if(e instanceof net.minecraft.entity.mob.MobEntity mob && drone==null)mob.getNavigation().stop();
             if(drone!=null)drone.commit();
             var ordnance=e instanceof AerialBombEntity bomb?ordnanceFrames.get(bomb):null;if(ordnance!=null)ordnance.commit();
         }

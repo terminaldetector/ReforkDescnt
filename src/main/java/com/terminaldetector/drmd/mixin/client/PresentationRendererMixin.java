@@ -18,6 +18,7 @@ public class PresentationRendererMixin {
         try(var frame=ScenePresentation.begin(renderer)){
             renderer.render(counter,outlines,camera,game,lightmap,position,projection);
             OffscreenWorldView.renderCompletedFrame(renderer,counter,camera,game,lightmap,position,projection);
+            com.terminaldetector.drmd.client.portal.PortalShotRenderer.draw(camera,counter,position,projection);
             if(frame!=null)frame.complete();
         }
     }

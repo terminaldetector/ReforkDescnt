@@ -50,6 +50,33 @@ public class PortalPanelBlockEntity extends BlockEntity {
     private UUID expedition;
     public boolean belongsToExpedition(UUID token) { return token != null && token.equals(expedition); }
 
+    // Private server identity. A position alone is never a destination credential.
+    @Override public boolean copyItemDataRequiresOperator() { return true; }
+    private UUID address;
+    private boolean networkLinked;
+    UUID address() { return address; }
+    boolean networkLinked() { return networkLinked; }
+    UUID ensureAddress() {
+        if (address == null) {
+            address = UUID.randomUUID();
+            markDirty();
+        }
+        return address;
+    }
+
+    void route(BlockPos partner, ServerWorld server) {
+        if (partner == null) clearLink();
+        else {
+            applyLink(null, partner, server.getRegistryKey(), null);
+            networkLinked = true;
+        }
+    }
+
+    // An expedition may still own a survivor after its partner has been removed.
+    boolean ordinaryPanel() {
+        return !isRemoved() && expedition == null && projectorOwner == null && projectorSlot == 0 && attachedEntityId == null;
+    }
+
     public void linkExpedition(UUID token, BlockPos partner) {
         if (!(world instanceof ServerWorld server) || !server.getServer().isOnThread()
                 || token==null || partner==null || projectorOwner!=null || attachedEntityId!=null
@@ -88,6 +115,7 @@ public class PortalPanelBlockEntity extends BlockEntity {
 			com.terminaldetector.drmd.world.portal.PortalExitInterest.release(server,pos);
 			PortalTravel.cancelSource(server,pos);
 		}
+        networkLinked=false;
         expedition=token;
 		this.attachedEntityId = attachedEntityId;
 		this.linked = true;
@@ -108,6 +136,7 @@ public class PortalPanelBlockEntity extends BlockEntity {
 			com.terminaldetector.drmd.world.portal.PortalExitInterest.release(server,pos);
 			PortalTravel.cancelSource(server,pos);
 		}
+		networkLinked=false;
 		this.attachedEntityId = null;
 		this.linked = false;
 		this.linkPartnerPos = null;
@@ -118,6 +147,11 @@ public class PortalPanelBlockEntity extends BlockEntity {
 	@Override
 	protected void writeNbt(NbtCompound nbt, RegistryWrapper.WrapperLookup registryLookup) {
 		super.writeNbt(nbt, registryLookup);
+        if (address != null) {
+            nbt.putUuid("portalAddress", address);
+            nbt.putIntArray("portalAnchor", new int[]{pos.getX(), pos.getY(), pos.getZ()});
+            nbt.putBoolean("portalRouted", networkLinked);
+        }
         if(expedition!=null){
             nbt.putUuid("subspaceRoute",expedition);
             nbt.putIntArray("subspaceAnchor",new int[]{pos.getX(),pos.getY(),pos.getZ()});
@@ -151,6 +185,15 @@ public class PortalPanelBlockEntity extends BlockEntity {
         expedition=projectorOwner==null && attachedEntityId==null && nbt.containsUuid("subspaceRoute")
                 && anchor.length==3 && anchor[0]==pos.getX() && anchor[1]==pos.getY() && anchor[2]==pos.getZ()
                 ?nbt.getUuid("subspaceRoute"):null;
+        var cell = nbt.getIntArray("portalAnchor");
+        address = cell.length == 3 && cell[0] == pos.getX() && cell[1] == pos.getY() && cell[2] == pos.getZ()
+                && nbt.containsUuid("portalAddress") ? nbt.getUuid("portalAddress") : null;
+        networkLinked = address != null && nbt.getBoolean("portalRouted");
+        if (nbt.getBoolean("portalRouted") && !networkLinked) {
+            linked = false;
+            linkPartnerPos = null;
+            linkPartnerDim = null;
+        }
         notifyClient();
         if(projectorOwner!=null && world instanceof ServerWorld server)com.terminaldetector.drmd.world.portal.gun.PortalGunState.get(server);
 	}
@@ -159,6 +202,8 @@ public class PortalPanelBlockEntity extends BlockEntity {
 	public static void tick(World world, BlockPos pos, BlockState state, PortalPanelBlockEntity be) {
 		if (!(world instanceof ServerWorld serverWorld)) return;
 		LegacyPortalEntities.detach(serverWorld, be.attachedEntityId);
+        if (be.projectorOwner()!=null && !com.terminaldetector.drmd.world.portal.gun.PortalProjector.reconcile(serverWorld,pos,state,be)) return;
+        if (be.address != null && be.ordinaryPanel() && !PortalNetwork.get(serverWorld).reconcile(serverWorld, pos, state, be)) return;
         if (!be.linked || be.linkPartnerPos == null) return;
 		// Same dimension only — see PortalTravel for why a cross-dimension hop is not this call.
 		if (be.linkPartnerDim != null && !be.linkPartnerDim.equals(world.getRegistryKey())) {
@@ -167,13 +212,28 @@ public class PortalPanelBlockEntity extends BlockEntity {
 			return;
 		}
 		if (!(state.getBlock() instanceof PortalPanelBlock)) return;
-		com.terminaldetector.drmd.world.portal.PortalExitInterest.observe(serverWorld,pos,be.linkPartnerPos,PortalPanelBlock.HALF_SPAN);
-		PortalTravel.noteSource(serverWorld,pos,state.get(PortalPanelBlock.FACING),be.linkPartnerPos,PortalPanelBlock.HALF_SPAN);
+		double span = PortalPanelBlock.span(state);
+		com.terminaldetector.drmd.world.portal.PortalExitInterest.observe(serverWorld,pos,be.linkPartnerPos,span);
+		PortalTravel.noteSource(serverWorld,pos,state.get(PortalPanelBlock.FACING),be.linkPartnerPos,span);
 
 		// A saved link is not permission to load its destination every server tick.
 		// Keep the link while the partner is unavailable and retry once it is loaded.
-		if (com.terminaldetector.drmd.world.access.WorldAccess.of(world).readIfLoaded(be.linkPartnerPos).isEmpty()) return;
-		BlockState partnerState = world.getBlockState(be.linkPartnerPos);
+		BlockState partnerState = com.terminaldetector.drmd.world.access.WorldAccess.of(world)
+				.readIfLoaded(be.linkPartnerPos).orElse(null);
+		if (partnerState == null) return;
+        // A group may have lost this one cell while its counterpart was unloaded.
+        // Routed singletons are reconciled by PortalNetwork, which owns their saved addresses.
+        if (state.getBlock() instanceof PortalTileBlock && !be.networkLinked && be.ordinaryPanel()) {
+            boolean tile = partnerState.getBlock() instanceof PortalTileBlock && partnerState.get(PortalPanelBlock.LINKED);
+            var target = tile ? world.getBlockEntity(be.linkPartnerPos) : null;
+            if (tile && target == null) return;
+            if (!(target instanceof PortalPanelBlockEntity other)
+                    || !other.linked || !pos.equals(other.linkPartnerPos)) {
+                be.clearLink();
+                world.setBlockState(pos, state.with(PortalPanelBlock.LINKED, false), net.minecraft.block.Block.NOTIFY_LISTENERS);
+                return;
+            }
+        }
 		if (!(partnerState.getBlock() instanceof PortalPanelBlock)) {
 			DiagProblems.record("portal", "panel at " + pos + " points at " + be.linkPartnerPos
 					+ " where there is no portal panel — the link is dead");
@@ -183,7 +243,7 @@ public class PortalPanelBlockEntity extends BlockEntity {
 			|| !partner.ownedBy(be.projectorOwner,3-be.projectorSlot) || !partner.linked || !pos.equals(partner.linkPartnerPos)))return;
 
 		PortalTravel.enqueue(serverWorld, pos, state.get(PortalPanelBlock.FACING),
-				be.linkPartnerPos, partnerState.get(PortalPanelBlock.FACING), PortalPanelBlock.HALF_SPAN);
+				be.linkPartnerPos, partnerState.get(PortalPanelBlock.FACING), span);
 	}
 
 	/**
@@ -199,6 +259,9 @@ public class PortalPanelBlockEntity extends BlockEntity {
         var tag=createNbt(registries);
         tag.remove("subspaceRoute");
         tag.remove("subspaceAnchor");
+        tag.remove("portalAddress");
+        tag.remove("portalAnchor");
+        tag.remove("portalRouted");
         return tag;
 	}
 

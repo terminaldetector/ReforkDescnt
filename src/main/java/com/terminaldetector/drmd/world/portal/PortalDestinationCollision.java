@@ -29,6 +29,7 @@ final class PortalDestinationCollision {
         return true;
     }
     static boolean clear(ServerWorld world,Entity owner,List<Shape> destination,Vec3 remainder,Set<Entity> moving){
+        var players=com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem.players(world);
         for(var shapePair:destination){
             var start=shapePair.start();var end=shapePair.end();
             Box swept=box(start.bounds().union(end.bounds()));
@@ -38,6 +39,9 @@ final class PortalDestinationCollision {
             for(var other:world.getOtherEntities(owner,swept,e->!moving.contains(e)&&!(e instanceof BlockBodyEntity)&&!e.isSpectator()
                     &&(e.isCollidable()||e instanceof LivingEntity||e instanceof com.terminaldetector.drmd.entity.RagdollEntity)))
                 if(hit(start,end,remainder,OrientedBox.axisAligned(bounds(other.getBoundingBox()))))return false;
+            // A connected cubic pilot can be missing from the vanilla section index.
+            for(var p:players)if(!p.isSpectator()&&p.isAlive()&&!moving.contains(p)&&swept.intersects(p.getBoundingBox())
+                    &&hit(start,end,remainder,OrientedBox.axisAligned(bounds(p.getBoundingBox()))))return false;
             for(var hull:BodySpatialIndex.query(world,swept))if(!moving.contains(hull))
                 for(var local:hull.collider().query(OrientedBox.local(bounds(swept),hull.localCentre(),hull.massPosition(),hull.rotation().inverse()).bounds()))
                     if(hit(start,end,remainder,OrientedBox.local(local,hull.massPosition(),hull.localCentre(),hull.rotation())))return false;
