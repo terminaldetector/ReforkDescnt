@@ -15,6 +15,7 @@
     "SupportLossMixin",
     "LazyChunkUpdatesMixin",
     "ContinuumSpawnMixin",
+    "CubicSpawnWindowMixin",
     "SkySectionIndexMixin",
     "HighWorldSkylightMixin",
     "CoastNoiseAccessor",
