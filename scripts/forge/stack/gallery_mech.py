@@ -1,6 +1,6 @@
 """Create the standalone offline gallery from in-game PNGs.
 
-python3 scripts/forge/stack/gallery_mech.py screenshots-folder output-folder [75|76|77]
+python3 scripts/forge/stack/gallery_mech.py screenshots-folder output-folder [75|76|77|78]
 """
 from base64 import b64encode
 from html import escape
@@ -47,6 +47,21 @@ CARDS77 = [
     ('bestiary3', 'Bestiary', 'Бестиарий', 'Модель и сведения о встрече в инвентаре Ungravity. В каталоге 33 записи. Фильтры над списком переключают категории.'),
 ]
 
+CARDS78 = [
+    ('rail', 'Rail', 'Гравирельс', 'Обновлённые боковые модули и гравирельс в нижнем креплении. В промежутке между контактами перекатываются световые волны.'),
+    ('capture', 'Capture', 'Захват', 'MB3 захватывает одну цель. Сервер подтвердил захват, между контактами поднялась голубая дуга с расходящимся кольцом.'),
+    ('rack', 'Loadout', 'Оснащение', 'Внизу по бокам стоят Laser и Plasma на ЛКМ. Над ними стоят Homing и Guided на ПКМ. Бур снизу и кассета сверху включаются отдельно.'),
+    ('cockpit', 'Cockpit', 'Кабина', 'Четыре бортовых модуля, бур и кассета видны одновременно. По центру остаётся свободное место для прицела.'),
+    ('empty', 'EmptyRoof', 'Без кассеты', 'Из тестового инвентаря убрали кассету. Верхний блок исчез из кабины. Остальные пять модулей остаются на местах.'),
+    ('wheel', 'Switch', 'После прокрутки', 'Колесо вверх сменило Laser на Quad, вниз сменило Homing на Smart. Справа остались Plasma и Guided. Снятые модули вернулись в рюкзак.'),
+    ('cost', 'Power', 'Энергия', 'При наведении видны расход каждого модуля, залп, восстановление и итоговый баланс. Здесь полный залп расходует 67 единиц.'),
+    ('refusal', 'Exclusive', 'Блокировка', 'Установка атомной ракеты в 2L при занятом 2R отклонена. Слева и справа остались Homing и Guided, а тяжёлый модуль остался на курсоре.'),
+    ('solo', 'Solo', 'Одиночный модуль', 'После освобождения правого гнезда тот же предмет занял весь второй ряд. Первый ряд остался доступен.'),
+    ('right', 'Right', 'Правые гнёзда', 'С Alt и колесом справа установлены Laser и Mercury. По двойному нажатию MB3 сменился бур.'),
+    ('spin', 'Orbit', 'Осмотр', 'Модель в инвентаре повёрнута перетаскиванием. Щелчок правой кнопкой возвращает исходный вид.'),
+    ('ship', 'Glider', 'Внешний вид', 'Глайдер с двумя двигателями и установленными модулями при виде сзади.'),
+]
+
 HEADER = """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ungravity · Sol 75</title><style>
 *{box-sizing:border-box}
 body{margin:0;color:#eff6f8;font:16px/1.55 system-ui;background:#050d15}
@@ -75,9 +90,14 @@ window.onkeydown=e=>{if(e.key==='ArrowRight')show(n+1);if(e.key==='ArrowLeft')sh
 
 
 def gallery(game, output, sol="75"):
-    cards = {"75": CARDS, "76": CARDS76, "77": CARDS77}[sol]
+    cards = {"75": CARDS, "76": CARDS76, "77": CARDS77, "78": CARDS78}[sol]
     header = HEADER.replace("Sol 75", f"Sol {sol}").replace("SOL 75", f"SOL {sol}")
     footer = FOOTER
+    if sol == "78":
+        header = header.replace("Ореол и механоиды", "Парные модули глайдера")
+        header = header.replace("масштаб Extreme", "три запуска Sol 78")
+        footer = footer.replace("Для карты нажмите Ctrl + Tab + H в полёте. Ангар открывается ПКМ в творческом режиме.",
+                                "В игре нажмите N для оснащения. Колесо меняет левую сторону, Alt с колесом меняет правую.")
     if sol == "77":
         header = header.replace("Ореол и механоиды", "Порталы, гравизахват и киберголемы")
         footer = footer.replace("Для карты нажмите Ctrl + Tab + H в полёте. Ангар открывается ПКМ в творческом режиме.",

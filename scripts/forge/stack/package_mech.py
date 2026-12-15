@@ -1,4 +1,4 @@
-"""Build a Sol 75/76/77 release with the Sol 74 offline dependencies and matching client settings.
+"""Build a Sol 75/76/77/78 release with the Sol 74 offline dependencies and matching client settings.
 Run at the repository root with the Sol 74 ZIP, production JAR and gallery output directory.
 """
 from hashlib import sha256
@@ -24,9 +24,14 @@ def package(base, jar, output):
         version = next(line.split(": ", 1)[1] for line in mod.read("META-INF/MANIFEST.MF")
                        .decode().splitlines() if line.startswith("Implementation-Version: "))
         sol = version.rsplit("-neoforge.", 1)[-1]
-        if mod.testzip() or sol not in ("75", "76", "77") or jar.name != f"drmd-6dof-{version}.jar":
+        if mod.testzip() or sol not in ("75", "76", "77", "78") or jar.name != f"drmd-6dof-{version}.jar":
             raise ValueError("Expected the matching versioned NeoForge JAR")
-        if sol == "77":
+        if sol == "78":
+            for cls in ("inventory/FlightRack", "inventory/DroneArsenal", "client/input/ModuleButton",
+                        "client/render/SolRocketPods", "client/render/SolToolDeck", "client/render/SolRailField", "energy/ModuleEnergy",
+                        "client/render/DroneLoadoutPreview", "client/flight/GuidedMissileClient"):
+                mod.getinfo("com/terminaldetector/drmd/" + cls + ".class")
+        if sol in ("77", "78"):
             for cls in ("world/portal/gun/PortalFlight", "world/portal/gun/PortalShotFx",
                         "world/portal/mirror/PortalNetwork", "world/portal/mirror/PortalRouterBlock",
                         "world/portal/mirror/PortalTileBlock", "world/portal/mirror/MirrorPanelBlock",
@@ -41,7 +46,7 @@ def package(base, jar, output):
                     name = "assets/drmd/textures/block/portal_panel_" + state + channel + ".png"
                     mod.getinfo(name)
                     mod.getinfo(name + ".mcmeta")
-        if sol in ("76", "77"):
+        if sol in ("76", "77", "78"):
             mod.getinfo("com/terminaldetector/drmd/world/geometry/PanelContour.class")
             mod.getinfo("com/terminaldetector/drmd/world/contraption/mech/MechPlating$Drum.class")
         for name in ("client/sky/CubismRingView", "client/screen/MechHangarScreen",
@@ -56,8 +61,10 @@ def package(base, jar, output):
         raise ValueError("Unexpected mod in profile")
     if b'vanillaFadeMode = "NONE"' not in files["config/DistantHorizons.toml"]:
         raise ValueError("Double fade would overwrite the city")
-    feature = "Portals" if sol == "77" else "Halo"
-    title = "Порталы, гравизахват и киберголемы" if sol == "77" else "Ореол и механоиды"
+    feature, title = {
+        "77": ("Portals", "Порталы, гравизахват и киберголемы"),
+        "78": ("Loadout", "Парные модули глайдера"),
+    }.get(sol, ("Halo", "Ореол и механоиды"))
     notes = f"SOL{sol}_{feature.upper()}.md"
     gallery = f"Sol{sol}-Gallery.html"
     guide = files["README-RU.txt"].decode("utf-8-sig").replace("Sol 74 · Дальний рельеф", f"Sol {sol} · {title}")
@@ -65,6 +72,9 @@ def package(base, jar, output):
     files["README-RU.txt"] = (guide + f"\nОбновления и управление см. в {notes}.\n").encode("utf-8-sig")
     files[notes] = Path(notes).read_bytes()
     files[gallery] = (output / gallery).read_bytes()
+    replay = output / "Sol78-Field.html"
+    if sol == "78" and replay.is_file():
+        files[replay.name] = replay.read_bytes()
     for image in sorted(output.glob(f"Sol{sol}-*.png")):
         files["screenshots/" + image.name] = image.read_bytes()
     files["SHA256SUMS.txt"] = sums(files)
