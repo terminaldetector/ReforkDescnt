@@ -33,6 +33,7 @@ import java.util.Locale;
 final class InfrastructureNavigation {
     private static final String KEY = "hud.drmd.route.";
     private static PlanetScale scale;
+    private static boolean beltOnly;
     private static InfrastructureRoute route;
     private static InfrastructureRoute.Leg leg;
     private static boolean manual, disabled;
@@ -48,6 +49,7 @@ final class InfrastructureNavigation {
 
     static void reset() {
         scale = null;
+        beltOnly = false;
         route = null;
         leg = null;
         course = null;
@@ -55,26 +57,28 @@ final class InfrastructureNavigation {
     }
 
     static boolean openPicker(MinecraftClient mc, boolean controlAtPress) {
-        PlanetScale current = PlanetScale.of(mc.world);
+        PlanetScale current = EarthHalo.scaleOf(mc.world);
         if (mc.player == null || mc.world == null || mc.currentScreen != null) return false;
         if (current == null && !DescentClientState.enabled) return false;
         long window = mc.getWindow().getHandle();
         if (DescentClientState.enabled && !controlAtPress && !InputUtil.isKeyPressed(window, GLFW.GLFW_KEY_LEFT_CONTROL)
                 && !InputUtil.isKeyPressed(window, GLFW.GLFW_KEY_RIGHT_CONTROL)) return false;
-        ensureScale(current);
+        ensureScale(current,current != null && PlanetScale.of(mc.world) == null);
         mc.setScreen(new Picker());
         return true;
     }
 
-    private static void ensureScale(PlanetScale current) {
-        if (current == scale) return;
+    private static void ensureScale(PlanetScale current, boolean column) {
+        if (current == scale && column == beltOnly) return;
         reset();
         scale = current;
-        if (scale != null) route = new InfrastructureRoute(scale, Zone.SURFACE, Node.MAIN, Node.MAIN);
+        beltOnly = column;
+        if (scale != null && !column) route = new InfrastructureRoute(scale, Zone.SURFACE, Node.MAIN, Node.MAIN);
     }
 
     static void tick(MinecraftClient mc) {
-        ensureScale(PlanetScale.of(mc.world));
+        var current = EarthHalo.scaleOf(mc.world);
+        ensureScale(current, current != null && PlanetScale.of(mc.world) == null);
         course = null;
         if (disabled || !DescentConfig.hud) {
             leg = null;
@@ -178,7 +182,7 @@ final class InfrastructureNavigation {
 
     static int draw(DrawContext ctx, MinecraftClient mc, int y, float delta, int screen) {
         if (disabled || !DescentConfig.hud || TerrainMap3d.isOpen() || mc.player == null || mc.world == null
-                || scale != PlanetScale.of(mc.world)) return y;
+                || scale != EarthHalo.scaleOf(mc.world)) return y;
         boolean flying = DescentClientState.enabled;
         if (flying) {
             if (course == null || !course.world().equals(mc.world.getRegistryKey().getValue()) || !DescentCamera.ownsView()) return y;
@@ -271,12 +275,13 @@ final class InfrastructureNavigation {
 
     private static final class Picker extends Screen {
         private final PlanetScale menuScale = scale;
+        private final boolean column = beltOnly;
         private final InfrastructureRoute previous = route;
         private Zone zone = previous==null || previous.destination().zone()==null ? Zone.SURFACE : previous.destination().zone();
         private Node entry = previous==null || previous.entrance()==null ? Node.MAIN : previous.entrance();
         private enum Page { TUNNELS, ORBIT, RING }
         private final Transfer prior = previous == null ? null : previous.destination().transfer();
-        private Page page = prior == null ? Page.TUNNELS : prior.sector >= 0 ? Page.RING : Page.ORBIT;
+        private Page page = column ? Page.RING : prior == null ? Page.TUNNELS : prior.sector >= 0 ? Page.RING : Page.ORBIT;
         private static final int CYAN = 0xff65f0df, GOLD = 0xffffbd67, LABEL = 0xffadccd8;
         private final Control[] sectors = new Control[EarthHalo.SECTORS];
         private final Control[] buttons = new Control[Node.values().length];
@@ -303,7 +308,10 @@ final class InfrastructureNavigation {
                 case ORBIT -> Text.translatable(KEY+"orbit");
                 case RING -> Text.translatable(KEY+"sectors");
             };
-            if (menuScale != null) {
+            if (column) {
+                tab(Page.RING,"hud.drmd.env.halo",left,w);
+                orbital(w);
+            } else if (menuScale != null) {
                 tab(Page.TUNNELS,KEY+"underground",left,tab);
                 tab(Page.ORBIT,KEY+"orbit",left+tab+4,tab);
                 tab(Page.RING,"hud.drmd.env.halo",left+2*tab+8,w-2*tab-8);
@@ -339,7 +347,8 @@ final class InfrastructureNavigation {
                 manual=false;
                 leg=null;
                 course=null;
-                if (menuScale!=null && menuScale==scale)
+                if (column) route=null;
+                else if (menuScale!=null && menuScale==scale)
                     route=new InfrastructureRoute(scale,Zone.SURFACE,Node.MAIN,Node.MAIN);
                 close();
             }).marked=!disabled && !manual;
@@ -378,7 +387,7 @@ final class InfrastructureNavigation {
         }
 
         private void orbital(int w) {
-            var salt=PlanetClientState.INSTANCE.coastSalt(menuScale);
+            var salt=column ? java.util.OptionalLong.empty() : PlanetClientState.INSTANCE.coastSalt(menuScale);
             var babel=salt.isPresent()?BabelComplex.site(menuScale,salt.getAsLong()):null;
             int height=bodyBottom-bodyTop;
             if (page==Page.RING) {
@@ -411,7 +420,7 @@ final class InfrastructureNavigation {
         }
 
         private void choose(InfrastructureRoute trip) {
-            if (scale==menuScale) {
+            if (scale==menuScale && column==beltOnly) {
                 route=trip;
                 manual=true;
                 disabled=false;
@@ -423,7 +432,7 @@ final class InfrastructureNavigation {
 
         private Control destination(Transfer target, BabelComplex.Site babel, Text name,
                                     int x, int y, int width, int height) {
-            var trip = new InfrastructureRoute(menuScale,target,babel);
+            var trip = column ? new InfrastructureRoute(target) : new InfrastructureRoute(menuScale,target,babel);
             var button = control(x,y,width,height,name,b->choose(trip));
             button.marked=!disabled && manual && prior==target;
             var pos=trip.destination().point();

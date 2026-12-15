@@ -9,6 +9,7 @@ import com.terminaldetector.drmd.client.planet.PlanetClientState;
 import com.terminaldetector.drmd.diag.DiagProblems;
 import com.terminaldetector.drmd.forge.client.rendering.v1.CoreShaderRegistrationCallback;
 import com.terminaldetector.drmd.world.level.PlanetScale;
+import com.terminaldetector.drmd.world.orbit.EarthHalo;
 import net.minecraft.client.gl.ShaderProgram;
 import net.minecraft.client.gl.VertexBuffer;
 import net.minecraft.client.render.Tessellator;
@@ -21,6 +22,7 @@ import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 
 /**
@@ -38,7 +40,8 @@ final class CubismPlanetView {
     private static final VertexBuffer[] faces = new VertexBuffer[6];
     private static int uploaded;
     private static boolean failed;
-    private static FutureTask<CubismRelief> refining;
+    private static CompletableFuture<CubismUpload> refining;
+    private static CubismRelief.Focus preparing;
     private static VertexBuffer relief;
     private static CubismRelief.Focus focus;
     private static long nextRefinement;
@@ -59,7 +62,8 @@ final class CubismPlanetView {
         SURVEY.release();
         if (pending != null) pending.cancel(true);
         pending = null;
-        if (refining != null) refining.cancel(true);
+        CubismUpload.discard(refining);
+        preparing = null;
         refining = null;
         if (relief != null) relief.close();
         relief = null;
@@ -78,14 +82,17 @@ final class CubismPlanetView {
 
     static void draw(ClientWorld world, Matrix4f view, Matrix4f projection, float delta, Vec3d eye, float exposure) {
         PlanetScale current = PlanetScale.of(world);
-        if (!DescentConfig.cubismFarView || current == null || program == null) {
+        var belt = current == null ? EarthHalo.scaleOf(world) : current;
+        if (!DescentConfig.cubismFarView || belt == null) {
             if (scale != null) release();
             else CubismRingView.release();
             return;
         }
-        drawEarth(view, projection, delta, eye, exposure, current, world);
-        // The equatorial orbit has its own horizon and can be visible from the ground.
-        CubismRingView.draw(world, current, view, projection, delta, eye, exposure);
+        // Older saves have real columns and a belt but no spherical geology.
+        // Never project an invented globe over the measured terrain in those saves.
+        if (current != null && program != null) drawEarth(view, projection, delta, eye, exposure, current, world);
+        else if (scale != null) release();
+        CubismRingView.draw(world, belt, view, projection, delta, eye, exposure);
     }
 
     private static void drawEarth(Matrix4f view, Matrix4f projection, float delta, Vec3d eye,
@@ -102,8 +109,16 @@ final class CubismPlanetView {
             var target = new CubismRelief.Focus(eye.x, eye.y-current.earthCenterY(), eye.z, altitude);
             if (refining == null && (focus == null ||
                     (System.nanoTime()-nextRefinement >= 0 && !focus.covers(target)))) {
-                refining = new FutureTask<>(() -> CubismRelief.build(current,snapshot,target));
-                Thread.ofPlatform().name("drmd-cubism-relief").priority(Thread.MIN_PRIORITY).daemon().start(refining);
+                preparing = target;
+                refining = CubismUpload.prepare(VertexFormat.DrawMode.TRIANGLES, data -> {
+                    var surface = CubismRelief.build(current,snapshot,target);
+                    int[] rgb = surface.colours();
+                    float[] xyz = surface.positions();
+                    for (int i=0; i<surface.count(); i++) {
+                        int j=3*i;
+                        data.vertex(xyz[j],xyz[j+1],xyz[j+2]).color(0xff000000 | rgb[i]);
+                    }
+                });
             }
         } else if (uploaded == 0 && pending == null && uploading == null) {
             pending = new FutureTask<>(() -> CubismEarthMesh.build(current, snapshot));
@@ -123,10 +138,14 @@ final class CubismPlanetView {
                 if (uploaded == faces.length) uploading = null;
             }
             if (refining != null && refining.isDone()) {
-                if (refining.state() == java.util.concurrent.Future.State.FAILED)
-                    throw new IllegalStateException("Earth relief failed",refining.exceptionNow());
-                uploadRelief(refining.resultNow());
+                var ready = refining;
                 refining = null;
+                try (var batch = ready.join()) {
+                    if (relief == null) relief = new VertexBuffer(VertexBuffer.Usage.STATIC);
+                    batch.upload(relief);
+                    focus = preparing;
+                    preparing = null;
+                }
                 nextRefinement = System.nanoTime() + 750_000_000L;
             }
             // Replace the entire surface at once, never draw a second layer
@@ -174,20 +193,6 @@ final class CubismPlanetView {
             DiagProblems.record("sky", "Cubism Earth unavailable: " + ex);
             DescentMod.LOGGER.warn("Cubism Earth overview unavailable", ex);
         }
-    }
-
-    private static void uploadRelief(CubismRelief surface) {
-        if (relief == null) relief = new VertexBuffer(VertexBuffer.Usage.STATIC);
-        int[] rgb = surface.colours();
-        float[] xyz = surface.positions();
-        var data = Tessellator.getInstance().begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
-        for (int i=0; i<surface.count(); i++) {
-            int j=3*i;
-            data.vertex(xyz[j],xyz[j+1],xyz[j+2]).color(0xff000000 | rgb[i]);
-        }
-        relief.bind();
-        relief.upload(data.end());
-        focus = surface.focus;
     }
 
     private static void uploadFace() {

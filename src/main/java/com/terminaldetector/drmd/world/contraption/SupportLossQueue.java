@@ -5,6 +5,8 @@ import com.terminaldetector.drmd.hyrender.core.CellSnapshot;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.LeavesBlock;
+import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.registry.RegistryWrapper;
@@ -36,6 +38,14 @@ public final class SupportLossQueue extends PersistentState {
     // A blast deletes many adjacent blocks in one tick. Keep only boundary
     // candidates, without reading a single neighbour from a chunk or ticket.
     private final SupportOverflow cleared = new SupportOverflow();
+    // Diagonal oak and acacia branches have no shared face with the trunk. Probe
+    // them after the cut but keep their admission separate from six-face supports.
+    private final SupportOverflow branches = new SupportOverflow();
+    private final SupportOverflow waitingBranches = new SupportOverflow();
+    private long retryBranchesAt;
+    // Allow one retry for transient spawn cancellation. A permanent veto from
+    // glue or a mount must not create an infinite rescanning loop.
+    private final LinkedHashSet<BlockPos> vetoed = new LinkedHashSet<>();
     private long clearedAt = Long.MIN_VALUE;
     private Search active, parked;
     private Detached detached;
@@ -55,7 +65,7 @@ public final class SupportLossQueue extends PersistentState {
             return false;
         }
         boolean current(ServerWorld world) {
-            return protection == world.getServer().getSpawnProtectionRadius()
+            return protection == WorldEditSafety.debrisProtection(world)
                 && (protection <= 0 || spawn.equals(world.getSpawnPos()))
                 && cubes.current(world);
         }
@@ -83,6 +93,7 @@ public final class SupportLossQueue extends PersistentState {
     static SupportLossQueue read(NbtCompound tag, RegistryWrapper.WrapperLookup registries) {
         var queue = new SupportLossQueue();
         queue.overflow.restore(tag.getList("pending", NbtElement.COMPOUND_TYPE));
+        queue.branches.restore(tag.getList("branches", NbtElement.COMPOUND_TYPE));
         return queue;
     }
 
@@ -99,6 +110,11 @@ public final class SupportLossQueue extends PersistentState {
         pending.addAll(overflow.snapshot());
         if (detached != null) pending.addAll(detached.remaining.snapshot());
         tag.put("pending", pending);
+        if (!branches.isEmpty() || !waitingBranches.isEmpty()) {
+            var wood = branches.snapshot();
+            wood.addAll(waitingBranches.snapshot());
+            tag.put("branches", wood);
+        }
         return tag;
     }
 
@@ -131,7 +147,7 @@ public final class SupportLossQueue extends PersistentState {
         }
         // A non-replaceable attachment can replace a support directly
         // (for example via a structure edit), without an intermediate air cell.
-        if (before.getBlock() != after.getBlock() && StructuralMaterials.fixture(after)) {
+        if (before.getBlock() != after.getBlock() && empty(after)) {
             if (!empty(before) && PhysicsProfileState.expanded(world)) {
                 var queue = get(world);
                 if (!queue.transferring.contains(pos))
@@ -170,6 +186,7 @@ public final class SupportLossQueue extends PersistentState {
 
     private void fresh(BlockPos pos) {
         markDirty();
+        vetoed.remove(pos);
         later.remove(pos);
         seeds.remove(pos);
         overflow.remove(pos);
@@ -190,6 +207,34 @@ public final class SupportLossQueue extends PersistentState {
         else overflow.retryLast(pos);
     }
 
+    /** A manual probe for stale structures in old saves. Never scan pristine chunks or
+     * force a fall. An existing support, machine, claim or missing cube still vetoes it. */
+    static boolean recheck(ServerWorld world, BlockPos at) {
+        if (!world.getServer().isOnThread() || !PhysicsProfileState.expanded(world)
+                || !WorldEditSafety.permitsNaturalDebris(world,at)) return false;
+        var state = WorldAccess.of(world).readIfLoaded(at).orElse(null);
+        if (state == null || !(inert(state) || placedLeaves(state) || state.getBlock() instanceof com.terminaldetector.drmd.world.micro.CarvedBlock
+                && Contacts.transferable(world,at))) return false;
+        get(world).fresh(at.toImmutable());
+        return true;
+    }
+
+    private static boolean placedLeaves(BlockState state) {
+        return state.getBlock() instanceof LeavesBlock && state.isIn(BlockTags.LEAVES)
+                && state.contains(LeavesBlock.PERSISTENT) && state.get(LeavesBlock.PERSISTENT)
+                && StructuralMaterials.eligible(state);
+    }
+
+    static void branchCandidates(SupportOverflow candidates, BlockPos trunk) {
+        for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++)
+            if (x != 0 || z != 0) candidates.add(trunk.add(x, 1, z));
+    }
+
+    private void lostTrunk(BlockPos pos) {
+        branchCandidates(branches,pos);
+        markDirty();
+    }
+
     public static void removed(ServerWorld world, BlockPos pos, BlockState previous) {
         var existing = STATES.get(world);
         if (existing != null && existing.transferring.contains(pos)) return;
@@ -202,6 +247,7 @@ public final class SupportLossQueue extends PersistentState {
             queue.clearedAt = now;
         }
         queue.cleared.add(pos);
+        if (previous.isIn(BlockTags.LOGS)) queue.lostTrunk(pos);
         queue.recent.remove(pos);
         queue.seeds.remove(pos);
         queue.later.remove(pos);
@@ -216,6 +262,7 @@ public final class SupportLossQueue extends PersistentState {
         var queue = get(world);
         if (queue.active == null && queue.parked == null && queue.recent.isEmpty() && (queue.detached == null || world.getTime() < queue.retryDetachedAt)
                 && queue.seeds.isEmpty() && queue.overflow.isEmpty()
+                && queue.branches.isEmpty() && (queue.waitingBranches.isEmpty() || world.getTime() < queue.retryBranchesAt)
                 && (queue.later.isEmpty() || queue.later.firstEntry().getValue() > world.getTime())) return;
         if (!PhysicsProfileState.expanded(world)) {
             queue.invalidateDetached();
@@ -276,6 +323,10 @@ public final class SupportLossQueue extends PersistentState {
         Map<BlockPos,Long> prefixCuts;
         final Set<BlockPos> seam = new LinkedHashSet<>();
         final Set<BlockPos> fixtures = new HashSet<>();
+        // Placed leaves never decay. Prove their own support after the trunk
+        // has moved, without making a hedge carry an entire building.
+        boolean foliage;
+        SupportOverflow placedCrown;
         // These classifications only depend on an immutable palette entry. Never
         // memoize live cut geometry, permissions or chunk availability.
         final Map<BlockState,Boolean> passable = new IdentityHashMap<>();
@@ -370,7 +421,8 @@ public final class SupportLossQueue extends PersistentState {
             if (state == null) return Result.UNKNOWN;
             var part = node.part;
             if (material.isEmpty()) {
-                if (!movable(from, state)) return Result.ATTACHED;
+                foliage = placedLeaves(state);
+                if (!foliage && !movable(from, state)) return Result.ATTACHED;
                 for (var first : contacts.parts(from)) {
                     if (first == null || (first.mask() & skipSeed) == 0) {
                         part = first;
@@ -400,7 +452,16 @@ public final class SupportLossQueue extends PersistentState {
                     continue;
                 }
                 if (other.isAir()) continue;
-                if (passable.computeIfAbsent(other,BlastStructuralCollapse::empty)) {
+                if (other.getBlock() instanceof LeavesBlock && placedLeaves(other)) {
+                    if (!foliage) {
+                        if (extension != null || inPrefix(from,part)) {
+                            if (placedCrown == null) placedCrown = new SupportOverflow();
+                            placedCrown.add(to);
+                        }
+                        continue;
+                    }
+                } else if (passable.computeIfAbsent(other,BlastStructuralCollapse::empty)) {
+                    if (foliage && other.getBlock() instanceof LeavesBlock) return Result.ATTACHED;
                     if ((extension != null || inPrefix(from, part)) && StructuralMaterials.fixture(other)) fixtures.add(to);
                     continue;
                 }
@@ -409,7 +470,7 @@ public final class SupportLossQueue extends PersistentState {
                     if (island != null && (selected.getOrDefault(to, 0L) & island.mask()) != 0) continue;
                     if (!contacts.touching(source, part, neighbour, island,
                             dir.getOffsetX(), dir.getOffsetY(), dir.getOffsetZ())) continue;
-                    if (supported.contains(to) || !movable(to, other)
+                    if (supported.contains(to) || !(foliage ? placedLeaves(other) : movable(to, other))
                             || !WorldEditSafety.permitsNaturalDebris(world, to)) return Result.ATTACHED;
                     if (parent != null && (!parent.remaining.contains(to) || island != null))
                         return Result.UNKNOWN;
@@ -445,6 +506,21 @@ public final class SupportLossQueue extends PersistentState {
         var access = WorldAccess.of(world);
         var supported = new HashSet<BlockPos>();
         var slice = new SupportCubes.Slice();
+        if (!waitingBranches.isEmpty() && now >= retryBranchesAt) {
+            waitingBranches.drainInto(branches);
+            retryBranchesAt = 0;
+        }
+        // Separate unavailable corners so they cannot starve the next tree.
+        // Never let an unobserved corner activate arbitrary masonry.
+        for (int i=0; i<32 && !branches.isEmpty(); i++) {
+            var pos = branches.removeFirst();
+            if (world.isOutOfHeightLimit(pos)) continue;
+            var branch = slice.state(world,pos);
+            if (branch == null) {
+                if (waitingBranches.isEmpty()) retryBranchesAt = now + 40;
+                waitingBranches.add(pos);
+            } else if (branch.isIn(BlockTags.LOGS) && !recent.contains(pos)) enqueue(pos);
+        }
         // Preserve progress on a large background traversal while giving
         // current edits a turn. At most one graph can be parked. In particular
         // a detached owner's staged section must never be parked independently.
@@ -546,15 +622,14 @@ public final class SupportLossQueue extends PersistentState {
                 // no cached permission, profile or shape in persistent data.
                 job.material.keySet().forEach(job.suffix::add);
                 detached = new Detached(job.suffix,job.cubes,world.getSpawnPos(),
-                        world.getServer().getSpawnProtectionRadius());
+                        WorldEditSafety.debrisProtection(world));
                 retryDetachedAt = 0;
                 // This traversal already collected the first connected
                 // section. Reuse it rather than visiting its 1024 cells twice.
                 owner = detached;
             }
             var first = job.material.firstEntry().getKey();
-            if (BodySpatialIndex.query(world,new Box(first).expand(32)).stream()
-                    .filter(BlockBodyEntity::physicsGravity).limit(MAX_NEARBY).count() >= MAX_NEARBY) {
+            if (atCapacity(world,new Box(first))) {
                 // Backpressure is temporary. Do not re-scan the entire
                 // building or displace unrelated edits while bodies settle.
                 if (owner != null) retryDetachedAt = now + 40;
@@ -584,6 +659,12 @@ public final class SupportLossQueue extends PersistentState {
             try {
                 var body = BlockBodyEntity.assembleIslands(world, section, job.sectionCuts());
                 body.setPhysicsGravity(true);
+                vetoed.remove(first);
+                if (job.placedCrown != null) job.placedCrown.drainInto(overflow);
+                // This transfer suppressed its own removal hook while rolling back
+                // was possible. Only now wake independent branches of these logs.
+                for (var entry : section.entrySet())
+                    if (entry.getValue().isIn(BlockTags.LOGS)) lostTrunk(entry.getKey());
                 if (section.size() > beforeCrown)
                     StructureCollapse.tipFelledTree(body, section);
                 StructureCollapse.releaseFixtures(world,job.fixtures,p -> WorldEditSafety.permitsNaturalDebris(world,p));
@@ -610,6 +691,10 @@ public final class SupportLossQueue extends PersistentState {
                 // piece. Keep the remainder, but don't turn every cell into
                 // a new full-building search while the veto is in force.
                 if (owner != null && detached == owner) retryDetachedAt = now + 200;
+                else if (owner == null && vetoed.add(first)) {
+                    if (vetoed.size() > VISITS) vetoed.removeFirst();
+                    defer(first, now);
+                }
             } finally {
                 transferring = Set.of();
                 slice.reset();

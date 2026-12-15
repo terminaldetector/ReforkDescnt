@@ -17,7 +17,7 @@ import java.util.*;
 /** Shared CCD prediction, with bounded replay of the suit integrator's velocity increments.
  * Ship motion never supplies a player-local position anchor. */
 public final class FlightBodyClient {
-    private record Prediction(Vec3 impulse,DynamicBodyAttachment.State state) {}
+    private record Prediction(Vec3 impulse,DynamicBodyAttachment.State state,boolean terrainOnly) {}
     static final class CommandLease {
         private Object world;
         private boolean active;
@@ -39,6 +39,8 @@ public final class FlightBodyClient {
     private static FlightBodyNetworking.State waitingForShape;
     private static FlightBodyNetworking.State latestFreeFlight;
     private static boolean lastSnapshotHadNoBodies;
+    private static final boolean TRACE = Boolean.getBoolean("drmd.flightTrace");
+    private static int lastTraceTick=Integer.MIN_VALUE;
     private FlightBodyClient(){}
     public static void register() {
         ClientPlayNetworking.registerGlobalReceiver(FlightBodyNetworking.State.ID,(p,c)->c.client().execute(()->receive(p)));
@@ -71,24 +73,23 @@ public final class FlightBodyClient {
         var offset=BoardingSystem.mc(state.feet()).subtract(p.getPos());
         var box=offset.lengthSquared()==0?p.getBoundingBox():p.getBoundingBox().offset(offset);
         var delta=BoardingSystem.mc(state.velocity().scaled(.05));
-        double margin=4+512*.05;
-        var candidates=BodySpatialIndex.querySwept(p.getWorld(),box,delta,margin);
+        int ticks=Math.clamp(lead,0,16);
+        var candidates=BodySpatialIndex.querySwept(p.getWorld(),box,delta,FlightBodySystem.predictionMargin(ticks));
         if(candidates.isEmpty())return List.of();
-        var area=box.stretch(delta).expand(margin);
+        var area=box.stretch(delta).expand(FlightBodySystem.predictionMargin(0));
         // Free prediction has no forces and its speed limiter can only shorten
         // the linear path. Test the whole lead interval before allocating inertia
         // tensors or integrating any of the candidate rotations.
-        int ticks=Math.min(16,lead);
         List<BlockBodyEntity> tracked=null;
         boolean inReach=false;
         for(var body:candidates) {
             if(body.cells().isEmpty())continue;
             var pos=body.massPosition();double r=body.radius();
-            if (!area.intersects(pos.x()-r,pos.y()-r,pos.z()-r,pos.x()+r,pos.y()+r,pos.z()+r))continue;
+            var end=body.boardingMotionPaused()?pos:pos.plus(body.physics().linearVelocity().scaled((ticks+1)*.05));
+            if (!FlightBodySystem.passes(area,pos,end,r))continue;
             if(tracked==null)tracked=new ArrayList<>();
             tracked.add(body);
             if(!inReach) {
-                var end=body.boardingMotionPaused()?pos:pos.plus(body.physics().linearVelocity().scaled((ticks+1)*.05));
                 inReach=FlightBodySystem.mayTouch(state,p.getWidth(),p.getHeight(),pos,end,r);
             }
         }
@@ -106,15 +107,22 @@ public final class FlightBodyClient {
         }
         return contactPossible?result:List.of();
     }
+    // A native world reserves position authority before the first body packet.
+    // Don't move locally or spool thrust until the server can consume this step.
+    static boolean beginStep(PlayerEntity p) {
+        if (LEASE.world!=null && LEASE.world!=p.getWorld()) clear();
+        if (waitingForShape!=null) return false;
+        if (!active()) return !FlightBodySystem.nativeAuthority(p);
+        return HISTORY.size()<16 && ClientPlayNetworking.canSend(FlightBodyNetworking.Input.ID);
+    }
+
     /** Null retains ordinary flight when no hull or authority lease is nearby. */
     public static Vec3d travel(PlayerEntity p,Vec3d integrated) {
-        if(LEASE.world!=null&&LEASE.world!=p.getWorld())clear();
         if(!DescentClientState.enabled){clear();return null;}
-        if(waitingForShape!=null){p.setVelocity(Vec3d.ZERO);p.fallDistance=0;return lastVelocity==null?Vec3d.ZERO:BoardingSystem.mc(lastVelocity);}
-        if(!active()&&!FlightBodySystem.nativeAuthority(p)&&FlightBodySystem.nearby(p,integrated).isEmpty())return null;
-        if(HISTORY.size()>=16){p.setVelocity(Vec3d.ZERO);p.fallDistance=0;return lastVelocity==null?Vec3d.ZERO:BoardingSystem.mc(lastVelocity);}
+        if(!active()&&FlightBodySystem.nearby(p,integrated).isEmpty())return null;
         var start=state(p,BoardingSystem.pure(integrated));
-        if(active()&&correction.lengthSquared()>4e-6) {
+        boolean correctingPosition=active()&&correction.lengthSquared()>4e-6;
+        if(correctingPosition) {
             double length=correction.length();
             boolean cubicFlight = lastSnapshotHadNoBodies && FlightBodySystem.nativeAuthority(p);
             double limit = FlightReconciliation.stepLimit(length, cubicFlight);
@@ -146,15 +154,15 @@ public final class FlightBodyClient {
         }
         Vec3 impulse=lastVelocity==null?new Vec3(0,0,0):start.velocity().minus(lastVelocity);
         var hulls=motions(p,start,0);
-        var after=DynamicBodyAttachment.freeFlight(start,hulls,p.getWidth(),p.getHeight(),.05,BoardingWorldMotion.captureFlight(p,start,hulls));
+        var worldMotion=BoardingWorldMotion.captureFlight(p,start,hulls);
+        var after=DynamicBodyAttachment.freeFlight(start,hulls,p.getWidth(),p.getHeight(),.05,
+                FlightHullContact.worldMotion(p,start,hulls,worldMotion,false));
         p.setVelocity(BoardingSystem.mc(after.velocity().scaled(.05)));p.setOnGround(false);p.fallDistance=0;
         if(active()) {
-            int seq=sequence++;HISTORY.put(seq,new Prediction(impulse,after));
-            if(ClientPlayNetworking.canSend(FlightBodyNetworking.Input.ID)) {
-                // Pair the steering already received by the server with this prediction command.
-                if (FlightBodySystem.nativeAuthority(p)) DescentKeybinds.sendInput(MinecraftClient.getInstance());
-                ClientPlayNetworking.send(new FlightBodyNetworking.Input(epoch,seq));
-            }
+            int seq=sequence++;HISTORY.put(seq,new Prediction(impulse,after,hulls.isEmpty()&&!correctingPosition));
+            // The channel was checked at the start of this same client-thread step.
+            if (FlightBodySystem.nativeAuthority(p)) DescentKeybinds.sendInput(MinecraftClient.getInstance());
+            ClientPlayNetworking.send(new FlightBodyNetworking.Input(epoch,seq));
         }
         lastVelocity=after.velocity();return BoardingSystem.mc(after.velocity());
     }
@@ -176,6 +184,17 @@ public final class FlightBodyClient {
     }
 
     static void flushFreeFlight() {
+        if (TRACE) {
+            var p=MinecraftClient.getInstance().player;
+            if (p!=null && DescentClientState.enabled && p.age!=lastTraceTick && p.age%10==0) {
+                lastTraceTick=p.age;
+                com.terminaldetector.drmd.DescentMod.LOGGER.info(
+                    "FLIGHT_CLIENT age={} epoch={} active={} send={} seq={} pending={} oldest={} bufferedAck={} waitShapes={} error={} pos={}",
+                    p.age,epoch,active(),ClientPlayNetworking.canSend(FlightBodyNetworking.Input.ID),sequence,
+                    HISTORY.size(),HISTORY.isEmpty()?-1:HISTORY.firstKey(),latestFreeFlight==null?-2:latestFreeFlight.acknowledgment(),
+                    waitingForShape==null?0:waitingForShape.geometry().size(),correction.length(),p.getPos());
+            }
+        }
         var next = latestFreeFlight;
         if (next != null) {
             latestFreeFlight = null;
@@ -188,6 +207,23 @@ public final class FlightBodyClient {
                 && Double.isFinite(packet.vx()*packet.vx() + packet.vy()*packet.vy() + packet.vz()*packet.vz());
     }
 
+    // An exact terrain-only acknowledgment already has all subsequent command
+    // sweeps. Don't recapture terrain and rebuild collision trees for every tick of
+    // latency. The next input still sweeps the live world. A moving deck, correction
+    // or external push must continue through the full reconciliation below.
+    private static boolean confirmed(PlayerEntity player, FlightBodyNetworking.State packet, Vec3 feet, Vec3 velocity) {
+        if (!active() || !packet.active() || packet.epoch()!=epoch || waitingForShape!=null
+                || !lastSnapshotHadNoBodies || !packet.geometry().isEmpty()
+                || correction.lengthSquared()>4e-6 || lastVelocity==null) return false;
+        var acknowledged=HISTORY.get(packet.acknowledgment());
+        if (acknowledged==null || !acknowledged.terrainOnly()
+                || !FlightReconciliation.matches(acknowledged.state().feet(),acknowledged.state().velocity(),feet,velocity))
+            return false;
+        for (var prediction:HISTORY.values()) if (!prediction.terrainOnly()) return false;
+        var latest=HISTORY.lastEntry().getValue().state();
+        return FlightReconciliation.matches(latest.feet(),latest.velocity(),BoardingSystem.pure(player.getPos()),lastVelocity);
+    }
+
     private static void apply(FlightBodyNetworking.State packet) {
         var mc=MinecraftClient.getInstance();var p=mc.player;
         if(p==null||mc.world==null||!mc.world.getRegistryKey().getValue().equals(packet.dimension())||!DescentClientState.enabled)return;
@@ -195,7 +231,15 @@ public final class FlightBodyClient {
         if(packet.epoch()<epoch||!TRANSFERS.accepts(packet.epoch()))return;
         var velocity=new Vec3(packet.vx(),packet.vy(),packet.vz());var feet=new Vec3(packet.x(),packet.y(),packet.z());
         if(!finite(packet))return;
-        if(!TRANSFERS.observe(packet.epoch(),packet.acknowledgment()))return;
+        if(!TRANSFERS.observe(packet.epoch(),packet.acknowledgment())) {
+            if (TRACE && p.age%10==0) com.terminaldetector.drmd.DescentMod.LOGGER.info(
+                "FLIGHT_OLD_ACK age={} epoch={} ack={} seq={}",p.age,packet.epoch(),packet.acknowledgment(),sequence);
+            return;
+        }
+        if (confirmed(p,packet,feet,velocity)) {
+            HISTORY.headMap(packet.acknowledgment(),true).clear();
+            return;
+        }
         if(packet.active()&&!ready(packet)){waitingForShape=packet;return;}
         waitingForShape=null;
         lastSnapshotHadNoBodies = packet.geometry().isEmpty();
@@ -211,8 +255,9 @@ public final class FlightBodyClient {
             var from=new DynamicBodyAttachment.State(replay.feet(),v,false,-1);
             var hulls=motions(p,from,lead++);
             replayWorld=BoardingWorldMotion.captureFlightReplay(p,from,hulls,replayWorld);
-            replay=DynamicBodyAttachment.freeFlight(from,hulls,p.getWidth(),p.getHeight(),.05,replayWorld);
-            entry.setValue(new Prediction(entry.getValue().impulse(),replay));
+            replay=DynamicBodyAttachment.freeFlight(from,hulls,p.getWidth(),p.getHeight(),.05,
+                    FlightHullContact.worldMotion(p,from,hulls,replayWorld,true));
+            entry.setValue(new Prediction(entry.getValue().impulse(),replay,hulls.isEmpty()));
         }
         correction=replay.feet().minus(BoardingSystem.pure(p.getPos()));lastVelocity=replay.velocity();
         DescentFlightMotion.contactVelocity(BoardingSystem.mc(lastVelocity));

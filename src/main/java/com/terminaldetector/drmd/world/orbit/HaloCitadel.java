@@ -21,6 +21,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.PersistentState;
+import net.minecraft.world.World;
 
 import java.util.UUID;
 
@@ -71,6 +72,10 @@ public final class HaloCitadel {
      * along world -X, leaving the original mission core and its feed intact. */
     public static BlockPos auxiliaryCore(PlanetScale scale) {
         return EarthHalo.worldPos(scale,0,AUXILIARY_X,CORE,0);
+    }
+
+    public static BlockPos auxiliaryCore(World world) {
+        return EarthHalo.worldPos(world,0,AUXILIARY_X,CORE,0);
     }
 
     private static BlockState auxiliaryChamber(int x,int y,int z) {
@@ -238,9 +243,12 @@ public final class HaloCitadel {
         return EarthHalo.worldPos(scale,0,0,CORE,0);
     }
 
+    public static BlockPos core(World world) {
+        return EarthHalo.worldPos(world,0,0,CORE,0);
+    }
+
     public static boolean isNode(ServerWorld world, BlockPos pos) {
-        var scale = PlanetScale.of(world);
-        return scale != null && core(scale).equals(pos);
+        return EarthHalo.scaleOf(world) != null && core(world).equals(pos);
     }
 
     public static boolean onRemoved(ServerWorld world, BlockPos pos) {
@@ -272,9 +280,8 @@ public final class HaloCitadel {
     public static void tick(ServerWorld world) {
         long now = world.getTime();
         if (now%5 != 0 || world.getPlayers().isEmpty()) return;
-        var scale = PlanetScale.of(world);
-        if (scale==null) return;
-        var core=core(scale);
+        if (EarthHalo.scaleOf(world)==null) return;
+        var core=core(world);
         var center=Vec3d.ofCenter(core);
         boolean near=false;
         for (var player:world.getPlayers()) if (player.squaredDistanceTo(center)<320*320) {

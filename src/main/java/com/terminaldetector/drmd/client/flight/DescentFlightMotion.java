@@ -90,8 +90,17 @@ public final class DescentFlightMotion {
 			player.getAbilities().flying = false;
 		}
 
+        if (!FlightBodyClient.beginStep(player)) {
+            player.setVelocity(Vec3d.ZERO);
+            player.fallDistance=0;
+            return;
+        }
+        int sequence=FlightBodyClient.sequence();
+        float previousSpool=thrustSpool;
 		predicted = integrate(predicted);
         var contact=FlightBodyClient.travel(player,predicted);
+        // A streaming correction may have advanced just the correction sweep.
+        if (FlightBodyClient.active() && FlightBodyClient.sequence()==sequence) thrustSpool=previousSpool;
         if(contact!=null){predicted=contact;player.fallDistance=0;return;}
 
 		Vec3d perTick = predicted.multiply(1.0 / DescentMod.TICKS_PER_SECOND);
@@ -137,10 +146,13 @@ public final class DescentFlightMotion {
 		float fwd = DescentKeybinds.inputForward();
 		float strafe = DescentKeybinds.inputStrafe();
 		float vert = DescentKeybinds.inputVertical();
-		boolean afterburner = DescentClientState.alwaysRun;
-		int shaft = afterburner && DescentKeybinds.alwaysRun.isPressed() && FlightBodyClient.active()
-				? ShaftTransit.direction(fwd, strafe, vert, look.y, up.y) : 0;
+		// InputPayload transmits the held key for this command. A delayed SyncPayload
+		// reports the previous command's outcome and cannot predict either key edge.
 		int abTier = com.terminaldetector.drmd.flight.AfterburnerTiers.clamp(DescentClientState.afterburnerTier);
+		boolean afterburner = DescentKeybinds.alwaysRun.isPressed() && DescentClientState.afterburnerTier>0
+				&& DescentClientState.energy >= com.terminaldetector.drmd.flight.AfterburnerTiers.costPerSec(abTier)*dt;
+		int shaft = afterburner && FlightBodyClient.active()
+				? ShaftTransit.direction(fwd, strafe, vert, look.y, up.y) : 0;
 		// Descent afterburner cruise: hold R with idle stick still drives nose-forward.
 		if (afterburner && Math.abs(fwd) < 0.01f && Math.abs(strafe) < 0.01f && Math.abs(vert) < 0.01f) {
 			fwd = 1f;

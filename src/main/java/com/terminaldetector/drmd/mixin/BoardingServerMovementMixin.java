@@ -22,7 +22,14 @@ public abstract class BoardingServerMovementMixin implements BoardingConnection 
     @Unique private int drmd$boardingPlacementEpoch=-1;
     @Unique private int drmd$boardingPlacementId;
 
-    @Override public void drmd$bodyMovementOwned(){floating=false;floatingTicks=0;syncWithPlayerPosition();}
+    @Override public void drmd$bodyMovementOwned(){
+        floating=false;
+        floatingTicks=0;
+        syncWithPlayerPosition();
+        // Cancelling onPlayerMove also skips vanilla's chunk watch update. Only use
+        // server-simulated feet and refresh once per section, including vertical flight.
+        BoardingConnection.watchPosition(player);
+    }
     @Override public void drmd$freeFlightStep(){
         // On stock columns the client still sends normal movement packets. Only the
         // unsupported-hover timer conflicts with a server-driven flight step.
@@ -50,6 +57,12 @@ public abstract class BoardingServerMovementMixin implements BoardingConnection 
         if(BoardingSystem.drives(player)&&BoardingSystem.epoch(player)==drmd$boardingPlacementEpoch)
             requestedTeleportPos=player.getPos();
         drmd$boardingPlacementEpoch=-1;
+    }
+
+    @Inject(method="isPlayerNotCollidingWithBlocks",at=@At("RETURN"),cancellable=true)
+    private void drmd$keepHullBarrier(net.minecraft.world.WorldView world,net.minecraft.util.math.Box previous,
+            double x,double y,double z,org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        if (cir.getReturnValue() && VanillaBodyClip.crosses(player,x,y,z)) cir.setReturnValue(false);
     }
 
     @Inject(method="onPlayerMove",at=@At("HEAD"),cancellable=true)

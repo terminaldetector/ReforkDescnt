@@ -161,7 +161,9 @@ public final class FlightSystem {
 		if (afterburner) {
 			if (!EnergySystem.tryConsume(data, "engines", AfterburnerTiers.costPerSec(abTier) * dt)) {
 				afterburner = false;
-				in.afterburner = false;
+				// Reject this step, not the whole held input until the next heartbeat.
+				// Every queued native command still pays the full server-side energy cost.
+				if (steering == null) in.afterburner = false;
 			}
 		}
 		data.setAlwaysRun(afterburner);
@@ -301,7 +303,10 @@ public final class FlightSystem {
 		// loading and every collision sweep in the game.
 		player.setNoGravity(true);
 		player.setVelocity(vel.multiply(1.0 / DescentMod.TICKS_PER_SECOND));
-		player.velocityModified = true;
+        // Native flight sends the post-contact command result. The occupied glider
+        // tracks its own velocity. Don't force a second, pre-contact push to that
+        // same pilot, or clear an existing flag from another physics system.
+        if (steering == null && !(player.getVehicle() instanceof PyroShipEntity)) player.velocityModified = true;
 		player.fallDistance = 0f;
 
         if (steering == null && data.isEnabled() && !player.hasVehicle() && !player.isSleeping()

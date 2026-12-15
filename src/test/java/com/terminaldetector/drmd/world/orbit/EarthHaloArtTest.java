@@ -1,6 +1,11 @@
 package com.terminaldetector.drmd.world.orbit;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.terminaldetector.drmd.world.level.PlanetScale;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.EnumSet;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -8,6 +13,64 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class EarthHaloArtTest {
+    private static JsonObject presetResource(String preset, String file) throws IOException {
+        String path = "/resourcepacks/"+preset+"/data/drmd/"+file+".json";
+        var data = EarthHaloArtTest.class.getResourceAsStream(path);
+        assertNotNull(data, path);
+        try (var reader = new InputStreamReader(data, StandardCharsets.UTF_8)) {
+            return JsonParser.parseReader(reader).getAsJsonObject();
+        }
+    }
+
+    @Test void bothLegacyPresetsGenerateAndRefineTheSameBeltInCubicSpace() throws IOException {
+        for (String preset : List.of("ungravity_continuum", "ungravity_cubic_moon")) {
+            var world = presetResource(preset, "worldgen/world_preset/"+preset);
+            var generator = world.getAsJsonObject("dimensions").getAsJsonObject("minecraft:overworld")
+                    .getAsJsonObject("generator");
+            assertEquals("drmd:"+preset, generator.get("settings").getAsString());
+            var settings = presetResource(preset, "worldgen/noise_settings/"+preset);
+            var router = settings.getAsJsonObject("noise_router");
+            var stock = router.getAsJsonObject("final_density").getAsJsonObject("argument");
+            assertEquals("drmd:legacy_halo", stock.get("type").getAsString());
+            assertEquals("drmd:"+preset, stock.get("terrain").getAsString());
+            var surface = settings.getAsJsonObject("surface_rule").getAsJsonArray("sequence");
+            assertEquals("drmd:legacy_halo", surface.get(0).getAsJsonObject().get("type").getAsString());
+            var band = presetResource(preset, "bettercubicchunks/bands").getAsJsonObject("drmd:"+preset);
+            int min = EarthHalo.LEGACY_DECK_Y - EarthHalo.WIDTH/2 - 16;
+            int max = EarthHalo.LEGACY_DECK_Y + EarthHalo.WIDTH/2 + 16;
+            assertTrue(min >= band.get("lod_sky_min_y").getAsInt());
+            assertTrue(max <= band.get("lod_sky_max_y").getAsInt());
+            assertTrue(max <= band.get("air_above_y").getAsInt());
+        }
+    }
+
+    @Test void legacyCitadelAndAllRuinsReserveTheirInterpolationCornersAboveTheFlatCrust() {
+        var scale = EarthHalo.LEGACY_SCALE;
+        int deck = EarthHalo.LEGACY_DECK_Y;
+        assertEquals(4160, deck);
+        assertEquals(132096, EarthHalo.radius(scale));
+        assertTrue(EarthHalo.legacyReserve(132032,4160,264)); // docking pad
+        assertTrue(EarthHalo.legacyReserve(131994,4160,0));   // reactor
+        assertFalse(EarthHalo.legacyReserve(132032,scale.earthCenterY(),264));
+        assertFalse(EarthHalo.legacyReserve(0,deck,0));
+        for (int sector = 0; sector < EarthHalo.SECTORS; sector++) {
+            for (var part : HaloWorks.parts(sector)) {
+                for (int u : new int[]{part.x0(), part.x1()}) {
+                    for (int h : new int[]{part.h0(), part.h1()}) {
+                        for (int v : new int[]{part.z0(), part.z1()}) {
+                            var p = EarthHalo.worldPos(scale,deck,sector,u,h,v);
+                            assertEquals(deck+u, p.getY());
+                            for (int x=p.getX()&~3; x<=p.getX()+3; x+=4)
+                                for (int y=p.getY()&~7; y<=p.getY()+7; y+=8)
+                                    for (int z=p.getZ()&~3; z<=p.getZ()+3; z+=4)
+                                        assertTrue(EarthHalo.legacyReserve(x,y,z));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @Test void sectorsHaveDifferentSilhouettesAndClearApproaches() {
         for (int i=0;i<EarthHalo.SECTORS;i++) {
             assertEquals(i>0,HaloWorks.ruined(i));

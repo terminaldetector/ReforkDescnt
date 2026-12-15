@@ -396,6 +396,7 @@ public final class DescentHud {
 		ctx.draw(() -> {
 			// Ship-up blit from the north-up cache — turning only rotates the view, not the sampler.
 			for (int gz = 0; gz < MAP_CELLS; gz++) {
+				int color = 0, first = 0;
 				for (int gx = 0; gx < MAP_CELLS; gx++) {
 					double lx = (gx - half) * step;
 					double lz = -(gz - half) * step;
@@ -403,9 +404,14 @@ public final class DescentHud {
 					double wz = mc.player.getZ() - lx * sin + lz * cos;
 					int col = local ? sections.color(LocalTerrainSections.Plane.XZ, MathHelper.floor(wx),
 							mc.player.getBlockY(), MathHelper.floor(wz)) : sampleMapColor(wx, wz, py);
-					if (col == 0) continue;
-					ctx.fill(ox + gx * 2, oy + gz * 2, ox + gx * 2 + 2, oy + gz * 2 + 2, col);
+					if (col == color) continue;
+					if (color != 0)
+						ctx.fill(ox + first * 2, oy + gz * 2, ox + gx * 2, oy + gz * 2 + 2, color);
+					color = col;
+					first = gx;
 				}
+				if (color != 0)
+					ctx.fill(ox + first * 2, oy + gz * 2, ox + size, oy + gz * 2 + 2, color);
 			}
 			// Contacts in live ship frame.
 			for (Entity e : contacts) {
@@ -448,10 +454,18 @@ public final class DescentHud {
 			double dx = px - mapOx;
 			double dz = pz - mapOz;
 			if (dx * dx + dz * dz > (MAP_STEP * 2.5) * (MAP_STEP * 2.5)) {
-				mapOx = px;
-				mapOz = pz;
-				mapCursor = 0;
-				java.util.Arrays.fill(mapReady, false);
+				// Move by whole samples. The overlap still describes exactly the same world cells.
+				int cellsX = (int) Math.round(dx / MAP_STEP), cellsZ = (int) Math.round(dz / MAP_STEP);
+				if (Math.abs((long) cellsX) >= MAP_CELLS || Math.abs((long) cellsZ) >= MAP_CELLS) {
+					mapOx = px;
+					mapOz = pz;
+					mapCursor = 0;
+					java.util.Arrays.fill(mapReady, false);
+				} else {
+					mapOx += cellsX * MAP_STEP;
+					mapOz += cellsZ * MAP_STEP;
+					shiftMap(cellsX, cellsZ);
+				}
 			}
 		}
 		int budget = MAP_BUDGET;
@@ -459,9 +473,11 @@ public final class DescentHud {
 		BlockPos.Mutable probe = new BlockPos.Mutable();
 		int half = MAP_CELLS / 2;
 		int total = MAP_CELLS * MAP_CELLS;
+		int previousX = Integer.MIN_VALUE, previousY = 0, previousZ = 0;
+		net.minecraft.world.chunk.WorldChunk column = null;
 		for (int n = 0; n < budget; n++) {
-			int idx = mapCursor % total;
-			mapCursor++;
+			int idx = mapCursor;
+			if (++mapCursor == total) mapCursor = 0;
 			int gx = idx % MAP_CELLS;
 			int gz = idx / MAP_CELLS;
 			int bx = MathHelper.floor(mapOx + (gx - half) * MAP_STEP);
@@ -469,10 +485,20 @@ public final class DescentHud {
 			int color = 0, top = mc.world.getBottomY();
 			if (mc.world.isChunkLoaded(bx >> 4, bz >> 4)) {
 				top = mc.world.getTopY(Heightmap.Type.MOTION_BLOCKING, bx, bz);
-				if (top > mc.world.getBottomY() && CubicAvailability.available(mc.world, D6ChunkPos.ofBlock(bx, top-1, bz))) {
-					probe.set(bx, top-1, bz);
-					var state = mc.world.getBlockState(probe);
-					if (!state.isAir()) color = state.getMapColor(mc.world, probe).color;
+				if (top > mc.world.getBottomY()) {
+					// Never carry the result over a tick or a section boundary.
+					int cx = bx >> 4, cy = (top - 1) >> 4, cz = bz >> 4;
+					if (cx != previousX || cy != previousY || cz != previousZ) {
+						previousX = cx;
+						previousY = cy;
+						previousZ = cz;
+						column = CubicAvailability.fullColumnAt(mc.world, new D6ChunkPos(cx, cy, cz));
+					}
+					if (column != null) {
+						probe.set(bx, top-1, bz);
+						var state = column.getBlockState(probe);
+						if (!state.isAir()) color = state.getMapColor(mc.world, probe).color;
+					}
 				}
 			}
 			// Outside the local cube window, reuse measured terrain only. Never
@@ -488,6 +514,23 @@ public final class DescentHud {
 		surfaceVisible = false;
 		for (boolean present : mapReady) {
 			if (present) { surfaceVisible = true; break; }
+		}
+	}
+
+	/** Shift in place and discard the edges crossing a row or the sampled rectangle. */
+	private static void shiftMap(int dx, int dz) {
+		int n = MAP_CELLS;
+		int shift = dz * n + dx;
+		int from = Math.max(shift, 0), to = Math.max(-shift, 0), count = mapReady.length - Math.abs(shift);
+		System.arraycopy(mapReady, from, mapReady, to, count);
+		System.arraycopy(mapHeights, from, mapHeights, to, count);
+		System.arraycopy(mapColors, from, mapColors, to, count);
+		for (int row = 0; row < n; row++) {
+			int start = row * n;
+			if (row + dz < 0 || row + dz >= n)
+				java.util.Arrays.fill(mapReady, start, start + n, false);
+			else if (dx > 0) java.util.Arrays.fill(mapReady, start + n - dx, start + n, false);
+			else if (dx < 0) java.util.Arrays.fill(mapReady, start, start - dx, false);
 		}
 	}
 
@@ -597,8 +640,8 @@ public final class DescentHud {
     }
     private static ItemStack shownArmament(MinecraftClient mc){
         int bank=activeBank(mc);
-        var stack=DroneCombatInput.weapon(mc,bank);
-        return stack.isEmpty() && bank<2 ? DroneCombatInput.weapon(mc,bank+5) : stack;
+        var stack=WeaponViewRenderer.displayedChannel(mc,bank);
+        return stack.isEmpty() && bank<2 ? WeaponViewRenderer.displayedChannel(mc,bank+5) : stack;
     }
 	private static String bindingLabel(MinecraftClient mc, net.minecraft.client.option.KeyBinding binding) {
 		return switch (binding.getBoundKeyTranslationKey()) {
@@ -616,7 +659,7 @@ public final class DescentHud {
         var rows=new ItemStack[RACK_ORDER.length];
         int visible=0;
         for(int i=0;i<rows.length;i++){
-            var stack=rows[i]=DroneCombatInput.weapon(mc,RACK_ORDER[i]);
+            var stack=rows[i]=WeaponViewRenderer.displayedChannel(mc,RACK_ORDER[i]);
             if(stack.isEmpty())continue;
             int j=0;
             while(j<i && rows[j]!=stack)j++;
@@ -772,15 +815,14 @@ public final class DescentHud {
 		long now = mc.world.getTime();
 		if (contactStamp != Long.MIN_VALUE && now >= contactStamp && now - contactStamp < 4) return contactCache;
 		contactStamp = now;
-		List<Entity> out = new ArrayList<>();
-		var box = mc.player.getBoundingBox().expand(96);
-		for (Entity e : mc.world.getOtherEntities(mc.player, box)) {
-			if (!(e instanceof LivingEntity) || !e.isAlive()) continue;
-			out.add(e);
-			if (out.size() >= 128) break;
-		}
-		contactCache = out;
-		return out;
+		// Stop in the section query, before an unbounded list of drops, projectiles
+		// and other contacts could be materialised on the render thread.
+		var out = new ArrayList<LivingEntity>();
+		mc.world.collectEntitiesByType(net.minecraft.util.TypeFilter.instanceOf(LivingEntity.class),
+				mc.player.getBoundingBox().expand(96),
+				e -> e != mc.player && e.isAlive() && !e.isSpectator(), out, 128);
+		contactCache = List.copyOf(out);
+		return contactCache;
 	}
 
 	public static boolean hostile(Entity e) {
@@ -849,8 +891,13 @@ public final class DescentHud {
 	private static EntityHitResult rayEntity(MinecraftClient mc, Vec3d eye, Vec3d end, double maxDist) {
 		Entity focused = null;
 		double best = maxDist;
-		for (Entity e : mc.world.getOtherEntities(mc.player, mc.player.getBoundingBox().stretch(end.subtract(eye)).expand(2))) {
-			if (!(e instanceof LivingEntity) || !e.isAlive()) continue;
+		// A nearby wall bounds the aim query too. Keep every living candidate
+		// along the visible ray so entity order cannot change the nearest hit.
+		Vec3d delta = end.subtract(eye);
+		if (delta.lengthSquared() > maxDist * maxDist) delta = delta.normalize().multiply(maxDist);
+		var volume = mc.player.getBoundingBox().stretch(delta).expand(2);
+		for (Entity e : mc.world.getEntitiesByClass(LivingEntity.class, volume,
+				candidate -> candidate != mc.player && candidate.isAlive() && !candidate.isSpectator())) {
 			var opt = e.getBoundingBox().expand(0.3).raycast(eye, end);
 			if (opt.isPresent()) {
 				double d = eye.distanceTo(opt.get());

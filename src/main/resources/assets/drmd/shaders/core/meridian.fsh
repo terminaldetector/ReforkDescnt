@@ -6,6 +6,7 @@ uniform vec4 ColorModulator;
 uniform vec3 LocalEye;
 uniform vec4 Globe;
 uniform vec4 Moon;
+uniform vec2 MoonTerms;
 uniform vec3 Sun;
 uniform vec4 Air;
 uniform vec3 SectionBase;
@@ -21,10 +22,18 @@ bool nativeSection(vec3 p) {
 bool behindMoon(vec3 ray) {
     vec3 origin = LocalEye - Moon.xyz;
     vec3 safeRay = mix(vec3(0.00001),ray,greaterThan(abs(ray),vec3(0.00001)));
-    vec3 a = (-Moon.w - origin) / safeRay;
-    vec3 b = ( Moon.w - origin) / safeRay;
+    vec3 halfSize = vec3(Moon.w, MoonTerms.x, Moon.w);
+    vec3 a = (-halfSize - origin) / safeRay;
+    vec3 b = ( halfSize - origin) / safeRay;
     vec3 lo = min(a,b), hi = max(a,b);
-    return max(0.0,max(lo.x,max(lo.y,lo.z))) < min(1.0,min(hi.x,min(hi.y,hi.z)));
+    float start = max(0.0, max(lo.x, max(lo.y, lo.z)));
+    float end = min(1.0, min(hi.x, min(hi.y, hi.z)));
+    if (start >= end) return false;
+    if (MoonTerms.y <= 0.0) return true;
+    // Nearest point on the part of the segment inside the projected lunar box.
+    float t = clamp(-dot(origin, ray) / max(dot(ray, ray), .001), start, end);
+    vec3 nearest = origin + ray * t;
+    return dot(nearest, nearest) < MoonTerms.y * MoonTerms.y;
 }
 
 // Eight-block storeys use TechCity's parcel coordinates. Blend windows into

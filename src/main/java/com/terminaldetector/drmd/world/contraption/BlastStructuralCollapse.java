@@ -42,6 +42,17 @@ public final class BlastStructuralCollapse {
         var b=BUDGETS.get(world);if(b==null||b.tick!=world.getTime()){b=new Budget(world.getTime());BUDGETS.put(world,b);}return b;
     }
     private static boolean enabled(ServerWorld world){return world.getServer().isOnThread()&&PhysicsProfileState.expanded(world);}
+    /** Track the moving load. A balanced piece stays an interactive BlockBody
+     * indefinitely and used to reserve one slot for the rest of the save. A new
+     * force or support loss immediately resets its supportedTicks to zero. */
+    static boolean atCapacity(ServerWorld world, Box area) {
+        int active = 0;
+        for (var body : BodySpatialIndex.query(world,area.expand(32))) {
+            if (body.physicsGravity() && body.supportedTicks() < 20 && ++active >= MAX_NEARBY)
+                return true;
+        }
+        return false;
+    }
     static boolean buildingMaterial(BlockState state){
         if(!StructuralMaterials.eligible(state))return false;
         if(INERT.contains(state.getBlock())||state.isIn(BlockTags.PLANKS)||StructuralMaterials.authoredPartial(state)
@@ -105,7 +116,7 @@ public final class BlastStructuralCollapse {
         if(!enabled(world)||cuts.isEmpty()||cuts.size()>MAX_CUTS||!Float.isFinite(power)||power<=0
             ||!Double.isFinite(centre.lengthSquared()))return 0;
         var b=budget(world);if(b.bodies>=MAX_BODIES)return 0;
-        if(BodySpatialIndex.query(world,new Box(centre,centre).expand(32)).stream().filter(BlockBodyEntity::physicsGravity).limit(MAX_NEARBY).count()>=MAX_NEARBY)return 0;
+        if(atCapacity(world,new Box(centre,centre)))return 0;
         Objects.requireNonNull(mayDetach);
         var read=new Reader(world,b,mayDetach);var considered=new HashSet<BodyTopology.Cell>();int created=0;
         for(var cut:cuts){

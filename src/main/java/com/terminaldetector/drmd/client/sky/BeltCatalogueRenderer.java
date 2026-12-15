@@ -180,8 +180,8 @@ public final class BeltCatalogueRenderer {
         // still sees outward tracks. Local blocks occlude the near horizon at that site.
         if (archon && height < -ArchonMoon.MAX_RELIEF) return;
         if (!archon && lunarBox == null) {
-            var b = ContinuumAltitudeProfile.moonBounds(false);
-            lunarBox = new Box(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ());
+            lunarBox = LunarCelestialRenderer.bounds(world);
+            if (lunarBox == null) return;
         }
         if (lunarBox != null && lunarBox.contains(eye)) {
             if (!scaled) return;
@@ -232,21 +232,19 @@ public final class BeltCatalogueRenderer {
             RenderSystem.disableBlend();
             RenderSystem.enableDepthTest();
             RenderSystem.depthFunc(GL11.GL_LEQUAL);
-            boolean square = scaled && LunarLighting.square();
-            if (square && eye.y < 8064) {
-                double half = LunarLighting.squareHalf(lunarBox, eye.y);
-                var centre = lunarBox.getCenter();
-                lunarBox = new Box(centre.x-half, centre.y-half, centre.z-half,
-                        centre.x+half, centre.y+half, centre.z+half);
-            }
-            boolean clipped = scaled && !square && eye.y < 9364;
+            var shape = archon ? LunarLighting.archon(eye.y, LunarLighting.square())
+                    : LunarLighting.project(lunarBox, eye.y, LunarLighting.square());
+            boolean clipped = shape.clipSphere() && shape.clipsBox();
             shader.getUniform("ClipLunarSphere").set(clipped ? 1 : 0);
-            if (lunarBox != null) {
-                if (clipped) {
-                    var centre = lunarBox.getCenter().subtract(eye);
-                    double radius = LunarLighting.projectedRadius(lunarBox, eye.y);
-                    shader.getUniform("MoonDelta").set((float)centre.x, (float)centre.y, (float)centre.z);
-                    shader.getUniform("MoonGap").set((float)(centre.lengthSquared() - radius*radius));
+            if (!archon || clipped) {
+                var centre = archon ? new Vec3d(ArchonMoon.CENTER_X, ArchonMoon.CENTER_Y, ArchonMoon.CENTER_Z)
+                        : lunarBox.getCenter();
+                double h = shape.halfXZ(), v = shape.halfY();
+                lunarBox = new Box(centre.x-h, centre.y-v, centre.z-h, centre.x+h, centre.y+v, centre.z+h);
+                if (shape.clipSphere()) {
+                    var offset = centre.subtract(eye);
+                    shader.getUniform("MoonDelta").set((float)offset.x, (float)offset.y, (float)offset.z);
+                    shader.getUniform("MoonGap").set((float)(offset.lengthSquared() - shape.radius()*shape.radius()));
                 } else shader.getUniform("MoonGap").set(-1f);
                 shader.getUniform("LegacyMin").set((float)(lunarBox.minX-eye.x), (float)(lunarBox.minY-eye.y), (float)(lunarBox.minZ-eye.z));
                 shader.getUniform("LegacyMax").set((float)(lunarBox.maxX-eye.x), (float)(lunarBox.maxY-eye.y), (float)(lunarBox.maxZ-eye.z));
@@ -254,7 +252,7 @@ public final class BeltCatalogueRenderer {
                 shader.getUniform("MoonDelta").set((float) (ArchonMoon.CENTER_X - eye.x),
                         (float) (ArchonMoon.CENTER_Y - eye.y), (float) (ArchonMoon.CENTER_Z - eye.z));
                 // At/below the macro radius, place the tangent to the occulting sphere just below the eye.
-                double horizonGap = Math.max(.001, height + (ArchonMoon.RADIUS - LunarLighting.projectedRadius(eye.y)));
+                double horizonGap = Math.max(.001, height + (ArchonMoon.RADIUS - shape.radius()));
                 shader.getUniform("MoonGap").set((float)(horizonGap * (2 * (ArchonMoon.RADIUS + height) - horizonGap)));
             }
             shader.getUniform("Exposure").set(exposure);

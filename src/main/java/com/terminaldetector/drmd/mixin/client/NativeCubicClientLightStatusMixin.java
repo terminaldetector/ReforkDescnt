@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.mixin.client;
 
+import com.terminaldetector.drmd.client.render.terrain.CubicColumnHeader;
 import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import net.minecraft.client.MinecraftClient;
@@ -11,12 +12,19 @@ import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /** Refresh only the geometry bit of the existing optional native deferred light call. */
 @Pseudo
 @Mixin(targets="dev.fallingcloud.bettercubicchunks.client.ClientCubeHandler",remap=false)
 public abstract class NativeCubicClientLightStatusMixin {
+    @Inject(method="emptySections", at=@At("RETURN"), require=0, remap=false)
+    private static void drmd$emptyTemplate(ClientWorld world, CallbackInfoReturnable<byte[]> cir) {
+        CubicColumnHeader.remember(cir.getReturnValue(), world.countVerticalSections());
+    }
+
     // One-for-one forwarding keeps the actual receiver available for the foreign-provider guard.
     // No extra light invocation, payload replay, task, array or world load is introduced.
     @Redirect(method="lambda$handleCubeData$5",at=@At(value="INVOKE",target="Lnet/minecraft/world/level/lighting/LevelLightEngine;updateSectionStatus(Lnet/minecraft/core/SectionPos;Z)V",remap=false),remap=false,require=1)

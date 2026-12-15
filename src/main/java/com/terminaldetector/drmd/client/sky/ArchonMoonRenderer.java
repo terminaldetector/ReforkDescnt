@@ -17,7 +17,7 @@ import net.minecraft.util.math.Box;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 
-/** Analytic exterior of the same sphere sampled by the cubic noise router. */
+/** One analytic pass for round, cubic and pre-scale Continuum worlds. */
 final class ArchonMoonRenderer {
     private static ShaderProgram shader;
     private static VertexBuffer quad;
@@ -34,24 +34,25 @@ final class ArchonMoonRenderer {
 
     static boolean ready() { return shader != null; }
 
-    static void draw(MinecraftClient client, ClientWorld world, Matrix4f view, Matrix4f projection, Vec3d eye, Box cube,
+    static void draw(MinecraftClient client, ClientWorld world, Matrix4f view, Matrix4f projection, Vec3d eye, Box body,
                      double surfaceDistance, double range, LunarLighting lighting, float alpha,
                      int regolith, int stone, int underside) {
         if (shader == null) return;
         // |eye-center|^2 - R^2 in double precision; subtracting these large squares on the GPU loses sub-block contact.
-        double y = cube == null ? ArchonMoon.CENTER_Y : .5 * (cube.maxY + cube.minY);
-        double dx = ArchonMoon.CENTER_X - eye.x, dy = y - eye.y, dz = ArchonMoon.CENTER_Z - eye.z;
+        double dx = (body == null ? ArchonMoon.CENTER_X : .5 * (body.maxX + body.minX)) - eye.x;
+        double dy = (body == null ? ArchonMoon.CENTER_Y : .5 * (body.maxY + body.minY)) - eye.y;
+        double dz = (body == null ? ArchonMoon.CENTER_Z : .5 * (body.maxZ + body.minZ)) - eye.z;
         double distance = Math.sqrt(dx*dx + dy*dy + dz*dz);
-        boolean square = cube != null && LunarLighting.square();
-        double radius = cube == null ? LunarLighting.projectedRadius(eye.y) : LunarLighting.projectedRadius(cube, eye.y);
-        double half = cube == null ? 0 : .5 * (cube.maxX - cube.minX);
-        if (square) {
-            half = LunarLighting.squareHalf(cube, eye.y);
-            radius = Math.sqrt(3) * half;
-        }
+        var shape = body == null ? LunarLighting.archon(eye.y, LunarLighting.square())
+                : LunarLighting.project(body, eye.y, LunarLighting.square());
+        double radius = shape.radius();
+        // A sky view is a rigid rotation. Avoid binding the draw when the entire Moon is behind it.
+        if (dx*view.m02() + dy*view.m12() + dz*view.m22() > radius) return;
         double gap = (distance - radius) * (distance + radius);
-        // Inside the enclosing sphere the camera can still be outside the physical cube.
-        shader.getUniform("CubeTerms").set(radius > half ? (float)half : 0f, (float)surfaceDistance);
+        // Inside the enclosing sphere the camera can still be outside the physical box.
+        boolean clipped = shape.clipsBox();
+        shader.getUniform("CubeTerms").set(clipped ? (float)shape.halfXZ() : 0f,
+                (float)surfaceDistance, clipped ? (float)shape.halfY() : 0f);
         shader.getUniform("CenterDelta").set((float) dx, (float) dy, (float) dz);
         shader.getUniform("ShellTerms").set((float) gap, (float) (Math.sqrt(Math.max(0, gap)) / distance),
                 (float) (radius / distance));
@@ -60,7 +61,7 @@ final class ArchonMoonRenderer {
         setColor("Regolith", regolith);
         setColor("Stone", stone);
         setColor("Underside", underside);
-        if (cube == null) setHandoff(client, world, eye, range);
+        if (body == null) setHandoff(client, world, eye, range);
         else shader.getUniform("Handoff").set(0f, 0f, -1f, 0f);
 
         if (quad == null) {

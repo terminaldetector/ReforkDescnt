@@ -1,9 +1,20 @@
 package com.terminaldetector.drmd.client.flight;
 
+import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FlightReconciliationTest {
+    @Test void validAcknowledgmentAllowsRoundoffButNeverHidesARealCorrection() {
+        var high = new Vec3(-16.1,523287,29_999_000);
+        var cruise = new Vec3(.25,-2,57);
+        assertTrue(FlightReconciliation.matches(high,cruise,high,cruise));
+        assertTrue(FlightReconciliation.matches(high,cruise,high.plus(new Vec3(0,1e-8,0)),cruise));
+        assertFalse(FlightReconciliation.matches(high,cruise,high.plus(new Vec3(.0002,0,0)),cruise));
+        assertFalse(FlightReconciliation.matches(high,cruise,high,cruise.plus(new Vec3(0,0,.001))));
+        assertFalse(FlightReconciliation.matches(high,cruise,high,new Vec3(0,Double.NaN,0)));
+    }
+
     @Test void blockedClientDoesNotLoseItsColumnEvenAfterQueuedCommandsDrain() {
         // A streamed boundary holds the client for 100 ticks. Include all 16 possible
         // outstanding commands at the measured sustained speed of 2.86 blocks per tick.

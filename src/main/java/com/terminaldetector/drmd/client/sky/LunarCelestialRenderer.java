@@ -123,10 +123,10 @@ public final class LunarCelestialRenderer {
     }
 
     public static boolean replacesVanillaMoon(ClientWorld world) {
-        return bounds(world) != null;
+        return !failed && ArchonMoonRenderer.ready() && bounds(world) != null;
     }
 
-    private static Box bounds(ClientWorld world) {
+    static Box bounds(ClientWorld world) {
         if (world == null) return null;
         if (ContinuumAltitudeProfile.applies(world) && world.getBottomY() <= ContinuumAltitudeProfile.MOON_BASE_Y
                 && CubicAvailability.backend(world) == CubicAvailability.Backend.NATIVE_CUBIC) {
@@ -139,32 +139,47 @@ public final class LunarCelestialRenderer {
         return null;
     }
 
+    /** Cubism's coastal dishes and city draw after the sky. Clip their rays to the
+     * same projected box/sphere intersection, including the thin older worlds. */
+    static void setMoonOccluder(ShaderProgram program, ClientWorld world, Camera camera, Vec3d origin) {
+        Box body = bounds(world);
+        if (body == null || SkyContinuum.stockSkyNearEarth(camera)) {
+            program.getUniform("Moon").set(0f, 0f, 0f, 0f);
+            return;
+        }
+        double y = camera.getPos().y;
+        var shape = body == CUBIC_MOON_BOUNDS ? LunarLighting.archon(y, LunarLighting.square())
+                : LunarLighting.project(body, y, LunarLighting.square());
+        var centre = body.getCenter().subtract(origin);
+        program.getUniform("Moon").set((float)centre.x, (float)centre.y, (float)centre.z, (float)shape.halfXZ());
+        program.getUniform("MoonTerms").set((float)shape.halfY(), shape.clipSphere() ? (float)shape.radius() : 0f);
+    }
+
     /** Run after the vanilla sky and before distant/static terrain so real geometry can cover the proxy. */
     public static void draw(Matrix4f view, Matrix4f projection, float tickDelta, Camera camera, float exposure) {
         var client = MinecraftClient.getInstance();
         var world = client.world;
-        var shader = SkyEnvelopeShader.program();
-        if (exposure <= 0 || !Float.isFinite(exposure) || shader == null || OffscreenWorldView.busy()) return;
-        var bounds = bounds(world);
-        if (bounds == null) return;
-
+        if (world == null || exposure <= 0 || !Float.isFinite(exposure) || OffscreenWorldView.busy()) return;
         Vec3d eye = camera.getPos();
-        boolean continuum = bounds != LEGACY_BOUNDS;
         var air = SkyContinuum.sample(world, eye);
-        double heightAboveEarth = continuum ? air.relativeHeight() : 0;
-        // The bodies occupy disjoint vertical half-spaces. With clear-depth sky geometry,
-        // draw the observer's half-space last so the far body cannot bleed through it.
+        var shader = SkyEnvelopeShader.program();
+        boolean continuum = ContinuumAltitudeProfile.applies(world);
+        // Draw the nearer half-space last at clear depth. A missing lunar program, the
+        // stock Moon option or a missing lunar band must never suppress Earth or its orbit.
         boolean earthFirst = eye.y >= ContinuumAltitudeProfile.MOON_BASE_Y * .5;
-        if (continuum && earthFirst) drawEarth(world, view, projection, shader, tickDelta, eye, heightAboveEarth, exposure);
-        drawMoon(client, world, view, projection, shader, tickDelta, eye, bounds, exposure, air.density());
-        if (continuum && !earthFirst) drawEarth(world, view, projection, shader, tickDelta, eye, heightAboveEarth, exposure);
+        if (continuum && earthFirst) drawEarth(world, view, projection, shader, tickDelta, eye, air.relativeHeight(), exposure);
+        if (!SkyContinuum.stockSkyNearEarth(camera)) {
+            var bounds = bounds(world);
+            if (bounds != null) drawMoon(client, world, view, projection, shader, tickDelta, eye, bounds, exposure, air.density());
+        }
+        if (continuum && !earthFirst) drawEarth(world, view, projection, shader, tickDelta, eye, air.relativeHeight(), exposure);
     }
 
     private static void drawEarth(ClientWorld world, Matrix4f view, Matrix4f projection, ShaderProgram shader,
                                   float tickDelta, Vec3d eye, double height, float exposure) {
         if (com.terminaldetector.drmd.client.DescentClientState.lostEarth()) return;
         CubismPlanetView.draw(world, view, projection, tickDelta, eye, exposure);
-        EarthSurfaceProxy.draw(world, view, projection, shader, tickDelta, eye, height, exposure);
+        if (shader != null) EarthSurfaceProxy.draw(world, view, projection, shader, tickDelta, eye, height, exposure);
     }
 
     private static void drawMoon(MinecraftClient client, ClientWorld world, Matrix4f view, Matrix4f projection,
@@ -175,7 +190,7 @@ public final class LunarCelestialRenderer {
                 : eye.distanceTo(closestPoint(bounds, eye));
         if (!Double.isFinite(distance)) return;
         if (rounded && distance <= 0) {
-            if (previewFailed) return;
+            if (previewFailed || shader == null) return;
             try {
                 LunarShaftPreview.draw(client, world, eye, view, projection, shader);
             } catch (RuntimeException | LinkageError failure) {
@@ -191,7 +206,7 @@ public final class LunarCelestialRenderer {
 
         var lighting = LunarLighting.sample(world.getMoonPhase(), world.getLunarTime(), world.getSkyAngle(tickDelta),
                 density, world.getRainGradient(tickDelta),
-                scaled ? bounds : null);
+                rounded ? null : bounds);
         float alpha = exposure * lighting.transmission() * (scaled ? 1f : (float) (1 - smoothstep(196_608, 262_144, distance)));
         if (alpha < 1 / 255f) return;
         double handoffDistance = Math.min(MAX_HANDOFF_DISTANCE, client.options.getClampedViewDistance() * 16.0);
@@ -211,9 +226,9 @@ public final class LunarCelestialRenderer {
             RenderSystem.setShaderColor(1, 1, 1, 1);
             // Only the final approach needs CPU patches for resident-section handoff.
             // A sky pass cannot draw the unscaled underside over the whole Earth sky.
-            if (rounded || (scaled && distance > 192)) {
+            if (rounded || distance > 192 || shader == null) {
                 if (!ArchonMoonRenderer.ready()) return;
-                ArchonMoonRenderer.draw(client, world, view, projection, eye, scaled ? bounds : null, distance, handoffDistance,
+                ArchonMoonRenderer.draw(client, world, view, projection, eye, rounded ? null : bounds, distance, handoffDistance,
                         lighting, alpha, material.regolith(), material.stone(), material.underside());
                 return;
             }
@@ -227,7 +242,7 @@ public final class LunarCelestialRenderer {
             buffer.draw(view, projection, shader);
         } catch (RuntimeException | LinkageError failure) {
             failed = true;
-            release();
+            releaseMoon();
             DiagProblems.record("sky", "Lunar silhouette unavailable: " + failure);
         }
     }
@@ -278,12 +293,12 @@ public final class LunarCelestialRenderer {
             return;
         }
         var coverage = COVERAGE.get(face);
-        if (coverage == null || now - coverage.sampledAt() >= COVERAGE_REFRESH_NANOS) {
+        if (coverage == null || !window.equals(coverage.window()) || now - coverage.sampledAt() >= COVERAGE_REFRESH_NANOS) {
             BlockPos.Mutable probe = new BlockPos.Mutable();
             boolean scaled = PlanetScale.of(world) != null;
             var patches = LunarFaceHandoff.fallback(rect, window,
                     (u, v) -> patchReady(client, world, face, plane, u, v, probe, scaled));
-            coverage = new Coverage(now, patches);
+            coverage = new Coverage(now, window, patches);
             COVERAGE.put(face, coverage);
         }
         for (var patch : coverage.patches()) {
@@ -394,6 +409,10 @@ public final class LunarCelestialRenderer {
 
     private static void release() {
         CubismPlanetView.release();
+        releaseMoon();
+    }
+
+    private static void releaseMoon() {
         COVERAGE.clear();
         coverageWorld = null;
         lastScale = null;
@@ -408,7 +427,7 @@ public final class LunarCelestialRenderer {
 
     private record Material(int regolith, int stone, int underside) {}
 
-    private record Coverage(long sampledAt, List<LunarFaceHandoff.Rect> patches) {}
+    private record Coverage(long sampledAt, LunarFaceHandoff.Window window, List<LunarFaceHandoff.Rect> patches) {}
 
     private enum Face {
         WEST(-1), EAST(1), BOTTOM(-1), TOP(1), NORTH(-1), SOUTH(1);

@@ -65,6 +65,13 @@ public record WorldGenerationProfile(Preset preset, long seed, CubicAvailability
         return preset != null && preset.mode() == Mode.UNGRAVITY;
     }
 
+    /** Keys are generated from the saved dimension type even before a pilot joins. */
+    public static String terrainKey(ServerWorld world, String hash) {
+        if (world == null || !usesUngravityContent(world)) return hash;
+        var type = world.getDimensionEntry().getKey().orElse(null);
+        return type == null ? hash : hash + "_ug_" + type.getValue().getPath();
+    }
+
     static WorldGenerationProfile readActual(ServerWorld overworld) {
         Preset preset = overworld == null ? null : presetOf(overworld);
         if (preset == null) return null;

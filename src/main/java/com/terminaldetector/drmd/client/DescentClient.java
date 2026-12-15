@@ -361,6 +361,10 @@ public class DescentClient {
 
 	/** Apply authoritative flight HUD sync on the client thread. */
 	private static void applySync(ModNetworking.SyncPayload payload, MinecraftClient client) {
+        // A continuing 6DoF state has the same upright collider. Inventory, energy
+        // and speed updates do not require rebuilding it on every synchronization.
+        boolean refreshDimensions = !sawSync || !DescentClientState.enabled || !payload.enabled()
+                || DescentClientState.footGravity || payload.footGravity();
 		sawSync = true;
 		userFlightChoice = true; // sync settled arm state — never force-arm over it
 		boolean wasEnabled = DescentClientState.enabled;
@@ -419,7 +423,7 @@ public class DescentClient {
 				com.terminaldetector.drmd.world.gravity.FootGravitySystem.clearClient(local.getUuid());
 			}
 		}
-		if(local!=null) local.calculateDimensions();
+		if (local!=null && refreshDimensions) local.calculateDimensions();
         // Prime attitude whenever flight is on but the client basis is cold — not only on
 		// the false→true edge (stale enabled=true across worlds skipped the prime).
 		if (payload.enabled()) {

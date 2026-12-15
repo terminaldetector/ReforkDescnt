@@ -50,7 +50,7 @@
     },
     "final_density": {
       "type": "minecraft:interpolated",
-      "argument": "drmd:ungravity_cubic_moon"
+      "argument": {"type": "drmd:legacy_halo", "terrain": "drmd:ungravity_cubic_moon"}
     },
     "vein_toggle": 0.0,
     "vein_ridged": 0.0,
@@ -60,6 +60,7 @@
   "surface_rule": {
     "type": "minecraft:sequence",
     "sequence": [
+      {"type": "drmd:legacy_halo"},
       {"type": "drmd:archon_route"},
       {
         "type": "minecraft:condition",

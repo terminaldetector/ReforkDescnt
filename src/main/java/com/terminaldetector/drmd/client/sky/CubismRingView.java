@@ -13,7 +13,7 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.ShaderProgram;
 import net.minecraft.client.gl.VertexBuffer;
 import net.minecraft.client.render.BufferBuilder;
-import net.minecraft.client.render.Tessellator;
+import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.render.VertexFormat;
 import net.minecraft.client.render.VertexFormats;
 import net.minecraft.client.world.ClientWorld;
@@ -26,7 +26,8 @@ import org.lwjgl.opengl.GL11;
 final class CubismRingView {
     private static ShaderProgram program;
     private static VertexBuffer mesh;
-    private static PlanetScale uploaded;
+    private static PlanetScale requested;
+    private static CompletableFuture<CubismUpload> pending;
     private static boolean failed;
     private CubismRingView() {}
 
@@ -38,15 +39,18 @@ final class CubismRingView {
     static void release() {
         if (mesh != null) mesh.close();
         mesh = null;
-        uploaded = null;
+        requested = null;
+        CubismUpload.discard(pending);
+        pending = null;
         failed = false;
     }
 
     static void draw(ClientWorld world, PlanetScale scale, Matrix4f view, Matrix4f projection,
                      float delta, Vec3d eye, float exposure) {
         if (program == null || failed) return;
-        double y = eye.y - scale.earthCenterY();
-        double radius = EarthHalo.radius(scale), earth = scale.earthRadius();
+        double y = eye.y - EarthHalo.deckY(world);
+        // The old axial worlds have no solid globe between the pilot and the deck.
+        double radius = EarthHalo.radius(scale), earth = PlanetScale.of(world) == null ? 0 : scale.earthRadius();
         double distance = Math.sqrt(eye.x*eye.x + eye.z*eye.z + y*y);
         if (!(distance > earth - 20)) return;
         // The two tangent lengths bound every visible segment. Skip all GL work at the north
@@ -58,15 +62,20 @@ final class CubismRingView {
                 Math.sqrt(Math.max(0, edge*edge + halfWidth*halfWidth - earth*earth));
         if (Math.abs(y) > reach + halfWidth) return;
 
+        if (requested != scale) {
+            release();
+            requested = scale;
+            pending = CubismUpload.prepare(VertexFormat.DrawMode.QUADS, data -> build(data, scale));
+        }
+        if (pending != null && !pending.isDone()) return;
         try (var state = new OffscreenGlState()) {
-            if (uploaded != scale) {
-                release();
-                mesh = new VertexBuffer(VertexBuffer.Usage.STATIC);
-                mesh.bind();
-                var buffer = Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
-                build(buffer, scale);
-                mesh.upload(buffer.end());
-                uploaded = scale;
+            if (pending != null) {
+                var ready = pending;
+                pending = null;
+                try (var batch = ready.join()) {
+                    mesh = new VertexBuffer(VertexBuffer.Usage.STATIC);
+                    batch.upload(mesh);
+                }
             }
             RenderSystem.enableDepthTest();
             RenderSystem.depthFunc(GL11.GL_LEQUAL);

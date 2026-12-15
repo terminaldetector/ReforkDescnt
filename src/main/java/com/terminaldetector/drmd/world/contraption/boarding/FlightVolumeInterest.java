@@ -34,6 +34,32 @@ public final class FlightVolumeInterest {
         List<BodyVolumePlan.Column> plan() {
             return FlightVolumeInterest.plan(hull, velocity, acceleration, bottom, top, loadTicks);
         }
+        /**
+         * BCC already tracks the real player's immediate 3x3x3 neighbourhood, even
+         * at minimum view distance. An extra viewer per column there changes the
+         * priority of every pending cube and churns vanilla tickets at boundaries.
+         * Keep a whole column if even one of its forecast cubes extends beyond it.
+         */
+        List<BodyVolumePlan.Column> supplemental(int px, int py, int pz) {
+            // Bound the swept hull conservatively before allocating segment plans.
+            // BodyVolumePlan pads each side by two blocks. The speed and braking
+            // limits applied by plan() can only shorten this forecast.
+            double t = MathHelper.clamp(.30 + loadTicks / DescentMod.TICKS_PER_SECOND, .50, 1.50);
+            double pad = 2 + .5 * Math.min(MAX_PREDICTED_ACCELERATION, acceleration.length()) * t * t;
+            if (covered(px, hull.minX, hull.maxX, velocity.x * t, pad)
+                    && covered(py, hull.minY, hull.maxY, velocity.y * t, pad)
+                    && covered(pz, hull.minZ, hull.maxZ, velocity.z * t, pad)) return List.of();
+            var extra = new ArrayList<BodyVolumePlan.Column>();
+            for (var column : plan()) {
+                if (Math.abs(column.x() - px) > 1 || Math.abs(column.z() - pz) > 1
+                        || column.minY() < py - 1 || column.maxY() > py + 1) extra.add(column);
+            }
+            return List.copyOf(extra);
+        }
+        private static boolean covered(int center, double min, double max, double travel, double pad) {
+            return min + Math.min(0, travel) - pad >= (center - 1) * 16.0
+                    && max + Math.max(0, travel) + pad < (center + 2) * 16.0;
+        }
         int priorityY(BodyVolumePlan.Column column) {
             // BCC scores a cube by min(distance to range centre, distance to priorityY).
             // Keep the middle of the corridor hot but give the next boundary the same rank.
@@ -46,6 +72,7 @@ public final class FlightVolumeInterest {
     private static final class Lease {
         final UUID player;final Map<Long,Held> held=new HashMap<>();List<BodyVolumePlan.Column> wanted=List.of();
         Forecast forecast;
+        int playerX, playerY, playerZ;
         UUID source;
         Vec3d velocity = Vec3d.ZERO;
         long velocityTick = Long.MIN_VALUE;
@@ -125,12 +152,15 @@ public final class FlightVolumeInterest {
             lease.velocityTick = now;
             var forecast = new Forecast(ship == null ? player.getBoundingBox() : ship.getBoundingBox(),
                     velocity, acceleration, world.getBottomY(), world.getTopY(), lease.loadTicks);
-            if (forecast.equals(lease.forecast)) continue;
+            int px = player.getBlockX() >> 4, py = player.getBlockY() >> 4, pz = player.getBlockZ() >> 4;
+            if (forecast.equals(lease.forecast) && lease.playerX == px && lease.playerY == py && lease.playerZ == pz) continue;
             lease.forecast = forecast;
-            var wanted = forecast.plan();
-            if(wanted.isEmpty()){release(world,id);continue;}
-            lease.wanted=wanted;
-            var desired=new HashSet<Long>();for(var column:wanted)desired.add(column.key());
+            lease.playerX = px;
+            lease.playerY = py;
+            lease.playerZ = pz;
+            lease.wanted = forecast.supplemental(px, py, pz);
+            if (lease.held.isEmpty()) continue;
+            var desired=new HashSet<Long>();for(var column:lease.wanted)desired.add(column.key());
             for(var held:List.copyOf(lease.held.values()))if(!desired.contains(held.column().key()))drop(world,lease,held.column());
         }
         for(var id:List.copyOf(state.leases.keySet()))if(!present.contains(id))release(world,id);
@@ -138,6 +168,7 @@ public final class FlightVolumeInterest {
         int start=leases.isEmpty()?0:Math.floorMod(state.cursor++,leases.size());
         for(int i=0;i<leases.size()&&budget>0;i++){
             var lease=leases.get((start+i)%leases.size());
+            if (lease.wanted.isEmpty()) continue;
             int cubes=lease.held.values().stream().mapToInt(h -> cubeCount(h.column())).sum();
             Probe frontier = null;
             boolean mayProbe = lease.probe == null && now >= lease.nextProbeTick;

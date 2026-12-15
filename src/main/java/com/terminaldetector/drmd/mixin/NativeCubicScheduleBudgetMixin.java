@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import com.terminaldetector.drmd.world.compat.CubicReadyNeighbours;
 import com.terminaldetector.drmd.world.compat.CubicSendWindow;
@@ -7,6 +8,7 @@ import com.terminaldetector.drmd.world.compat.CubicScheduleBudget;
 import com.terminaldetector.drmd.world.compat.CubicScheduleBudgetAccess;
 import com.terminaldetector.drmd.world.compat.CubicSaveAccess;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.*;
@@ -34,6 +36,45 @@ public abstract class NativeCubicScheduleBudgetMixin implements CubicScheduleBud
     @Unique private CubicReadyNeighbours drmd$ready;
     @Unique private boolean drmd$readyChecked;
 
+    // Scratch chunks hold complete column arrays until a worker returns its
+    // result. Never touch native LOAD and LIGHT slots or cancel accepted jobs.
+    @Unique private int drmd$generationDivisor = 1;
+
+    @ModifyExpressionValue(method={"hasCapacity","freeSlots"},at=@At(value="FIELD",
+            target="Ldev/fallingcloud/bettercubicchunks/server/CubicServerLevel;maxWorkerTasks:I"),
+            require=0,remap=false)
+    private int drmd$limitQueuedScratch(int capacity) {
+        return drmd$generationDivisor <= 1 ? capacity : Math.max(1,capacity/drmd$generationDivisor);
+    }
+
+    @Unique private long drmd$evictionStart;
+    @Unique private int drmd$evictionChecks;
+
+    @Inject(method="processEvictions(J)V",at=@At("HEAD"),require=0,remap=false)
+    private void drmd$startEvictions(long tick, CallbackInfo ci) {
+        drmd$evictionChecks = 0;
+    }
+
+    // 0.1.1 serializes dirty cubes on the owner thread. Stop only at the
+    // original loop test BEFORE popping a key/stamp pair. This preserves
+    // the final requeue of deferred DH exports and all save/flush barriers.
+    @Redirect(method="processEvictions(J)V",at=@At(value="INVOKE",
+            target="Lit/unimi/dsi/fastutil/longs/LongArrayFIFOQueue;isEmpty()Z",ordinal=0),
+            require=0,remap=false)
+    private boolean drmd$evictionSlice(LongArrayFIFOQueue keys) {
+        if (keys.isEmpty()) return true;
+        // drmd$ready is installed only on BCC 0.1.1. Recover native
+        // throughput under sustained queue pressure instead of retaining cubes.
+        if (drmd$ready == null || keys.size() >= 32768) return false;
+        if ((drmd$evictionChecks++ & 3) != 0) return false;
+        long now = System.nanoTime();
+        if (drmd$evictionChecks == 1) {
+            drmd$evictionStart = now;
+            return false;
+        }
+        return now - drmd$evictionStart >= (keys.size() >= 8192 ? 6_000_000L : 3_000_000L);
+    }
+
     @Inject(method="schedule(JJ)V",at=@At("HEAD"),remap=false)
     private void drmd$beginGenerationPass(long tick,long allowanceNanos,CallbackInfo ci){
         drmd$generationBudget.begin(System.nanoTime(), allowanceNanos);
@@ -42,7 +83,12 @@ public abstract class NativeCubicScheduleBudgetMixin implements CubicScheduleBud
             if (bcc != null && CubicSendWindow.BCC_VERSION.equals(bcc.version())) drmd$ready = new CubicReadyNeighbours();
             drmd$readyChecked = true;
         }
-        if (drmd$ready != null) drmd$ready.begin();
+        if (drmd$ready != null) {
+            drmd$ready.begin();
+            Runtime heap=Runtime.getRuntime();
+            drmd$generationDivisor=CubicScheduleBudget.queueDivisor(heap.maxMemory(),
+                    heap.totalMemory()-heap.freeMemory(),drmd$generationDivisor);
+        }
     }
     @Inject(method="schedule(JJ)V",at=@At("RETURN"),remap=false)
     private void drmd$endGenerationPass(long tick,long allowanceNanos,CallbackInfo ci){

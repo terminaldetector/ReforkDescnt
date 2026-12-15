@@ -55,6 +55,13 @@ def engineeredPacks = tasks.register('generateEngineeredPacks') {
             File template = packs.dir(base).asFile
             File output = new File(target.get().asFile, "resourcepacks/${name}")
             def read = { path -> new groovy.json.JsonSlurper().parse(new File(template, path)) }
+            // The inherited base noise is shared, the fixed-altitude belt belongs
+            // only to the two original flat Continuum presets.
+            def baseSettings = {
+                def settings = read("data/drmd/worldgen/noise_settings/${base}.json")
+                settings.surface_rule.sequence.removeAll { it.type == 'drmd:legacy_halo' }
+                settings
+            }
             def write = { path, json ->
                 def file = new File(output, path)
                 file.parentFile.mkdirs()
@@ -74,7 +81,7 @@ def engineeredPacks = tasks.register('generateEngineeredPacks') {
                 write("data/drmd/worldgen/world_preset/${profile}.json", world)
                 write("data/drmd/dimension_type/${profile}_overworld.json",
                         read("data/drmd/dimension_type/${base}_overworld.json"))
-                def settings = read("data/drmd/worldgen/noise_settings/${base}.json")
+                def settings = baseSettings()
                 settings.noise_router.initial_density_without_jaggedness.argument1 = id
                 settings.noise_router.final_density.argument = id
                 settings.surface_rule.sequence.add(0, [type: 'drmd:engineered_landscape', profile: profile])
@@ -110,7 +117,7 @@ def engineeredPacks = tasks.register('generateEngineeredPacks') {
                     def density = read("data/drmd/worldgen/density_function/${base}.json")
                     density.scale = scale
                     write("data/drmd/worldgen/density_function/${profile}.json", density)
-                    def settings = read("data/drmd/worldgen/noise_settings/${base}.json")
+                    def settings = baseSettings()
                     settings.noise.min_y = bottom
                     settings.noise.height = skyCeiling - bottom
                     // There is vacuum below the southern pole. A global sea would fill it.

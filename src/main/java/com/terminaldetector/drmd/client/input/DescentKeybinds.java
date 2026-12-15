@@ -47,7 +47,7 @@ public final class DescentKeybinds {
 		dashQueued = false;
 		hookQueued = false;
 		lastForward = lastStrafe = lastVertical = 0;
-		inputSendAge = 0;
+		lastInputAge = -1;
 	}
 	/**
 	 * Thrust axes as of the last sample.
@@ -126,6 +126,7 @@ public final class DescentKeybinds {
 			ShipAttitudeClient.resetFromPlayer(client.player);
 		}
 		if (!en && wasEnabled) {
+			lastInputAge = -1;
 			ShipAttitudeClient.clear();
 			com.terminaldetector.drmd.client.flight.DescentFlightMotion.clear();
 			DescentClientState.attitudeValid = false;
@@ -180,7 +181,8 @@ public final class DescentKeybinds {
 		com.terminaldetector.drmd.client.hud.TerrainMap3d.tick(client);
 	}
 
-	private static int inputSendAge;
+	private static int lastInputAge = -1, lastInputOwner, lastInputEpoch;
+    private static boolean lastSentAttitude;
 	private static float lastSentFx, lastSentFy, lastSentFz, lastSentUx, lastSentUy, lastSentUz;
 	private static float lastSentFwd, lastSentStrafe, lastSentVert, lastSentRoll;
 	private static boolean lastSentAfterburner;
@@ -207,7 +209,9 @@ public final class DescentKeybinds {
 		float uy = att ? DescentClientState.attUy : 1;
 		float uz = att ? DescentClientState.attUz : 0;
 
-		inputSendAge++;
+		int age = client.player.age;
+        int owner = client.player.getId();
+        int epoch = ShipAttitudeClient.portalEpoch;
 		boolean stickChanged = Math.abs(forward - lastSentFwd) > 0.01f
 				|| Math.abs(strafe - lastSentStrafe) > 0.01f
 				|| Math.abs(vertical - lastSentVert) > 0.01f
@@ -216,9 +220,15 @@ public final class DescentKeybinds {
 				|| Math.abs(fz - lastSentFz) > 0.002f || Math.abs(ux - lastSentUx) > 0.002f
 				|| Math.abs(uy - lastSentUy) > 0.002f || Math.abs(uz - lastSentUz) > 0.002f;
 		boolean abChanged = afterburner != lastSentAfterburner;
-		// Keep a heartbeat so the server does not go stale, but skip duplicate packets mid-coast.
-		if (!dash && !hk && !abChanged && !stickChanged && !attChanged && inputSendAge < 4) return;
-		inputSendAge = 0;
+		// Native prediction sends before travel and the key handler samples again at tick end.
+        // Count simulated ticks, not send attempts, without delaying edges or a portal frame.
+        if (!dash && !hk && !abChanged && !stickChanged && !attChanged && att == lastSentAttitude
+                && owner == lastInputOwner && epoch == lastInputEpoch
+                && lastInputAge >= 0 && age >= lastInputAge && age - lastInputAge < 4) return;
+        lastInputAge = age;
+        lastInputOwner = owner;
+        lastInputEpoch = epoch;
+        lastSentAttitude = att;
 		lastSentFwd = forward;
 		lastSentStrafe = strafe;
 		lastSentVert = vertical;
@@ -235,7 +245,7 @@ public final class DescentKeybinds {
 		DescentClientState.alwaysRun = afterburner && DescentClientState.enabled;
 
 		ClientPlayNetworking.send(new ModNetworking.InputPayload(
-				com.terminaldetector.drmd.client.flight.ShipAttitudeClient.portalEpoch,
+				epoch,
 				forward, strafe, vertical, roll, dash, hk, afterburner,
 				att, fx, fy, fz, ux, uy, uz
 		));

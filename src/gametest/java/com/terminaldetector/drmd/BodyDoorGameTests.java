@@ -56,6 +56,46 @@ public final class BodyDoorGameTests {
     private void physical(TestContext c,BlockBodyEntity b,UUID id,Vec3 p,Quat q,Vec3 v,Vec3 l,double mass){
         c.assertTrue(id.equals(b.getUuid())&&p.minus(b.massPosition()).length()<1e-12&&q.equals(b.rotation())&&v.minus(b.physics().linearVelocity()).length()<1e-12&&l.minus(b.physics().angularMomentum()).length()<1e-12&&mass==b.physicsMass(),"one existing body retains pose/mass/linear and angular momentum");
     }
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="native-hull-door")
+    public void nativePlayerAndMobRespectClosedThenOpenedHullDoor(TestContext c) {
+        var lower=door(false).with(Properties.HORIZONTAL_FACING,Direction.NORTH);
+        try(var f=new Fixture(c,lower,Quat.IDENTITY,Vec3d.ZERO,Vec3d.ZERO)) {
+            var b=f.body;
+            var p=f.player(LOWER);
+            p.changeGameMode(GameMode.SURVIVAL);
+            p.getAbilities().flying=false;
+            p.setNoGravity(false);
+            var start=b.localToWorld(new Vec3d(.5,.05,-1));
+            var forward=new Vec3d(0,0,3);
+            var move=net.minecraft.entity.MovementType.SELF;
+            p.setPosition(start);
+            p.move(move,forward);
+            var leaf=BodyLocalDoors.collisionBounds(LOWER,b.getLocalBlock(LOWER));
+            double stop=leaf.min().z();
+            c.assertTrue(Math.abs(b.worldToLocal(p.getPos()).z+p.getWidth()*.5-stop)<1e-5,
+                    "ordinary player stops at the thin leaf before deck acquisition");
+            c.assertTrue(com.terminaldetector.drmd.world.contraption.boarding.VanillaBodyClip.crosses(
+                    p,p.getX(),p.getY(),p.getZ()+.03),"packet tolerance cannot push someone into the door");
+            var bird=net.minecraft.entity.EntityType.CHICKEN.create(c.getWorld());
+            bird.setPosition(start);
+            bird.setAiDisabled(true);
+            bird.setNoGravity(true);
+            c.assertTrue(c.getWorld().spawnEntity(bird),"real mob outside deferred dry travel");
+            try {
+                bird.move(move,forward);
+                c.assertTrue(Math.abs(b.worldToLocal(bird.getPos()).z+bird.getWidth()*.5-stop)<1e-5,
+                        "native fallback mob stops at the same leaf");
+                c.assertTrue(b.setLocalBlocks(Map.of(LOWER,b.getLocalBlock(LOWER).with(Properties.OPEN,true),
+                        UPPER,b.getLocalBlock(UPPER).with(Properties.OPEN,true))),"open both halves");
+                p.move(move,forward);
+                bird.move(move,forward);
+                c.assertTrue(b.worldToLocal(p.getPos()).z>1.5 && b.worldToLocal(bird.getPos()).z>1.5,
+                        "the hull broadphase does not seal the aperture");
+            } finally { bird.discard(); }
+        }
+        c.complete();
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="local-door-paired-use")
     public void EitherHalfUsesOneAtomicMovingDoorAndPreservesAllOtherProperties(TestContext c){
         for(var clicked:List.of(LOWER,UPPER))try(var f=new Fixture(c,door(false).with(Properties.HORIZONTAL_FACING,Direction.WEST).with(Properties.POWERED,true),ImmPtlQuaternions.rotationByRadians(new Vec3(1,2,3).normalized(),.35))){

@@ -22,6 +22,8 @@ public class ProjectileRenderer extends EntityRenderer<ProjectileEntity> {
 	private static final int FULL_BRIGHT = 15728880;
 	public static final int EXHAUST_RGB = 0xff9944;
 
+	private final MineHull mineHull = new MineHull();
+
 	public ProjectileRenderer(EntityRendererFactory.Context ctx) {
 		super(ctx);
 	}
@@ -30,16 +32,18 @@ public class ProjectileRenderer extends EntityRenderer<ProjectileEntity> {
 	public void render(ProjectileEntity entity, float yaw, float tickDelta, MatrixStack matrices,
 					   VertexConsumerProvider consumers, int light) {
         if (com.terminaldetector.drmd.client.flight.GuidedMissileClient.isCameraProjectile(entity.getId())) return;
-		Vec3d vel = entity.getVisualVelocity();
 		int argb = 0xFF000000 | entity.getColorRgb();
 		int mesh = entity.getMeshKind();
 		float scale = entity.getVisualScale();
 
 		switch (mesh) {
-			case ProjectileEntity.MESH_BOLT -> renderBolt(scale, argb, vel, entity.age + tickDelta, matrices, consumers);
+			case ProjectileEntity.MESH_MINE -> mineHull.draw(matrices.peek(), consumers.getBuffer(RenderLayer.getEntitySolid(TEXTURE)),
+                    entity.getId(), entity.age + tickDelta, dispatcher.getSquaredDistanceToCamera(entity),
+                    0, 1.25f * scale, argb, light, OverlayTexture.DEFAULT_UV, false);
+            case ProjectileEntity.MESH_BOLT -> renderBolt(scale, argb, entity.getVisualVelocity(), entity.age + tickDelta, matrices, consumers);
 			case ProjectileEntity.MESH_ORB -> renderOrb(scale, argb, matrices, consumers);
-			case ProjectileEntity.MESH_ROCKET -> renderMissile(scale, argb, vel, matrices, consumers, light);
-			default -> renderModel(entity, mesh, scale, argb, vel, tickDelta, matrices, consumers);
+			case ProjectileEntity.MESH_ROCKET -> renderMissile(scale, argb, entity.getVisualVelocity(), matrices, consumers, light);
+			default -> renderModel(entity, mesh, scale, argb, entity.getVisualVelocity(), tickDelta, matrices, consumers);
 		}
 		super.render(entity, yaw, tickDelta, matrices, consumers, light);
 	}

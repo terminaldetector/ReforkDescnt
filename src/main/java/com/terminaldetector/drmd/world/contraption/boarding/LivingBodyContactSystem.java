@@ -201,7 +201,7 @@ public final class LivingBodyContactSystem {
                     near.add(motion);
                 }
             }
-            var geometry = new LooseItemWorldMotion(actor);
+            var geometry = new LooseItemWorldMotion(actor,!near.isEmpty());
             double reach = near.stream().mapToDouble(BodyMotion::travelBound).max().orElse(0) + .5;
             if (!geometry.available(actor.getBoundingBox().stretch(moving).expand(reach))) {nativeFallback(actor, p); continue;}
             var state = new DynamicBodyAttachment.State(BoardingSystem.pure(actor.getPos()),

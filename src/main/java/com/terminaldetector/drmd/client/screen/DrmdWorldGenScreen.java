@@ -188,7 +188,9 @@ public final class DrmdWorldGenScreen extends Screen {
         preview.active = apply.active;
         String key;
         if (!apply.active) key = "unavailable";
-        else if (mode == Mode.UNGRAVITY) key = "native_bounds";
+        else if (mode == Mode.UNGRAVITY) key = dimensions ? "planet_bounds" :
+                ungravityPreset == Preset.UNGRAVITY_CONTINUUM || ungravityPreset == Preset.UNGRAVITY_CUBIC_MOON
+                        ? "belt_bounds" : "native_bounds";
         else if (!nativeAvailable) key = "requires_cubic";
         else key = keepParentType() ? "keep_type" : "vanilla_dimensions";
         status = textRenderer.wrapLines(Text.translatable("screen.drmd.world_profile." + key), width - 16);
@@ -279,6 +281,7 @@ public final class DrmdWorldGenScreen extends Screen {
     }
 
     private static Text presetName(Preset option) {
+        if (option == Preset.UNGRAVITY_CONTINUUM) return Text.translatable("screen.drmd.world_profile.continuum");
         var id = option.key().getValue();
         return Text.translatable("generator." + id.getNamespace() + "." + id.getPath());
     }

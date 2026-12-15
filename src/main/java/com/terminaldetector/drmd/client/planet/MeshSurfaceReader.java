@@ -8,6 +8,7 @@ import com.terminaldetector.drmd.world.store.SurfaceStore;
 import com.terminaldetector.drmd.world.store.EarthRelief;
 import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.planet.PlanetMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.Arrays;
 
 /** Keeps neighbouring footprints at each detail level while a worker traverses the horizon rings. */
@@ -17,9 +18,15 @@ final class MeshSurfaceReader {
     // this build, including the absence of a section that arrives for the first time.
     private final java.util.concurrent.ConcurrentHashMap<Long,java.util.Optional<SurfaceSection>> before =
             new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile Long2ObjectOpenHashMap<SurfaceSection> frozen;
 
     void preserve(long key, SurfaceSection previous) {
         before.putIfAbsent(key, java.util.Optional.ofNullable(previous));
+    }
+
+    /** Bound the journal during a packet burst without abandoning the field in flight. */
+    void freeze(StreamedObservations observed) {
+        frozen = observed.snapshot();
     }
 
     private SurfaceSection read(long key) {
@@ -27,7 +34,10 @@ final class MeshSurfaceReader {
         // live value first prevents a racing packet from slipping between lookups.
         var current = source.apply(key);
         var pinned = before.get(key);
-        return pinned == null ? current : pinned.orElse(null);
+        if (pinned != null) return pinned.orElse(null);
+        // The writer publishes the bounded snapshot before it stops pinning edits.
+        var snapshot = frozen;
+        return snapshot == null ? current : snapshot.get(key);
     }
     // Each corner consults four cells. At the coarsest pitches a footprint is only one
     // cell, so remembering a single entry would repeat all lookups for every corner.

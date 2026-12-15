@@ -6,6 +6,29 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SupportOverflowTest {
+    @Test void diagonalBranchesRemainLogOnlyProbesAcrossBoundariesAndReload() {
+        var candidates = new SupportOverflow();
+        var expected = new HashSet<BlockPos>();
+        for (int y : new int[]{-500001,499999}) {
+            var trunk = new BlockPos(-16,y,15);
+            SupportLossQueue.branchCandidates(candidates,trunk);
+            SupportLossQueue.branchCandidates(candidates,trunk);
+            for (int x=-1; x<=1; x++) for (int z=-1; z<=1; z++)
+                if (x!=0 || z!=0) expected.add(trunk.add(x,1,z));
+            assertFalse(candidates.contains(trunk.up()));
+            assertFalse(candidates.contains(trunk.east()));
+        }
+        var tag = new net.minecraft.nbt.NbtCompound();
+        tag.put("branches",candidates.snapshot());
+        var saved = SupportLossQueue.read(tag,null).writeNbt(new net.minecraft.nbt.NbtCompound(),null);
+        assertTrue(saved.getList("pending",net.minecraft.nbt.NbtElement.COMPOUND_TYPE).isEmpty());
+        var reloaded = new SupportOverflow();
+        reloaded.restore(saved.getList("branches",net.minecraft.nbt.NbtElement.COMPOUND_TYPE));
+        while (!reloaded.isEmpty()) assertTrue(expected.remove(reloaded.removeFirst()));
+        assertTrue(expected.isEmpty());
+    }
+
+
     @Test void pendingWorkRoundTripsAsSectionPagesAndCanBeSubtractedByComponent() {
         var seeds = new SupportOverflow();
         var reached = new SupportOverflow();

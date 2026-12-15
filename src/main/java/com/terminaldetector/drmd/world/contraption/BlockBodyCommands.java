@@ -36,6 +36,15 @@ public final class BlockBodyCommands {
                 return com.terminaldetector.drmd.world.contraption.mechanism.HeavyOperatorSystem.bind(ctx.getSource().getWorld(),new com.terminaldetector.drmd.world.contraption.mechanism.HeavyOperatorSystem.Assembly(base,yaw,barrel))?1:0;
             })))));
             root.then(heavy);
+            root.then(literal("recheck").then(argument("at",BlockPosArgumentType.blockPos()).executes(ctx->{
+                var at = BlockPosArgumentType.getLoadedBlockPos(ctx,"at");
+                if (!SupportLossQueue.recheck(ctx.getSource().getWorld(),at)) {
+                    ctx.getSource().sendError(Text.literal("Select loaded, unprotected structural material in Expanded physics."));
+                    return 0;
+                }
+                ctx.getSource().sendFeedback(() -> Text.literal("Support check queued at " + at.toShortString()),false);
+                return 1;
+            })));
             root.then(literal("assemble").then(argument("from", BlockPosArgumentType.blockPos())
                 .then(argument("to", BlockPosArgumentType.blockPos()).executes(ctx -> {
                     try {

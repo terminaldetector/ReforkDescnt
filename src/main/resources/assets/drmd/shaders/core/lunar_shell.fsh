@@ -4,7 +4,8 @@ in vec3 ray;
 uniform vec3 CenterDelta;
 uniform int Wireframe;
 uniform vec3 ShellTerms;
-uniform vec2 CubeTerms;
+// Half-width, physical distance and half-height. Width zero means a pure sphere.
+uniform vec3 CubeTerms;
 uniform vec4 SunAndAlpha;
 uniform vec2 LunarAir;
 uniform vec3 Regolith;
@@ -24,7 +25,7 @@ bool hasLocalSurface(vec3 hit) {
     return (row & (1 << tile.x)) != 0;
 }
 
-// Fixed mottling of the material, evaluated on the body normal, never screen UVs.
+// Fixed mottling of the material, evaluated in body coordinates, never screen UVs.
 float hash3(vec3 p) {
     p = fract(p * vec3(.1031, .1030, .0973));
     p += dot(p, p.yzx + 33.33);
@@ -54,14 +55,41 @@ float impact(vec3 p, float footprint) {
     return fade * (.22 * rim - .17 * bowl);
 }
 
+// A few large impacts survive minification at ground level. The floor, raised
+// rim and ejecta are fixed in lunar coordinates. Only the wall lighting changes.
+float crater(vec3 n, vec3 centre, float radius, float footprint) {
+    vec3 q = (n - centre) / radius;
+    float d = length(q);
+    float blur = clamp(footprint / radius, .045, .75);
+    float floorMask = 1.0 - smoothstep(.62 - blur, .90 + blur, d);
+    float wall = 1.0 - smoothstep(.06, .18 + blur, abs(d - .91));
+    float light = clamp(dot(q, SunAndAlpha.xyz), -1.0, 1.0);
+    float ejecta = 1.0 - smoothstep(.95, 1.65, d);
+    return (1.0 - smoothstep(.4, .95, blur)) *
+           (ejecta * .08 + wall * (.32 - .19 * light) - floorMask * (.25 + .15 * light));
+}
+
 float groundTone(vec3 n) {
-    float mare = stoneNoise(n * 5.5 + 8.0);
-    float detail = stoneNoise(n * 23.0);
-    float variation = 0.69 + 0.43 * smoothstep(.30, .66, mare + .23 * (detail - .5));
     float footprint = length(fwidth(n));
-    float marks = impact(n * 12.0, footprint * 12.0);
+    float mare = stoneNoise(n * 4.5 + 8.0);
+    float detail = stoneNoise(n * 23.0) - .5;
+    float variation = .55 + .56 * smoothstep(.33, .61, mare + .25 * detail);
+    float marks = impact(n * 9.0, footprint * 9.0);
     if (footprint < .006) marks += .78 * impact(n * 31.0, footprint * 31.0);
-    return variation + .20 * (detail - .5) + marks;
+    marks += crater(n, normalize(vec3(-.62,-.66, .43)), .155, footprint);
+    marks += crater(n, normalize(vec3( .24,-.95,-.19)), .106, footprint);
+    marks += crater(n, normalize(vec3(-.92, .22,-.23)), .124, footprint);
+    // Only resolve these smaller ridges during approach. Fade each octave
+    // before it can alias as the pilot turns towards a grazing surface.
+    if (footprint < .006) {
+        float ridges = abs(stoneNoise(n * 113.0) - .5) - .15;
+        marks += .53 * ridges * (1.0 - smoothstep(.001, .006, footprint));
+    }
+    if (footprint < .0012) {
+        float dust = stoneNoise(n * 583.0) - .5;
+        marks += .30 * dust * (1.0 - smoothstep(.00025, .0012, footprint));
+    }
+    return clamp(variation + .31 * detail + marks, .25, 1.37);
 }
 
 void main() {
@@ -80,8 +108,8 @@ void main() {
         // The projected sphere intersects the real Moon bounds. The visible area
         // grows continuously from a circle into a cube with all six sides.
         vec3 d = mix(vec3(1e-12), direction, greaterThan(abs(direction),vec3(1e-12)));
-        vec3 a = (CenterDelta - CubeTerms.x) / d;
-        vec3 b = (CenterDelta + CubeTerms.x) / d;
+        vec3 a = (CenterDelta - CubeTerms.xzx) / d;
+        vec3 b = (CenterDelta + CubeTerms.xzx) / d;
         vec3 entry = min(a,b), exitPlane = max(a,b);
         float nearBox = max(entry.x,max(entry.y,entry.z));
         float farBox = min(exitPlane.x,min(exitPlane.y,exitPlane.z));
@@ -118,7 +146,7 @@ void main() {
     if (CubeTerms.x > 0.0 && dot(face,face) > .5) {
         // The circumsphere encloses all corners, but a phase belongs to the visible face.
         // Project its two world-fixed coordinates onto a hemisphere so crescents reach the rim.
-        vec3 local = clamp((hit - CenterDelta) / CubeTerms.x, -1.0, 1.0);
+        vec3 local = clamp((hit - CenterDelta) / CubeTerms.xzx, -1.0, 1.0);
         vec3 planar = local - face * dot(local,face);
         vec3 disk = planar * sqrt(max(vec3(0.0), 1.0 - .5 * (dot(planar,planar) - planar*planar)));
         phaseNormal = disk + face * sqrt(max(0.0, 1.0 - dot(disk,disk)));
@@ -128,7 +156,10 @@ void main() {
         vec3 sweep = cross(axis, phaseNormal);
         phaseNormal += sweep + cross(axis, sweep) / max(0.001, 1.0 + dot(face, front));
     }
-    float altitude = max(0.0, ShellTerms.x / (length(CenterDelta) * (1.0 + ShellTerms.z)));
+    // Distance from the circumsphere becomes negative before reaching a cube
+    // face. Use the true gap there so lighting follows the camera continuously.
+    float altitude = CubeTerms.x > 0.0 ? CubeTerms.y :
+                     max(0.0, ShellTerms.x / (length(CenterDelta) * (1.0 + ShellTerms.z)));
     // Use the same radial terminator as the local lunar lightmap on each flat cube face.
     vec3 litNormal = normalize(mix(CubeTerms.x > 0.0 ? rockUV : normal, phaseNormal, smoothstep(1024.0, 4608.0, altitude)));
     float incidence = dot(litNormal, SunAndAlpha.xyz);
@@ -138,14 +169,18 @@ void main() {
     // vacuum but lets the blue sky through below the atmosphere.
     float alpha = SunAndAlpha.w * mix(LunarAir.y, 1.0, lit);
     if (alpha < 0.0039) discard;
-    float albedo = groundTone(rockUV);
+    // A normalized direction projects an entire thin legacy slab into one
+    // equatorial texel and streaks radially. Keep the same 3D texture on all
+    // planes, with a continuous scale where the shell first touches the box.
+    float scale = CubeTerms.x > 0.0 ? min(shellRadius, CubeTerms.x) : shellRadius;
+    float albedo = groundTone((hit - CenterDelta) / scale);
     float diffuse = sqrt(max(0.0, incidence));
     vec3 rock = material * albedo;
     vec3 radiance = rock * (0.12 + 1.36 * diffuse);
-    vec3 scattered = vec3(0.59, 0.75, 0.97) + rock * (0.38 * diffuse);
+    vec3 scattered = vec3(.49, .66, .86) + rock * (.72 * diffuse);
     if (CubeTerms.x > 0.0) {
         // The near pass cuts loaded terrain out of its planar proxy below 192 blocks.
-        vec3 local = material * (.25 + .75 * max(0.0,incidence));
+        vec3 local = material * (.25 + .75 * max(0.0,dot(normal, SunAndAlpha.xyz)));
         radiance = mix(local, radiance, smoothstep(192.0, 640.0, CubeTerms.y));
     }
     fragColor = vec4(mix(radiance, scattered, LunarAir.x), alpha);

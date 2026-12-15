@@ -18,11 +18,22 @@ public final class WorldEditSafety {
         return !(actor instanceof PlayerEntity player) || player.isAlive() && !player.isSpectator()
             && player.getAbilities().allowModifyWorld && world.canPlayerModifyAt(player,at);
     }
+    /** The integrated server inherits a radius of 16, but has no protected spawn.
+     * Keep dedicated protection conservative even for debris with no associated player. */
+    public static int debrisProtection(ServerWorld world) {
+        var server = world.getServer();
+        return effectiveRadius(server.isDedicated(), world.getRegistryKey().equals(World.OVERWORLD),
+                server.getSpawnProtectionRadius());
+    }
+    static int effectiveRadius(boolean dedicated, boolean overworld, int configured) {
+        return dedicated && overworld ? Math.max(0, configured) : 0;
+    }
+
     /** Unowned natural debris respects both the griefing rule and the protected spawn columns. */
     public static boolean permitsNaturalDebris(ServerWorld world, BlockPos at) {
         if (!world.getGameRules().getBoolean(net.minecraft.world.GameRules.DO_MOB_GRIEFING)) return false;
-        int radius = world.getServer().getSpawnProtectionRadius();
-        if (radius <= 0 || !world.getRegistryKey().equals(World.OVERWORLD)) return true;
+        int radius = debrisProtection(world);
+        if (radius == 0) return true;
         var spawn = world.getSpawnPos();
         return Math.max(Math.abs((long)at.getX() - spawn.getX()), Math.abs((long)at.getZ() - spawn.getZ())) > radius;
     }

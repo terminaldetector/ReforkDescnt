@@ -17,7 +17,6 @@ import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(WorldRenderer.class)
 public class Ps1SkyBackgroundMixin {
-    @Unique private boolean drmd$moonReplaced;
 
     @Inject(method="render",at=@At(value="INVOKE",target="Lnet/minecraft/client/render/WorldRenderer;setupTerrain(Lnet/minecraft/client/render/Camera;Lnet/minecraft/client/render/Frustum;ZZ)V",shift=At.Shift.BEFORE))
     private void beforeExternalLods(RenderTickCounter counter,boolean outlines,Camera camera,GameRenderer renderer,LightmapTextureManager lightmap,Matrix4f position,Matrix4f projection,CallbackInfo ci){
@@ -25,7 +24,6 @@ public class Ps1SkyBackgroundMixin {
     }
     @Inject(method="renderSky",at=@At("HEAD"))
     private void before(Matrix4f view,Matrix4f projection,float delta,Camera camera,boolean foggy,Runnable setupFog,CallbackInfo ci){
-        drmd$moonReplaced = false;
         Ps1SkyBackground.draw(view,projection,delta,camera,foggy);
     }
 
@@ -36,7 +34,6 @@ public class Ps1SkyBackgroundMixin {
         var world = MinecraftClient.getInstance().world;
         if (ownsSky() && (DescentClientState.isVoidEnding() || LunarCelestialRenderer.replacesVanillaMoon(world))) {
             buffer.close();
-            drmd$moonReplaced = true;
         } else {
             draw.call(buffer);
         }
@@ -54,7 +51,9 @@ public class Ps1SkyBackgroundMixin {
     @Inject(method = "renderSky", at = @At("RETURN"))
     private void drmd$lunarSilhouette(Matrix4f view, Matrix4f projection, float delta, Camera camera,
                                       boolean foggy, Runnable setupFog, CallbackInfo ci) {
-        if (drmd$moonReplaced && !DescentClientState.isVoidEnding()
+        // A sky override can omit the vanilla MOON_PHASES draw. Orbit rendering
+        // belongs to the sky stage even then, and also when the stock Moon is selected.
+        if (ownsOrbit() && !DescentClientState.isVoidEnding()
                 && !Ps1SkyBackground.protectedView(camera, foggy)) {
             float exposure = Ps1SkyBackground.skyExposure();
             LunarCelestialRenderer.draw(view, projection, delta, camera, exposure);
@@ -89,9 +88,12 @@ public class Ps1SkyBackgroundMixin {
 
     @Unique
     private boolean ownsSky() {
-        var client = MinecraftClient.getInstance();
-        return SkyContinuum.active(client.world)
-                && !SkyContinuum.stockSkyNearEarth(client.gameRenderer.getCamera())
+        return ownsOrbit() && !SkyContinuum.stockSkyNearEarth(MinecraftClient.getInstance().gameRenderer.getCamera());
+    }
+
+    @Unique
+    private boolean ownsOrbit() {
+        return SkyContinuum.active(MinecraftClient.getInstance().world)
                 && !SkyContinuum.shaderPackActive() && !OffscreenWorldView.busy();
     }
 }

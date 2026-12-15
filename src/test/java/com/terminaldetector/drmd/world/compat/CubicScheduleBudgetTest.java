@@ -4,6 +4,16 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CubicScheduleBudgetTest {
+    @Test void aSmallHeapStillAllowsProgressAndRestoresTheNormalQueue() {
+        int divisor = 1;
+        int[] loads={700,800,900,790,710,650};
+        int[] queued={16,4,2,4,8,16};
+        for (int i=0;i<loads.length;i++) {
+            divisor=CubicScheduleBudget.queueDivisor(1000,loads[i],divisor);
+            assertEquals(queued[i],16/divisor);
+        }
+    }
+
     @Test void recursiveWorkSharesTheOriginalDeadline(){
         var budget=new CubicScheduleBudget();budget.begin(100,50);
         assertTrue(budget.admit(120));assertTrue(budget.admit(149));assertFalse(budget.admit(150));assertFalse(budget.admit(170));

@@ -1,6 +1,9 @@
 package com.terminaldetector.drmd.world.compat;
 
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.util.math.ChunkSectionPos;
 import org.junit.jupiter.api.Test;
 import java.lang.invoke.MethodHandles;
 import java.util.Arrays;
@@ -59,5 +62,29 @@ class CubicSendWindowTest {
         sender.ready.add(512);
         assertArrayEquals(sender.providerOrder(128), window.select(128));
         assertNull(window.select(1025));
+    }
+
+    @Test void retryOnlyRechecksPendingNeighboursOfSentColumns() {
+        var sentColumns = new LongOpenHashSet();
+        var pending = new LongOpenHashSet();
+        var ready = new LongOpenHashSet();
+        var unchecked = new LongArrayList();
+        int x = -17, z = 24, y = 32700;
+        sentColumns.add(ChunkPos.toLong(x, z));
+        long missing = ChunkSectionPos.asLong(x, y - 1, z);
+        long congested = ChunkSectionPos.asLong(x, y, z);
+        pending.add(missing);
+        pending.add(congested);
+        ready.add(congested);
+        pending.add(ChunkSectionPos.asLong(x, y + 2, z));
+        pending.add(ChunkSectionPos.asLong(x + 1, y, z));
+        CubicSendWindow.queueNearby(x, y, z, sentColumns, pending, ready, unchecked);
+        assertArrayEquals(new long[]{missing}, unchecked.toLongArray());
+        assertEquals(4, pending.size());
+        assertEquals(1, ready.size());
+        unchecked.clear();
+        pending.remove(missing);
+        CubicSendWindow.queueNearby(x, y, z, sentColumns, pending, ready, unchecked);
+        assertTrue(unchecked.isEmpty());
     }
 }

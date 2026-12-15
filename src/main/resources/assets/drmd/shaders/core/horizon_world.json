@@ -8,6 +8,7 @@
   ],
   "samplers": [{"name": "DhTerrainDepth"}, {"name": "HorizonDepth"}],
   "uniforms": [
+    {"name": "DhGapOpacity", "type": "float", "count": 1, "values": [0]},
     {"name": "SurfaceArrival", "type": "float", "count": 1, "values": [1]},
     {"name": "SurfacePass", "type": "int", "count": 1, "values": [0]},
     {"name": "DhProjection", "type": "float", "count": 4, "values": [0, 0, 0, 0]},

@@ -9,7 +9,7 @@ import com.terminaldetector.drmd.client.sky.SkyContinuum;
 import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.compat.DistantHorizonsCompat;
-import com.terminaldetector.drmd.world.level.PlanetScale;
+import com.terminaldetector.drmd.world.orbit.EarthHalo;
 import com.terminaldetector.drmd.world.level.WorldModeAuthority;
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.gui.DrawContext;
@@ -473,7 +473,7 @@ public class DescentSettingsScreen extends Screen {
 
 	private void refreshCubismButton() {
 		if (cubismButton == null) return;
-		boolean available = client != null && PlanetScale.of(client.world) != null
+		boolean available = client != null && EarthHalo.scaleOf(client.world) != null
 				&& DescentConfig.hybridRender && DescentConfig.levelSky && !SkyContinuum.shaderPackActive();
 		if (cubismButton.active == available) return;
 		cubismButton.active = available;

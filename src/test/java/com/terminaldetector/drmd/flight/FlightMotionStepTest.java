@@ -31,6 +31,17 @@ class FlightMotionStepTest {
         assertEquals(Vec3d.ZERO,FlightMotionStep.thrust(FRONT,RIGHT,UP,0,0,0,4200,1,1));
     }
 
+    @Test void gliderSkimsTerrainWithoutSlammingBackIntoItOrLosingSteering() {
+        var blocked = FlightMotionStep.blockedComponents(new Vec3d(3,-.1,0),new Vec3d(3-1e-9,-.03,0));
+        assertEquals(new Vec3d(0,-.1,0),blocked);
+        assertEquals(0, CrashDamage.damageFor(blocked.length()*20));
+        assertEquals(new Vec3d(60,0,0),FlightMotionStep.clipInward(new Vec3d(60,-2,0),blocked));
+        assertEquals(new Vec3d(60,2,0),FlightMotionStep.clipInward(new Vec3d(60,2,0),blocked));
+        var wall = FlightMotionStep.blockedComponents(new Vec3d(-3,.2,1),new Vec3d(-.3,.2,.25));
+        assertTrue(CrashDamage.damageFor(wall.length()*20)>0);
+        assertEquals(new Vec3d(0,4,-20),FlightMotionStep.clipInward(new Vec3d(-60,4,-20),wall));
+    }
+
     @Test void clippedVelocityRetainsTangentAndCanDepartOnNextCommand() {
         var slide = FlightMotionStep.scrape(new Vec3d(0,0,.8),Zone.SMOOTH);
         assertEquals(.76,slide.z,1e-10);

@@ -28,6 +28,13 @@ import net.minecraft.util.math.Vec3d;
 public final class WeaponViewRenderer {
 	private WeaponViewRenderer() {}
 
+    // One main frame spans world overlays, deferred PS1 overlays, the hand pass
+    // and the HUD. Nested portal views have no player equipment of their own.
+    private static Mounts frameMounts;
+    public static void frameStarted() {
+        frameMounts = null;
+    }
+
     /** Hide the ordinary item only when a visible cockpit representation will replace it. */
     private static boolean visible(MinecraftClient mc) {
         return mc.player != null && mc.world != null && mc.options.getPerspective().isFirstPerson()
@@ -44,13 +51,15 @@ public final class WeaponViewRenderer {
         private static final int[] BANK = {0, 1, 2, 3, 5, 6};
         private final ItemStack[] sockets = {ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY,
                 ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY};
+        // Keep logical channels separate from the paired, mirrored physical sockets.
+        private final ItemStack[] channels = new ItemStack[7];
         private int toolButtons, workshop, builtins;
 
         Mounts(MinecraftClient mc) {
             var hand = mc.player.getMainHandStack();
             for (int i = 0; i < BANK.length; ++i) {
                 int bank = BANK[i];
-                ItemStack stack = DroneCombatInput.weapon(mc, bank);
+                ItemStack stack = channels[bank] = DroneCombatInput.weapon(mc, bank);
                 if (stack.isEmpty()) continue;
                 int sector = DroneArsenal.sector(stack);
                 if (sector < 0 || sector > 3) continue;
@@ -117,7 +126,16 @@ public final class WeaponViewRenderer {
     static Mounts mounts(MinecraftClient mc) {
         if (!visible(mc) || mc.player.isUsingSpyglass() || mc.getWindow().getScaledWidth() < 270
                 || mc.getWindow().getScaledHeight() < 120) return null;
-        return new Mounts(mc);
+        if (frameMounts == null) frameMounts = new Mounts(mc);
+        return frameMounts;
+    }
+
+    /** Display only. Input handlers still read the live inventory. */
+    public static ItemStack displayedChannel(MinecraftClient mc, int bank) {
+        var rig = mounts(mc);
+        if (rig != null && bank >= 0 && bank < rig.channels.length && rig.channels[bank] != null)
+            return rig.channels[bank];
+        return DroneCombatInput.weapon(mc, bank);
     }
 
     public static boolean replacesVanillaHand(MinecraftClient mc) {

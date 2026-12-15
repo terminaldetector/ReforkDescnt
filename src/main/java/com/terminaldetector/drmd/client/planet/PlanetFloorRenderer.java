@@ -79,8 +79,14 @@ public final class PlanetFloorRenderer {
         if (dh && observedOnly) {
             opacity *= DhTerrainCoverage.altitudeWeight(drop, DistantHorizonsCompat.cubicVerticalViewDistance(mc.world));
         }
-        if (opacity <= 0) return;
+        // A vertical view radius does not guarantee horizontal coverage on a new server.
+        // Permit an underlay in flight only where *this frame's* DH depth is clear.
+        float gap = dh && observedOnly && scale != null && drop > 16.0
+                ? (float) Math.min(1.0, (drop - 16.0) / 16.0) : 0f;
+        if (opacity <= 0 && gap <= 0) return;
         var dhDepth = dh ? DhTerrainCoverage.depth(mc) : null;
+        if (dhDepth == null) gap = 0f;
+        if (opacity <= 0 && gap <= 0) return;
         // The optional stock overlay remains a user choice. Native never draws
         // a second unmasked ground over an unrecognised third-party pass.
         if (dh && observedOnly && dhDepth == null && !DhTerrainCoverage.skipped(mc.world)) return;
@@ -133,9 +139,11 @@ public final class PlanetFloorRenderer {
 			RenderSystem.enableDepthTest();
 			RenderSystem.setShader(HorizonShader::program);
 			RenderSystem.setShaderColor(1f, 1f, 1f, opacity);
+            var gapUniform = HorizonShader.program().getUniform("DhGapOpacity");
+            if (gapUniform != null) gapUniform.set(gap);
 			if (!HorizonVertexBuffer.prepare(mesh)) return;
             if (!DhTerrainCoverage.draw(mat, dhDepth, observedOnly)) return;
-			com.terminaldetector.drmd.client.cloud.AltitudeCloudRenderer.captureFar(mesh, mat,
+			if (opacity > 0) com.terminaldetector.drmd.client.cloud.AltitudeCloudRenderer.captureFar(mesh, mat,
 						dx, dy, dz, (float) inner, (float) reach, orbitalMask, orbitalShift);
 		} finally {
 			RenderSystem.setShaderColor(color[0], color[1], color[2], color[3]);

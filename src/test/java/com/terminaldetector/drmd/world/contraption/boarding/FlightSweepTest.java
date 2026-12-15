@@ -23,6 +23,17 @@ class FlightSweepTest {
         assertFalse(FlightBodySystem.mayTouch(pilot,.6,1.8,parallel,parallel.plus(new Vec3(4,0,0)),.5));
     }
 
+    @Test void remoteDebrisDoesNotGateTheClientButFastApproachesAndLargeHullsDo() {
+        var feet=new Vec3(-20,523200,7);
+        var pilot=new DynamicBodyAttachment.State(feet,new Vec3(80,0,0),false,-1);
+        var zero=new Vec3(0,0,0);
+        var debris=feet.plus(new Vec3(20,0,0));
+        assertFalse(FlightBodySystem.needsShape(pilot,.6,1.8,debris,zero,1));
+        assertTrue(FlightBodySystem.needsShape(pilot,.6,1.8,debris,new Vec3(-512,0,0),1));
+        assertTrue(FlightBodySystem.needsShape(pilot,.6,1.8,debris,zero,16));
+        assertTrue(FlightBodySystem.needsShape(pilot,.6,1.8,feet.plus(new Vec3(9,0,0)),zero,1));
+    }
+
     @Test void commandAndReplayMatchUnfilteredWorldIncludingSimultaneousContacts() {
         var random=new Random(37);
         long raw=0,filtered=0,shared=0;

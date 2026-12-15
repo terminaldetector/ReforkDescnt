@@ -5,7 +5,7 @@ import com.terminaldetector.drmd.entity.model.ReactorCoreModel;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderContext;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import com.terminaldetector.drmd.world.access.WorldAccess;
-import com.terminaldetector.drmd.world.level.PlanetScale;
+import com.terminaldetector.drmd.world.orbit.EarthHalo;
 import com.terminaldetector.drmd.world.orbit.HaloCitadel;
 import com.terminaldetector.drmd.world.reactor.ReactorCoreBlock;
 import com.terminaldetector.drmd.world.reactor.ReactorCycle;
@@ -26,9 +26,8 @@ final class HaloReactorRenderer {
     private static void draw(WorldRenderContext ctx) {
         var world = ctx.world();
         if (world == null || ctx.matrixStack() == null || ctx.consumers() == null) return;
-        var scale = PlanetScale.of(world);
-        if (scale == null) return;
-        var pos = HaloCitadel.auxiliaryCore(scale);
+        if (EarthHalo.scaleOf(world) == null) return;
+        var pos = HaloCitadel.auxiliaryCore(world);
         var offset = Vec3d.ofCenter(pos).subtract(ctx.camera().getPos());
         if (offset.lengthSquared() > 96*96) return;
         var state = WorldAccess.of(world).readIfLoaded(pos).orElse(null);

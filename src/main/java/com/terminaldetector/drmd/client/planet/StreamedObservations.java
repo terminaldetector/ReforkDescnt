@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.client.planet;
 import com.terminaldetector.drmd.world.store.MemorySectionStorage;
 import com.terminaldetector.drmd.world.store.SectionKey;
 import com.terminaldetector.drmd.world.store.SurfaceSection;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** Packet order, not camera reads, determines when a measured tile leaves the horizon. */
@@ -11,6 +12,11 @@ final class StreamedObservations {
     private final ConcurrentHashMap<Long,SurfaceSection> decoded = new ConcurrentHashMap<>();
 
     SurfaceSection peek(long key) { return decoded.get(key); }
+
+    /** Called under the packet lock. Copy only references to immutable decoded tiles. */
+    Long2ObjectOpenHashMap<SurfaceSection> snapshot() {
+        return new Long2ObjectOpenHashMap<>(decoded);
+    }
 
     long put(long key, SurfaceSection tile, MeshSurfaceReader reader) {
         Long expired = packets.received(key);

@@ -69,6 +69,7 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 
 	public static void register() {
 		ArchonRouteMaterial.register();
+		LegacyHaloTerrain.register();
 		PlanetMaterial.register();
 		TechCityCommand.register();
 		CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) ->

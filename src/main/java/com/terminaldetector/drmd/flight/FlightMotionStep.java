@@ -39,6 +39,24 @@ public final class FlightMotionStep {
         return velocity.lengthSquared() > limit * limit ? velocity.normalize().multiply(limit) : velocity;
     }
 
+    /** A piloted hull sweeps the last tick's step. A glancing hit should only
+     * count the incoming components the world actually stopped, not lateral speed. */
+    public static Vec3d blockedComponents(Vec3d attempted, Vec3d displacement) {
+        return new Vec3d(blocked(attempted.x,displacement.x),blocked(attempted.y,displacement.y),
+                blocked(attempted.z,displacement.z));
+    }
+
+    private static double blocked(double attempted, double displacement) {
+        return Math.abs(attempted-displacement) > 1e-7 ? attempted : 0;
+    }
+
+    /** Preserve a fresh command steering away from a surface, even on impact. */
+    public static Vec3d clipInward(Vec3d target, Vec3d blocked) {
+        return new Vec3d(target.x*blocked.x > 0 ? 0 : target.x,
+                target.y*blocked.y > 0 ? 0 : target.y,
+                target.z*blocked.z > 0 ? 0 : target.z);
+    }
+
     /** Entity.move already clipped the blocked axes. Attenuate the surviving components once. */
     public static Vec3d scrape(Vec3d remaining, TerrainClassifier.Zone zone) {
         return remaining.multiply(zone == TerrainClassifier.Zone.SMOOTH ? .95 : .86);

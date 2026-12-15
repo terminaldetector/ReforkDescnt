@@ -100,13 +100,7 @@ final class MeridianView {
                 program.getUniform("LocalEye").set((float)local.x,(float)local.y,(float)local.z);
                 program.getUniform("Globe").set((float)ORIGIN.x,(float)(ORIGIN.y-scale.earthCenterY()),
                         (float)ORIGIN.z,(float)scale.earthRadius());
-                var moon=LunarCelestialRenderer.scaledMoon(world);
-                if(moon==null)program.getUniform("Moon").set(0f,0f,0f,0f);
-                else {
-                    var centre=moon.getCenter().subtract(ORIGIN);
-                    program.getUniform("Moon").set((float)centre.x,(float)centre.y,(float)centre.z,
-                            (float)((moon.maxX-moon.minX)*.5));
-                }
+                LunarCelestialRenderer.setMoonOccluder(program, world, ctx.camera(), ORIGIN);
                 var sky=RegionalCloudRenderer.ambient(world);
                 program.getUniform("Air").set((float)sky.x,(float)sky.y,(float)sky.z,RegionalCloudRenderer.haze(world));
                 double angle=world.getSkyAngle(ctx.tickCounter().getTickDelta(false))*Math.PI*2;

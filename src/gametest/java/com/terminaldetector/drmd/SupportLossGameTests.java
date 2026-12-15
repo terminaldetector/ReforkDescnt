@@ -29,6 +29,46 @@ import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 /** Only normal world edits and ticks. Never calls the queue or body integrator directly. */
 @GameTestPrefix("drmd.supportlossgametests")
 public final class SupportLossGameTests {
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="support-tilted-roof",tickLimit=240)
+    public void tiltedRoofSettlesOnFourPiersAndWakesWhenTheyAreRemoved(TestContext c) {
+        var world=c.getWorld();
+        var origin=new BlockPos(608000,163,65000);
+        var chunks=new AiFixtureChunks(world,origin,1);
+        var piers=java.util.List.of(origin,origin.east(4),origin.south(4),origin.south(4).east(4));
+        BlockBodyEntity[] roof={null};
+        long[] removed={-1};
+        c.runAtEveryTick(()->{
+            world.resetIdleTimeout();
+            if(roof[0]==null) {
+                if(!chunks.entityTicking(origin,origin.south(4).east(4)))return;
+                for(var p:piers)world.setBlockState(p,Blocks.BEDROCK.getDefaultState(),2);
+                var cells=new java.util.ArrayList<BlockBodyEntity.Cell>();
+                for(int x=0;x<5;x++)for(int z=0;z<5;z++)
+                    cells.add(new BlockBodyEntity.Cell(new BlockPos(x,0,z),Blocks.OAK_PLANKS.getDefaultState()));
+                var q=new Quat(3.335218244730419e-5,3.374120073223589e-17,-.00010612362838560604,.9999999938127038);
+                roof[0]=BlockBodyEntity.createLocal(world,cells,Vec3d.of(origin.up()).add(0,.005,0),q,Vec3d.ZERO,Vec3d.ZERO);
+                roof[0].setPhysicsGravity(true);
+                return;
+            }
+            var body=roof[0];
+            double height=body.physicsCentre().y-origin.getY();
+            if(removed[0]<0) {
+                c.assertTrue(c.getTick()<220 && height>1.49,"roof did not settle: "+height);
+                if(body.supportedTicks()<22)return;
+                c.assertTrue(Math.abs(height-1.5)<.00001 && body.cells().size()==25,"grid changed on contact");
+                for(var p:piers)world.setBlockState(p,Blocks.AIR.getDefaultState(),3);
+                removed[0]=world.getTime();
+                return;
+            }
+            if(world.getTime()-removed[0]<3)return;
+            c.assertTrue(body.supportedTicks()==0 && height<1.4 && body.physics().linearVelocity().y()<0,
+                    "removing support must wake the roof");
+            body.discard();
+            chunks.close();
+            c.complete();
+        });
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="support-loss",tickLimit=240)
     public void aCutTransfersOnlyDisconnectedMaterialAndGravityMovesIt(TestContext c) {
         var world=c.getWorld();
@@ -89,6 +129,54 @@ public final class SupportLossGameTests {
                 &&world.getBlockState(tree.up(4)).isAir(),"single transfer of canopy and isolated block"+info);
             for(int x=-8;x<=8;x++)for(int z=-8;z<=8;z++)c.assertTrue(world.getBlockState(roof.add(x,0,z)).isAir(),"no static roof copies");
             System.out.println("SUPPORT_LOSS_PASS"+info);
+            bodies.forEach(BlockBodyEntity::discard);
+            chunks.close();
+            c.complete();
+        });
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="support-branches",tickLimit=240)
+    public void diagonalBranchesAndPlacedCrownsLoseOnlyTheirLastSupport(TestContext c) {
+        var world=c.getWorld();
+        var trunk=c.getAbsolutePos(new BlockPos(613000,135,65000));
+        var branch=trunk.up(3).east();
+        var adjacent=trunk.up(3).west();
+        var trim=trunk.south(5);
+        var chunks=new AiFixtureChunks(world,trunk,1);
+        long[] start={-1};
+        c.runAtEveryTick(()->{
+            world.resetIdleTimeout();
+            if(start[0]<0){
+                if(!chunks.entityTicking(trunk,branch.east(),adjacent.west(),trim))return;
+                start[0]=world.getTime();
+                for(var p:java.util.List.of(trunk,trim)) {
+                    world.setBlockState(p.down(2),Blocks.BEDROCK.getDefaultState(),2);
+                    world.setBlockState(p.down(),Blocks.OAK_LOG.getDefaultState(),2);
+                }
+                for(int i=0;i<3;i++)world.setBlockState(trunk.up(i),Blocks.OAK_LOG.getDefaultState(),2);
+                world.setBlockState(branch,Blocks.OAK_LOG.getDefaultState(),2);
+                world.setBlockState(branch.east(),Blocks.OAK_LOG.getDefaultState(),2);
+                world.setBlockState(adjacent,Blocks.OAK_LOG.getDefaultState(),2);
+                world.setBlockState(adjacent.west(),Blocks.BEDROCK.getDefaultState(),2);
+                var leaf=Blocks.OAK_LEAVES.getDefaultState().with(LeavesBlock.PERSISTENT,true);
+                world.setBlockState(trim,Blocks.OAK_LOG.getDefaultState(),2);
+                world.setBlockState(trim.up(),leaf,2);
+                world.setBlockState(trim.up(2),leaf,2);
+                world.breakBlock(trunk.down(),false);
+                world.breakBlock(trim.down(),false);
+                return;
+            }
+            if(world.getTime()-start[0]<18)return;
+            c.assertTrue(world.getBlockState(trunk).isAir()&&world.getBlockState(branch).isAir()
+                    &&world.getBlockState(branch.east()).isAir(),"diagonal fork left in the air");
+            c.assertTrue(world.getBlockState(adjacent).isOf(Blocks.OAK_LOG),"standing log moved");
+            c.assertTrue(world.getBlockState(trim.up(2)).isAir(),"persistent canopy left behind");
+            var bodies=BodySpatialIndex.query(world,new Box(trunk).expand(30)).stream()
+                    .filter(BlockBodyEntity::physicsGravity).toList();
+            var cells=bodies.stream().flatMap(body->body.cells().stream()).toList();
+            c.assertTrue(cells.stream().filter(cell->cell.state().isOf(Blocks.OAK_LOG)).count()==6
+                    &&cells.stream().filter(cell->cell.state().isOf(Blocks.OAK_LEAVES)).count()==2,
+                    "detached cells must transfer exactly once");
             bodies.forEach(BlockBodyEntity::discard);
             chunks.close();
             c.complete();

@@ -7,6 +7,7 @@ flat in int terrain;
 uniform sampler2D HorizonDepth;
 uniform int SurfacePass;
 uniform float SurfaceArrival;
+uniform float DhGapOpacity;
 uniform vec4 DhProjection;
 uniform vec3 DhRange;
 uniform float InnerRadius;
@@ -55,14 +56,19 @@ float boundary(ivec2 p, ivec2 size, float forward) {
     return 1.0 - smoothstep(0.0, pixels, float(hi)-.5);
 }
 
-float surveyWeight(vec3 eye, float distance) {
+float surveyWeight(vec3 eye, float distance, out bool clearPixel) {
+    clearPixel = false;
     if (DhTarget.z < 0.0) return 1.0;
     ivec2 size = textureSize(DhTerrainDepth, 0);
     if (any(lessThanEqual(size, ivec2(0)))) return 0.0;
     vec2 uv = gl_FragCoord.xy / DhTarget.xy;
     ivec2 p = clamp(ivec2(uv * vec2(size)), ivec2(0), size-1);
     float depth = texelFetch(DhTerrainDepth, p, 0).r;
-    if (depth == DhTarget.z) return 1.0;
+    if (depth == DhTarget.z) {
+        clearPixel = true;
+        return 1.0;
+    }
+    if (ColorModulator.a <= 0.0) return 0.0;
     // Only compare depth-matched surfaces. Keep DH buildings, silhouettes and
     // unknown matrices intact, including when the native projection is compressed.
     if (terrain == 0 || DhProjection.y == 0.0 || eye.y >= 0.0) return 0.0;
@@ -105,13 +111,19 @@ void main() {
         float front = texelFetch(HorizonDepth,ivec2(gl_FragCoord.xy),0).r;
         if (front < 1.0 && range - front * depthSpan > max(.002,range*.000001)) discard;
     }
-    float share = surveyWeight(sourceEyeVector, range);
+    bool clearPixel;
+    float share = surveyWeight(sourceEyeVector, range, clearPixel);
     if (share <= 0.0) discard;
 
     float horizontal = authoredOrbital == 1 ? length(sourceEyeVector) : length(sourceEyeVector.xz);
 
     float nearFade = 1.0 - smoothstep(FieldOuterRadius * 0.55, FieldOuterRadius, horizontal);
     vec4 colour = (vertexColor / max(sourceScale, 0.0000001)) * ColorModulator;
+    if (clearPixel && terrain != 0 && sourceEyeVector.y < 0.0 && DhGapOpacity > 0.0) {
+        float start = max(24.0, InnerRadius * .5);
+        float fill = smoothstep(start, start + 16.0, horizontal) * DhGapOpacity;
+        colour.a = max(colour.a, vertexColor.a / max(sourceScale, 0.0000001) * fill);
+    }
     colour.a *= nearFade;
     if (colour.a < 0.01) discard;
     if (authoredOrbital == 0) {

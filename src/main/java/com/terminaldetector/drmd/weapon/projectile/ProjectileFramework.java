@@ -48,6 +48,9 @@ public final class ProjectileFramework {
 				cfg.visualScale = 1.15f;
 			}
 			case PROXIMITY_MINE -> {
+                // ProjectileEntity already applies the configured effect once. An extra
+                // callback used to repeat block edits and seed a second fire simulation.
+                cfg.onHit = null;
 				cfg.speed = 900;
 				cfg.directDamage = 0;
 				cfg.splashDamage = 70;
@@ -187,14 +190,6 @@ public final class ProjectileFramework {
 					}
 				}
 				com.terminaldetector.drmd.world.smoke.SmokeSystem.emitExplosion(sw, at, 1.4f);
-			}
-			case PROXIMITY_MINE -> {
-				LivingEntity own = ctx.projectile().getOwnerLiving();
-				if (own != null) {
-					WeaponFx.explode(own, sw, ctx.hitPos(), 70f, 3.0f, kind.damageClass, true);
-				}
-				com.terminaldetector.drmd.world.fire.FireSystem.igniteBlast(
-						sw, BlockPos.ofFloored(ctx.hitPos()), 3, 2);
 			}
 			case BURN_LANCE -> com.terminaldetector.drmd.world.fire.FireSystem.igniteBlast(
 					sw, BlockPos.ofFloored(ctx.hitPos()), 2, 1);

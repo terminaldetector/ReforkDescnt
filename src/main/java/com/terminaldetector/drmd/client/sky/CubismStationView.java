@@ -91,7 +91,6 @@ final class CubismStationView {
         var basis = ctx.positionMatrix();
         if (basis.m02()*local.x + basis.m12()*local.y + basis.m22()*local.z < -190) return;
         var scale = PlanetScale.of(world);
-        var moon = LunarCelestialRenderer.scaledMoon(world);
         int radius = Math.max(2,client.options.getClampedViewDistance());
         // Build before the first native section could enter view. The far mesh remains
         // opaque until the detailed mesh is ready, including first spawn at the pier.
@@ -125,12 +124,7 @@ final class CubismStationView {
             if (scale == null) program.getUniform("Globe").set(0f,0f,0f,0f);
             else program.getUniform("Globe").set((float)origin.x, (float)(origin.y-scale.earthCenterY()),
                     (float)origin.z,(float)scale.earthRadius());
-            if (moon == null) program.getUniform("Moon").set(0f,0f,0f,0f);
-            else {
-                var centre = moon.getCenter().subtract(origin);
-                program.getUniform("Moon").set((float)centre.x,(float)centre.y,(float)centre.z,
-                        (float)((moon.maxX-moon.minX) * .5));
-            }
+            LunarCelestialRenderer.setMoonOccluder(program, world, ctx.camera(), origin);
             VertexBuffer display=detailed ? blocks : mesh;
             display.bind();
             display.draw(ctx.positionMatrix(), ctx.projectionMatrix(), program);

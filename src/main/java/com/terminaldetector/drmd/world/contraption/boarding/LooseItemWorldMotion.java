@@ -18,12 +18,18 @@ import java.util.Map;
 final class LooseItemWorldMotion implements DynamicBodyAttachment.Motion {
     static final int MAX_CUBES = 216;
     private final Entity item;
+    private final boolean hullsChecked;
     private final WorldAccess access;
     private final Map<D6ChunkPos, Boolean> cubes = new HashMap<>();
     private boolean blockedUnknown;
 
     LooseItemWorldMotion(ItemEntity item) {this((Entity)item);}
-    LooseItemWorldMotion(Entity entity) {this.item = entity; access = WorldAccess.of(entity.getWorld());}
+    LooseItemWorldMotion(Entity entity) {this(entity,false);}
+    LooseItemWorldMotion(Entity entity,boolean hullsChecked) {
+        this.item = entity;
+        this.hullsChecked = hullsChecked;
+        access = WorldAccess.of(entity.getWorld());
+    }
     boolean blockedUnknown() {return blockedUnknown;}
 
     boolean available(Box box) {
@@ -55,7 +61,8 @@ final class LooseItemWorldMotion implements DynamicBodyAttachment.Motion {
                 requested.lengthSquared() > 1e-20 ? java.util.List.of(requested.normalized().scaled(-1)) : java.util.List.of());
         }
         var before = item.getPos();
-        item.move(MovementType.SELF, delta);
+        if (hullsChecked) VanillaBodyClip.moveWorldOnly(item,delta);
+        else item.move(MovementType.SELF, delta);
         var actual = item.getPos().subtract(before);
         var normals = new ArrayList<Vec3>();
         if (requested.lengthSquared() > 1e-7) for (int axis = 0; axis < 3; axis++) {

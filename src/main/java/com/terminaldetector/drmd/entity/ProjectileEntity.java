@@ -120,7 +120,7 @@ public class ProjectileEntity extends Entity {
 		if (owner != null && owner.getWorld()==getWorld()) return owner;
 		if (ownerUuid != null && getWorld() instanceof ServerWorld sw) {
 			Entity e = sw.getEntity(ownerUuid);
-			if(e==null)for(var body:com.terminaldetector.drmd.world.contraption.BodySpatialIndex.loaded(sw))if(body.getUuid().equals(ownerUuid)){e=body;break;}
+			if (e == null) e = com.terminaldetector.drmd.world.contraption.BodySpatialIndex.find(sw,ownerUuid).orElse(null);
 			if(e!=null){owner=e;return e;}
 		}
 		return null;
@@ -261,7 +261,7 @@ public class ProjectileEntity extends Entity {
 
 	public Vec3d getVisualVelocity() {
 		Vector3f v = dataTracker.get(VISUAL_VELOCITY);
-		return new Vec3d(v.x(), v.y(), v.z());
+		return v.x()==0 && v.y()==0 && v.z()==0 ? Vec3d.ZERO : new Vec3d(v.x(), v.y(), v.z());
 	}
 
 	@Override
@@ -276,8 +276,18 @@ public class ProjectileEntity extends Entity {
 	public void tick() {
 		super.tick();
 		if (getWorld().isClient) {
-			setVelocity(getVisualVelocity());
 			int mesh = getMeshKind();
+			var velocity = getVisualVelocity();
+			if (mesh == MESH_MINE && velocity == Vec3d.ZERO) {
+				// Do not extrapolate or spawn a tracer at a stationary device. On the
+				// last moving frame snap back to the most recent authoritative sample.
+				if (getVelocity().lengthSquared() > 0) {
+					setVelocity(Vec3d.ZERO);
+					setPosition(visualPrediction.advance(getPos(), Vec3d.ZERO));
+				}
+				return;
+			}
+			setVelocity(velocity);
 			var previous = getPos();
 			if (mesh == MESH_BOLT || mesh == MESH_ROCKET) {
 				setPosition(visualPrediction.advance(previous, getVelocity(), this::clipVisualSegment));
@@ -286,7 +296,7 @@ public class ProjectileEntity extends Entity {
 				if (mesh == MESH_ROCKET && !previous.equals(getPos())) drawTracer();
 			} else {
 				setPosition(visualPrediction.advance(previous, getVelocity()));
-				drawTracer();
+				if (mesh != MESH_MINE) drawTracer();
 			}
 			return;
 		}
@@ -313,13 +323,21 @@ public class ProjectileEntity extends Entity {
 				return;
 			}
 			if (fuse == com.terminaldetector.drmd.weapon.projectile.FuseType.PROXIMITY
-					&& proximityRadius > 0 && nearestTriggerWithin(proximityRadius) != null) {
+					&& proximityRadius > 0 && hasContact(proximityRadius)) {
 				detonateInPlace();
 				return;
 			}
 		}
 
 		Vec3d vel = getVelocity();
+		if (getMeshKind() == MESH_MINE && fuse == com.terminaldetector.drmd.weapon.projectile.FuseType.PROXIMITY) {
+			if (vel.lengthSquared() == 0 || isArmed()) {
+				if (vel.lengthSquared() != 0) setVelocity(Vec3d.ZERO);
+				if (getVisualVelocity() != Vec3d.ZERO) synchronizeVisualVelocity();
+				return;
+			}
+			vel = vel.multiply(MineDeployment.velocityScale(ageTicks,armTicks));
+		}
 
 		float guidedTurn = turnRate;
 		if (pilotGuided || homing) {
@@ -456,20 +474,17 @@ public class ProjectileEntity extends Entity {
 		}
 	}
 
-	/** Closest thing the fuse would consider worth going off for, or null. */
-	private Entity nearestTriggerWithin(double radius) {
+	/** Only existence matters here. Stop on the first live contact. */
+	private boolean hasContact(double radius) {
 		LivingEntity own = getOwnerLiving();
-		Entity best = null;
-		double bestDist = radius * radius;
-		for (Entity e : com.terminaldetector.drmd.world.contraption.BodySpatialIndex.otherEntities(getWorld(), this, getBoundingBox().expand(radius),
-					ent -> CombatContacts.accepts(ent, own))) {
-			double d = (e instanceof PhysicsTarget physics?physics.physicsCentre():e.getPos()).squaredDistanceTo(getPos());
-			if (d < bestDist) {
-				bestDist = d;
-				best = e;
-			}
+		if (getMeshKind() == MESH_MINE && radius <= 8 && getWorld() instanceof ServerWorld server)
+			return AirMineTick.of(server).hasContact(server, this, own, radius);
+		for (Entity e : com.terminaldetector.drmd.world.contraption.BodySpatialIndex.otherEntities(
+				getWorld(),this,getBoundingBox().expand(radius),ent -> CombatContacts.accepts(ent,own))) {
+			var point = e instanceof PhysicsTarget physics ? physics.physicsCentre() : e.getPos();
+			if (point.squaredDistanceTo(getPos()) < radius*radius) return true;
 		}
-		return best;
+		return false;
 	}
 
 	/** Go off where it sits — timed air-burst and proximity trigger both land here. */
@@ -673,6 +688,17 @@ public class ProjectileEntity extends Entity {
 		setVisualScale(nbt.contains("scale") ? nbt.getFloat("scale") : 1f);
 		setMeshKind(nbt.getInt("mesh"));
 		setColorRgb(dmgClass.r, dmgClass.g, dmgClass.b);
+		if (getMeshKind() == MESH_MINE) {
+			var deployment=MineDeployment.read(nbt,splashDamage,lifeTicks);
+			ageTicks=deployment.age();
+			armTicks=deployment.deployTicks();
+			proximityRadius=deployment.radius();
+			fuse=com.terminaldetector.drmd.weapon.projectile.FuseType.PROXIMITY;
+			int colour=deployment.colour();
+			setColorRgb(colour>>16,colour>>8,colour);
+			if (isArmed()) setVelocity(Vec3d.ZERO);
+			synchronizeVisualVelocity();
+		}
 		if (getMeshKind() == MESH_ROCKET && nbt.contains("missileColor", net.minecraft.nbt.NbtElement.INT_TYPE)) {
 			int color = nbt.getInt("missileColor");
 			setColorRgb(color >> 16, color >> 8, color);
@@ -716,6 +742,8 @@ public class ProjectileEntity extends Entity {
 		nbt.putBoolean("drill", drillCarve);
 		nbt.putFloat("scale", getVisualScale());
 		nbt.putInt("mesh", getMeshKind());
+		if (getMeshKind()==MESH_MINE)
+			new MineDeployment(ageTicks,armTicks,proximityRadius,getColorRgb()).write(nbt);
 		if (getMeshKind() == MESH_ROCKET) nbt.putInt("missileColor", getColorRgb());
 		if(defenseSource!=null&&defenseSource.mounted()){
             var mounted=new NbtCompound();mounted.putInt("schema",1);mounted.putUuid("body",defenseSource.body());mounted.putLong("cell",defenseSource.cell().asLong());

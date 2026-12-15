@@ -1538,7 +1538,12 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             }
             if (collision && gravityAcceleration.y() < 0 && gravityAcceleration.x() == 0 && gravityAcceleration.z() == 0)
                 rubbleContact = true;
-            if (collision && !gravityContacts(before,rotation,gravityAcceleration,balanceAllowed)) {
+            // A previous inelastic rollback can leave a tiny residual tilt.
+            // Only try correcting a body that started this tick completely still.
+            boolean rested=collision && balanceAllowed && steps==1 && release==null
+                    && velocityBefore.lengthSquared()==0 && momentumBefore.lengthSquared()==0
+                    && tryRestingOrientation(before,gravityAcceleration);
+            if (collision && !rested && !gravityContacts(before,rotation,gravityAcceleration,balanceAllowed)) {
                 body.withPosition(before).withRotation(rotation)
                     .withLinearVelocity(new Vec3(0,0,0)).withAngularMomentum(new Vec3(0,0,0));
                 break;
@@ -1790,7 +1795,25 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     private boolean gravityContacts(Vec3 before,Quat previous,Vec3 acceleration) {
         return gravityContacts(before,previous,acceleration,false);
     }
+    private boolean tryRestingOrientation(Vec3 before,Vec3 acceleration) {
+        var candidate=GravitySupport.restCandidate(body,acceleration,dominantAxis(acceleration),radius);
+        if (candidate==null) return false;
+        var attempted=body.position();
+        var original=body.rotation();
+        body.withRotation(candidate);
+        if (gravityContacts(before,candidate,acceleration,true,true)) return true;
+        // No new support, an obstructed edge or an unavailable neighbouring cube.
+        // Restore the exact attempted pose for the ordinary oriented contact solve.
+        body.withPosition(attempted).withRotation(original);
+        collisionUnavailable=false;
+        return false;
+    }
+
     private boolean gravityContacts(Vec3 before,Quat previous,Vec3 acceleration,boolean balanceAllowed) {
+        return gravityContacts(before,previous,acceleration,balanceAllowed,false);
+    }
+
+    private boolean gravityContacts(Vec3 before,Quat previous,Vec3 acceleration,boolean balanceAllowed,boolean proofOnly) {
         double gravityMagnitude = acceleration.length();
         if (gravityMagnitude == 0) return false;
         Vec3 up = acceleration.scaled(-1 / gravityMagnitude);
@@ -1807,7 +1830,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
                 ? new GravitySupport(body.position(),body.rotation(),shapeRevision,acceleration,axis,sign) : null;
         // Balanced axial landings need four witnesses, not four solver points per
         // patch. Only a failed balance proof requires the full constraint pass.
-        boolean proveBalance=support!=null && cells.size()>=256;
+        if (proofOnly && support==null) return false;
+        boolean proveBalance=support!=null && (proofOnly || cells.size()>=256);
         Vec3 localNormal=body.rotation().inverse().rotate(normal);
         double localPlane=plane-normal.dot(body.position())+localNormal.dot(centre)+1e-6;
         Vec3 oldNormal=previous.inverse().rotate(normal);
@@ -1883,6 +1907,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             }
         }
         boolean balanced=support!=null && support.balanced(lift);
+        if(proofOnly && !balanced)return false;
         if(proveBalance && !balanced)return gravityContacts(before,previous,acceleration,false);
         if((contacts.isEmpty() && !balanced) || lift>.2)return false;
         body.withPosition(body.position().plus(normal.scaled(Math.max(0,lift)+1e-6)));

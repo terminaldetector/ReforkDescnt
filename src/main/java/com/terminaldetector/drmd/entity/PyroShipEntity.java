@@ -4,6 +4,7 @@ import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.flight.CrashDamage;
 import com.terminaldetector.drmd.flight.FlightSystem;
+import com.terminaldetector.drmd.flight.FlightMotionStep;
 import com.terminaldetector.drmd.flight.GliderParking;
 import com.terminaldetector.drmd.flight.ShipAttitude;
 import com.terminaldetector.drmd.inventory.DroneArsenal;
@@ -18,6 +19,7 @@ import com.terminaldetector.drmd.world.WorldRules;
 import com.terminaldetector.drmd.world.atmosphere.AtmosphereBand;
 import com.terminaldetector.drmd.world.build.ConstructionMode;
 import com.terminaldetector.drmd.world.contraption.boarding.FlightVolumeInterest;
+import com.terminaldetector.drmd.world.contraption.boarding.FlightHullContact;
 import com.terminaldetector.drmd.world.gravity.FootGravitySystem;
 import com.terminaldetector.drmd.world.gravity.GravityFields;
 import net.minecraft.component.DataComponentTypes;
@@ -207,8 +209,43 @@ public class PyroShipEntity extends VehicleEntity {
                 DataTracker.SerializedEntry.of(SOL_FRAME, dataTracker.get(SOL_FRAME)));
     }
 
+    // VehicleEntity snaps to each packet. Smooth the occupied hull and its rider
+    // together on the client, without running a second controller or collision step.
+    private long deferredAt;
+    private Vec3d deferredStep, deferredFrom;
+    private int seatSteps;
+    private double seatX, seatY, seatZ;
+    private float seatYaw, seatPitch;
+
+    @Override public void updateTrackedPositionAndAngles(double x, double y, double z, float yaw, float pitch, int steps) {
+        if (!getWorld().isClient || steps<=0 || !hasPassengers() || getPos().squaredDistanceTo(x,y,z)>144) {
+            seatSteps=0;
+            super.updateTrackedPositionAndAngles(x,y,z,yaw,pitch,steps);
+            return;
+        }
+        seatSteps=Math.min(2,steps);
+        seatX=x; seatY=y; seatZ=z; seatYaw=yaw; seatPitch=pitch;
+    }
+
+    // Vanilla also sends rotation-only and translation-only updates. They need
+    // the pending target for the other half of the pose, not a halfway sample.
+    @Override public double getLerpTargetX() { return seatSteps>0 ? seatX : super.getLerpTargetX(); }
+    @Override public double getLerpTargetY() { return seatSteps>0 ? seatY : super.getLerpTargetY(); }
+    @Override public double getLerpTargetZ() { return seatSteps>0 ? seatZ : super.getLerpTargetZ(); }
+    @Override public float getLerpTargetYaw() { return seatSteps>0 ? seatYaw : super.getLerpTargetYaw(); }
+    @Override public float getLerpTargetPitch() { return seatSteps>0 ? seatPitch : super.getLerpTargetPitch(); }
+
+    private void finishSeatMotion() {
+        if (seatSteps==0) return;
+        seatSteps=0;
+        super.updateTrackedPositionAndAngles(seatX,seatY,seatZ,seatYaw,seatPitch,0);
+    }
+
     @Override public void handleStatus(byte status) {
-        if (isSolGlider() && status == DroneEntity.PORTAL_DISCONTINUITY_STATUS) {
+        if (status == DroneEntity.PORTAL_DISCONTINUITY_STATUS) {
+            finishSeatMotion();
+            prevX=lastRenderX=getX(); prevY=lastRenderY=getY(); prevZ=lastRenderZ=getZ();
+            prevYaw=getYaw(); prevPitch=getPitch();
             if (observedSol != null) observedSol.reset();
             return;
         }
@@ -267,19 +304,22 @@ public class PyroShipEntity extends VehicleEntity {
 	}
 
     // Vanilla already tracks position and sends current velocity on pairing. Do not force
-    // another velocity packet every server tick for a stationary or steadily cruising Sol.
+    // another velocity packet every server tick for a stationary or steadily cruising hull.
     // Compare against the pre-move step as collision clipping may have changed getVelocity().
     private void updateFlightVelocity(Vec3d step, Vec3d target, double scale) {
         Vec3d next = target.lengthSquared() == 0 ? Vec3d.ZERO : target.multiply(scale);
         setVelocity(next);
-        if (!isSolGlider() || !step.equals(next)) velocityModified = true;
+        if (!step.equals(next)) velocityModified = true;
     }
 
 	@Override
 	public void tick() {
 		super.tick();
 		this.setNoGravity(true);
-		if (!(getWorld() instanceof ServerWorld world)) return;
+        if (!(getWorld() instanceof ServerWorld world)) {
+            if (seatSteps>0) lerpPosAndRotation(seatSteps--,seatX,seatY,seatZ,seatYaw,seatPitch);
+            return;
+        }
         if (isPersonalGlider()) {
             if (getVelocity().lengthSquared() != 0) { setVelocity(Vec3d.ZERO); velocityModified = true; }
             if (age == 1 || age % 40 == 0) GliderParking.validate(world, this);
@@ -294,16 +334,24 @@ public class PyroShipEntity extends VehicleEntity {
 		// swept here with *last* tick's velocity, before this tick's target velocity overwrites
 		// it below, so the collision check right after reflects a real impact at real speed.
 		Vec3d step = getVelocity();
+		Vec3d before = getPos();
 		boolean moveReady = !(getFirstPassenger() instanceof ServerPlayerEntity)
 				|| FlightVolumeInterest.permitsShipMove(world, getBoundingBox(), step);
-		if (moveReady) this.move(MovementType.SELF, step);
+        deferredStep=null;
+        if (moveReady && getFirstPassenger() instanceof ServerPlayerEntity rider && FlightHullContact.defer(this,rider,step)) {
+            deferredAt=world.getTime();
+            deferredFrom=before;
+            deferredStep=step;
+        } else if (moveReady) this.move(MovementType.SELF,step);
 
 		if (getFirstPassenger() instanceof ServerPlayerEntity pilot) {
 			wasPiloted = true;
 			landTicks = 0;
 			DescentPlayerData data = DescentPlayerData.get(pilot);
-			if (moveReady && (this.horizontalCollision || this.verticalCollision)) {
-				float crashDmg = CrashDamage.damageFor(data.getFlightVelocity().length());
+			if (moveReady && deferredStep==null && (this.horizontalCollision || this.verticalCollision)) {
+				Vec3d blocked = FlightMotionStep.blockedComponents(step, getPos().subtract(before));
+                data.setFlightVelocity(FlightMotionStep.clipInward(data.getFlightVelocity(),blocked));
+                float crashDmg = CrashDamage.damageFor(blocked.length()*DescentMod.TICKS_PER_SECOND);
 				if (crashDmg > 0f) {
 					pilot.damage(getWorld().getDamageSources().flyIntoWall(), crashDmg);
 				}
@@ -336,6 +384,24 @@ public class PyroShipEntity extends VehicleEntity {
 
     private ServerPlayerEntity approvedDismountOwner;
     private Vec3d approvedDismountPosition;
+    /** Called once after BlockBody/joint integration, before portal transfer. */
+    public void finishHullStep(ServerWorld world,ServerPlayerEntity pilot) {
+        var step=deferredStep;
+        if (step==null || getFirstPassenger()!=pilot) return;
+        deferredStep=null;
+        if (isRemoved() || getWorld()!=world || deferredAt!=world.getTime() || !getPos().equals(deferredFrom)) return;
+        var impulse=FlightHullContact.move(this,pilot,step);
+        if (pilot.getVehicle()!=this || isRemoved()) return;
+        updatePassengerPosition(pilot);
+        if (impulse.lengthSquared()<=1e-16) return;
+        var data=DescentPlayerData.get(pilot);
+        var resolved=FlightHullContact.resolve(step.multiply(20),data.getFlightVelocity(),impulse);
+        data.setFlightVelocity(resolved);
+        updateFlightVelocity(getVelocity(),resolved,1.0/DescentMod.TICKS_PER_SECOND);
+        float damage=CrashDamage.damageFor(impulse.length());
+        if (damage>0) pilot.damage(world.getDamageSources().flyIntoWall(),damage);
+    }
+
     /** Synchronous native callback marker only; never follows or teleports a passenger. */
     public void dismountAt(ServerPlayerEntity passenger,Vec3d loadedClearExit){
         if(!(getWorld() instanceof net.minecraft.server.world.ServerWorld world)||!world.getServer().isOnThread()
@@ -352,6 +418,8 @@ public class PyroShipEntity extends VehicleEntity {
 	@Override
 	protected void removePassenger(Entity passenger) {
 		super.removePassenger(passenger);
+        deferredStep=null;
+        finishSeatMotion();
 		// Park in place, not coast — runs on both client (local prediction) and server
 		// (authoritative) unconditionally, same reasoning as tick()'s own setNoGravity(true)
 		// running before that method's client check: zeroing only inside the server-only guard

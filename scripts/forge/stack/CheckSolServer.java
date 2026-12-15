@@ -73,6 +73,10 @@ public final class CheckSolServer {
         Path file = root.resolve("server.properties");
         if (Files.isRegularFile(file)) {
             try (var in = Files.newInputStream(file)) { properties.load(in); }
+            String preset = properties.getProperty("level-type", "minecraft:normal");
+            System.out.println("INFO  World preset for new saves only  " + preset);
+            if (preset.equals("minecraft:normal") || preset.equals("default"))
+                System.out.println("INFO  For a new planetary world use drmd:continuum_realism with the engineered_huge pack.");
             if (!Boolean.parseBoolean(properties.getProperty("allow-flight")))
                 System.out.println("WARN  For free 6DoF flight, review allow-flight in server.properties.");
         }

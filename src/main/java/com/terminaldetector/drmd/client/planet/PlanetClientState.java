@@ -181,9 +181,10 @@ public final class PlanetClientState {
 		if (section == null) return;
 		var previous = observed.peek(key);
         boolean unchanged = section.sameData(previous);
-        if (!unchanged && activeReader != null) activeReader.preserve(key,previous);
+        var reader = fullRefresh ? null : activeReader;
+        if (!unchanged && reader != null) reader.preserve(key,previous);
         // Retransmission renews the server-matched window without a redundant rebuild.
-		long expired = observed.put(key, section, activeReader);
+		long expired = observed.put(key, section, reader);
         if (expired != Long.MIN_VALUE) {
             recent.remove(expired);
             survey.expire(expired);
@@ -208,8 +209,11 @@ public final class PlanetClientState {
             if (evicted != Long.MIN_VALUE) changedTiles.add(evicted);
             if (expired != Long.MIN_VALUE) changedTiles.add(expired);
             if (changedTiles.size() > 192) {
-                invalidate();
-                return;
+                // A busy flight can overflow every journal before the worker finishes.
+                // Finish this coherent snapshot, then rebuild with the newest packets.
+                if (reader != null) reader.freeze(observed);
+                changedTiles.clear();
+                fullRefresh = true;
             }
         }
         dirty = true;
@@ -441,11 +445,12 @@ public final class PlanetClientState {
 				recordBuild(built, (System.nanoTime() - startedNanos) / 1_000_000L, camX, eyeY, camZ);
 
 				synchronized(PlanetClientState.this) {
-                    if (worldEpoch.get() != startedWorld || !hasSeed || fullRefresh) return;
+                    if (worldEpoch.get() != startedWorld || !hasSeed || activeReader != reader) return;
                     // Publish a coherent field even under uninterrupted edits. Keep
                     // the journal for the next pass rather than starving the first frame.
                     mesh = built;
                     activeReader = null;
+                    if (fullRefresh) return; // journal overflow already set dirty for the next pass
                     var editsDuringBuild = changedTiles.iterator();
                     while (editsDuringBuild.hasNext()) {
                         if (touchesMesh(built, editsDuringBuild.nextLong())) {

@@ -114,7 +114,9 @@ public final class DescentCamera {
         bindView(player);
 		ShipAttitude att = ShipAttitudeClient.get();
 		Vec3d forward = att.forward();
-		Vec3d vel = player.getVelocity();
+		// Vanilla clears riding velocity each tick. Camera lag follows the hull.
+        Vec3d vel = player.getVehicle() instanceof com.terminaldetector.drmd.entity.PyroShipEntity ship
+                ? ship.getVelocity() : player.getVelocity();
         previousLag = camLag;
         previousSpeed = speed;
         speed = vel.length() * 20.0;

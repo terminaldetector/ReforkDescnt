@@ -66,8 +66,7 @@ public final class StemCollapse {
             state = access.readIfLoaded(p).orElse(null);
             if (state == null) return;
         }
-        if (BodySpatialIndex.query(world,new Box(root).expand(32)).stream().filter(BlockBodyEntity::physicsGravity)
-                .limit(BlastStructuralCollapse.MAX_NEARBY).count() >= BlastStructuralCollapse.MAX_NEARBY) return;
+        if (BlastStructuralCollapse.atCapacity(world,new Box(root))) return;
 
         // assembleSelection clears via FORCE_STATE and then publishes neighbour notifications.
         // A publication can re-enter markAndNotifyBlock without the original flags.

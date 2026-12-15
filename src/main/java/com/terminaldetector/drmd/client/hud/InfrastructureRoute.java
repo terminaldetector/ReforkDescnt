@@ -56,6 +56,7 @@ final class InfrastructureRoute {
     private record Edge(int a, int b, Vec3d delta, double lengthSquared) {}
 
     private final PlanetScale scale;
+    private final boolean columnWorld;
     private final Stop[] stops;
     private final List<Edge> edges = new ArrayList<>();
     private final int[] next;
@@ -63,6 +64,28 @@ final class InfrastructureRoute {
     private final int goal;
     private final int approach;
     private int dockEntry = -1;
+
+    // The original column worlds have no underground spherical shafts. Guide
+    // above the local terrain, through the open interior and into the real berth.
+    InfrastructureRoute(Transfer sector) {
+        if (sector.sector < 0) throw new IllegalArgumentException("not a belt sector");
+        columnWorld = true;
+        scale = EarthHalo.LEGACY_SCALE;
+        int i = sector.sector;
+        int offset = EarthHalo.LEGACY_DECK_Y - EarthHalo.deckY(scale);
+        var dock = ringPort(scale,i).up(offset);
+        var inner = EarthHalo.worldPos(scale,i,0,LANE_INSET,i==0 ? CitadelPier.BERTH : 184).up(offset);
+        stops = new Stop[] {
+                new Stop(null,null,Vec3d.ofCenter(inner),Transfer.HALO),
+                new Stop(null,null,Vec3d.ofCenter(dock),sector)
+        };
+        approach = dockEntry = 0;
+        goal = 1;
+        costs = new double[2];
+        next = new int[2];
+        connect(0,1);
+        solve();
+    }
 
     /** All physical junctions are separate from the workshop or bay they lead to.
      * The cargo trunk terminates at L2, the pilot trunk exits at the far pole. */
@@ -73,6 +96,7 @@ final class InfrastructureRoute {
     InfrastructureRoute(PlanetScale scale, Transfer target, BabelComplex.Site babel) {
         if (!target.selectable(babel))
             throw new IllegalArgumentException("unavailable transfer");
+        columnWorld = false;
         this.scale = scale;
         var route = LunarTransferRoute.of(scale);
         var ids = Transfer.values();
@@ -171,6 +195,7 @@ final class InfrastructureRoute {
     }
 
     InfrastructureRoute(PlanetScale scale, Zone zone, Node node, Node entrance) {
+        columnWorld = false;
         this.scale = scale;
         stops = new Stop[MOUTH + 2];
         next = new int[stops.length];
@@ -235,6 +260,18 @@ final class InfrastructureRoute {
     Node entrance() { return stops[approach].node; }
 
     Leg guide(Vec3d player) {
+        if (columnWorld) {
+            Leg direct = closestPassage(player);
+            // Reach orbital altitude before the long horizontal flight.
+            if (player.y < EarthHalo.LEGACY_DECK_Y - RIM_PASS
+                    && Math.hypot(player.x, player.z) < EarthHalo.radius(scale) - LANE_INSET) {
+                var above = new Vec3d(player.x, EarthHalo.LEGACY_DECK_Y + .5, player.z);
+                double height = above.y - player.y;
+                return new Leg(new Stop(null,null,above,Transfer.HALO),height,
+                        height + closestPassage(above).remaining,false);
+            }
+            return aroundRim(player,direct);
+        }
         if (destination().transfer()!=null) {
             // The shipyard is below world zero. Do not send a pilot already on
             // that side of the globe straight back through the crust to launch.
@@ -259,7 +296,7 @@ final class InfrastructureRoute {
         double lane = radius-LANE_INSET;
         double r2 = player.x*player.x + player.z*player.z;
         if (r2 <= (lane+REACHED)*(lane+REACHED)) return direct;
-        double equator = EarthHalo.deckY(scale)+.5;
+        double equator = columnWorld ? destination().point.y : EarthHalo.deckY(scale)+.5;
         double y = player.y-equator;
         boolean clear = Math.abs(y)>=RIM_PASS-REACHED;
         if (!clear && r2<=(double)radius*radius) return direct;

@@ -58,7 +58,7 @@ record FlightEnvironment(String location, String conditions, String clearance, S
         var scale = PlanetScale.of(world);
         boolean moon = MoonGravity.inFlightZone(world, pos);
         var block = player.getBlockPos();
-        boolean ring = scale != null && EarthHalo.candidate(scale,block.getX(),block.getY(),block.getZ());
+        boolean ring = EarthHalo.candidate(world,block.getX(),block.getY(),block.getZ());
         String location = location(world, layer, air, scale, pos, block, moon, ring);
         String conditions = conditions(world, air, pos, moon);
         String clearance = "", warning = "";

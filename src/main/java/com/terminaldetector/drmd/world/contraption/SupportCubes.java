@@ -31,6 +31,15 @@ final class SupportCubes {
             }
             return column;
         }
+        BlockState state(ServerWorld world, BlockPos point) {
+            var cube = D6ChunkPos.ofBlock(point.getX(), point.getY(), point.getZ());
+            var column = full(world, cube);
+            if (column == null) return null;
+            var section = column.getSection(world.getSectionIndex(point.getY()));
+            return section == null ? null :
+                    section.getBlockState(point.getX() & 15, point.getY() & 15, point.getZ() & 15);
+        }
+
         // Interior cells of an excavation are frequently enqueued by several
         // neighbours. Reject air before allocating a whole search graph. A
         // missing cube is unknown and must still go through deferred retry.

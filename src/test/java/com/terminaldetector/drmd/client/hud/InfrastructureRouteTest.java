@@ -14,6 +14,29 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class InfrastructureRouteTest {
+    @Test void columnWorldAscendsLocallyAndEntersEachBerthFromTheInnerLane() {
+        for (var sector : new Transfer[]{Transfer.CITADEL,Transfer.SPIRE,Transfer.GALLERY,Transfer.RELAY}) {
+            var scale=EarthHalo.LEGACY_SCALE;
+            var berth=InfrastructureRoute.ringPort(scale,sector.sector)
+                    .up(EarthHalo.LEGACY_DECK_Y-EarthHalo.deckY(scale));
+            var route=new InfrastructureRoute(sector);
+            assertEquals(Vec3d.ofCenter(berth), route.destination().point());
+            for (var start : new Vec3d[]{new Vec3d(0,70,0),
+                    new Vec3d(EarthHalo.radius(scale)+200,EarthHalo.LEGACY_DECK_Y,0)}) {
+                var leg=route.guide(start);
+                assertEquals(start.x,leg.next().point().x);
+                assertEquals(start.z,leg.next().point().z);
+                for (int i=0; i<8 && !leg.arrived(); i++) {
+                    var step=route.guide(leg.next().point());
+                    assertTrue(step.remaining()<leg.remaining());
+                    leg=step;
+                }
+                assertTrue(leg.arrived());
+                assertEquals(route.destination(),leg.next());
+            }
+        }
+    }
+
     @Test void bothEntrancesReachAllDistrictDestinationsByActualLinks() {
         for (var scale : PlanetScale.values()) for (var zone : Zone.values()) for (var node : Node.values())
             for (var entry : new Node[]{Node.MAIN,Node.SERVICE}) {

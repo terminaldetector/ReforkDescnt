@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.orbit;
 
 import com.terminaldetector.drmd.world.level.PlanetScale;
+import com.terminaldetector.drmd.world.level.WorldGenerationProfile;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
@@ -8,6 +9,7 @@ import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.state.property.Properties;
+import net.minecraft.world.World;
 
 /**
  * Equatorial orbital construction. The same world coordinates drive BCC's
@@ -16,6 +18,10 @@ import net.minecraft.state.property.Properties;
  */
 public final class EarthHalo {
     public static final int WIDTH = 1000, SECTORS = 4;
+    // The two original Continuum presets have a flat crust down to -16384.
+    // Keep their terrain, sea and lunar datum. Only the belt moves into free space.
+    public static final int LEGACY_DECK_Y = 4_160;
+    public static final PlanetScale LEGACY_SCALE = PlanetScale.REALISM;
     private static final int HALF = WIDTH / 2;
     private static final double STEP = Math.PI * 2 / SECTORS;
     private static final int[] X = {1,0,-1,0};
@@ -23,6 +29,48 @@ public final class EarthHalo {
     private static final double HALF_ARC = Math.toRadians(39), ARC_COS = Math.cos(HALF_ARC);
 
     private EarthHalo() {}
+
+    private static boolean legacy(World world) {
+        if (world == null || !World.OVERWORLD.equals(world.getRegistryKey())) return false;
+        var type = world.getDimensionEntry();
+        return type.matchesKey(WorldGenerationProfile.Preset.UNGRAVITY_CONTINUUM.dimensionType())
+                || type.matchesKey(WorldGenerationProfile.Preset.UNGRAVITY_CUBIC_MOON.dimensionType());
+    }
+
+    /** Radius profile of the belt only. Other planetary systems still use PlanetScale.of. */
+    public static PlanetScale scaleOf(World world) {
+        var scale = PlanetScale.of(world);
+        return scale == null && legacy(world) ? LEGACY_SCALE : scale;
+    }
+
+    public static int deckY(World world) {
+        if (legacy(world)) return LEGACY_DECK_Y;
+        var scale = PlanetScale.of(world);
+        if (scale == null) throw new IllegalArgumentException("World has no Halo");
+        return deckY(scale);
+    }
+
+    /** The prototype and scaled layouts share an exact integer grid, including
+     * the 4x8x4 lattice and the sector index. Only the axial origin changes. */
+    private static int legacyY(int worldY) {
+        return worldY - LEGACY_DECK_Y + deckY(LEGACY_SCALE);
+    }
+
+    public static boolean legacyReserve(int x, int y, int z) {
+        return reserve(LEGACY_SCALE, x, legacyY(y), z);
+    }
+
+    public static BlockState legacyMaterial(int x, int y, int z) {
+        int mapped = legacyY(y);
+        return candidate(LEGACY_SCALE, x, mapped, z) ? sample(LEGACY_SCALE, x, mapped, z) : null;
+    }
+
+    public static boolean candidate(World world, int x, int y, int z) {
+        var scale = PlanetScale.of(world);
+        if (scale != null) return candidate(scale, x, y, z);
+        return legacy(world) && candidate(LEGACY_SCALE, x, legacyY(y), z);
+    }
+
     public static int radius(PlanetScale scale) { return scale.earthRadius() + 4096; }
     public static int deckY(PlanetScale scale) { return scale.earthCenterY(); }
     public static double halfArc(int sector) { return HALF_ARC; }
@@ -33,14 +81,34 @@ public final class EarthHalo {
     /** The four stations retain an exact rectilinear grid. Local +X is global
      * +Y, local up points inwards, local +Z follows the next arc. */
     public static BlockPos worldPos(PlanetScale scale,int sector,int dx,int h,int dz) {
+        return worldPos(scale,deckY(scale),sector,dx,h,dz);
+    }
+
+    public static BlockPos worldPos(World world,int sector,int dx,int h,int dz) {
+        if (legacy(world)) return worldPos(LEGACY_SCALE,LEGACY_DECK_Y,sector,dx,h,dz);
+        var scale = PlanetScale.of(world);
+        if (scale == null) throw new IllegalArgumentException("World has no Halo");
+        return worldPos(scale,sector,dx,h,dz);
+    }
+
+    static BlockPos worldPos(PlanetScale scale,int deckY,int sector,int dx,int h,int dz) {
         int radial=radius(scale)-h;
-        return new BlockPos(X[sector]*radial-Z[sector]*dz,deckY(scale)+dx,
+        return new BlockPos(X[sector]*radial-Z[sector]*dz,deckY+dx,
                 Z[sector]*radial+X[sector]*dz);
     }
 
     /** Clear approach on the axial apron, including after a ruined tower breaks apart. */
     public static BlockPos approach(PlanetScale scale, int sector) {
         return worldPos(scale,sector,0,12,184);
+    }
+
+    public static BlockPos approach(World world, int sector) {
+        return worldPos(world,sector,0,12,184);
+    }
+
+    public static BlockPos destination(World world, int sector) {
+        return sector == 0 ? worldPos(world,0,0,CitadelPier.DECK+5,CitadelPier.BERTH)
+                : approach(world,sector);
     }
 
     /** Equivalent to sector(atan2(z,x)) without trigonometry on each block. */
@@ -341,13 +409,13 @@ public final class EarthHalo {
     }
 
     public static int locate(ServerCommandSource source) {
-        var scale = PlanetScale.of(source.getWorld());
-        if (scale == null) {
-            source.sendError(Text.literal("Кольцо доступно в масштабных профилях Континуума"));
+        var world = source.getWorld();
+        if (scaleOf(world) == null) {
+            source.sendError(Text.literal("Ореол доступен в Континууме и профиле кубической Луны"));
             return 0;
         }
         for (int i=0; i<SECTORS; i++) {
-            BlockPos pos = i==0 ? worldPos(scale,0,0,CitadelPier.DECK+5,CitadelPier.BERTH) : approach(scale,i);
+            BlockPos pos = destination(world,i);
             String kind = i == 0 ? "действующий" : "разрушенный";
             var label = Text.translatable("hud.drmd.route.sector."+i).append(
                     " · " + kind + " сектор " + (i+1) + " · подход XYZ "
