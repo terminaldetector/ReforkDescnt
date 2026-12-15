@@ -80,7 +80,17 @@ public class DescentWeaponItem extends Item {
 			return TypedActionResult.consume(stack);
 		}
 
-		if (world.isClient) return TypedActionResult.pass(stack);
+        if (world.isClient) {
+            // The input controller repeats a PASS every few ticks. Claim the hand
+            // locally until release so holding one block can't reissue the grab.
+            var mode = gravityMode();
+            if (hand == Hand.MAIN_HAND && !user.isSneaking()
+                    && (mode == GravyPhysics.Mode.SWARM || mode == GravyPhysics.Mode.RAIL)) {
+                user.setCurrentHand(hand);
+                return TypedActionResult.consume(stack);
+            }
+            return TypedActionResult.pass(stack);
+        }
 
         // A hand-held weapon is usable even when the hull has no socketed copy.
 		DescentPlayerData data = DescentPlayerData.get(user);

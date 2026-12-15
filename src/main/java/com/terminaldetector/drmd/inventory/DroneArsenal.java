@@ -51,6 +51,10 @@ public final class DroneArsenal {
    // Retain at most one edge per bank, without changing the latest held mask.
    s.mask=next;
  }
+ private static boolean pulling(Hold hold,ItemStack current) {
+   return hold!=null && hold.stack==current && current.getItem() instanceof DescentWeaponItem tool
+          && tool.gravityMode()!=null;
+ }
  private static void clearEdges(Controls s){s.edges=s.moduleEdges=0;Arrays.fill(s.edgeStacks,null);}
  private static void withHand(ServerPlayerEntity p,ItemStack stack,Runnable action){
   var previous=p.getMainHandStack();p.setStackInHand(Hand.MAIN_HAND,stack);
@@ -62,7 +66,21 @@ public final class DroneArsenal {
  }
  public static void tick(ServerPlayerEntity p){
   var state=STATES.get(p.getUuid());if(state==null)return;
-  if(com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p)||!p.isAlive()||p.isSpectator()||DroneLoadout.menuOpen(p)||p.currentScreenHandler!=p.playerScreenHandler||p.getWorld().getTime()-state.received>6){
+  long silent = p.getWorld().getTime()-state.received;
+  if(com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p)||!p.isAlive()||p.isSpectator()||DroneLoadout.menuOpen(p)||p.currentScreenHandler!=p.playerScreenHandler||silent>6){
+   // A paused charge cannot finish without a fresh held input. This keeps a
+   // low-frame-rate client from starting again at zero on every heartbeat.
+   if(silent>6 && silent<=100 && p.isAlive() && !p.isSpectator() && p.currentScreenHandler==p.playerScreenHandler
+       && !DroneLoadout.menuOpen(p) && !com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p)) {
+     int paused=0;
+     for (int i=0;i<state.holds.length;i++) {
+       if ((state.mask&(1<<i))!=0 && pulling(state.holds[i],weapon(p,i))) paused|=1<<i;
+       else state.holds[i]=null;
+     }
+     if(paused!=0){state.mask=paused;clearEdges(state);return;}
+   }
+   for (var hold : state.holds) if (hold!=null && pulling(hold,hold.stack))
+       com.terminaldetector.drmd.world.contraption.GravityBlockPull.cancel(p);
    if(p.isAlive() && java.util.Arrays.stream(state.holds).anyMatch(java.util.Objects::nonNull))com.terminaldetector.drmd.network.ModNetworking.weaponLoad(p,0);
     state.mask=0;clearEdges(state);java.util.Arrays.fill(state.holds,null);return;
   }
@@ -82,7 +100,8 @@ public final class DroneArsenal {
    // Gravity tools toggle on a fresh press. Holding the button must never
    // turn a capture or a rejected trophy action into a later throw.
    for(int i=0;i<banks;i++)if((requested&~taps&(1<<i))!=0
-       && weapon(p,i).getItem() instanceof DescentWeaponItem item && item.gravityMode()!=null)requested&=~(1<<i);
+       && weapon(p,i).getItem() instanceof DescentWeaponItem item && item.gravityMode()!=null
+       && !pulling(state.holds[i],weapon(p,i)))requested&=~(1<<i);
    // A physical stack already charging on a held bank owns that lifecycle.
    // A fallback click on another bank must not release or restart its charge.
    for(int i=0;i<banks;i++){
@@ -101,7 +120,16 @@ public final class DroneArsenal {
   for(int i=0;i<banks;i++){
     var selected=weapon(p,i);var hold=state.holds[i];boolean held=(heldMask&(1<<i))!=0,pressed=(requested&(1<<i))!=0;
    if(!pressed || selected.isEmpty())continue;
-   if(hold!=null){var h=hold;h.age++;withHand(p,h.stack,()->h.stack.getItem().usageTick(p.getWorld(),p,h.stack,Math.max(0,h.max-h.age)));if(h.age>=h.max)stop(p,state,i);continue;}
+   if(hold!=null){
+     hold.age++;
+     if(pulling(hold,selected)){
+       withHand(p,selected,()->com.terminaldetector.drmd.world.contraption.GravityBlockPull.tickBank(p,selected));
+     }else{
+       withHand(p,selected,()->selected.getItem().usageTick(p.getWorld(),p,selected,Math.max(0,hold.max-hold.age)));
+     }
+     if(hold.age>=hold.max)stop(p,state,i);
+     continue;
+   }
    if(p.getItemCooldownManager().isCoolingDown(selected.getItem()))continue;
    if((modules&taps&(1<<i))!=0 && selected.getItem() instanceof DescentWeaponItem item && item.gravityMode()!=null){
      withHand(p,selected,()->item.useHeldModule(p));

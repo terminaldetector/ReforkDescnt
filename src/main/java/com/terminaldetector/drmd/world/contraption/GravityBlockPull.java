@@ -74,16 +74,26 @@ public final class GravityBlockPull {
     public static void cancel(ServerPlayerEntity player) { PENDING.remove(player); }
 
     public static void tick(ServerPlayerEntity player, ItemStack stack) {
+        advance(player, stack, true);
+    }
+
+    // The arsenal validates the held mask and exact socket stack before each call.
+    public static void tickBank(ServerPlayerEntity player, ItemStack stack) {
+        advance(player, stack, false);
+    }
+
+    private static void advance(ServerPlayerEntity player, ItemStack stack, boolean vanillaUse) {
         var pull = PENDING.get(player);
         if (pull == null) return; // Keep use active until release. Holding must never auto-throw.
         var world = player.getServerWorld();
         var data = DescentPlayerData.get(player);
         int elapsed = world.getServer().getTicks() - pull.start;
-        if (elapsed < 0 || elapsed > HOLD_TICKS + 1 || !player.isAlive() || player.isRemoved()
+        if (elapsed < 0 || elapsed > HOLD_TICKS + 100 || !player.isAlive() || player.isRemoved()
                 || player.getMainHandStack() != stack || !pull.world.equals(world.getRegistryKey())
                 || data.portalEpoch() != pull.epoch || GravyPhysics.isHolding(player)
                 || !(data.getGravyEnergy() >= pull.cost) || !pull.pos.equals(trace(player, pull.mode))
                 || WorldAccess.of(world).readIfLoaded(pull.pos).orElse(null) != pull.state) {
+            DescentMod.LOGGER.debug("Gravity pull lost focus at {} after {} ticks", pull.pos, elapsed);
             cancel(player);
             player.stopUsingItem();
             return;
@@ -95,11 +105,13 @@ public final class GravityBlockPull {
             }
             return;
         }
+        // An equipped drone bank drives usageTick with its own stack and clears
+        // vanilla's active hand. Recheck both the bank identity and the live stack.
         cancel(player);
         if (!permitted(player, pull.pos, pull.state, pull.mode)
                 || !PlayerBlockBreakEvents.BEFORE.invoker().beforeBlockBreak(world, player, pull.pos, pull.state, null)
                 || player.getWorld() != world || !permitted(player, pull.pos, pull.state, pull.mode)
-                || !player.isUsingItem() || player.getMainHandStack() != stack || !(data.getGravyEnergy() >= pull.cost)) {
+                || (vanillaUse && !player.isUsingItem()) || player.getMainHandStack() != stack || !(data.getGravyEnergy() >= pull.cost)) {
             player.sendMessage(Text.translatable("message.drmd.gravity_pull.denied"), true);
             return;
         }
