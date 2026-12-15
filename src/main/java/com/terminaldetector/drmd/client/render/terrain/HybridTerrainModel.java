@@ -64,6 +64,7 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
     }
 
     public static void register() {
+        SeamUpdates.register();
         CutInspection.register();
         DirectCellRenderer.register();
         ForgeModels.onBake(event -> {

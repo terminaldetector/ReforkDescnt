@@ -28,6 +28,7 @@
     "NativeCubeFeatureOwner",
     "OrbitalRuinDecorationMixin",
     "NativeCubicScheduleBudgetMixin",
+    "NativeCubeScratchHeightMixin",
     "NativeCubeSendMixin",
     "NativeCubeOrderMixin",
     "CubicDhVerticalAdjacencyMixin",
@@ -84,6 +85,8 @@
     "BlastDebrisMixin",
     "ContainerSuppliesMixin",
     "LivingBodyContactMixin",
+    "CubicUnloadMixin",
+    "CubicUnloadWriteMixin",
     "VanillaChunkUnloadBudgetMixin"
   ],
   "client": [
@@ -95,6 +98,7 @@
     "client.LocalGravityOverlayMixin",
     "client.ClientPlayerEntityMixin",
     "client.ClientWorldMixin",
+    "client.HyRenderSeamMixin",
     "client.NativeCubicClientLightStatusMixin",
     "client.CreateWorldScreenMixin",
     "client.GameMenuScreenMixin",

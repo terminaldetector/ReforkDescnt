@@ -1,5 +1,8 @@
 package com.terminaldetector.drmd.mixin;
 
+import com.terminaldetector.drmd.forge.loader.PlatformLoader;
+import com.terminaldetector.drmd.world.compat.CubicReadyNeighbours;
+import com.terminaldetector.drmd.world.compat.CubicSendWindow;
 import com.terminaldetector.drmd.world.compat.CubicScheduleBudget;
 import com.terminaldetector.drmd.world.compat.CubicScheduleBudgetAccess;
 import com.terminaldetector.drmd.world.compat.CubicSaveAccess;
@@ -28,13 +31,36 @@ public abstract class NativeCubicScheduleBudgetMixin implements CubicScheduleBud
 
 
     @Unique private final CubicScheduleBudget drmd$generationBudget=new CubicScheduleBudget();
+    @Unique private CubicReadyNeighbours drmd$ready;
+    @Unique private boolean drmd$readyChecked;
+
     @Inject(method="schedule(JJ)V",at=@At("HEAD"),remap=false)
-    private void drmd$beginGenerationPass(long tick,long allowanceNanos,CallbackInfo ci){drmd$generationBudget.begin(System.nanoTime(),allowanceNanos);}
+    private void drmd$beginGenerationPass(long tick,long allowanceNanos,CallbackInfo ci){
+        drmd$generationBudget.begin(System.nanoTime(), allowanceNanos);
+        if (!drmd$readyChecked) {
+            var bcc = PlatformLoader.getInstance().getModContainer("bettercubicchunks").orElse(null);
+            if (bcc != null && CubicSendWindow.BCC_VERSION.equals(bcc.version())) drmd$ready = new CubicReadyNeighbours();
+            drmd$readyChecked = true;
+        }
+        if (drmd$ready != null) drmd$ready.begin();
+    }
     @Inject(method="schedule(JJ)V",at=@At("RETURN"),remap=false)
-    private void drmd$endGenerationPass(long tick,long allowanceNanos,CallbackInfo ci){drmd$generationBudget.end(System.nanoTime());}
+    private void drmd$endGenerationPass(long tick,long allowanceNanos,CallbackInfo ci){
+        if (drmd$ready != null) drmd$ready.end();
+        drmd$generationBudget.end(System.nanoTime());
+    }
     @Inject(method="advance(JLdev/fallingcloud/bettercubicchunks/core/CubeStatus;I)Z",at=@At("HEAD"),cancellable=true,remap=false)
     private void drmd$boundRecursiveGeneration(long cube,@Coerce Object desiredStatus,int depth,CallbackInfoReturnable<Boolean> ci){
-        if(!drmd$generationBudget.admit(System.nanoTime()))ci.setReturnValue(false);
+        if (!drmd$generationBudget.admit(System.nanoTime())) ci.setReturnValue(false);
+        else if (drmd$ready != null && drmd$ready.ready(cube, desiredStatus, depth)) ci.setReturnValue(true);
+    }
+
+    // BCC 0.1.1: fifth return is the status.isOrAfter(target) success path.
+    // Exclude out-of-world, unavailable, newly advanced and failed requests.
+    @Inject(method="advance(JLdev/fallingcloud/bettercubicchunks/core/CubeStatus;I)Z",
+            at=@At(value="RETURN", ordinal=4), require=0, remap=false)
+    private void drmd$rememberReady(long cube, @Coerce Object desiredStatus, int depth, CallbackInfoReturnable<Boolean> ci) {
+        if (drmd$ready != null && ci.getReturnValueZ()) drmd$ready.remember(cube, desiredStatus, depth);
     }
     @Override public CubicScheduleBudget.Snapshot drmd$generationBudgetSnapshot(){return drmd$generationBudget.snapshot();}
 }

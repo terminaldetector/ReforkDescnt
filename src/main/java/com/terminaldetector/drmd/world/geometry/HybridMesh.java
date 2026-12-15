@@ -106,7 +106,7 @@ public final class HybridMesh {
     private final boolean smoothLighting;
     private Point[] vertices;
     private Point[] cornerOffsets, reliefOffsets;
-    private Point[] cornerNormals, junctionNormals;
+    private Point[] cornerNormals, junctionNormals, sculptNormals;
     private int ridgeCorners, tunnelCorners, convexTips, concaveTips;
     private Hollow[] hollows;
     private Vertex[] sphere;
@@ -378,6 +378,10 @@ public final class HybridMesh {
      * Keep flat bark and engineered trim on the triangle normal, smooth cut walls toward
      * empty cells. Visibility flags are intentionally absent: they differ by material. */
     private Point detailNormal(int x, int y, int z) {
+        if (sculptNormals!=null) {
+            Point normal=sculptNormals[index(x,y,z)];
+            if (normal!=null) return normal;
+        }
         boolean damaged = false;
         int gx = 0, gy = 0, gz = 0;
         for (int dy=0; dy<2; dy++) for (int dz=0; dz<2; dz++) for (int dx=0; dx<2; dx++) {
@@ -580,14 +584,52 @@ public final class HybridMesh {
         return !block.sculptable() || !MicroGrid.get(block.mask,x&3,y&3,z&3);
     }
 
-    /** Only the eight incident cells round a cold cut, on both sides of every seam. */
+    // The 1,3,3,1 binomial kernel straddles the same world quarter cells
+    // for all eight possible owners of a vertex. Its first moment gives an
+    // outward gradient, and the half-density contour rounds a stair into a
+    // slope. It needs only the existing one-block halo, even at XYZ corners.
+    private Point sculptOffset(int x,int y,int z, Point localNormal, double response) {
+        int density=0, nx=0, ny=0, nz=0;
+        for (int dy=-2;dy<=1;dy++) for (int dz=-2;dz<=1;dz++) {
+            int qy=y+dy,qz=z+dz;
+            int row=(dy==-1 || dy==0 ? 3 : 1)*(dz==-1 || dz==0 ? 3 : 1);
+            for (int dx=-2;dx<=1;dx++) {
+                int qx=x+dx;
+                Block block=neighbours.at(qx>>2,qy>>2,qz>>2);
+                if (!MicroGrid.get(block.mask,qx&3,qy&3,qz&3)) continue;
+                int w=row*(dx==-1 || dx==0 ? 3 : 1);
+                density+=w;
+                nx-=w*(2*dx+1);
+                ny-=w*(2*dy+1);
+                nz-=w*(2*dz+1);
+            }
+        }
+        // A thin web or two disconnected tips can cancel the gradient.
+        // Do not bridge separate pieces or rotate their normals backwards.
+        if (nx*localNormal.x+ny*localNormal.y+nz*localNormal.z<=0) return ZERO;
+        double length=Math.sqrt(nx*nx+ny*ny+nz*nz);
+        Point normal=new Point(nx/length,ny/length,nz/length);
+        if (sculptNormals==null) sculptNormals=new Point[125];
+        sculptNormals[index(x,y,z)]=normal;
+        // The sum of all weights is 8^3. On a 45-degree stair the first
+        // moment underestimates distance to its bisector, so relax toward
+        // that plane. Cap each axis below one movement-raster pitch: even
+        // two opposing corners leave the two middle voxels of a bore open.
+        double axis=Math.max(Math.abs(nx),Math.max(Math.abs(ny),Math.abs(nz)));
+        double limit=Math.min(.34*response,.24*length/axis);
+        double distance=Math.clamp(1.375*response*(density-256)/length,-limit,limit);
+        return distance==0 ? ZERO : normal.times(distance*MicroGrid.CELL_SIZE);
+    }
+
+    /** Only a missing incident cell may move a site on a sculptable surface. */
     private Point cavityOffset(int x,int y,int z) {
-        int solid=0;boolean damaged=false;
+        int solid=0;boolean damaged=false,sculpt=true;
         double smoothing = 0;
         for(int dy=0;dy<2;dy++)for(int dz=0;dz<2;dz++)for(int dx=0;dx<2;dx++) {
             int qx=x+dx-1,qy=y+dy-1,qz=z+dz-1;
             var block=neighbours.at(Math.floorDiv(qx,4),Math.floorDiv(qy,4),Math.floorDiv(qz,4));
             if(block.rigid||block.anchor&&block.mask==MicroGrid.FULL||!block.bores.isEmpty()||block.logAxis!=LogAxis.NONE)return ZERO;
+            sculpt &= block.sculptable() || block.mask==0 && !block.fluid && !block.anchor;
             damaged |= cutAt(block,qx,qy,qz);
             int index = (dy*2+dz)*2+dx;
             if (MicroGrid.get(block.mask, qx&3, qy&3, qz&3)) {
@@ -597,7 +639,9 @@ public final class HybridMesh {
         }
         if(!damaged || solid == 0)return ZERO;
         Corner corner = CORNERS[solid];
-        if (corner.divisor == 0 || (corner.x | corner.y | corner.z) == 0) return ZERO;
+        if (corner.divisor == 0) return ZERO;
+        if (sculpt) return sculptOffset(x,y,z,corner.normal,smoothing/Integer.bitCount(solid));
+        if ((corner.x | corner.y | corner.z) == 0) return ZERO;
         double scale=.1875 * MicroGrid.CELL_SIZE * smoothing / corner.divisor;
         return new Point(corner.x*scale,corner.y*scale,corner.z*scale);
     }
@@ -854,9 +898,10 @@ public final class HybridMesh {
         if (self.rigid) return RIGID_VERTICES[key];
         if (sphere!=null) {
             if (self.mask==MicroGrid.FULL) return sphere[key];
+            Point position=vertex(x,y,z);
             Point cutNormal=detailNormal(x,y,z);
             if (cutNormal==null) return sphere[key];
-            return new Vertex(vertex(x,y,z),LATTICE[key],cutNormal);
+            return new Vertex(position,LATTICE[key],cutNormal);
         }
         Point tex=LATTICE[key];
         // End grain and exposed cuts share positions with bark but have
