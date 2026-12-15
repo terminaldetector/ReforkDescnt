@@ -244,22 +244,28 @@ public final class TripodModel extends EntityModel<TripodEntity> {
             switch(type){
                 case 0 -> {
                     var foil=kit.getChild("foil"+side);
+                    foil.visible=wear<1;
                     foil.roll=-side*(.26f+.21f*limbDistance+.73f*wear);
                     foil.pitch=.18f+.26f*charge-.63f*wear;
                 }
                 case 1 -> {
                     var plate=kit.getChild("shield"+side);
+                    plate.visible=wear<1;
                     plate.roll=-side*(.28f+.15f*charge+.36f*wear);
                     plate.pitch=.18f+wear*.53f;
                 }
                 case 2 -> {
                     var bank=kit.getChild("capacitor"+side);
+                    bank.visible=wear<1;
                     bank.pivotY=-4-charge*3+wear*4;
                     bank.roll=side*(.11f*charge+.48f*wear);
                 }
                 case 3 -> {
+                    kit.getChild("mantle"+side).visible=wear<1;
                     for(int row=0;row<3;row++){
                         var vane=kit.getChild("gill"+side+"_"+row);
+                        vane.visible=wear<1;
+                        kit.getChild("arc"+side+"_"+row).visible=wear<1;
                         vane.pitch=.21f+charge*(.42f+.15f*row)-wear*.57f;
                         kit.getChild("arc"+side+"_"+row).pitch=-.36f-.14f*row-.15f*charge+wear*.4f;
                     }

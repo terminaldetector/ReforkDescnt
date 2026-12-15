@@ -137,10 +137,19 @@ public final class DynamicBodyAttachment {
             if (!input.jump || !grounded) {
                 if(bearing!=null)platform=bearing.body;
             } else if (bearing != null) {
-                // World velocity already contains the carrier point speed. The foot supplies only
-                // the jump impulse, with its opposite acting at that same point on the live deck.
+                // The previous tick's world speed may still belong to a different deck.
+                // Resolve the closing normal at the toe before push-off. The walking
+                // actor has unit mass and prescribed spin, the platform can recoil.
+                var deck = bearing.body.proxy(0);
+                Vec3 offset = bearing.point.minus(deck.position());
+                Vec3 toe = velocity.plus(spin.cross(bearing.point.minus(feet)));
+                double closing = deck.velocityAtPoint(offset).minus(toe).dot(bearing.normal);
                 Vec3 impulse = PassengerFrame.up(frame).scaled(JUMP_SPEED);
-                bearing.body.react(impulse.scaled(-1), bearing.point.minus(bearing.body.position(0)));
+                if (closing > 0) {
+                    double effective = 1 + deck.pointImpulseDenominator(offset, bearing.normal);
+                    impulse = impulse.plus(bearing.normal.scaled(closing / effective));
+                }
+                bearing.body.react(impulse.scaled(-1), offset);
                 velocity = velocity.plus(impulse);
             }
             if(input.jump)grounded=false;
@@ -290,25 +299,37 @@ public final class DynamicBodyAttachment {
         return new State(feet,velocity,support!=null,support==null?-1:support.body.id,frame,gravityOwner);
     }
 
-    private record Bearing(BodyMotion body, Vec3 point, double distance, double alignment) {}
+    private record Bearing(BodyMotion body, Vec3 point, double distance, Vec3 normal) {}
 
-    record Landing(BodyMotion body,double fraction) {}
+    record Landing(BodyMotion body,double fraction,Vec3 feet) {}
     /** First contact before the walking motor owns a vanilla upright actor. */
     static Landing landing(List<BodyMotion> bodies, Vec3 from, Vec3 feet, double width, double height) {
         Vec3 delta=feet.minus(from);
         if(delta.lengthSquared()<64) {
-            var actor=box(from,width,height);
             BodyMotion selected=null;
             BodyCollisionQuery.Sweep best=null;
+            Vec3 at=null;
             for(var body:bodies) {
-                var hit=body.query(0).sweep(actor,delta,body.position(1).minus(body.position(0))).orElse(null);
+                // Cast a relative chord in the deck's final pose. A rising lift keeps
+                // moving after impact. Preserve the actor's tangential world travel.
+                var start=body.point(body.localOffset(from,0),1);
+                var relative=feet.minus(start);
+                var query=body.query(1);
+                var hit=query.sweep(box(start,width,height),relative,ZERO,true).orElse(null);
                 if(hit==null||hit.normal().y()<=.6)continue;
                 if(best==null||firstImpact(body,hit,selected,best,from,delta,UP,0,1,-1,true)) {
+                    double closing=-relative.dot(hit.normal());
+                    if(closing<0)continue;
+                    var end=feet.plus(hit.normal().scaled(closing*(1-hit.fraction())));
+                    // A sliding platform may have passed entirely out from under the foot.
+                    if(query.contacts(box(end,width,height),SKIN).stream()
+                            .noneMatch(c->c.normal().y()>.6 && c.penetration()<.15))continue;
                     best=hit;
                     selected=body;
+                    at=end;
                 }
             }
-            if(best!=null)return new Landing(selected,best.fraction());
+            if(best!=null)return new Landing(selected,best.fraction(),at);
         }
         // A stationary passenger can have skin contact without closing motion.
         var actor=box(feet,width,height);
@@ -318,11 +339,38 @@ public final class DynamicBodyAttachment {
             for(var c:query.contacts(actor,SKIN)) {
                 if(c.normal().y()<=.6||c.penetration()>=.15)continue;
                 double distance=query.closestPoint(c.localShape(),feet).minus(feet).lengthSquared();
-                if(best==null||nearer(distance,c.normal().y(),body.id,best.distance,best.alignment,best.body.id,-1))
-                    best=new Bearing(body,c.point(),distance,c.normal().y());
+                if(best==null||nearer(distance,c.normal().y(),body.id,best.distance,best.normal.y(),best.body.id,-1))
+                    best=new Bearing(body,c.point(),distance,c.normal());
             }
         }
-        return best==null?null:new Landing(best.body,1);
+        return best==null?null:new Landing(best.body,1,feet);
+    }
+
+    /** Resolve the first deck impulse against the actual position allowed by the world.
+     * Field ownership and physical support can belong to different members of a joint. */
+    static State board(List<BodyMotion> bodies,Vec3 from,Vec3 feet,Vec3 velocity,
+                       double width,double height,WorldMove world) {
+        var landing=landing(bodies,from,feet,width,height);
+        if(landing==null)return null;
+        var deck=landing.body;
+        var candidate=List.of(deck);
+        var at=landing.feet;
+        var contact=bearing(candidate,1,at,Quat.IDENTITY,velocity,ZERO,width,height,-1,UP,at);
+        if(contact==null)return null;
+        if(!at.equals(feet)) {
+            var actual=feet.plus(world.move(feet,at.minus(feet)));
+            if(!actual.equals(at)) {
+                at=actual;
+                contact=bearing(candidate,1,at,Quat.IDENTITY,velocity,ZERO,width,height,-1,UP,at);
+                if(contact==null)return null;
+            }
+        }
+        var centre=at.plus(UP.scaled(height/2));
+        var actor=new D6PhysicsBody().withMass(1).withInertia(D6Mat3.diagonal(1e12,1e12,1e12))
+            .withPosition(centre).withLinearVelocity(velocity);
+        contact(actor,deck,1,contact.point,contact.normal,ZERO,UP,false);
+        var field=gravityAt(bodies,centre,1,-1,deck.id);
+        return new State(at,actor.linearVelocity(),true,deck.id,Quat.IDENTITY,field==null?-1:field.id);
     }
 
     /** Only simultaneous walkable impacts compete for the landing load.
@@ -356,7 +404,7 @@ public final class DynamicBodyAttachment {
             var relative = velocity.plus(spin.cross(point.minus(feet))).minus(body.surfaceVelocity(point, 1));
             double restoringSpeed = -gravity.dot(hit.normal()) * seconds;
             if (Math.abs(relative.dot(hit.normal())) > restoringSpeed + 1e-8) continue;
-            var next = new Bearing(body, point, point.minus(feet).lengthSquared(), hit.normal().dot(up));
+            var next = new Bearing(body, point, point.minus(feet).lengthSquared(), hit.normal());
             if (body.id == previous) primary = next;
             else if (adjacent == null || next.distance < adjacent.distance - 1e-8
                     || Math.abs(next.distance-adjacent.distance)<=1e-8 && body.id<adjacent.body.id) adjacent = next;
@@ -379,8 +427,8 @@ public final class DynamicBodyAttachment {
                 if (relative.dot(contact.normal()) >= .1) continue;
                 double distance = query.closestPoint(contact.localShape(), reference).minus(reference).lengthSquared();
                 // Prefer the actual nearest bearing surface, then its alignment and previous owner.
-                if (best == null || nearer(distance,alignment,body.id,best.distance,best.alignment,best.body.id,previous)) {
-                    best = new Bearing(body, contact.point(), distance, alignment);
+                if (best == null || nearer(distance,alignment,body.id,best.distance,best.normal.dot(up),best.body.id,previous)) {
+                    best = new Bearing(body, contact.point(), distance, contact.normal());
                 }
             }
         }

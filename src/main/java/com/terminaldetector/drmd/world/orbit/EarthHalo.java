@@ -6,6 +6,7 @@ import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.text.Text;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.state.property.Properties;
 
 /**
@@ -14,26 +15,31 @@ import net.minecraft.state.property.Properties;
  * Sampling neither enumerates the belt nor consults other cubes.
  */
 public final class EarthHalo {
-    public static final int WIDTH = 1000, SECTORS = 6;
+    public static final int WIDTH = 1000, SECTORS = 4;
     private static final int HALF = WIDTH / 2;
-    private static final double STEP = Math.PI / 3;
-    private static final double S = Math.sqrt(3) / 2;
-    private static final double[] X = {1, .5, -.5, -1, -.5, .5};
-    private static final double[] Z = {0, S, S, 0, -S, -S};
+    private static final double STEP = Math.PI * 2 / SECTORS;
+    private static final int[] X = {1,0,-1,0};
+    private static final int[] Z = {0,1,0,-1};
     private static final double MAIN_COS = Math.cos(halfArc(0)), LINK_COS = Math.cos(halfArc(1));
 
     private EarthHalo() {}
     public static int radius(PlanetScale scale) { return scale.earthRadius() + 4096; }
     public static int deckY(PlanetScale scale) { return scale.earthCenterY(); }
-    public static double halfArc(int sector) { return Math.toRadians((sector & 1) == 0 ? 25 : 16); }
+    public static double halfArc(int sector) { return Math.toRadians(sector == 0 ? 42 : 38); }
     public static int sector(double angle) { return Math.floorMod((int)Math.floor(angle / STEP + .5), SECTORS); }
-    public static int centerX(PlanetScale scale, int sector) { return (int)Math.round(radius(scale) * X[sector]); }
-    public static int centerZ(PlanetScale scale, int sector) { return (int)Math.round(radius(scale) * Z[sector]); }
+    public static int centerX(PlanetScale scale, int sector) { return radius(scale) * X[sector]; }
+    public static int centerZ(PlanetScale scale, int sector) { return radius(scale) * Z[sector]; }
+
+    /** Clear approach on the axial apron, including after a ruined tower breaks apart. */
+    public static BlockPos approach(PlanetScale scale, int sector) {
+        return new BlockPos(centerX(scale,sector),deckY(scale)+12,centerZ(scale,sector)+184);
+    }
 
     /** Equivalent to sector(atan2(z,x)) without trigonometry on each block. */
     private static int wedge(int x, int z) {
-        if (3L*z*z < (long)x*x) return x >= 0 ? 0 : 3;
-        return z > 0 ? (x > 0 ? 1 : 2) : (x < 0 ? 4 : 5);
+        if (x>z && x>=-z) return 0;
+        if (z>=x && z>-x) return 1;
+        return x<z && x<=-z ? 2 : 3;
     }
 
     private static boolean annulus(PlanetScale scale, int x, int z, int margin) {
@@ -48,13 +54,15 @@ public final class EarthHalo {
         return h >= -96 && h <= 272 && annulus(scale,x,z,16);
     }
 
-    /** Reserve one extra lattice step on each side. Tall volumes only at the six hubs. */
+    /** Reserve one extra lattice step on each side. Tall volumes only at the four hubs. */
     public static boolean reserve(PlanetScale scale, int x, int y, int z) {
         int h = y - deckY(scale);
         if (h < -88 || h > 264 || !annulus(scale,x,z,8)) return false;
         if (h >= -20 && h <= 24) return true;
         int s = wedge(x,z);
-        int dx = Math.abs(x-centerX(scale,s)), dz = Math.abs(z-centerZ(scale,s));
+        int rx=x-centerX(scale,s), rz=z-centerZ(scale,s);
+        if (HaloWorks.reserve(s,rx,h,rz)) return true;
+        int dx=Math.abs(rx), dz=Math.abs(rz);
         if (s == 0) {
             if (citadelEnvelope(dx,h,dz)) return true;
         } else if (h <= 200 && h >= -48 && dx <= 132 && dz <= 132) return true;
@@ -81,7 +89,7 @@ public final class EarthHalo {
     }
 
     private static boolean arc(int s, int x, int z, double radius) {
-        return x*X[s] + z*Z[s] >= radius * ((s & 1) == 0 ? MAIN_COS : LINK_COS);
+        return x*X[s] + z*Z[s] >= radius * (s == 0 ? MAIN_COS : LINK_COS);
     }
 
     private static int mix(int x, int z, int salt) {
@@ -97,7 +105,7 @@ public final class EarthHalo {
         // Broad cross-braces survive the torn-out bays of the three links.
         if ((along & 127) < 12 || (radial & 63) < 6) return true;
         int damage = mix(radial >> 6, along >> 7, s) & 15;
-        return damage >= ((s & 1) == 0 ? 2 : 10);
+        return damage >= (s == 0 ? 2 : 10);
     }
 
     public static boolean deck(PlanetScale scale, int x, int z) {
@@ -113,6 +121,10 @@ public final class EarthHalo {
         int h = y - deckY(scale), s = wedge(x,z);
         int dx = x-centerX(scale,s), dz = z-centerZ(scale,s);
         int distance = Math.max(Math.abs(dx),Math.abs(dz));
+        if (distance<192 && h>0) {
+            var part=HaloWorks.at(s,dx,h,dz);
+            if (part!=null) return furnish(part,dx,h,dz).getDefaultState();
+        }
         if (s==0 && distance>=CitadelPier.START && distance<=CitadelPier.END) {
             var pier=CitadelPier.sample(distance,h,Math.min(Math.abs(dx),Math.abs(dz)));
             if (pier!=CitadelPier.Part.OPEN) return HaloCitadel.pier(pier);
@@ -121,7 +133,7 @@ public final class EarthHalo {
             if (s == 0 && h >= -80 && h <= 255) {
                 var active = HaloCitadel.sample(dx,h,dz);
                 if (active != null) return active;
-            } else if (s != 0 && distance <= 124 && h > 0 && h <= 188) {
+            } else if (HaloWorks.ruined(s) && distance <= 124 && h > 0 && h <= 188) {
                 return ruins(dx,h,dz,s).getDefaultState();
             }
             if (s != 0 && h < -12 && h >= -40 && distance < 53) {
@@ -171,10 +183,13 @@ public final class EarthHalo {
             if (rim || r == 32 || r == 31) return Blocks.YELLOW_CONCRETE;
             if (spine) return r < 3 && (v & 15) >= 6 ? Blocks.SEA_LANTERN : Blocks.DARK_PRISMARINE;
             if (bay <= 4 || panel <= 3) return Blocks.IRON_BLOCK;
-            return ((u ^ v) & 32) == 0 ? Blocks.POLISHED_ANDESITE : Blocks.WAXED_CUT_COPPER;
+            return ((u ^ v) & 32) == 0 ? Blocks.WAXED_OXIDIZED_COPPER : Blocks.DARK_PRISMARINE;
         }
         if (h == -1 || h == -12) return Blocks.DEEPSLATE_TILES;
         if (rim || r == 36 || panel < 3 && bay < 4) return Blocks.POLISHED_BLACKSTONE_BRICKS;
+        // Exposed webs along the same torn cells traced by the orbital shader.
+        if (panel==5 || panel==0 || (v&127)==11 || (v&127)==0)
+            return h==-2 || h==-11 ? Blocks.WAXED_CUT_COPPER : Blocks.DARK_PRISMARINE;
         if (panel < 3 && Math.abs((bay & 15) + h) <= 2) return Blocks.IRON_BLOCK;
         if (h == -2 && bay < 2 && (u & 15) < 2) return Blocks.SEA_LANTERN;
         return Blocks.AIR;
@@ -184,23 +199,79 @@ public final class EarthHalo {
         return Math.max(Math.max(x,z), (x+z)*5/7);
     }
 
-    /** Five breached citadels with open decks, internal shafts, galleries and tilted fracture lines. */
+    /** The wings have separate inventories of fixtures, an open floor and a viewing wall.
+     * The lift opens at h=128 onto four continuous walkways to the rooms. */
+    private static Block furnish(HaloWorks.Part b,int x,int y,int z) {
+        int ax=Math.abs(x), az=Math.abs(z);
+        int u=Math.max(ax,az), v=Math.min(ax,az), h=y-HaloWorks.WALK;
+        int rim=Math.min(Math.min(x-b.x0(),b.x1()-x),Math.min(z-b.z0(),b.z1()-z));
+        switch(b.skin()) {
+            case LIGHT: return Blocks.SEA_LANTERN;
+            case ICE: return Blocks.CYAN_STAINED_GLASS;
+            case AMBER: return (x+z & 15)<4 ? Blocks.POLISHED_BLACKSTONE_BRICKS : Blocks.YELLOW_CONCRETE;
+            case TEAL: return Blocks.WAXED_OXIDIZED_COPPER;
+            case COPPER: return Blocks.WAXED_CUT_COPPER;
+            case RADIATOR:
+                if ((z-b.z0())%5==0 || y%13==0) return Blocks.DARK_PRISMARINE;
+                return ((x-b.x0())&3)<2 ? Blocks.POLISHED_BLACKSTONE_BRICKS : Blocks.AIR;
+            case WINDOW:
+                if (rim>0) return rim==2 && y%8==0 ? Blocks.SEA_LANTERN : Blocks.AIR;
+                return (x+z&7)==0 ? Blocks.DARK_PRISMARINE : Blocks.CYAN_STAINED_GLASS;
+            case FRAME: case PLATE:
+                if (rim>0 && y>b.h0() && y<b.h1()) return Blocks.AIR;
+                if (rim==0 && (y&15)==13) return Blocks.WAXED_CUT_COPPER;
+                return b.skin()==HaloWorks.Skin.FRAME ? Blocks.DEEPSLATE_TILES : Blocks.SMOOTH_QUARTZ;
+            case WALKWAY:
+                if (h==0) return v==5 ? Blocks.SEA_LANTERN : Blocks.POLISHED_ANDESITE;
+                if (v==7 || h==12) return u%9==0 ? Blocks.DEEPSLATE_TILES : Blocks.CYAN_STAINED_GLASS;
+                return Blocks.AIR;
+            default:
+                if (h==0 || y==b.h1())
+                    return v==5 || u==150 ? Blocks.SEA_LANTERN : Blocks.DEEPSLATE_TILES;
+                if (u==92 && v<6 && h<=10) return Blocks.AIR;
+                if (rim==0) {
+                    if (h<=2 || y>=b.h1()-3) return switch(b.skin()) {
+                        case GARDEN -> Blocks.WAXED_OXIDIZED_COPPER;
+                        case ARCHIVE -> Blocks.PURPUR_BLOCK;
+                        case POWER -> Blocks.BLUE_TERRACOTTA;
+                        default -> Blocks.WAXED_CUT_COPPER;
+                    };
+                    if (u%9==0 || v==28 && u%9<2 || u==156 && v%7==0) return Blocks.POLISHED_ANDESITE;
+                    return h%10==0 ? Blocks.SEA_LANTERN : Blocks.CYAN_STAINED_GLASS;
+                }
+                if (v==24 && (u&7)==0 && h<13) return h==12 ? Blocks.SEA_LANTERN : Blocks.IRON_BLOCK;
+                if (v>=11 && v<=20 && v%3==0 && u>=103 && u<=142 && (u&7)<6) {
+                    if (b.skin()==HaloWorks.Skin.ARCHIVE && h<=5) return Blocks.BOOKSHELF;
+                    if (b.skin()==HaloWorks.Skin.GARDEN && h<=2)
+                        return h==1 ? Blocks.MOSS_BLOCK : (u&1)==0 ? Blocks.MELON : Blocks.AIR;
+                    if (b.skin()==HaloWorks.Skin.POWER && h<=7)
+                        return h%3==0 ? Blocks.SEA_LANTERN : Blocks.WAXED_CUT_COPPER;
+                    if (b.skin()==HaloWorks.Skin.FABRICATION && h==1)
+                        return (u&1)==0 ? Blocks.CRAFTING_TABLE : Blocks.SMITHING_TABLE;
+                }
+                return Blocks.AIR;
+        }
+    }
+
+    /** Three breached stations with open decks, internal shafts and tilted fracture lines. */
     private static Block ruins(int x, int h, int z, int sector) {
         int a = Math.abs(x), b = Math.abs(z);
         int r = octagon(a,b), post = octagon(Math.abs(a-74),Math.abs(b-74));
         int floor = h & 15;
         if (post <= 18) {
-            int top = 188 - (mix(Integer.signum(x),Integer.signum(z),sector)&63) - ((x+z+sector)&7);
+            int top = HaloWorks.towerTop(sector,Integer.signum(x),Integer.signum(z)) - ((x+z+sector)&7);
             if (h > top || h > 62 && (mix(x>>3,z>>3,(h>>4)+sector)&7) == 0) return Blocks.AIR;
             if (post >= 16 || floor < 2 && post > 5)
                 return floor == 13 ? Blocks.SEA_LANTERN : floor < 2 ? Blocks.IRON_BLOCK : Blocks.DARK_PRISMARINE;
         }
         if (r > 53) {
-            if (Math.abs(a-b) < 7 && a <= 74 && (h == 32 || h == 64 || h == 96))
+            if (Math.abs(a-b) < 7 && a <= 74 && (h == 32 || h == 64 || h == 96)
+                    && h<=HaloWorks.towerTop(sector,Integer.signum(x),Integer.signum(z))
+                    && h<=HaloWorks.coreTop(sector,Integer.signum(x)*37,Integer.signum(z)*37))
                 return Blocks.IRON_BLOCK;
             return Blocks.AIR;
         }
-        int cut = 135 + (x*2-z)/8 - (mix(x>>3,z>>3,sector)&15);
+        int cut = HaloWorks.coreTop(sector,x,z) - (mix(x>>3,z>>3,sector)&15);
         if (h > cut || h > 22 && (mix(x>>3,z>>3,(h>>4)+sector)&15) < 3) return Blocks.AIR;
         if (floor < 2 && r >= 9) return Blocks.DEEPSLATE_TILES;
         if (r > 49) {
@@ -239,11 +310,12 @@ public final class EarthHalo {
             return 0;
         }
         for (int i=0; i<SECTORS; i++) {
-            String site = i == 0 ? "Действующая станция" : "Руины цитадели";
-            String kind = (i & 1) == 0 ? "основной" : "промежуточный";
-            String label = site + " · " + kind + " сектор " + (i+1) + " · подход XYZ "
-                    + centerX(scale,i) + " " + (deckY(scale)+12) + " " + (centerZ(scale,i)+184);
-            source.sendFeedback(() -> Text.literal(label), false);
+            BlockPos pos = approach(scale,i);
+            String kind = i == 0 ? "действующий" : "разрушенный";
+            var label = Text.translatable("hud.drmd.route.sector."+i).append(
+                    " · " + kind + " сектор " + (i+1) + " · подход XYZ "
+                    + pos.getX() + " " + pos.getY() + " " + pos.getZ());
+            source.sendFeedback(() -> label, false);
         }
         return SECTORS;
     }

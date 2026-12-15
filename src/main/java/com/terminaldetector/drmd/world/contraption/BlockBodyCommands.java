@@ -68,6 +68,7 @@ public final class BlockBodyCommands {
             }
             BlockBodyJointCommands.add(root);
             dispatcher.register(root);
+            dispatcher.register(com.terminaldetector.drmd.world.contraption.mech.MechCommands.root());
         });
     }
 

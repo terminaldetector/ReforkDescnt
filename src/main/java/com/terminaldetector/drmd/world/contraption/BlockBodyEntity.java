@@ -20,6 +20,7 @@ import com.terminaldetector.drmd.world.atmosphere.AtmosphereColumn;
 import com.terminaldetector.drmd.world.atmosphere.OrbitalHull;
 import com.terminaldetector.drmd.world.atmosphere.OrbitalReentryThermal;
 import com.terminaldetector.drmd.world.cubic.CubicBlockCodec;
+import com.terminaldetector.drmd.world.contraption.mechanism.BodyMountedWeapons;
 import com.terminaldetector.drmd.world.geometry.HybridMesh;
 import com.terminaldetector.drmd.world.geometry.HybridTerrain;
 import com.terminaldetector.drmd.world.geometry.NaturalGeometry;
@@ -142,6 +143,15 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     private long physicsTick = Long.MIN_VALUE;
     private boolean simulatedPhysics;
     private boolean materialTransfer;
+    // Server provenance only. Placing or assembling a single block cannot manufacture a trophy.
+    private boolean separatedModule;
+    private boolean loneModule(){
+        return cells.size()==1&&cells.getFirst().cut()==null&&BodyMountedWeapons.isWeapon(cells.getFirst().state());
+    }
+    public Optional<BlockPos> detachedModule(){
+        return separatedModule&&!materialTransfer&&!isRemoved()&&getWorld() instanceof ServerWorld&&loneModule()
+                ?Optional.of(cells.getFirst().pos()):Optional.empty();
+    }
     private int rubbleRest;
     // Evidence of a balanced load is local to a continuous sequence of ordinary ticks.
     // Never serialized or reused across joint solves, teleports or an unloaded volume.
@@ -641,6 +651,9 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     /** Atomic damage/construction batch: one mass rebase and one rebuild per dirty section.
      * Validation completes before any grid mutation; no rigid body per block is introduced. */
     public boolean setLocalBlocks(Map<BlockPos,BlockState> edits) {
+        return setLocalBlocks(edits,null);
+    }
+    private boolean setLocalBlocks(Map<BlockPos,BlockState> edits,Vec3d blastOrigin) {
         if(!(getWorld() instanceof ServerWorld world)||!world.getServer().isOnThread())throw new IllegalStateException("Local edits are server-thread owned");
         if(isRemoved()||materialTransfer||edits.size()>MAX_BLOCKS)return false;
         var changes=new ArrayList<LocalEdit>();int occupied=cells.size();
@@ -654,7 +667,35 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         changes.sort(EDIT_ORDER);
         if(!admissibleRebase(changes))return false;
         var prepared=prepareFracture(world,changes);if(prepared==null)return false;
+        if(blastOrigin!=null&&cells.size()>1){
+            prepared=separateBlastModules(world,prepared,changes,blastOrigin);
+            if(prepared==null)return false;
+        }
         return commitEdits(world, prepared);
+    }
+
+    /** Only directly broken cells belong here. Unsupported survivors already
+     * belong to the ordinary topology fragments, at their original local positions. */
+    private PreparedEdit separateBlastModules(ServerWorld world,PreparedEdit prepared,List<LocalEdit> broken,Vec3d origin){
+        int free=Math.min(8,MAX_NEW_FRAGMENTS_PER_EDIT-prepared.fragments().size());
+        if(free<=0)return prepared;
+        ArrayList<BlockBodyEntity> fragments=null;
+        for(var edit:broken){
+            if(!edit.state().isAir()||!BodyMountedWeapons.isWeapon(getLocalBlock(edit.pos()))||localCut(edit.pos())!=null)continue;
+            var fragment=movingFragment(world,new ArrayList<>(List.of(existingCell(edit.pos()))));
+            if(fragment==null)return null;
+            // The original point velocity already includes the parent's impulse.
+            // Give the loose game part a short outward nudge to clear its socket.
+            var outward=fragment.physicsCentre().subtract(physicsCentre());
+            if(outward.lengthSquared()<1e-8)outward=fragment.physicsCentre().subtract(origin);
+            var push=outward.normalize().multiply(2);
+            if(fragment.physicsVelocity().add(push).lengthSquared()<=MAX_LINEAR_SPEED*MAX_LINEAR_SPEED)
+                fragment.applyPhysicsImpulse(fragment.physicsCentre(),push.multiply(fragment.physicsMass()));
+            if(fragments==null)fragments=new ArrayList<>(prepared.fragments());
+            fragments.add(fragment);
+            if(--free==0)break;
+        }
+        return fragments==null?prepared:new PreparedEdit(prepared.edits(),fragments);
     }
 
     private boolean commitEdits(ServerWorld world, PreparedEdit prepared) {
@@ -669,6 +710,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
 
     private boolean publishEdits(ServerWorld world, PreparedEdit prepared) {
         var changes=prepared.edits();
+        boolean wasAssembly=cells.size()>1;
         var fragments=prepared.fragments();NbtCompound saved=fragments.isEmpty()?null:writeNbt(new NbtCompound());
         Vec3 savedPrevious=previousPhysicsPosition,savedTorque=pendingTorque;Quat savedTurn=previousRotation;long savedTick=physicsTick;
         try {
@@ -711,6 +753,9 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             if(saved!=null){readNbt(saved);previousPhysicsPosition=savedPrevious;previousRotation=savedTurn;pendingTorque=savedTorque;physicsTick=savedTick;publishPhysicsState();}
             throw failure;
         }
+        // A support break can also leave a single existing module on the retained side.
+        separatedModule=wasAssembly&&loneModule()&&changes.stream().noneMatch(e->e.pos().equals(cells.getFirst().pos()));
+        if(separatedModule)setPhysicsGravity(true);
         mountedWeapons.materialChanged(this,fragments,changes.stream().map(LocalEdit::pos).toList());
         controlCore.materialChanged(this,changes.stream().map(LocalEdit::pos).toList());
         onLocalMaterialChanged(List.copyOf(fragments));return true;
@@ -844,7 +889,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             double damage = retainedDamage(cell.pos(), cell.cut());
             if (damage > 0) fragment.materialDamage.put(cell.pos(), damage);
         }
-        fragment.gravity=gravity; // Artificial gravity stays with the parent until ControlCore ownership exists.
+        fragment.separatedModule=fragment.loneModule();
+        fragment.gravity=gravity||fragment.separatedModule;
         fragment.orbitalConstruction = orbitalConstruction;
         if (orbitalConstruction) fragment.orbitalParent = new OrbitalParent(orbitalConstructionId(), getUuid(), shapeRevision);
         fragment.orbitalThermal = new OrbitalReentryThermal.State(orbitalThermal.heat(), 0);
@@ -853,6 +899,29 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         fragment.resetShapeBaseline();fragment.dataTracker.set(POSE,fragment.pose());
         fragment.setBoundingBox(new Box(fragment.getPos(),fragment.getPos()).expand(fragment.radius));
         return fragment;
+    }
+    /** A mob part has no parent grid. Publish the material once, as an ordinary D6 body. */
+    public static boolean releaseMobModule(ServerWorld world,BlockState state,Vec3d at,Vec3d velocity){
+        if(!world.getServer().isOnThread()||!BodyMountedWeapons.isWeapon(state)
+                ||!Double.isFinite(at.lengthSquared())||!Double.isFinite(velocity.lengthSquared())
+                ||velocity.lengthSquared()>MAX_LINEAR_SPEED*MAX_LINEAR_SPEED)return false;
+        var occupied=new Box(at,at).expand(.5);
+        var entity=new BlockBodyEntity(ModEntities.BLOCK_BODY,world);
+        if(!entity.collisionRegionAvailable(occupied)
+                ||world.getBlockCollisions(entity,occupied.contract(1e-6)).iterator().hasNext())return false;
+        entity.gravity=true;
+        entity.separatedModule=true;
+        entity.body.withLinearVelocity(pure(velocity));
+        entity.initializeLocal(List.of(new Cell(BlockPos.ORIGIN,state)),at.add(-.5,-.5,-.5));
+        entity.materialTransfer=true;
+        boolean accepted=false;
+        try{
+            accepted=world.spawnEntity(entity)&&!entity.isRemoved();
+            return accepted;
+        }finally{
+            entity.materialTransfer=false;
+            if(!accepted){BodySpatialIndex.untrack(entity);entity.discard();}
+        }
     }
     private void resetShapeBaseline() {
         baseRevision=shapeRevision;shapePatches=new NbtList();
@@ -1030,6 +1099,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     }
 
     @Override protected void readCustomDataFromNbt(NbtCompound n) {
+        controlCore.attachMech(com.terminaldetector.drmd.world.contraption.mech.MechPilot.read(n.getCompound("mechPilot")));
         var shape = n.getCompound("shape");
         gravitySupport=null;
         loadShape(shape); readPose(n.getCompound("body"));
@@ -1052,6 +1122,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         }
         orbitalImpactActor = orbitalConstruction && n.containsUuid("orbitalImpactActor") ? n.getUuid("orbitalImpactActor") : null;
         mountedWeapons.read(this,n.getCompound("mountedWeapons"));
+        separatedModule=n.getBoolean("separatedModule")&&loneModule();
         materialDamage.clear();var damage=n.getList("materialDamage",net.minecraft.nbt.NbtElement.COMPOUND_TYPE);
         for(int i=0;i<Math.min(damage.size(),MAX_BLOCKS);i++) {
             var entry=damage.getCompound(i);var pos=BodyShapeCodec.unpack(entry.getInt("pos"));double amount=entry.getDouble("damage");
@@ -1062,8 +1133,10 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         resetShapeBaseline(); dataTracker.set(POSE, pose());BodySpatialIndex.update(this);
     }
     @Override protected void writeCustomDataToNbt(NbtCompound n) {
+        if (controlCore.mech()!=null) n.put("mechPilot",controlCore.mech().write());
         n.putInt("materialMassVersion", RigidMaterial.MASS_VERSION);
         n.put("shape", shapeTag()); n.put("body", pose());n.put("mountedWeapons",mountedWeapons.write(this));
+        if(separatedModule&&loneModule())n.putBoolean("separatedModule",true);
         if (orbitalThermal.heat() > 0 || orbitalThermal.wear() > 0) {
             var thermal = new NbtCompound();
             thermal.putDouble("heat", orbitalThermal.heat());
@@ -1145,7 +1218,12 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
             .withLinearVelocity(pure(originVelocity).plus(pure(angularVelocity).cross(offset))).withAngularVelocity(pure(angularVelocity));
         entity.positionFromPhysics();entity.previousPhysicsPosition=entity.body.position();entity.previousRotation=entity.body.rotation();
         entity.dataTracker.set(POSE,entity.pose());entity.setBoundingBox(new Box(entity.getPos(),entity.getPos()).expand(entity.radius));
-        if(!world.spawnEntity(entity))throw new IllegalStateException("Could not spawn body");return entity;
+        if(!world.spawnEntity(entity)) {
+            BodySpatialIndex.untrack(entity);
+            entity.discard();
+            throw new IllegalStateException("Could not spawn body");
+        }
+        return entity;
     }
     /** Initialize an existing registered hull subtype without spawning a second entity or writing world blocks. */
     protected final void initializeLocal(List<Cell> blueprint,Vec3d gridOrigin) {
@@ -1353,6 +1431,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         if(com.terminaldetector.drmd.world.contraption.boarding.BoardingRestore.waiting(this)) {
             physicsTick=Long.MIN_VALUE;body.clearAccumulators();controlCore.discardFrame();pendingTorque=new Vec3(0,0,0);publishPhysicsState();return;
         }
+        controlCore.prepareMech(this);
         // Sky retains its existing subclass drive phase. Generic control queues forces only;
         // they are accumulated below AFTER the ordinary/joint rollback snapshot.
         if(controlCore.bound()&&!(this instanceof com.terminaldetector.drmd.world.mega.SkyUfoEntity))
@@ -1862,7 +1941,8 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         hit.ifPresent(h->damageLocalMaterial(Map.of(h.localBlock(),(double)damage)));
     }
     @Override public void weaponBlast(Vec3d origin,float damage,double radius) {
-        if(!(getWorld() instanceof ServerWorld)||!Float.isFinite(damage)||damage<=0||!Double.isFinite(radius)||radius<=0
+        if(!(getWorld() instanceof ServerWorld world)||!world.getServer().isOnThread()||isRemoved()||materialTransfer
+            ||!Float.isFinite(damage)||damage<=0||!Double.isFinite(radius)||radius<=0
             ||!Double.isFinite(origin.lengthSquared()))return;
         Vec3d local=worldToLocal(origin);Vec3 a=new Vec3(local.x-radius,local.y-radius,local.z-radius),b=new Vec3(local.x+radius,local.y+radius,local.z+radius);
         var loads=new HashMap<BlockPos,Double>();Vec3d closest=null;double nearest=radius;
@@ -1877,10 +1957,13 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         Vec3d direction=closest.subtract(origin);if(direction.lengthSquared()<1e-8)direction=physicsCentre().subtract(origin);
         if(direction.lengthSquared()<1e-8)direction=new Vec3d(0,1,0);
         applyPhysicsImpulse(closest,direction.normalize().multiply(Math.min(80,damage*(1-nearest/radius)*.15)));
-        damageLocalMaterial(loads);
+        damageLocalMaterial(loads,origin);
     }
     /** One blast performs one atomic topology/mass/collider edit; no item entity per lost cell. */
     private boolean damageLocalMaterial(Map<BlockPos,Double> loads) {
+        return damageLocalMaterial(loads,null);
+    }
+    private boolean damageLocalMaterial(Map<BlockPos,Double> loads,Vec3d blastOrigin) {
         var next=new HashMap<BlockPos,Double>();var edits=new HashMap<BlockPos,BlockState>();
         for(var load:loads.entrySet()) {
             var pos=load.getKey();if(getLocalBlock(pos).isAir()||!Double.isFinite(load.getValue())||load.getValue()<=0)continue;
@@ -1891,7 +1974,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         if(edits.isEmpty()){materialDamage.putAll(next);return !next.isEmpty();}
         var before=new HashMap<>(materialDamage);materialDamage.putAll(next);
         try {
-            if(!setLocalBlocks(edits)){materialDamage.clear();materialDamage.putAll(before);return false;}
+            if(!setLocalBlocks(edits,blastOrigin)){materialDamage.clear();materialDamage.putAll(before);return false;}
         }catch(RuntimeException failure){materialDamage.clear();materialDamage.putAll(before);throw failure;}
         return true;
     }

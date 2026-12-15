@@ -8,6 +8,7 @@ import net.minecraft.util.Hand;
 import java.util.*;
 /** Server-owned button state and ordinary item firing, including charged/continuous item lifecycles. */
 public final class DroneArsenal {
+ public static final int MODULE_MODIFIER=1<<4;
  private DroneArsenal(){}
  public static boolean supported(ItemStack stack){return stack.getItem() instanceof DescentWeaponItem
   || stack.getItem() instanceof com.terminaldetector.drmd.world.engineer.EngineerTools.MiningLaserItem
@@ -17,7 +18,7 @@ public final class DroneArsenal {
 
  private static final Map<UUID,Controls> STATES=new HashMap<>();
  private static final class Controls {
-  int mask,edges;long received;final Hold[] holds=new Hold[4];
+  int mask,edges,moduleEdges;long received;final Hold[] holds=new Hold[4];
   final ItemStack[] edgeStacks=new ItemStack[4];
  }
  private static final class Hold {ItemStack stack;int age,max;Hold(ItemStack s,int max){stack=s;this.max=max;}}
@@ -39,14 +40,18 @@ public final class DroneArsenal {
    int next=mask & ((1 << banks) - 1),rising=next&~s.mask;
    for(int i=0;i<banks;i++){
     int bit=1<<i;var selected=weapon(p,i);
-    if((s.edges&bit)!=0 && s.edgeStacks[i]!=selected){s.edges&=~bit;s.edgeStacks[i]=null;}
-    if((rising&bit)!=0 && !selected.isEmpty()){s.edges|=bit;s.edgeStacks[i]=selected;}
+    if((s.edges&bit)!=0 && s.edgeStacks[i]!=selected){s.edges&=~bit;s.moduleEdges&=~bit;s.edgeStacks[i]=null;}
+    if((rising&bit)!=0 && !selected.isEmpty() && (s.edges&bit)==0){
+     s.edges|=bit;s.edgeStacks[i]=selected;
+     // Keep the modifier of the triggering press even if release arrives in this tick.
+     if((mask&MODULE_MODIFIER)!=0)s.moduleEdges|=bit;
+    }
    }
    // A press and release may arrive before the next server simulation tick.
    // Retain at most one edge per bank, without changing the latest held mask.
    s.mask=next;
  }
- private static void clearEdges(Controls s){s.edges=0;Arrays.fill(s.edgeStacks,null);}
+ private static void clearEdges(Controls s){s.edges=s.moduleEdges=0;Arrays.fill(s.edgeStacks,null);}
  private static void withHand(ServerPlayerEntity p,ItemStack stack,Runnable action){
   var previous=p.getMainHandStack();p.setStackInHand(Hand.MAIN_HAND,stack);
   try{action.run();}finally{p.setStackInHand(Hand.MAIN_HAND,previous);}
@@ -66,7 +71,7 @@ public final class DroneArsenal {
      if (state.holds[3] != null) com.terminaldetector.drmd.network.ModNetworking.weaponLoad(p,0);
      state.mask&=7;state.edges&=7;state.edgeStacks[3]=null;state.holds[3]=null;
    }
-   int taps=state.edges;state.edges=0;
+   int taps=state.edges,modules=state.moduleEdges;state.edges=state.moduleEdges=0;
    for(int i=0;i<banks;i++){
     if((taps&(1<<i))!=0 && state.edgeStacks[i]!=weapon(p,i))taps&=~(1<<i);
     state.edgeStacks[i]=null;
@@ -74,6 +79,10 @@ public final class DroneArsenal {
    // Consume before cooldown/selection checks: rejected taps are never queued
    // for a later shot, even if the cooldown or selected item subsequently changes.
    int requested=state.mask|taps;
+   // Gravity tools toggle on a fresh press. Holding the button must never
+   // turn a capture or a rejected trophy action into a later throw.
+   for(int i=0;i<banks;i++)if((requested&~taps&(1<<i))!=0
+       && weapon(p,i).getItem() instanceof DescentWeaponItem item && item.gravityMode()!=null)requested&=~(1<<i);
    // A physical stack already charging on a held bank owns that lifecycle.
    // A fallback click on another bank must not release or restart its charge.
    for(int i=0;i<banks;i++){
@@ -94,6 +103,10 @@ public final class DroneArsenal {
    if(!pressed || selected.isEmpty())continue;
    if(hold!=null){var h=hold;h.age++;withHand(p,h.stack,()->h.stack.getItem().usageTick(p.getWorld(),p,h.stack,Math.max(0,h.max-h.age)));if(h.age>=h.max)stop(p,state,i);continue;}
    if(p.getItemCooldownManager().isCoolingDown(selected.getItem()))continue;
+   if((modules&taps&(1<<i))!=0 && selected.getItem() instanceof DescentWeaponItem item && item.gravityMode()!=null){
+     withHand(p,selected,()->item.useHeldModule(p));
+     continue;
+   }
    int max=selected.getMaxUseTime(p);
    final int bank=i;
    withHand(p,selected,()->{if(selected.getItem() instanceof com.terminaldetector.drmd.world.bombardment.BombardmentItems.BombBayItem bomb&&bomb.programmable())bomb.useBank(p.getWorld(),p,Hand.MAIN_HAND,bank);else selected.getItem().use(p.getWorld(),p,Hand.MAIN_HAND);});

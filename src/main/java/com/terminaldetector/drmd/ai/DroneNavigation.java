@@ -243,7 +243,7 @@ public final class DroneNavigation {
                 trace("begin goal="+goal);result=Vec3d.ZERO;
             }else retryAt=tick+2+(actor.getUuid().getLeastSignificantBits()&3);
         }
-        Vec3d separation=search==null&&drone!=null?DroneSwarmAi.closeSeparation(drone):Vec3d.ZERO;
+        Vec3d separation=search==null&&drone!=null?DroneSwarmAi.closeSeparation(drone,result):Vec3d.ZERO;
         if(separation.lengthSquared()>1e-8&&velocity.lengthSquared()>1e-8){
             double speed=velocity.length();var adjusted=result.add(separation.multiply(Math.min(.12,speed*.4)));
             if(adjusted.lengthSquared()>speed*speed)adjusted=adjusted.normalize().multiply(speed);

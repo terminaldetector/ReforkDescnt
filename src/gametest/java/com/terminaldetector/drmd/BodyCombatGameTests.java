@@ -2,6 +2,7 @@ package com.terminaldetector.drmd;
 
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.entity.ModEntities;
+import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.weapon.core.*;
 import com.terminaldetector.drmd.world.contraption.*;
 import net.minecraftforge.gametest.GameTestPrefix;
@@ -9,6 +10,8 @@ import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EntityType;
 import net.minecraft.nbt.NbtCompound;
+import net.minecraft.nbt.NbtElement;
+import net.minecraft.nbt.NbtList;
 import net.minecraft.test.*;
 import net.minecraft.util.math.*;
 import java.util.*;
@@ -26,6 +29,81 @@ public final class BodyCombatGameTests {
     private void clean(TestContext c,BlockBodyEntity root,Set<Integer> before){added(c,before).forEach(BlockBodyEntity::discard);root.discard();}
     private Vec3d front(BlockBodyEntity body,int x){return body.localToWorld(new Vec3d(x+.5,.5,0));}
     private Vec3d aim(BlockBodyEntity body){var d=body.rotation().rotate(new Vec3(0,0,1));return new Vec3d(d.x(),d.y(),d.z());}
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="hull-module-transfer")
+    public void blastMovesOneModuleIncludingItsTimerAndOwnership(TestContext c){
+        var body=line(c,4);var before=ids(c);var slot=new BlockPos(3,0,0);
+        var clone=new BlockBodyEntity(ModEntities.BLOCK_BODY,c.getWorld());
+        try{
+            c.assertTrue(body.setLocalBlock(slot,ModWorldBlocks.SHIP_LASER.getDefaultState()),"install module");
+            var mount=body.mountedWeapons().write(body);
+            var timers=new NbtList();var timer=new NbtCompound();
+            timer.putLong("cell",slot.asLong());timer.putInt("remaining",7);
+            timers.add(timer);mount.put("cooldowns",timers);
+            var owner=UUID.randomUUID();var claim=new NbtCompound();
+            claim.putLong("cell",slot.asLong());claim.putUuid("principal",owner);
+            claim.putUuid("token",UUID.randomUUID());claim.putString("facing","south");
+            var claims=new NbtList();claims.add(claim);
+            var defense=new NbtCompound();defense.putInt("schema",1);defense.put("claims",claims);mount.put("aaDefense",defense);
+            body.mountedWeapons().read(body,mount);
+            body.physics().withRotation(new Quat(.2,.3,.4,.7).normalized()).withAngularVelocity(new Vec3(.1,.2,.1));
+            var point=body.localToWorld(Vec3d.ofCenter(slot));
+            body.weaponBlast(point,56,.45);
+            var fragments=added(c,before);
+            c.assertTrue(fragments.size()==1&&body.getLocalBlock(slot).isAir()&&body.detachedModule().isEmpty(),"one owner after transfer");
+            var part=fragments.getFirst();
+            c.assertTrue(part.detachedModule().orElseThrow().equals(slot)&&part.physicsCentre().distanceTo(point)<1e-5,
+                    "local coordinate and actual rotated position preserved");
+            var old=body.mountedWeapons().write(body);
+            c.assertTrue(!old.contains("aaDefense")&&old.getList("cooldowns",NbtElement.COMPOUND_TYPE).isEmpty(),"no duplicate timer or claim");
+            var saved=part.writeNbt(new NbtCompound());
+            part.weaponBlast(point,56,.45);
+            c.assertTrue(part.isRemoved()&&added(c,before).isEmpty(),"a loose module cannot split into another trophy");
+            clone.readNbt(saved);
+            c.assertTrue(clone.detachedModule().orElseThrow().equals(slot)
+                    &&clone.mountedWeapons().defenseClaims().get(slot).orElseThrow().principal().equals(owner)
+                    &&clone.mountedWeapons().write(clone).getList("cooldowns",NbtElement.COMPOUND_TYPE).getCompound(0).getInt("remaining")==7,
+                    "reload retains the single charge and original authorization");
+        }finally{clone.discard();clean(c,body,before);}
+        c.complete();
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="hull-module-bridge")
+    public void losingTheSupportDoesNotDuplicateTheSurvivingModule(TestContext c){
+        var body=line(c,4);var before=ids(c);var slot=new BlockPos(3,0,0);
+        try{
+            c.assertTrue(body.setLocalBlock(slot,ModWorldBlocks.SHIP_ROCKET.getDefaultState()),"install module");
+            var point=body.localToWorld(new Vec3d(2.5,.5,.5));
+            body.weaponBlast(point,65,.45);
+            body.weaponBlast(point,65,.45);
+            var parts=added(c,before);
+            c.assertTrue(parts.size()==1&&parts.getFirst().detachedModule().orElseThrow().equals(slot)
+                    &&body.cells().size()==2,"normal topology transfers an untouched singleton only once");
+        }finally{clean(c,body,before);}
+        c.complete();
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="tripod-module-transfer")
+    public void walkerCannotDuplicateItsTwoSideModulesAfterReloadAndRepair(TestContext c){
+        var pad=line(c,1);var before=ids(c);
+        var walker=ModEntities.TRIPOD.create(c.getWorld());
+        var restored=ModEntities.TRIPOD.create(c.getWorld());
+        try{
+            walker.setTripodClass(com.terminaldetector.drmd.entity.mob.TripodClass.LIGHT);
+            walker.setPosition(pad.physicsCentre().add(0,4,0));
+            walker.weaponBlast(walker.physicsCentre(),200,7);
+            var parts=added(c,before);
+            c.assertTrue(parts.size()==2&&parts.stream().allMatch(p->p.detachedModule().isPresent())
+                    &&parts.stream().map(p->p.cells().getFirst().state().getBlock()).distinct().count()==2,
+                    "one independent D6 part per side");
+            var saved=walker.writeNbt(new NbtCompound());
+            saved.putInt("TripodModules",0);
+            restored.readNbt(saved);
+            restored.weaponBlast(restored.physicsCentre(),200,7);
+            c.assertTrue(restored.moduleWear(1)==1&&restored.moduleWear(-1)==1&&added(c,before).size()==2,
+                    "restored functional sides can fail without paying out again");
+        }finally{walker.discard();restored.discard();clean(c,pad,before);}
+        c.complete();
+    }
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="hull-combat-hitscan")
     public void actualHitscanAccumulatesLocalMaterialDamageAndSeversRotatedBridge(TestContext c) {
         var body=line(c,5);var before=ids(c);var owner=EntityType.ZOMBIE.create(c.getWorld());

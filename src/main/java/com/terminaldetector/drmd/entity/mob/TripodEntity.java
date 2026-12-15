@@ -4,6 +4,8 @@ import com.terminaldetector.drmd.ai.FlightAttitude;
 import com.terminaldetector.drmd.ai.FlightRouteSpace;
 import com.terminaldetector.drmd.ai.TripodNavigation;
 import com.terminaldetector.drmd.entity.ProjectileEntity;
+import com.terminaldetector.drmd.entity.ModWorldBlocks;
+import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
 import com.terminaldetector.drmd.weapon.core.WeaponCore;
 import net.minecraft.entity.EntityType;
@@ -83,12 +85,26 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
     /** Each frame has a pair of exposed modules. The upper byte is the common optical mast. */
     public float moduleWear(int side){return ((dataTracker.get(ENGINES) >>> (side<0?0:side>0?8:16))&255)/255f;}
     public float engineWear(int side){return tripodClass()==TripodClass.FLYING?moduleWear(side):0;}
-    private void damageModule(int side,float amount,Vec3d point){
+    private final TripodSalvage salvage=new TripodSalvage();
+    private boolean releaseSide(ServerWorld world,TripodParts parts,int side){
+        var point=parts.sideCentre(side);
+        var outward=point.subtract(parts.sideCentre(-side)).normalize();
+        var module=side<0?ModWorldBlocks.SHIP_LASER:ModWorldBlocks.SHIP_ROCKET;
+        return BlockBodyEntity.releaseMobModule(world,module.getDefaultState(),point,
+                physicsVelocity().add(outward.multiply(2)));
+    }
+    private void damageModule(TripodParts parts,int side,float amount,Vec3d point){
         float before=moduleWear(side);
         if(before>=1)return;
         float capacity=side==0?(float)tripodClass().health*.145f:
             tripodClass()==TripodClass.FLYING?85f:(float)tripodClass().health*.22f;
         int wear=Math.min(255,Math.max(Math.round(before*255)+1,Math.round(255*(before+amount/capacity))));
+        if(wear==255&&side!=0&&tripodClass()!=TripodClass.FLYING&&!isStowed()&&!hasVehicle()
+                &&getWorld() instanceof ServerWorld world
+                &&!salvage.release(side,()->releaseSide(world,parts,side))){
+            // A blocked or unloaded socket retains the part for the next hit.
+            wear=254;
+        }
         int shift=side<0?0:side>0?8:16;
         dataTracker.set(ENGINES,(dataTracker.get(ENGINES)&~(255<<shift))|(wear<<shift));
         if(side==0){
@@ -407,12 +423,13 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
         }
     }
     @Override public void weaponHit(Vec3d point,Vec3d incoming,float amount){
-        if(getWorld().isClient||!isAlive()||!Float.isFinite(amount)||amount<=0)return;
+        if(!(getWorld() instanceof ServerWorld world)||!world.getServer().isOnThread()||!isAlive()
+                ||!Float.isFinite(amount)||amount<=0)return;
         var parts=new TripodParts(this);
         int side=parts.sideAt(point);
         if(side!=0||parts.sensorAt(point)){
             PhysicsTarget.super.weaponHit(point,incoming,amount);
-            damageModule(side,amount,point);
+            damageModule(parts,side,amount,point);
             return;
         }
         int i=parts.legAt(point);
@@ -426,6 +443,22 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
         else PhysicsTarget.super.weaponHit(point,incoming,amount);
         dataTracker.set(DAMAGE,(dataTracker.get(DAMAGE)&~(255<<(8*i))) | value<<(8*i));
         updateMobility();
+    }
+
+    @Override public void weaponBlast(Vec3d origin,float damage,double radius){
+        if(!(getWorld() instanceof ServerWorld world)||!world.getServer().isOnThread()
+                ||!Double.isFinite(origin.lengthSquared())||!Float.isFinite(damage)||damage<=0
+                ||!Double.isFinite(radius)||radius<=0)return;
+        PhysicsTarget.super.weaponBlast(origin,damage,radius);
+        if(!isAlive()||isRemoved()||isStowed()||hasVehicle()||tripodClass()==TripodClass.FLYING
+                ||moduleWear(-1)>=1&&moduleWear(1)>=1)return;
+        var parts=new TripodParts(this);
+        for(int side=-1;side<=1;side+=2){
+            if(moduleWear(side)>=1)continue;
+            var point=parts.nearestSide(side,origin);
+            double distance=point.distanceTo(origin);
+            if(distance<radius)damageModule(parts,side,(float)(damage*(1-distance/radius)),point);
+        }
     }
 
 	public TripodEntity(EntityType<? extends TripodEntity> type, World world) {
@@ -523,6 +556,7 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
 		super.writeCustomDataToNbt(tag);
         tag.putString("TripodClass",tripodClass().id());
         tag.putInt("TripodModules",dataTracker.get(ENGINES));
+        tag.putInt("TripodSalvage",salvage.mask());
         if(tripodClass()==TripodClass.FLYING){
             tag.putInt("TripodEngines",dataTracker.get(ENGINES)&65535);
             if(underThrust())tag.putBoolean("TripodLift",true);
@@ -546,6 +580,7 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
         setTripodClass(savedClass);
         super.readCustomDataFromNbt(tag);
         dataTracker.set(ENGINES,tag.contains("TripodModules")?tag.getInt("TripodModules")&0xffffff:tag.getInt("TripodEngines")&65535);
+        salvage.restore(tag.getInt("TripodSalvage"),dataTracker.get(ENGINES));
         dataTracker.set(LIFT,tag.getBoolean("TripodLift"));
         hoverY=tag.contains("TripodHoverY")?tag.getDouble("TripodHoverY"):Double.NaN;
         hoverAxis=ActorFrameMath.decode(tag.getDouble("TripodUpX"),tag.getDouble("TripodUpY"),tag.getDouble("TripodUpZ"));

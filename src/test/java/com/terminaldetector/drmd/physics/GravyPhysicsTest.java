@@ -2,12 +2,32 @@ package com.terminaldetector.drmd.physics;
 
 import net.minecraft.util.math.Vec3d;
 import org.junit.jupiter.api.Test;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GravyPhysicsTest {
+	@Test
+	void moduleActivationRequiresOneCurrentExclusiveGrabWithTheSameTool() {
+		var pilot=UUID.randomUUID();
+		var other=UUID.randomUUID();
+		var part=new GravyPhysics.Held(UUID.randomUUID(),2);
+		var debris=new GravyPhysics.Held(UUID.randomUUID(),1);
+		var rail=GravyPhysics.Mode.RAIL;
+		var solo=new GravyPhysics.Grab(rail,List.of(part));
+		var swarm=new GravyPhysics.Grab(GravyPhysics.Mode.SWARM,List.of(debris,part));
+		assertEquals(part.targetId(),GravyPhysics.exclusiveTarget(Map.of(pilot,solo),pilot,rail).orElseThrow());
+		assertTrue(GravyPhysics.exclusiveTarget(Map.of(pilot,solo),pilot,GravyPhysics.Mode.SHIFT).isEmpty());
+		assertTrue(GravyPhysics.exclusiveTarget(Map.of(pilot,solo,other,swarm),pilot,rail).isEmpty());
+		assertTrue(GravyPhysics.exclusiveTarget(Map.of(pilot,swarm),pilot,swarm.mode()).isEmpty());
+		assertTrue(GravyPhysics.exclusiveTarget(Map.of(other,solo),pilot,rail).isEmpty());
+		assertTrue(GravyPhysics.exclusiveTarget(Map.of(),pilot,rail).isEmpty());
+	}
+
 	@Test
 	void modeLaunchProfilesRemainMechanicallyDistinct() {
 		assertTrue(GravyPhysics.Mode.RAIL.launchSpeed() >= GravyPhysics.Mode.SWARM.launchSpeed() + 10,

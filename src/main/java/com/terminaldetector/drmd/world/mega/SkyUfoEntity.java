@@ -1,9 +1,11 @@
 package com.terminaldetector.drmd.world.mega;
 
+import com.terminaldetector.drmd.ai.TripodNavigation;
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.entity.*;
 import com.terminaldetector.drmd.entity.mob.TripodEntity;
 import com.terminaldetector.drmd.physics.collision.BodyBounds;
+import com.terminaldetector.drmd.physics.collision.OrientedBox;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodyBlockInteraction;
@@ -33,6 +35,7 @@ public class SkyUfoEntity extends BlockBodyEntity {
     private static final Map<UUID,WeakReference<SkyUfoEntity>> ACTIVE=new ConcurrentHashMap<>();
     final TripodCargo cargo=new TripodCargo();
     private final SkyUfoEscorts escorts=new SkyUfoEscorts();
+    private final TripodNavigation flightRoute=new TripodNavigation();
     private boolean initialized,crashing,detonated,legacyThrusters,autopilot=true;
     private boolean legacyMotionPending;
     // Server-only equipment ledger. Zero is an exhausted mothership, absence is a standard UFO.
@@ -205,6 +208,7 @@ public class SkyUfoEntity extends BlockBodyEntity {
         boolean piloted=!crashing&&UfoControlSystem.drive(this);
         if(!piloted)aimTurret(0);
         if(!crashing&&!piloted&&autopilot)propel();
+        else flightRoute.stop();
         if(crashing&&!detonated){
             reactorAlarm(world);
             if(destructionMode==DestructionMode.SHOCKWAVE)detonate(world);
@@ -239,6 +243,30 @@ public class SkyUfoEntity extends BlockBodyEntity {
         legacyMotionPending=false;
     }
 
+    private static Optional<BodyBounds> flightBounds(BlockBodyEntity body){
+        return body.collider().bounds().map(local->OrientedBox.local(local,body.massPosition(),
+                body.localCentre(),body.rotation()).bounds());
+    }
+
+    /** Use the current assembly, independent of the render/culling sphere.
+     * The path changes the desired velocity only. Thrusters still supply every impulse. */
+    private Vec3 routeVelocity(Entity enemy,TripodEntity passenger,Vec3 desired){
+        if(flightRoute.coasting(getWorld().getTime()))return desired;
+        var hull=flightBounds(this).orElse(null);
+        if(hull==null){flightRoute.stop();return ZERO;}
+        var child=turret!=null&&turret.connected(this)?turret.body(this).orElse(null):null;
+        if(child!=null)hull=hull.union(flightBounds(child).orElse(hull));
+        // The chunk ticket also reserves space for future unfolding. In cruise
+        // the actual folded passenger occupies a smaller, independently swept box.
+        var payload=passenger==null?null:passenger.getBoundingBox()
+                .offset(TripodCargo.feet(this,passenger).subtract(passenger.getPos()));
+        var lo=hull.min();var hi=hull.max();
+        var occupied=new Box(lo.x(),lo.y(),lo.z(),hi.x(),hi.y(),hi.z());
+        var velocity=new Vec3d(desired.x(),desired.y(),desired.z()).multiply(.05);
+        var routed=flightRoute.steerCarrier(this,enemy,velocity,physicsCentre(),occupied,payload,child);
+        return routed==velocity?desired:new Vec3(routed.x*20,routed.y*20,routed.z*20);
+    }
+
     private void propel() {
         var combatAim=combat.prepare(this);
         if(turret!=null)turret.aimAutonomous(this);
@@ -257,6 +285,8 @@ public class SkyUfoEntity extends BlockBodyEntity {
         } else if(enemy!=null) {
             desired=combat.pursuit(this,enemy);
         }
+        if(deploying)flightRoute.stop();
+        else desired=routeVelocity(enemy,passenger,desired);
         Vec3 dv=desired.minus(physics().linearVelocity()).scaled(.2);if(dv.length()>.2)dv=dv.scaled(.2/dv.length());
         var pitch=ImmPtlQuaternions.rotationByDegrees(new Vec3(1,0,0),12*Math.sin(age*.012));
         var roll=ImmPtlQuaternions.rotationByDegrees(new Vec3(0,0,1),18*Math.sin(age*.009));

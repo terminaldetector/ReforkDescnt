@@ -102,7 +102,8 @@ public final class BodyBlockInteraction {
      * A rolled pilot's wrench follows the same authoritative ray on the initial hit
      * and when the door, hatch or terminal independently revalidates the interaction. */
     public static Vec3d viewDirection(PlayerEntity player) {
-        if (player instanceof ServerPlayerEntity && player.getMainHandStack().isOf(ModWorldBlocks.MECHANISM_WRENCH)) {
+        if (player instanceof ServerPlayerEntity && (player.getMainHandStack().isOf(ModWorldBlocks.MECHANISM_WRENCH)
+                || player.getMainHandStack().getItem() instanceof com.terminaldetector.drmd.world.contraption.mech.MechHangarItem)) {
             var data=DescentPlayerData.get(player);
             if (data.isEnabled() && data.hasShipAttitude()) return data.shipForward(player);
         }

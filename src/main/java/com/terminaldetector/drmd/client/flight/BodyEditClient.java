@@ -183,6 +183,7 @@ public final class BodyEditClient {
   player.swingHand(Hand.MAIN_HAND);return true;
  }
  public static boolean place(MinecraftClient c){
+  if(c.player!=null && c.player.getMainHandStack().getItem() instanceof com.terminaldetector.drmd.world.contraption.mech.MechHangarItem)return false;
   if(gripTool(c)){
    if(!gripping && !c.options.attackKey.isPressed()){
     stop();

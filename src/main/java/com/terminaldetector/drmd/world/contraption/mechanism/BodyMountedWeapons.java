@@ -1,6 +1,8 @@
 package com.terminaldetector.drmd.world.contraption.mechanism;
 
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
+import com.terminaldetector.drmd.physics.GravyPhysics;
+import com.terminaldetector.drmd.world.mega.UfoControlSystem;
 import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.forge.event.lifecycle.v1.*;
 import net.minecraft.block.*;
@@ -34,6 +36,39 @@ public final class BodyMountedWeapons {
         ServerLifecycleEvents.SERVER_STOPPED.register(server->SCHEDULES.clear());
     }
     public static boolean isWeapon(BlockState state){return state.isOf(ModWorldBlocks.SHIP_LASER)||state.isOf(ModWorldBlocks.SHIP_ROCKET);}
+    private static int cooldown(BlockState state){return state.isOf(ModWorldBlocks.SHIP_ROCKET)?24:8;}
+
+    /** One committed loose cell is the entire charge. Keep its existing material
+     * timer across release and recapture. A failed spawn must leave the grip intact. */
+    public static int useTrophy(ServerPlayerEntity player,GravyPhysics.Mode mode) {
+        var world=player.getServerWorld();
+        if(!world.getServer().isOnThread() || !player.isAlive() || UfoControlSystem.controls(player))return 0;
+        var game=player.interactionManager.getGameMode();
+        if(game!=GameMode.CREATIVE && game!=GameMode.SURVIVAL)return 0;
+        var body=GravyPhysics.heldModule(player,mode).orElse(null);
+        if(body==null || body.isRemoved() || body.boardingMotionPaused() || body.cells().size()!=1
+                || BodySpatialIndex.find(world,body.getId()).orElse(null)!=body
+                || FragmentCarry.held(body.getUuid()) || BodyJointRegistry.get(world).containsBody(body.getUuid())
+                || body.controlCore().bound() || body.controlCore().mech()!=null)return 0;
+        var slot=body.detachedModule().orElseThrow();
+        var mounts=body.mountedWeapons();
+        long now=world.getTime();
+        if(mounts.defenseClaims.readOnly() || mounts.defenseClaims.get(slot).isPresent()
+                || mounts.readyAt(slot)>now || !isWeapon(body.getLocalBlock(slot)))return 0;
+        int ticks=cooldown(body.getLocalBlock(slot));
+        // The server's spawn callback can re-enter item use before discard.
+        mounts.readyAt.put(slot,now+ticks);
+        boolean spawned=false;
+        try {
+            spawned=MountedWeaponEmitter.emitTrophy(body,player,slot);
+            if(!spawned)return 0;
+            body.discard();
+            GravyPhysics.release(player);
+            return ticks;
+        } finally {
+            if(!spawned)mounts.readyAt.remove(slot);
+        }
+    }
     /** Local lever semantics only: its actual mounted support must be the gun. No redstone-network emulation. */
     public static BlockPos support(BlockPos pos,BlockState lever){
         Direction side=switch(lever.get(Properties.BLOCK_FACE)){
@@ -113,7 +148,7 @@ public final class BodyMountedWeapons {
                     }else if(!attached(body,slot,true))continue;
                     if(MountedWeaponEmitter.emit(body,body,slot)==null)continue;
                 }
-                state.readyAt.put(slot,now+(body.getLocalBlock(slot).isOf(ModWorldBlocks.SHIP_ROCKET)?24:8));shots++;fired=true;
+                state.readyAt.put(slot,now+cooldown(body.getLocalBlock(slot)));shots++;fired=true;
             }
             if(fired)BodyJointSystem.reconcileImpulse(world,body);
         }

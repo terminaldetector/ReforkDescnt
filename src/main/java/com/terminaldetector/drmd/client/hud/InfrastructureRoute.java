@@ -25,9 +25,24 @@ final class InfrastructureRoute {
     private static final int APPROACH_Y = 124;
     private static final double REACHED = 6;
 
-    enum Transfer { LAUNCH, FAR, APPROACH, LOWER, UPPER,
+    // Ten degrees at the equator, 11.25 degrees on a meridian. Even on Extreme
+    // the straight segments between beacons clear the surface by over 2 km.
+    private static final int BELT_STEPS = Math.ceilDiv(36, EarthHalo.SECTORS), POLE_STEPS = 8;
+
+    enum Transfer {
+        LAUNCH, FAR, APPROACH, LOWER, UPPER,
         CRUST, LOGISTICS, INDUSTRY, RESEARCH, COMMAND, SHIELD, REACTOR,
-        CITADEL, SHAFT, FREIGHT, HALO, BABEL }
+        CITADEL(0), SPIRE(1), GALLERY(2), RELAY(3),
+        SHAFT, FREIGHT, HALO, BABEL;
+
+        final int sector;
+        Transfer() { this(-1); }
+        Transfer(int sector) { this.sector = sector; }
+
+        boolean selectable(BabelComplex.Site babel) {
+            return this == BABEL ? babel != null : ordinal() < SHAFT.ordinal();
+        }
+    }
 
     record Stop(Zone zone, Node node, Vec3d point, Transfer transfer) {
         Stop(Zone zone, Node node, Vec3d point) { this(zone,node,point,null); }
@@ -53,7 +68,7 @@ final class InfrastructureRoute {
     }
 
     InfrastructureRoute(PlanetScale scale, Transfer target, BabelComplex.Site babel) {
-        if (target==Transfer.BABEL ? babel==null : target.ordinal()>=Transfer.SHAFT.ordinal())
+        if (!target.selectable(babel))
             throw new IllegalArgumentException("unavailable transfer");
         this.scale = scale;
         var route = LunarTransferRoute.of(scale);
@@ -61,7 +76,7 @@ final class InfrastructureRoute {
         int x = LunarTransferRoute.PILOT_X, west = LunarTransferRoute.CARGO_X;
         int spine = Transfer.SHAFT.ordinal();
         int cargo = spine + LunarTransferRoute.STATIONS + 7;
-        int ring = cargo+4, summit=ring+9;
+        int ring = cargo+4, summit = ring+1 + EarthHalo.SECTORS*(BELT_STEPS+POLE_STEPS-1);
         stops = new Stop[summit+(babel==null?0:1)];
         next = new int[stops.length];
         costs = new double[stops.length];
@@ -76,20 +91,11 @@ final class InfrastructureRoute {
         stops[ring] = new Stop(Transfer.HALO,x,equator+radius);
         connect(approach,ring);
         if (babel!=null) {
-            stops[summit]=new Stop(Transfer.BABEL,babel.x()+BabelComplex.LAUNCH_PAD,babel.topY()+4);
+            stops[summit]=new Stop(null,null,new Vec3d(babel.x()+BabelComplex.LAUNCH_PAD+.5,
+                    babel.topY()+4.5,babel.z()+.5),Transfer.BABEL);
             connect(ring,summit);
         }
-        // Eight chords keep even Extreme above the local zero-gravity threshold.
-        for (int i=1;i<=8;i++) {
-            double angle=i*Math.PI/16;
-            double y=i==8 ? 512 : radius*Math.cos(angle);
-            stops[ring+i]=new Stop(null,null,new Vec3d(radius*Math.sin(angle)+.5,
-                    equator+y+.5,CitadelPier.BERTH+.5),Transfer.HALO);
-            connect(ring+i-1,ring+i);
-        }
-        stops[Transfer.CITADEL.ordinal()]=new Stop(null,null,new Vec3d(radius+.5,
-                equator+CitadelPier.DECK+5.5,CitadelPier.BERTH+.5),Transfer.CITADEL);
-        connect(ring+8,Transfer.CITADEL.ordinal());
+        connectHalo(ring, radius, equator);
         int previous = ring;
         for (int i=0; i<LunarTransferRoute.STATIONS; i++) {
             int deck = route.deck(i)+3;
@@ -117,6 +123,39 @@ final class InfrastructureRoute {
         connect(Transfer.CRUST.ordinal(),Transfer.LOGISTICS.ordinal());
         connect(previous,spine+LunarTransferRoute.STATIONS-1);
         solve();
+    }
+
+    /** Descend along a meridian or travel above the ring itself. Flying to the
+     * neighbouring sector must not require returning to the lunar transfer axis. */
+    private void connectHalo(int pole, int radius, int equator) {
+        int belt = pole + 1, count = EarthHalo.SECTORS * BELT_STEPS;
+        for (var target : Transfer.values()) {
+            int sector = target.sector;
+            if (sector < 0) continue;
+            Vec3d dock = sector == 0 ? new Vec3d(radius+.5, equator+CitadelPier.DECK+5.5, CitadelPier.BERTH+.5)
+                    : Vec3d.ofCenter(EarthHalo.approach(scale, sector));
+            stops[target.ordinal()] = new Stop(null, null, dock, target);
+            int holding = belt + sector * BELT_STEPS;
+            stops[holding] = new Stop(null, null, new Vec3d(dock.x, equator+512.5, dock.z), Transfer.HALO);
+            connect(holding, target.ordinal());
+            for (int i=1; i<BELT_STEPS; i++) {
+                double angle = (sector*BELT_STEPS+i) * (2*Math.PI/count);
+                stops[holding+i] = new Stop(null, null, new Vec3d(radius*Math.cos(angle)+.5,
+                        equator+512.5, radius*Math.sin(angle)+.5), Transfer.HALO);
+            }
+            int last = pole;
+            for (int i=1; i<POLE_STEPS; i++) {
+                int waypoint = belt + count + sector*(POLE_STEPS-1) + i-1;
+                double angle = i * (Math.PI / (2*POLE_STEPS));
+                double radial = Math.sin(angle);
+                stops[waypoint] = new Stop(null, null, new Vec3d(dock.x*radial,
+                        equator + radius*Math.cos(angle)+.5, dock.z*radial), Transfer.HALO);
+                connect(last, waypoint);
+                last = waypoint;
+            }
+            connect(last, holding);
+        }
+        for (int i=0; i<count; i++) connect(belt+i, belt+(i+1)%count);
     }
 
     InfrastructureRoute(PlanetScale scale, Zone zone, Node node, Node entrance) {
@@ -233,7 +272,9 @@ final class InfrastructureRoute {
     }
 
     /** Components in the live camera basis. The forward × up vector is screen right. */
-    record Bearing(double right, double up, double forward) {}
+    record Bearing(double right, double up, double forward) {
+        int degrees() { return (int)Math.round(Math.toDegrees(Math.atan2(Math.hypot(right, up), forward))); }
+    }
     static Bearing bearing(Vec3d delta, Vec3d forward, Vec3d up) {
         return new Bearing(delta.dotProduct(forward.crossProduct(up)),delta.dotProduct(up),delta.dotProduct(forward));
     }

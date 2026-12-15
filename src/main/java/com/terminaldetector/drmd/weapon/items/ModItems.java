@@ -7,6 +7,7 @@ import com.terminaldetector.drmd.inventory.CargoModuleItem;
 import com.terminaldetector.drmd.entity.TripodSpawnEggItem;
 import com.terminaldetector.drmd.entity.mob.TripodClass;
 import com.terminaldetector.drmd.world.mega.SkyUfoBeaconItem;
+import com.terminaldetector.drmd.world.contraption.mech.MechHangarItem;
 import com.terminaldetector.drmd.world.end.PrimeCallItem;
 import com.terminaldetector.drmd.weapon.core.DescentRocketFire;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
@@ -133,6 +134,7 @@ public final class ModItems {
 	public static Item ACCELERATOR_MODULE_RED;
 
 	public static Item SKY_UFO_BEACON;
+	public static Item MECH_HANGAR;
 	public static Item SUPPORTER_DEFENSE_MODULE;
 	public static Item SURVEY_MAP_MODULE;
     public static Item SUBSPACE_CALIBRATOR;
@@ -311,6 +313,7 @@ public final class ModItems {
 		SURVEY_MAP_MODULE = register("survey_map_module", new Item(new Item.Settings().maxCount(1)));
 		TACTICAL_MAP_MODULE = register("tactical_map_module", new Item(new Item.Settings().maxCount(1)));
         SKY_UFO_BEACON = register("sky_ufo_beacon", new SkyUfoBeaconItem(new Item.Settings().maxCount(1)));
+        MECH_HANGAR = register("mech_hangar", new MechHangarItem(new Item.Settings().maxCount(1)));
 		PRIME_DRAGON_CALL = register("prime_dragon_call", new PrimeCallItem(true));
 		PRIME_WITHER_CALL = register("prime_wither_call", new PrimeCallItem(false));
 		EGG_TRIPOD = register("spawn_egg_tripod", new net.minecraft.item.SpawnEggItem(
@@ -348,6 +351,7 @@ public final class ModItems {
 					entries.add(SHIELD_ORB);
 					entries.add(ENERGY_ORB_PICKUP);
 					entries.add(SKY_UFO_BEACON);
+					entries.add(MECH_HANGAR);
 					entries.add(SUPPORTER_DEFENSE_MODULE);
 					entries.add(SURVEY_MAP_MODULE);
 					entries.add(TACTICAL_MAP_MODULE);
@@ -360,6 +364,7 @@ public final class ModItems {
 		// Also surface in vanilla tabs — players look there first when "eggs/weapons fell off".
 		ForgeRegistries.contents(ItemGroups.SPAWN_EGGS, entries -> {
 			entries.add(SKY_UFO_BEACON);
+			entries.add(MECH_HANGAR);
             entries.add(SUPPORTER_DEFENSE_MODULE);
 			for (Item egg : creativeSpawnEggs()) entries.add(egg);
 		});

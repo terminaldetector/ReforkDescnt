@@ -61,9 +61,26 @@ final class TripodParts {
         return STARBOARD[actor.tripodClass().ordinal()];
     }
     private static Vec3d mirror(Vec3d v){return new Vec3d(-v.x,v.y,v.z);}
+    private boolean attached(int side){
+        return actor.tripodClass()==TripodClass.FLYING||actor.moduleWear(side)<1;
+    }
+    private Vec3d fromShell(Vec3d p){
+        var local=new Vec3d(p.x,.69-p.y,p.z).rotateX(actor.tiltX()).rotateZ(-actor.tiltZ());
+        return world(new Vec3d(local.x,.69+.01*actor.heave(1)-local.y,local.z).multiply(100));
+    }
+    Vec3d sideCentre(int side){
+        var centre=sideBox().getCenter();
+        return fromShell(side<0?mirror(centre):centre);
+    }
+    Vec3d nearestSide(int side,Vec3d origin){
+        var box=sideBox();var v=shell(origin);
+        return fromShell(new Vec3d(side*Math.clamp(side*v.x,box.minX,box.maxX),
+                Math.clamp(v.y,box.minY,box.maxY),Math.clamp(v.z,box.minZ,box.maxZ)));
+    }
     int sideAt(Vec3d p){
         var v=shell(p);
-        return sideBox().expand(.00001).contains(v.x<0?mirror(v):v)?v.x<0?-1:1:0;
+        int side=v.x<0?-1:1;
+        return attached(side)&&sideBox().expand(.00001).contains(side<0?mirror(v):v)?side:0;
     }
     boolean sensorAt(Vec3d p){return MAST.expand(.00001).contains(shell(p));}
     // Use a dimensionless ray fraction here. In stowage the two scale factors differ.
@@ -77,7 +94,8 @@ final class TripodParts {
         var a=shell(start);var b=shell(end);
         double t=Math.min(fraction(a,b,CORE),fraction(a,b,MAST));
         var kit=sideBox();
-        t=Math.min(t,Math.min(fraction(a,b,kit),fraction(mirror(a),mirror(b),kit)));
+        if(attached(1))t=Math.min(t,fraction(a,b,kit));
+        if(attached(-1))t=Math.min(t,fraction(mirror(a),mirror(b),kit));
         double best=t*start.squaredDistanceTo(end);
         for(int i=0;i<3;i++){
             if(actor.legDetached(i))continue;

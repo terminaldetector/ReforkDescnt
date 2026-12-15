@@ -13,6 +13,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class WorkshopKeyMixin implements WorkshopPress.Binding {
     @Unique private final WorkshopPress drmd$workshop = new WorkshopPress();
 
+    @Inject(method="onKeyPressed",at=@At("HEAD"))
+    private static void drmd$rememberMapChord(net.minecraft.client.util.InputUtil.Key key, CallbackInfo ci) {
+        com.terminaldetector.drmd.client.input.DescentKeybinds.rememberMapChord(key);
+    }
+
     @Inject(method="setPressed", at=@At("HEAD"))
     private void drmd$trackPress(boolean pressed, CallbackInfo ci) {
         drmd$workshop.setPressed(pressed);

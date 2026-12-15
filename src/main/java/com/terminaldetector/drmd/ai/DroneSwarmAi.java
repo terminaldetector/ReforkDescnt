@@ -43,7 +43,7 @@ public final class DroneSwarmAi {
     }
     public record IndexStats(long snapshotTick,int residentSlots,int lastLiveSamples,long snapshotBuilds,long indexedSamples,long fullWorldScans,long pruned,long unloaded){}
 
-	private record DroneSample(UUID id, Vec3d position, Vec3d velocity, AiRole role,double halfWidth) {}
+	private record DroneSample(UUID id, Vec3d position, Vec3d velocity, AiRole role,double halfWidth,double halfHeight) {}
 	private record FrameSnapshot(long tick, BoundedSpatialIndex<DroneSample> all,
 			BoundedSpatialIndex<DroneSample> flock,Map<UUID,BoundedSpatialIndex.Query<DroneSample>> queries) {}
 	public record NeighbourQueryStats(long snapshotTick, int indexedDrones, int neighbours,
@@ -207,15 +207,16 @@ public final class DroneSwarmAi {
     }
 
     /** Short-range repulsion shares the exact bounded flock query used by combat steering. */
-    static Vec3d closeSeparation(DroneEntity drone){
+    static Vec3d closeSeparation(DroneEntity drone,Vec3d proposed){
         if(!participates(drone.getRole())||!(drone.getWorld() instanceof ServerWorld world))return Vec3d.ZERO;
-        Vec3d result=Vec3d.ZERO;var pos=drone.getPos();
+        Vec3d result=Vec3d.ZERO;
+        var centre=drone.getBoundingBox().getCenter();
         for(var hit:flockQuery(snapshot(world),drone).hits()){
-            var other=hit.value();var delta=pos.subtract(other.position());double distance=delta.length(),clearance=(drone.getWidth()*.5+other.halfWidth())*1.1;
-            if(distance>=clearance||clearance<=0)continue;
-            if(distance<1e-5){var escape=OverlapSeparation.between(drone.getUuid(),other.id());delta=new Vec3d(escape.x(),escape.y(),escape.z());}
-            else delta=delta.multiply(1/distance);
-            result=result.add(delta.multiply(1-distance/clearance));
+            var other=hit.value();
+            var offset=centre.subtract(other.position()).add(0,-other.halfHeight(),0);
+            var escape=DroneSeparation.predict(drone.getUuid(),other.id(),offset,proposed.subtract(other.velocity()),
+                    drone.getWidth()*.5+other.halfWidth(),drone.getHeight()*.5+other.halfHeight());
+            if(escape!=Vec3d.ZERO)result=result.add(escape);
         }
         return result.lengthSquared()>1?result.normalize():result;
     }
@@ -254,7 +255,7 @@ public final class DroneSwarmAi {
                 if(drone==null||drone.isRemoved()||drone.getWorld()!=world||!drone.getUuid().equals(e.getKey())){iterator.remove();roster.pruned++;continue;}
                 if(!drone.isAlive())continue;
 				DroneSample sample = new DroneSample(drone.getUuid(), drone.getPos(),
-						drone.getVelocity(), drone.getRole(),drone.getWidth()*.5);
+						drone.getVelocity(), drone.getRole(),drone.getWidth()*.5,drone.getHeight()*.5);
 				all.add(sample, sample.position().x, sample.position().y, sample.position().z);
 				if (participates(sample.role())) {
 					flock.add(sample, sample.position().x, sample.position().y, sample.position().z);

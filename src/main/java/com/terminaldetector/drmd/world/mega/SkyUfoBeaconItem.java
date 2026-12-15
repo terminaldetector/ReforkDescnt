@@ -108,7 +108,7 @@ public final class SkyUfoBeaconItem extends Item {
         return new Launch(ship,null);
     }
 
-    private static String checkSpace(ServerWorld world, BlockPos min, BlockPos max) {
+    public static String checkSpace(ServerWorld world, BlockPos min, BlockPos max) {
         var area = Box.enclosing(min, max);
         if (!BodySpatialIndex.query(world, area).isEmpty()) return "occupied";
         var actors = new ArrayList<Entity>(1);

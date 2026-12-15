@@ -41,6 +41,38 @@ class TripodNavigationTest {
         assertTrue(search.path().isEmpty());
     }
 
+    @Test void mothershipClearsTallShelfWithItsEntireRearAndUnderslungPayload(){
+        var hull=new Box(-15.5,0,-11.5,15.5,10,11.5);
+        var payload=new Box(-3,-6,-3,3,0,3);
+        var assembly=hull.union(payload);
+        var shelf=new Box(16,-100,-100,100,8,100);
+        var route=TripodNavigation.bypass(EAST,assembly,(a,b)->{
+            var swept=assembly.offset(TripodNavigation.offset(a)).union(assembly.offset(TripodNavigation.offset(b)));
+            // Only the central flight lane and space above the current altitude are loaded.
+            return b.z()==0&&b.y()>=0&&!swept.intersects(shelf);
+        });
+        for(int tick=0;tick<180&&route.status()==BoundedFlightPath.Status.SEARCHING;tick++)route.step(2);
+        assertEquals(BoundedFlightPath.Status.FOUND,route.status());
+        var last=assembly.offset(TripodNavigation.offset(route.path().getLast()));
+        assertTrue(last.minY>=shelf.maxY);
+        assertTrue(last.minX>=shelf.minX);
+        assertTrue(route.visitedCells()<=320);
+    }
+
+    @Test void cargoCannotPassUnderALowCeilingThatClearsTheBareHull(){
+        var floor=new Box(16,-100,-100,100,0,100);
+        var ceiling=new Box(16,12,-100,100,100,100);
+        for(boolean loaded:new boolean[]{false,true}){
+            var hull=new Box(-15.5,loaded?-6:0,-11.5,15.5,10,11.5);
+            var route=TripodNavigation.bypass(EAST,hull,(a,b)->{
+                var swept=hull.offset(TripodNavigation.offset(a)).union(hull.offset(TripodNavigation.offset(b)));
+                return b.x()>=0&&b.z()==0&&!swept.intersects(floor)&&!swept.intersects(ceiling);
+            });
+            for(int tick=0;tick<180&&route.status()==BoundedFlightPath.Status.SEARCHING;tick++)route.step(2);
+            assertEquals(loaded?BoundedFlightPath.Status.NO_ROUTE:BoundedFlightPath.Status.FOUND,route.status());
+        }
+    }
+
     @Test void twoLeadingFacesCoverDiagonalHeadroomWithoutRecheckingTheWholeInterior(){
         var hull=new Box(-14.5,70_000,-14.5,14.5,70_050,14.5);
         var chassis=FlightRouteSpace.chassis(hull,UP,3.5);

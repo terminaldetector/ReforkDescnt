@@ -7,6 +7,7 @@ import com.terminaldetector.drmd.entity.RagdollEntity;
 import com.terminaldetector.drmd.entity.mob.CyberMobEntity;
 import com.terminaldetector.drmd.flight.ShipAttitude;
 import com.terminaldetector.drmd.weapon.core.WeaponCore;
+import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.gravity.ActorFrames;
 import com.terminaldetector.drmd.world.gravity.ActorPhysicsProfile;
 import com.terminaldetector.drmd.world.gravity.TransientGravityFields;
@@ -112,6 +113,29 @@ public final class GravyPhysics {
 
     public static boolean transferable(ServerPlayerEntity pilot,Entity cargo) {
         return stillInReach(pilot,cargo) && !cargo.hasVehicle() && !cargo.hasPassengers();
+    }
+
+    /** The tool button carries no target ID. A shared pull or a formation does not
+     * grant exclusive control over any of its members. */
+    static Optional<UUID> exclusiveTarget(Map<UUID,Grab> grabs, UUID pilot, Mode mode) {
+        var grab=grabs.get(pilot);
+        if(grab==null || grab.mode()!=mode || grab.targets().size()!=1)return Optional.empty();
+        UUID id=grab.targets().getFirst().targetId();
+        for(var entry:grabs.entrySet()) {
+            if(entry.getKey().equals(pilot))continue;
+            for(var held:entry.getValue().targets())if(id.equals(held.targetId()))return Optional.empty();
+        }
+        return Optional.of(id);
+    }
+
+    public static Optional<BlockBodyEntity> heldModule(ServerPlayerEntity pilot,Mode mode) {
+        var world=pilot.getServerWorld();
+        if(!world.getServer().isOnThread())return Optional.empty();
+        var id=exclusiveTarget(GRABS,pilot.getUuid(),mode);
+        if(id.isEmpty() || !(world.getEntity(id.get()) instanceof BlockBodyEntity body)
+                || !transferable(pilot,body) || body.detachedModule().isEmpty()
+                || !mode.accepts(0,0,massOf(body)))return Optional.empty();
+        return Optional.of(body);
     }
 
     /** Multiple pilots may be holding one piece. All must be on the same carrier. */

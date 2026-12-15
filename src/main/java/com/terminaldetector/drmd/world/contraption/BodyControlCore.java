@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.world.contraption;
 
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.d6.D6ControlFrame;
+import com.terminaldetector.drmd.world.contraption.mech.MechPilot;
 import com.terminaldetector.drmd.d6.D6ThrusterMixer;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.world.mega.UfoControlSystem;
@@ -18,6 +19,14 @@ public final class BodyControlCore {
     /** Fixed rating of one actual vector pod; adding armor does not increase capacity. */
     public static final double FORCE_PER_MOTOR = 300;
     private BlockPos watchedCore;
+    private MechPilot mech;
+    public MechPilot mech() { return mech; }
+    public void attachMech(MechPilot order) { mech=order; frame=null; }
+    void prepareMech(BlockBodyEntity body) {
+        if (mech==null) return;
+        if (!isCore(body.getLocalBlock(mech.core))) { attachMech(null); return; }
+        mech.prepare(body);
+    }
     private long generation, layoutRevision = Long.MIN_VALUE;
     private int epoch;
     private WeakReference<ServerPlayerEntity> pilot = new WeakReference<>(null);
@@ -63,6 +72,7 @@ public final class BodyControlCore {
     /** Commit notification only: rejected/speculative edits cannot revoke authority. */
     public void materialChanged(BlockBodyEntity body, List<BlockPos> changed) {
         frame = null;
+        if (mech != null && changed.contains(mech.core) && !isCore(body.getLocalBlock(mech.core))) mech=null;
         if (watchedCore != null && changed.contains(watchedCore)) {
             generation++;
             UfoControlSystem.releaseBlockBody(body); // A detached core does not copy the pilot onto debris.
@@ -100,6 +110,21 @@ public final class BodyControlCore {
     /** Queue a fresh latest-input wrench; never mutate D6 momentum before a rollback snapshot. */
     public void request(BlockBodyEntity body, Vec3 worldForce, Vec3 worldTorque) {
         frame = null; var key = currentKey(body); if (key == null) return;
+        queue(body,key,worldForce,worldTorque);
+    }
+    private D6ControlFrame.Key mechKey(BlockBodyEntity body) {
+        if (bound() || mech==null || !isCore(body.getLocalBlock(mech.core))) return null;
+        return new D6ControlFrame.Key(body.getUuid(),body.getWorld().getTime(),body.shapeRevision(),
+                mech.core.asLong(),generation,epoch);
+    }
+    public void requestPilot(BlockBodyEntity body, MechPilot pilot, Vec3 force, Vec3 torque) {
+        if (bound() || pilot!=mech || !(body.getWorld() instanceof ServerWorld world)
+                || !world.getServer().isOnThread()) return;
+        frame=null;
+        var key=mechKey(body);
+        if (key!=null) queue(body,key,force,torque);
+    }
+    private void queue(BlockBodyEntity body,D6ControlFrame.Key key,Vec3 worldForce,Vec3 worldTorque) {
         layout(body); if (mixer == null) return; // Explicit unsupported layout; no synthetic force/torque.
         var inverse = body.rotation().inverse();
         var outputs = mixer.mix(body.localCentre(),inverse.rotate(worldForce),inverse.rotate(worldTorque),
@@ -109,7 +134,7 @@ public final class BodyControlCore {
     /** The caller must have taken its ordinary/joint rollback snapshot first. */
     public void accumulateForces(BlockBodyEntity body) {
         if (frame == null) return;
-        var key = currentKey(body);
+        var key = bound() ? currentKey(body) : mechKey(body);
         if (key != null) frame.accumulate(body.physics(),key);
     }
 }

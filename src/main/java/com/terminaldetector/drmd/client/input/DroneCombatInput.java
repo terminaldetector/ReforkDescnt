@@ -54,6 +54,8 @@ public final class DroneCombatInput {
   if(c.currentScreen==null && DescentClientState.enabled && DescentKeybinds.auxiliary.isPressed())mask|=4;
   if(c.currentScreen==null && DescentClientState.enabled && !c.player.isSpectator()
     && com.terminaldetector.drmd.inventory.DroneArsenal.hasRightWeapon(c.player) && DescentKeybinds.solRightWeapon.isPressed())mask|=8;
+  if(mask!=0 && DescentKeybinds.flightPrecision.isPressed())
+    mask|=com.terminaldetector.drmd.inventory.DroneArsenal.MODULE_MODIFIER;
   if(mask!=last||mask!=0 && ++age>=2){ClientPlayNetworking.send(new ModNetworking.DroneTriggerPayload(mask));last=mask;age=0;}
  }
 }

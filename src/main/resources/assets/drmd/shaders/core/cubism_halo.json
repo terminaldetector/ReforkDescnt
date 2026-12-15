@@ -5,8 +5,9 @@
     "Position",
     "Color"
   ],
-  "samplers": [],
+  "samplers": [{"name": "HorizonDepth"}],
   "uniforms": [
+    {"name": "SurfacePass", "type": "int", "count": 1, "values": [0]},
     {
       "name": "ModelViewMat",
       "type": "matrix4x4",

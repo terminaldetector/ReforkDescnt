@@ -6,6 +6,7 @@ import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.client.render.OffscreenGlState;
 import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientLifecycleEvents;
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayConnectionEvents;
+import net.minecraft.client.gl.ShaderProgram;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
@@ -16,7 +17,7 @@ import java.nio.ByteBuffer;
 /** Resolve folds inside and between terrain pages in source space. The compressed
  * projection has practically no depth precision near its asymptote. The main
  * framebuffer and the DH texture remain read-only throughout the resolve. */
-final class HorizonSurfaceDepth {
+public final class HorizonSurfaceDepth {
     private static final float[] CLEAR = {1, 0, 0, 0};
     private static int framebuffer, texture, width, height;
     private static boolean failed;
@@ -65,7 +66,12 @@ final class HorizonSurfaceDepth {
     }
 
     static int capture(Matrix4f view, OffscreenGlState saved, int w, int h) {
-        var shader = HorizonShader.program();
+        return capture(saved,w,h,HorizonShader.program(),() -> HorizonVertexBuffer.drawTerrain(view));
+    }
+
+    /** The belt and terrain are resolved sequentially. Both consume the texture
+     * immediately, before another capture can replace it or resize its target. */
+    public static int capture(OffscreenGlState saved,int w,int h,ShaderProgram shader,Runnable draw) {
         try {
             if (!prepare(w, h)) return 0;
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
@@ -76,7 +82,7 @@ final class HorizonSurfaceDepth {
             GL30.glClearBufferfv(GL11.GL_DEPTH, 0, CLEAR);
             shader.addSampler("HorizonDepth", 0);
             shader.getUniform("SurfacePass").set(1);
-            HorizonVertexBuffer.drawTerrain(view);
+            draw.run();
             return texture;
         } finally {
             saved.restoreTargets();

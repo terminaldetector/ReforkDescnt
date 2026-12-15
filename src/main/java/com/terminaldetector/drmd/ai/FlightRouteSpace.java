@@ -123,6 +123,11 @@ public final class FlightRouteSpace implements BoundedFlightPath.Space {
         var box=actor.getBoundingBox();
         return clear(actor,actor.getWorld(),box.offset(centre.subtract(box.getCenter())),delta,false,true);
     }
+    /** The occupied envelope includes the attached module. Detached modules
+     * remain physical obstacles like every other independent BlockBody. */
+    static boolean clearCarrier(Entity actor,Entity attached,Box occupied,Vec3d delta){
+        return clear(actor,actor.getWorld(),occupied,delta,false,true,attached);
+    }
 
     /** Omit the suspension band only on axis-aligned floors, walls and ceilings.
      * Support itself is checked separately by TripodSupport.prospect. */
@@ -151,6 +156,9 @@ public final class FlightRouteSpace implements BoundedFlightPath.Space {
         return clear(actor,world,from,delta,shortcut,false);
     }
     private static boolean clear(Entity actor,World world,Box from,Vec3d delta,boolean shortcut,boolean leadingOnly) {
+        return clear(actor,world,from,delta,shortcut,leadingOnly,null);
+    }
+    private static boolean clear(Entity actor,World world,Box from,Vec3d delta,boolean shortcut,boolean leadingOnly,Entity attached) {
         if(!CubicAvailability.onWorldThread(world)||!Double.isFinite(delta.lengthSquared())||delta.lengthSquared()>16)return false;
         Box swept=from.union(from.offset(delta)).contract(1e-6),halo=swept.expand(1);
         // A vanilla scale attribute can make an otherwise bounded probe enormous.
@@ -176,7 +184,8 @@ public final class FlightRouteSpace implements BoundedFlightPath.Space {
         var centre=from.getCenter();var half=new Vec3(from.getLengthX()/2,from.getLengthY()/2,from.getLengthZ()/2);
         var box=new OrientedBox(new Vec3(centre.x,centre.y,centre.z),half,Quat.IDENTITY);
         var move=new Vec3(delta.x,delta.y,delta.z);
-        for(var body:bodies)if(body.collisionQuery().sweep(box,move,new Vec3(0,0,0),true).isPresent())return false;
+        for(var body:bodies)if(body!=actor&&body!=attached
+                &&body.collisionQuery().sweep(box,move,new Vec3(0,0,0),true).isPresent())return false;
         return true;
     }
     private static boolean clearTerrain(Entity actor,World world,Box from,Vec3d delta,boolean shortcut,Box swept){

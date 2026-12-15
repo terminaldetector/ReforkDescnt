@@ -102,6 +102,20 @@ public final class DescentKeybinds {
 		settings = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.settings", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_COMMA, "key.category.drmd"));
 	}
 
+    private static int pendingMap;
+
+    // Cache modifiers at the binding edge. A long render frame can otherwise
+    // turn a quick Ctrl+Tab+H into a flight-mode change before the next tick.
+    public static void rememberMapChord(InputUtil.Key key) {
+        if (toggle==null || !key.equals(KeyBindingHelper.getBoundKeyOf(toggle))) return;
+        var client=MinecraftClient.getInstance();
+        if (client.currentScreen!=null || client.player==null) return;
+        long window=client.getWindow().getHandle();
+        pendingMap=!InputUtil.isKeyPressed(window,GLFW.GLFW_KEY_TAB) ? 0 :
+                InputUtil.isKeyPressed(window,GLFW.GLFW_KEY_LEFT_CONTROL)
+                || InputUtil.isKeyPressed(window,GLFW.GLFW_KEY_RIGHT_CONTROL) ? 2 : 1;
+    }
+
 	public static void tick(MinecraftClient client) {
 		com.terminaldetector.drmd.client.input.DroneCombatInput.tick(client);
         boolean en = DescentClientState.enabled;
@@ -115,10 +129,14 @@ public final class DescentKeybinds {
 		}
 		wasEnabled = en;
 
+        int map=pendingMap;
+        pendingMap=0;
 		while (toggle.wasPressed()) {
-			boolean tab = InputUtil.isKeyPressed(client.getWindow().getHandle(), GLFW.GLFW_KEY_TAB);
+			boolean tab = map!=0 || InputUtil.isKeyPressed(client.getWindow().getHandle(), GLFW.GLFW_KEY_TAB);
 			if (tab && com.terminaldetector.drmd.client.hud.TerrainMap3d.canUse(client.player)) {
-				com.terminaldetector.drmd.client.hud.TerrainMap3d.toggle();
+				com.terminaldetector.drmd.client.hud.TerrainMap3d.toggle(map==2);
+                while (toggle.wasPressed()) {}
+                break;
 			} else if (!tab) {
 				com.terminaldetector.drmd.client.DescentClient.markUserFlightChoice();
 				sendAction("toggle");

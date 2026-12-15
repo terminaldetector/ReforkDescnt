@@ -32,8 +32,11 @@ class DrivenBoardingTest {
         return new BodyMotion(10,deck(-4,0),ZERO,ZERO,ID,ZERO,ID,body(0),FIELD);
     }
     private static BodyJointConstraint.Config drive(double rpm,boolean slider) {
+        return drive(rpm,slider,!slider);
+    }
+    private static BodyJointConstraint.Config drive(double rpm,boolean slider,boolean axisY) {
         double c=Math.sqrt(.5);
-        var axis=slider?new Quat(0,-c,0,c):new Quat(0,0,c,c);
+        var axis=axisY?new Quat(0,0,c,c):new Quat(0,-c,0,c);
         var kind=slider?BodyJointConstraint.Kind.SLIDER:BodyJointConstraint.Kind.MOTOR;
         double target=ShaftDrive.targetSpeed(rpm,slider,false);
         return new BodyJointConstraint.Config(kind,ZERO,ZERO,axis,axis,-2,2,target,
@@ -42,11 +45,15 @@ class DrivenBoardingTest {
     /** Use the real reducer and motor. Replay its trajectory as a kinematic
      * fixture so the friction checks can distinguish even a small wrong load. */
     private static BodyMotion driven(double rpm,boolean slider) {
+        return driven(rpm,slider,!slider);
+    }
+    private static BodyMotion driven(double rpm,boolean slider,boolean axisY) {
         var mover=body(1);
-        var joint=new BodyJointConstraint(body(0),mover,drive(rpm,slider),DT);
+        var joint=new BodyJointConstraint(body(0),mover,drive(rpm,slider,axisY),DT);
         for(int i=0;i<32;i++)joint.solve();
-        double halfAngle=mover.angularVelocity().y()*DT/2;
-        var rotation=new Quat(0,Math.sin(halfAngle),0,Math.cos(halfAngle));
+        double halfAngle=(axisY?mover.angularVelocity().y():mover.angularVelocity().z())*DT/2;
+        var rotation=axisY?new Quat(0,Math.sin(halfAngle),0,Math.cos(halfAngle))
+                          :new Quat(0,0,Math.sin(halfAngle),Math.cos(halfAngle));
         var replay=body(0).withLinearVelocity(mover.linearVelocity()).withAngularVelocity(mover.angularVelocity());
         return new BodyMotion(20,deck(0,4),ZERO,ZERO,ID,mover.linearVelocity().scaled(DT),rotation,replay);
     }
@@ -84,6 +91,35 @@ class DrivenBoardingTest {
             assertEquals(.19*sign,moved.feet().x(),1e-7);
             assertEquals(sign>0?.25:0,moved.velocity().z(),1e-7);
         }
+    }
+
+    @Test void jumpingOntoTheRisingSideOfASeamTakesOnlyTheMissingLift() {
+        for(boolean reverse:new boolean[]{false,true})for(double previous:new double[]{0,.25,.5}) {
+            var standing=new DynamicBodyAttachment.State(new Vec3(.17,.5,0),
+                new Vec3(1.25,previous,-.35),true,10,ID,10);
+            var jumped=step(standing,new DynamicBodyAttachment.Input(0,0,true,FORWARD),driven(120,true,true),reverse);
+            assertFalse(jumped.grounded());
+            assertEquals(-1,jumped.support());
+            assertEquals(10,jumped.gravityOwner());
+            assertEquals(.5+8.4-20*DT,jumped.velocity().y(),1e-7);
+            assertEquals(1.25,jumped.velocity().x(),1e-7);
+            assertEquals(-.35,jumped.velocity().z(),1e-7);
+        }
+    }
+
+    @Test void rollSuppliesLiftAtTheToeButARecedingSliderCannotLaunchThePassenger() {
+        var foot=new Vec3(2,.5,0);
+        var standing=new DynamicBodyAttachment.State(foot,ZERO,true,20,ID,10);
+        var jump=new DynamicBodyAttachment.Input(0,0,true,FORWARD);
+        var rotor=driven(90,false,false);
+        var toe=rotor.query(0).contacts(DynamicBodyAttachment.box(foot,.6,1.8),.01).getFirst().point();
+        double lift=rotor.surfaceVelocity(toe,0).y();
+        assertTrue(lift>.5);
+        var launched=step(standing,jump,rotor,false);
+        assertEquals(lift+8.4-20*DT,launched.velocity().y(),1e-7);
+        assertEquals(0,launched.velocity().x(),1e-7);
+        var separated=step(standing,jump,driven(-120,true,true),false);
+        assertTrue(separated.velocity().y()<=0);
     }
 
     @Test void toeCanEnterFlushMovingPlatformButStopsAtRaisedLip() {

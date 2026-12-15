@@ -54,6 +54,8 @@ public class DescentClient {
 	}
 
 	public void onInitializeClient() {
+        com.terminaldetector.drmd.world.contraption.mech.MechHangarItem.installClient(() ->
+                MinecraftClient.getInstance().setScreen(new com.terminaldetector.drmd.client.screen.MechHangarScreen()));
         com.terminaldetector.drmd.client.flight.BodySpatialClient.register();
         com.terminaldetector.drmd.client.flight.BoardingClient.register();
         com.terminaldetector.drmd.client.flight.UfoControlClient.register();

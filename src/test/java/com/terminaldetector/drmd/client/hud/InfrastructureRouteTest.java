@@ -58,6 +58,11 @@ class InfrastructureRouteTest {
         var rolled=InfrastructureRoute.bearing(delta,forward,new Vec3d(-1,0,0));
         assertEquals(new InfrastructureRoute.Bearing(3,4,-12),upright);
         assertEquals(new InfrastructureRoute.Bearing(-4,3,-12),rolled);
+        assertEquals(157,upright.degrees());
+        assertEquals(upright.degrees(),rolled.degrees());
+        assertEquals(0,new InfrastructureRoute.Bearing(0,0,5).degrees());
+        assertEquals(90,new InfrastructureRoute.Bearing(0,-5,0).degrees());
+        assertEquals(180,new InfrastructureRoute.Bearing(0,0,-5).degrees());
     }
 
     @Test void serviceDecksAndAllLunarBaysReachTheOppositePoleAndEarth() {
@@ -90,6 +95,7 @@ class InfrastructureRouteTest {
                     EarthHalo.deckY(scale)+CitadelPier.DECK+5.5,CitadelPier.BERTH+.5);
             assertEquals(expected,yard.destination().point());
             assertEquals(site.x()+BabelComplex.LAUNCH_PAD+.5,tower.destination().point().x);
+            assertEquals(site.z()+.5,tower.destination().point().z);
             var at=tower.destination().point();
             for(var route:new InfrastructureRoute[]{yard,moon,yard,tower}) {
                 for(int n=0;n<24;n++) {
@@ -105,5 +111,82 @@ class InfrastructureRouteTest {
                 assertTrue(route.guide(at).arrived());
             }
         }
+    }
+
+    @Test void fourRingRoutesUseThePierAndThreeRuinPortsAtQuarterTurns() {
+        var ports = new Transfer[]{Transfer.CITADEL,Transfer.SPIRE,Transfer.GALLERY,Transfer.RELAY};
+        assertEquals(ports.length,EarthHalo.SECTORS);
+        for (var scale:PlanetScale.values()) for (int i=0;i<ports.length;i++) {
+            var trip=new InfrastructureRoute(scale,ports[i]);
+            assertEquals(i,trip.destination().transfer().sector);
+            var p=trip.destination().point();
+            assertEquals(i,EarthHalo.sector(Math.atan2(p.z,p.x)));
+            double angle=i*Math.PI/2;
+            assertEquals(EarthHalo.radius(scale)*Math.cos(angle),EarthHalo.centerX(scale,i),1e-6);
+            assertEquals(EarthHalo.radius(scale)*Math.sin(angle),EarthHalo.centerZ(scale,i),1e-6);
+            if (i==0) {
+                assertEquals(CitadelPier.BERTH+.5,p.z);
+                assertEquals(EarthHalo.deckY(scale)+CitadelPier.DECK+5.5,p.y);
+            } else {
+                assertEquals(Vec3d.ofCenter(EarthHalo.approach(scale,i)),p);
+            }
+        }
+    }
+
+    @Test void everySectorConnectsToItsNeighboursAndToTheLunarAxisAtAllScales() {
+        for (var scale:PlanetScale.values()) {
+            var site = BabelComplex.site(scale,1);
+            var moon = new InfrastructureRoute(scale,Transfer.FAR,site);
+            var tower = new InfrastructureRoute(scale,Transfer.BABEL,site);
+            var sectors = new InfrastructureRoute[EarthHalo.SECTORS];
+            for (var target:Transfer.values()) if (target.sector>=0) {
+                var trip = new InfrastructureRoute(scale,target,site);
+                assertNull(sectors[target.sector]);
+                sectors[target.sector]=trip;
+            }
+            for (int i=0; i<sectors.length; i++) {
+                var trip = sectors[i];
+                assertNotNull(trip);
+                var at = trip.destination().point();
+                fly(scale,moon,at);
+                fly(scale,trip,tower.destination().point());
+                for (int j=0;j<sectors.length;j++) {
+                    if (i==j) continue;
+                    var target = sectors[j];
+                    if (j==(i+1)%sectors.length) {
+                        // This also checks the wrap between the relay ruins and the pier.
+                        double arc = 2*Math.PI*EarthHalo.radius(scale)/sectors.length;
+                        assertTrue(target.guide(at).remaining() < arc*1.05);
+                        var step=target.guide(at);
+                        int chords=0;
+                        while (step.next()!=target.destination() && chords<=12) {
+                            assertEquals(EarthHalo.deckY(scale)+512.5,step.next().point().y);
+                            step=target.guide(step.next().point());
+                            chords++;
+                        }
+                        // Two holding points and eight intervening orbital fixes.
+                        assertEquals(10,chords);
+                    }
+                    fly(scale,target,at);
+                }
+            }
+        }
+    }
+
+    private static void fly(PlanetScale scale, InfrastructureRoute route, Vec3d at) {
+        var leg = route.guide(at);
+        for (int n=0; n<26 && !leg.arrived(); n++) {
+            var next = leg.next().point();
+            for (int k=0; k<=16; k++) {
+                var p = at.lerp(next,k/16.);
+                assertTrue(-scale.depth(p.x,p.y,p.z)>=2000);
+            }
+            at = next;
+            var previous = leg;
+            leg = route.guide(at);
+            assertTrue(leg.remaining()<previous.remaining());
+        }
+        assertTrue(leg.arrived());
+        assertEquals(route.destination(),leg.next());
     }
 }

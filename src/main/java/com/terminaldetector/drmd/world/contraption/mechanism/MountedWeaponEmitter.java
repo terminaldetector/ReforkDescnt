@@ -5,6 +5,7 @@ import com.terminaldetector.drmd.entity.ProjectileEntity;
 import com.terminaldetector.drmd.weapon.core.*;
 import com.terminaldetector.drmd.world.contraption.*;
 import net.minecraft.entity.Entity;
+import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.state.property.Properties;
 import net.minecraft.util.hit.HitResult;
@@ -31,6 +32,27 @@ public final class MountedWeaponEmitter {
         var cfg=config(body,body,slot);if(cfg==null)return null;
         var shot=WeaponCore.fireMountedDefenseProjectile(body,slot,claim.principal(),claim.token(),cfg,target);
         if(shot!=null)body.applyPhysicsImpulse(cfg.pos,cfg.dir.multiply(-24));return shot;
+    }
+    /** A consumed trophy becomes its own projectile at the held cell. Aim is
+     * reconstructed from the current server pose, independently of fragment spin. */
+    static boolean emitTrophy(BlockBodyEntity body,ServerPlayerEntity player,BlockPos slot) {
+        var world=player.getServerWorld();
+        var point=body.localToWorld(Vec3d.ofCenter(slot));
+        var cell=BlockPos.ofFloored(point);
+        var eye=player.getEyePos();
+        var path=new Box(eye,point).expand(.01);
+        if(!world.getWorldBorder().contains(cell) || !body.collisionRegionAvailable(path)
+                || !world.canPlayerModifyAt(player,cell))return false;
+        if(world.raycast(new RaycastContext(eye,point,RaycastContext.ShapeType.COLLIDER,
+                RaycastContext.FluidHandling.NONE,player)).getType()!=HitResult.Type.MISS)return false;
+        for(var other:BodySpatialIndex.query(world,path))
+            if(other!=body && other.physicsRaycast(eye,point).isPresent())return false;
+        var cfg=config(body,player,slot);
+        if(cfg==null)return false;
+        cfg.pos=point;
+        cfg.dir=WeaponCore.aimDir(player).normalize();
+        cfg.inheritedVelocity=body.surfaceVelocityAt(point).multiply(.05);
+        return cfg.dir.lengthSquared()>.99 && WeaponCore.fireProjectile(cfg)!=null;
     }
     public static ProjectileEntity emit(BlockBodyEntity body,Entity owner,BlockPos slot){
         if(!(body.getWorld() instanceof ServerWorld world)||!world.getServer().isOnThread()||body.isRemoved()||owner==null||!owner.isAlive()||owner.getWorld()!=world

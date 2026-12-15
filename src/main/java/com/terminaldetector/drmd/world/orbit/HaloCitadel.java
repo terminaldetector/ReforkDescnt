@@ -25,7 +25,7 @@ import java.util.UUID;
 /** One fixed, destructible equatorial harbour. Sampling is local, independent of cube order. */
 public final class HaloCitadel {
     private HaloCitadel() {}
-    private static final int CORE = 102, LENS = -62;
+    private static final int CORE = CitadelOptics.AXIS, LENS = -62;
     private static final UUID STATION = UUID.fromString("6c26c036-e946-4da2-8710-8629f78dca11");
     private static final Vec3d WEST = new Vec3d(-1,0,0);
     private static final Block SHELL = Blocks.DEEPSLATE_TILES, FRAME = Blocks.POLISHED_ANDESITE,

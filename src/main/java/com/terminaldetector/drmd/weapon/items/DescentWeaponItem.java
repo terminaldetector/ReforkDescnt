@@ -12,6 +12,7 @@ import com.terminaldetector.drmd.weapon.core.DescentMineFire;
 import com.terminaldetector.drmd.weapon.core.DescentRocketFire;
 import com.terminaldetector.drmd.weapon.core.WeaponCore;
 import com.terminaldetector.drmd.weapon.registry.WeaponDef;
+import com.terminaldetector.drmd.world.contraption.mechanism.BodyMountedWeapons;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
@@ -19,6 +20,7 @@ import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.tooltip.TooltipType;
+import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
@@ -47,8 +49,27 @@ public class DescentWeaponItem extends Item {
 
 	public WeaponDef getDef() { return def; }
 
+	public GravyPhysics.Mode gravityMode() {
+		return switch(def.behavior) {
+			case "gravity_swarm" -> GravyPhysics.Mode.SWARM;
+			case "gravity_rail", "gravy" -> GravyPhysics.Mode.RAIL;
+			case "gravity_shift" -> GravyPhysics.Mode.SHIFT;
+			default -> null;
+		};
+	}
+
 	@Override
 	public TypedActionResult<ItemStack> use(World world, PlayerEntity user, Hand hand) {
+		return use(world,user,hand,false);
+	}
+
+	public void useHeldModule(ServerPlayerEntity player) {
+		if (gravityMode()!=null && player.getMainHandStack().isOf(this)
+				&& !player.getItemCooldownManager().isCoolingDown(this))
+			use(player.getWorld(),player,Hand.MAIN_HAND,true);
+	}
+
+	private TypedActionResult<ItemStack> use(World world,PlayerEntity user,Hand hand,boolean module) {
 		ItemStack stack = user.getStackInHand(hand);
 
 		// Mega Beam — hold to sustain (FP thick white-core cyan column).
@@ -87,7 +108,21 @@ public class DescentWeaponItem extends Item {
 		int cdTicks = Math.max(1, (int) (def.fireRate * 20));
 		if (last <= now && now - last < cdTicks) return TypedActionResult.fail(stack);
 
-		if (!fire(world, user, data, stack)) {
+		if (module && user instanceof ServerPlayerEntity player) {
+			var mode=gravityMode();
+			float cost=gravityFlingCost(mode,1);
+			if (!(data.getGravyEnergy()>=cost)) {
+				player.sendMessage(Text.translatable("message.drmd.gravity_module_energy"),true);
+				return TypedActionResult.fail(stack);
+			}
+			int reload=BodyMountedWeapons.useTrophy(player,mode);
+			if (reload==0) {
+				player.sendMessage(Text.translatable("message.drmd.gravity_module_unavailable"),true);
+				return TypedActionResult.fail(stack);
+			}
+			data.setGravyEnergy(data.getGravyEnergy()-cost);
+			cdTicks=Math.max(cdTicks,reload);
+		} else if (!fire(world, user, data, stack)) {
 			return TypedActionResult.fail(stack);
 		}
 
@@ -137,6 +172,8 @@ public class DescentWeaponItem extends Item {
 	private int helixStep;
 
 	protected boolean fire(World world, PlayerEntity user, DescentPlayerData data, ItemStack stack) {
+		var mode=gravityMode();
+		if (mode!=null) return fireGravity(user,data,mode);
 		return switch (def.behavior) {
 			// Lasers (5)
 			case "laser" -> fireLaser(user, data, stack);
@@ -172,9 +209,6 @@ public class DescentWeaponItem extends Item {
 			case "shockwave" -> fireShockwave(user, data);
 			case "telefrag" -> fireTelefrag(user, data);
 			case "reactor" -> fireReactor(user, data);
-			case "gravity_swarm" -> fireGravity(user, data, GravyPhysics.Mode.SWARM);
-			case "gravity_rail", "gravy" -> fireGravity(user, data, GravyPhysics.Mode.RAIL);
-			case "gravity_shift" -> fireGravity(user, data, GravyPhysics.Mode.SHIFT);
 			case "whiplash" -> fireWhiplash(user, data);
 			case "darklance" -> fireDarklance(user, data);
 			case "frag" -> fireFrag(user, data);
@@ -684,7 +718,9 @@ public class DescentWeaponItem extends Item {
 				return false;
 			}
 			data.setGravyEnergy(data.getGravyEnergy() - cost);
-			player.sendMessage(Text.translatable("message.drmd.gravity_captured", captured), true);
+			player.sendMessage(GravyPhysics.heldModule(player,mode).isPresent()
+					? Text.translatable("tooltip.drmd.gravity_module")
+					: Text.translatable("message.drmd.gravity_captured", captured), true);
 			return true;
 		}
 
@@ -978,6 +1014,7 @@ public class DescentWeaponItem extends Item {
 			tooltip.add(Text.translatable("tooltip.drmd.gravity_shift.1"));
 			tooltip.add(Text.translatable("tooltip.drmd.gravity_shift.2"));
 		}
+		if (gravityMode()!=null) tooltip.add(Text.translatable("tooltip.drmd.gravity_module"));
 	}
 
 	/** Helper for writing lastFire into custom data component. */

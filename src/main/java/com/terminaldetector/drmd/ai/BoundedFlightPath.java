@@ -13,7 +13,7 @@ public final class BoundedFlightPath {
     private record Entry(Cell cell,int distance,long score,long order){}
     private static final int[][] AXES={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
     private final Cell start,goal;
-    private final int radius,nodeLimit,heuristicWeight;
+    private final int radius,nodeLimit,heuristicWeight,acceptanceRadius;
     private final Space space;
     private final java.util.function.Predicate<Cell> nearbyGoal;
     private final Map<Cell,Node> nodes=new HashMap<>();
@@ -31,10 +31,17 @@ public final class BoundedFlightPath {
     public BoundedFlightPath(Cell start,Cell goal,int radius,int nodeLimit,Space space,int heuristicWeight) {
         this(start,goal,radius,nodeLimit,space,heuristicWeight,null);
     }
-    /** Only pursuit can end at a reachable observation point instead of the exact target.
-     * No candidate is checked before the full chain of swept edges has been accepted. */
+    /** Observation probes in pursuit stay within three steps of the target. */
     BoundedFlightPath(Cell start,Cell goal,int radius,int nodeLimit,Space space,int heuristicWeight,
                       java.util.function.Predicate<Cell> nearbyGoal) {
+        this(start,goal,radius,nodeLimit,space,heuristicWeight,3,nearbyGoal);
+    }
+    /** A bypass may finish higher or lower while the exact goal is still inside the wall.
+     * No candidate is checked before the full chain of swept edges has been accepted. */
+    BoundedFlightPath(Cell start,Cell goal,int radius,int nodeLimit,Space space,int heuristicWeight,
+                      int acceptanceRadius,java.util.function.Predicate<Cell> nearbyGoal) {
+        if(acceptanceRadius<0)throw new IllegalArgumentException("flight goal radius");
+        this.acceptanceRadius=acceptanceRadius;
         this.nearbyGoal=nearbyGoal;
         this.start=Objects.requireNonNull(start);this.goal=Objects.requireNonNull(goal);this.space=Objects.requireNonNull(space);
         if(radius<1||radius>48||nodeLimit<2||nodeLimit>4096)throw new IllegalArgumentException("flight search bounds");
@@ -51,7 +58,7 @@ public final class BoundedFlightPath {
             var entry=open.remove();used++;
             var node=nodes.get(entry.cell());if(closed.contains(entry.cell())||node.distance()!=entry.distance())continue;
             if(entry.cell().equals(goal) || (nearbyGoal!=null && !entry.cell().equals(start)
-                    && distance(entry.cell(),goal)<=3 && nearbyGoal.test(entry.cell()))){
+                    && distance(entry.cell(),goal)<=acceptanceRadius && nearbyGoal.test(entry.cell()))){
                 finish(entry.cell());
                 break;
             }

@@ -196,31 +196,33 @@ public final class BoardingSystem {
             var live=com.terminaldetector.drmd.world.contraption.BodySpatialIndex.find(p.getWorld(),body.id).orElse(null);
             return live!=null&&resume.body().equals(live.getUuid());
         }).toList();
+        // A new passenger can cross both a parent's field and a child's floor
+        // on the same tick. Restored passengers keep their saved orientation.
+        if(resume==null) {
+            var deck=acquireDeck(p,bodies,feet);
+            if(deck!=null)return deck;
+            feet=pure(p.getPos());
+        }
         for(var body:bodies) {
             Quat frame=BoardingRestore.frame(p,body.id);
             if(body.gravity(feet.plus(PassengerFrame.up(frame).scaled(p.getHeight()/2)),1).isEmpty())continue;
             var l=new Lease(p,new DynamicBodyAttachment.State(feet,pure(p.getVelocity()).scaled(20),false,-1,frame,body.id),++epoch);
             BoardingPose.publish(p,frame);return l;
         }
+        return resume==null?null:acquireDeck(p,bodies,feet);
+    }
+
+    private static Lease acquireDeck(ServerPlayerEntity p,List<BodyMotion> bodies,Vec3 feet) {
         Previous prev=PREVIOUS.get(p.getUuid());
         Vec3 from=prev!=null&&prev.world.get()==p.getWorld()?prev.feet:feet;
-        Vec3 delta=feet.minus(from);boolean swept=delta.length()<8;
-        var landing=DynamicBodyAttachment.landing(bodies,from,feet,p.getWidth(),p.getHeight());
-        if(landing==null)return null;
-        BodyMotion best=landing.body();
-        Vec3 at=from.plus(delta.scaled(landing.fraction()));Vec3 velocity=delta.lengthSquared()>1e-10&&swept?delta.scaled(20):pure(p.getVelocity()).scaled(20);
-        // Contact correction only at impact; ordinary movement handles static-world obstructions.
-        p.move(net.minecraft.entity.MovementType.SELF,mc(at.minus(feet)));at=pure(p.getPos());
-        if(best.query(1).contacts(DynamicBodyAttachment.box(at,p.getWidth(),p.getHeight()),.16).stream().noneMatch(c->c.normal().y()>.6))return null;
-        var actor=new com.terminaldetector.drmd.d6.D6PhysicsBody().withMass(1)
-            .withInertia(com.terminaldetector.drmd.d6.D6Mat3.diagonal(1e12,1e12,1e12)).withPosition(at.plus(new Vec3(0,p.getHeight()/2,0))).withLinearVelocity(velocity);
-        for(var c:best.query(1).contacts(DynamicBodyAttachment.box(at,p.getWidth(),p.getHeight()),.16))if(c.normal().y()>.6) {
-            if(velocity.minus(best.surfaceVelocity(c.point(),1)).dot(c.normal())>.1)return null;
-            var proxy=best.proxy(1);Vec3 before=proxy.linearVelocity();
-            var constraint=new com.terminaldetector.drmd.physics.collision.BodyContactConstraint(actor,proxy,c.point(),c.normal(),.65);
-            for(int i=0;i<8;i++)constraint.solve();best.react(proxy.linearVelocity().minus(before).scaled(proxy.mass()),c.point().minus(proxy.position()));
-        }
-        var l=new Lease(p,new DynamicBodyAttachment.State(at,actor.linearVelocity(),true,best.id),++epoch);
+        Vec3 delta=feet.minus(from);
+        Vec3 velocity=delta.lengthSquared()>1e-10&&delta.lengthSquared()<64?delta.scaled(20):pure(p.getVelocity()).scaled(20);
+        var state=DynamicBodyAttachment.board(bodies,from,feet,velocity,p.getWidth(),p.getHeight(),(start,move)->{
+            p.move(net.minecraft.entity.MovementType.SELF,mc(move));
+            return pure(p.getPos()).minus(start);
+        });
+        if(state==null)return null;
+        var l=new Lease(p,state,++epoch);
         BoardingPose.publish(p,l.state.frame());
         p.setOnGround(true);p.setVelocity(mc(l.state.velocity().scaled(.05)));p.fallDistance=0;
         if(p.networkHandler instanceof BoardingConnection connection)connection.drmd$bodyMovementOwned();return l;

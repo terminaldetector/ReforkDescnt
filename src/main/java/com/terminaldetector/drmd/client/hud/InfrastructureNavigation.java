@@ -14,13 +14,13 @@ import com.terminaldetector.drmd.world.level.PlanetInfrastructure;
 import com.terminaldetector.drmd.world.level.PlanetInfrastructure.Node;
 import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.level.BabelComplex;
+import com.terminaldetector.drmd.world.orbit.EarthHalo;
 import com.terminaldetector.drmd.client.planet.PlanetClientState;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.tooltip.Tooltip;
 import net.minecraft.client.gui.widget.ButtonWidget;
-import net.minecraft.client.gui.widget.CyclingButtonWidget;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
@@ -37,7 +37,11 @@ final class InfrastructureNavigation {
     private static InfrastructureRoute.Leg leg;
     private static boolean manual, disabled;
     private static Text compact, detailed, shortcut;
-    private record Course(Identifier world, Vec3d point, Text name, Text range, boolean arrived) {}
+    private record Course(Identifier world, Vec3d point, Text name, Text range, boolean arrived, Text destination) {
+        Course(Identifier world, Vec3d point, Text name, Text range, boolean arrived) {
+            this(world,point,name,range,arrived,null);
+        }
+    }
     private static Course course;
 
     private InfrastructureNavigation() {}
@@ -50,12 +54,12 @@ final class InfrastructureNavigation {
         manual = disabled = false;
     }
 
-    static boolean openPicker(MinecraftClient mc) {
+    static boolean openPicker(MinecraftClient mc, boolean controlAtPress) {
         PlanetScale current = PlanetScale.of(mc.world);
         if (mc.player == null || mc.world == null || mc.currentScreen != null) return false;
         if (current == null && !DescentClientState.enabled) return false;
         long window = mc.getWindow().getHandle();
-        if (DescentClientState.enabled && !InputUtil.isKeyPressed(window, GLFW.GLFW_KEY_LEFT_CONTROL)
+        if (DescentClientState.enabled && !controlAtPress && !InputUtil.isKeyPressed(window, GLFW.GLFW_KEY_LEFT_CONTROL)
                 && !InputUtil.isKeyPressed(window, GLFW.GLFW_KEY_RIGHT_CONTROL)) return false;
         ensureScale(current);
         mc.setScreen(new Picker());
@@ -82,8 +86,11 @@ final class InfrastructureNavigation {
             var world = mc.world.getRegistryKey().getValue();
             if (manual && route != null) {
                 var step = route.guide(pos);
+                Text destination = step.next() == route.destination() ? null :
+                        stopName(route.destination()).copy().append("  ").append(distance(step.remaining()));
                 course = new Course(world,step.next().point(),stopName(step.next()),
-                        step.arrived() ? Text.translatable(KEY+"arrived") : distance(step.distance()),step.arrived());
+                        step.arrived() ? Text.translatable(KEY+"arrived") : distance(step.distance()),
+                        step.arrived(),destination);
             } else {
                 course = automaticCourse(world, pos);
             }
@@ -141,6 +148,7 @@ final class InfrastructureNavigation {
     private static Text zoneName(Zone value) { return Text.translatable(KEY+"zone."+id(value)); }
 
     private static Text transferName(Transfer target) {
+        if (target.sector > 0) return Text.translatable(KEY+"sector."+target.sector);
         return switch (target) {
             case LAUNCH, CITADEL, BABEL, HALO -> Text.translatable(KEY+id(target));
             case SHAFT -> Text.translatable(KEY+"shaft");
@@ -209,21 +217,34 @@ final class InfrastructureNavigation {
     private static int drawCourse(DrawContext ctx,MinecraftClient mc,int y,int screen,InfrastructureRoute.Bearing heading) {
         var font = mc.textRenderer;
         int rangeWidth = font.getWidth(course.range());
-        int space = Math.min(240,screen-12) - 24 - rangeWidth;
+        int space = Math.min(300,screen-12) - 24 - rangeWidth;
         if (space < 0) return y;
         var colors = FlightPalette.current();
         int accent = !course.arrived() && heading.forward()<0 ? colors.primary() : colors.secondary();
+        // Keep the next waypoint and distance together. Only add the destination
+        // and full routed distance when the entire second group fits on one line.
+        String turn = course.arrived() || space < 70 ? "" : heading.degrees()+"°";
+        int turnWidth = turn.isEmpty() ? 0 : font.getWidth(turn)+6;
+        space -= turnWidth;
         String name = course.name().getString();
         if (space < 40) name = "";
         else if (font.getWidth(name) + 6 > space)
             name = font.trimToWidth(name,space-6-font.getWidth("…"))+"…";
-        int w = 24 + rangeWidth + (name.isEmpty() ? 0 : font.getWidth(name)+6);
+        int label = name.isEmpty() ? 0 : font.getWidth(name)+6;
+        int extra = course.destination() == null ? 0 : 14 + font.getWidth(course.destination());
+        if (extra+label > space) extra = 0;
+        int w = 24 + turnWidth + rangeWidth + label + extra;
         int x = (screen-w)/2;
         ctx.fill(x,y,x+w,y+14,colors.background());
         ctx.fill(x,y,x+2,y+14,accent);
         arrow(ctx,x+10,y+7,heading,accent,course.arrived());
-        if (!name.isEmpty()) ctx.drawText(font,name,x+19,y+3,colors.text(),false);
-        ctx.drawText(font,course.range(),x+w-rangeWidth-5,y+3,accent,false);
+        if (!turn.isEmpty()) ctx.drawText(font,turn,x+19,y+3,accent,false);
+        if (!name.isEmpty()) ctx.drawText(font,name,x+19+turnWidth,y+3,colors.text(),false);
+        ctx.drawText(font,course.range(),x+19+turnWidth+label,y+3,accent,false);
+        if (extra > 0) {
+            ctx.fill(x+w-extra+1,y+3,x+w-extra+2,y+11,colors.muted());
+            ctx.drawText(font,course.destination(),x+w-extra+9,y+3,colors.text(),false);
+        }
         return y+16;
     }
 
@@ -253,23 +274,67 @@ final class InfrastructureNavigation {
         private final InfrastructureRoute previous = route;
         private Zone zone = previous==null || previous.destination().zone()==null ? Zone.SURFACE : previous.destination().zone();
         private Node entry = previous==null || previous.entrance()==null ? Node.MAIN : previous.entrance();
-        private boolean orbital = previous!=null && previous.destination().transfer()!=null;
-        private int top;
-        private Text active;
-        private final ButtonWidget[] buttons = new ButtonWidget[Node.values().length];
+        private enum Page { TUNNELS, ORBIT, RING }
+        private final Transfer prior = previous == null ? null : previous.destination().transfer();
+        private Page page = prior == null ? Page.TUNNELS : prior.sector >= 0 ? Page.RING : Page.ORBIT;
+        private static final int CYAN = 0xff65f0df, GOLD = 0xffffbd67, LABEL = 0xffadccd8;
+        private final Control[] sectors = new Control[EarthHalo.SECTORS];
+        private final Control[] buttons = new Control[Node.values().length];
+        private final Arc[] arcs = new Arc[EarthHalo.SECTORS];
+        private Control district, entrance;
+        private int left, top, right, bottom, bodyTop, bodyBottom, nodeTop;
+        private int viewWidth, ringX, ringY, radius, hover = -1;
+        private Text active, caption;
 
         Picker() { super(Text.translatable(scale==null ? "drmd.expedition.route" : KEY+"title")); }
 
-        private void controls(int left,int y,int width) {
+        @Override protected void init() {
+            int panelWidth = Math.min(width-12,474);
+            int panelHeight = menuScale==null ? 62 : Math.min(height-12,322);
+            top=(height-panelHeight)/2;
+            bottom=top+panelHeight;
+            left=(width-panelWidth)/2+8;
+            right=left+panelWidth-16;
+            int w=right-left, tab=(w-8)/3;
+            bodyTop=top+49;
+            bodyBottom=bottom-36;
+            caption = switch (page) {
+                case TUNNELS -> title;
+                case ORBIT -> Text.translatable(KEY+"orbit");
+                case RING -> Text.translatable(KEY+"sectors");
+            };
+            if (menuScale != null) {
+                tab(Page.TUNNELS,KEY+"underground",left,tab);
+                tab(Page.ORBIT,KEY+"orbit",left+tab+4,tab);
+                tab(Page.RING,"hud.drmd.env.halo",left+2*tab+8,w-2*tab-8);
+                if (page==Page.TUNNELS) tunnels(w);
+                else orbital(w);
+            }
+            controls(w);
+            refresh();
+        }
+
+        private void tab(Page target, String key, int x, int w) {
+            var button = control(x,top+24,w,19,Text.translatable(key),b->{
+                page=target;
+                clearChildren();
+                init();
+            });
+            button.marked=page==target;
+            button.active=!button.marked;
+        }
+
+        private void controls(int width) {
             boolean automatic = DescentClientState.enabled || menuScale==null;
-            int col = automatic ? (width-12)/3 : (width-6)/2;
-            addDrawableChild(ButtonWidget.builder(Text.translatable(KEY+"off"),b->{
+            int col = automatic ? (width-8)/3 : (width-4)/2;
+            int y=bottom-28;
+            control(left,y,col,20,Text.translatable(KEY+"off"),b->{
                 disabled=true;
                 leg=null;
                 course=null;
                 close();
-            }).dimensions(left,y,col,20).build());
-            if (automatic) addDrawableChild(ButtonWidget.builder(Text.translatable(KEY+"auto"),b->{
+            }).marked=disabled;
+            if (automatic) control(left+col+4,y,col,20,Text.translatable(KEY+"auto"),b->{
                 disabled=false;
                 manual=false;
                 leg=null;
@@ -277,72 +342,102 @@ final class InfrastructureNavigation {
                 if (menuScale!=null && menuScale==scale)
                     route=new InfrastructureRoute(scale,Zone.SURFACE,Node.MAIN,Node.MAIN);
                 close();
-            }).dimensions(left+col+6,y,col,20).build());
-            addDrawableChild(ButtonWidget.builder(Text.translatable("gui.cancel"),b->close())
-                    .dimensions(left+width-col,y,col,20).build());
+            }).marked=!disabled && !manual;
+            control(right-col,y,col,20,Text.translatable("gui.cancel"),b->close());
         }
 
-        @Override protected void init() {
-            int w=Math.min(width-24,286), left=(width-w)/2, col=(w-6)/2;
-            if (menuScale == null) {
-                top=(height-56)/2;
-                controls(left,top+32,w);
-                refresh();
-                return;
+        private void tunnels(int w) {
+            int row=(bodyBottom-bodyTop-26)/6;
+            district=control(left,bodyTop,w,row-2,Text.empty(),b->cycle(true,hasShiftDown()?-1:1));
+            entrance=control(left,bodyTop+row,w,row-2,Text.empty(),b->cycle(false,hasShiftDown()?-1:1));
+            entrance.setTooltip(Tooltip.of(Text.translatable(KEY+"entrance_hint")));
+            nodeTop=bodyTop+row*2+13;
+            int col=(w-4)/2;
+            for (Node node:Node.values()) {
+                int i=node.ordinal();
+                buttons[i]=control(left+(i%2)*(col+4),nodeTop+(i/2)*row,col,row-2,nodeName(node),
+                        b->choose(new InfrastructureRoute(menuScale,zone,node,entry)));
             }
-            top=(height-220)/2;
-            addDrawableChild(ButtonWidget.builder(Text.translatable(KEY+(orbital?"title":"orbit")),button->{
-                orbital=!orbital;
-                clearChildren();
-                init();
-            }).dimensions(left,top+166,w,18).build());
-            if (orbital) {
-                var salt=PlanetClientState.INSTANCE.coastSalt(menuScale);
-                var babel=salt.isPresent()?BabelComplex.site(menuScale,salt.getAsLong()):null;
-                int slot=0;
-                for (var target:Transfer.values()) {
-                    if (target==Transfer.BABEL ? babel==null : target.ordinal()>=Transfer.SHAFT.ordinal()) continue;
-                    int i=slot++;
-                    var trip=new InfrastructureRoute(menuScale,target,babel);
-                    var pos=trip.destination().point();
-                    var button=ButtonWidget.builder(transferName(target),b->{
-                        if (scale==menuScale) {
-                            route=trip;
-                            manual=true;
-                            disabled=false;
-                            leg=null;
-                            course=null;
-                        }
-                        close();
-                    }).dimensions(left+(i%2)*(col+6),top+31+(i/2)*19,col,18).build();
-                    button.setTooltip(Tooltip.of(Text.translatable(KEY+"coordinates",
-                            (int)Math.floor(pos.x),(int)Math.floor(pos.y),(int)Math.floor(pos.z))));
-                    addDrawableChild(button);
-                }
-            } else {
-                addDrawableChild(CyclingButtonWidget.builder((Zone value) -> Text.literal("L"+(value.ordinal()+1)+" ")
-                        .append(zoneName(value)).append(" · Y "+PlanetInfrastructure.position(menuScale,value,Node.MAIN).getY()))
-                        .values(Zone.values()).initially(zone).build(left,top+32,w,20,Text.translatable(KEY+"zone"),
-                                (b,v)->{zone=v; refresh();}));
-                addDrawableChild(CyclingButtonWidget.builder(InfrastructureNavigation::nodeName)
-                        .values(Node.MAIN,Node.SERVICE).initially(entry)
-                        .tooltip(n->Tooltip.of(Text.translatable(KEY+"entrance_hint")))
-                        .build(left,top+56,w,20,Text.translatable(KEY+"entrance"),(b,v)->entry=v));
-                for (Node node:Node.values()) {
-                    int i=node.ordinal();
-                    buttons[i]=addDrawableChild(ButtonWidget.builder(nodeName(node),button->{
-                        if (scale != menuScale) { close(); return; }
-                        route=new InfrastructureRoute(menuScale,zone,node,entry);
-                        manual=true;
-                        disabled=false;
-                        leg=null;
-                        course=null;
-                        close();
-                    }).dimensions(left+(i%2)*(col+6),top+91+(i/2)*18,col,17).build());
-                }
-            }
-            controls(left,top+195,w);
+        }
+
+        private void cycle(boolean layer,int step) {
+            if (layer) {
+                var layers=Zone.values();
+                zone=layers[Math.floorMod(zone.ordinal()+step,layers.length)];
+            } else entry=entry==Node.MAIN ? Node.SERVICE : Node.MAIN;
             refresh();
+        }
+
+        @Override public boolean mouseScrolled(double x,double y,double horizontal,double amount) {
+            if (page==Page.TUNNELS && menuScale!=null && amount!=0
+                    && (district.isMouseOver(x,y) || entrance.isMouseOver(x,y))) {
+                cycle(district.isMouseOver(x,y),amount>0?-1:1);
+                return true;
+            }
+            return super.mouseScrolled(x,y,horizontal,amount);
+        }
+
+        private void orbital(int w) {
+            var salt=PlanetClientState.INSTANCE.coastSalt(menuScale);
+            var babel=salt.isPresent()?BabelComplex.site(menuScale,salt.getAsLong()):null;
+            int height=bodyBottom-bodyTop;
+            if (page==Page.RING) {
+                viewWidth=Math.min(height+10,w-156);
+                ringX=left+viewWidth/2;
+                // Two sector labels now sit on the vertical axis. Reserve the
+                // bottom line for the player's altitude, including at 320×240.
+                ringY=bodyTop+(height-12)/2;
+                radius=Math.min(viewWidth/2-16,height/2-23);
+                for (int i=0;i<arcs.length;i++) arcs[i]=Arc.of(i,radius);
+            }
+            int slot=0;
+            for (var target:Transfer.values()) {
+                if (!target.selectable(babel)) continue;
+                if (page==Page.RING) {
+                    int i=target.sector;
+                    if (i<0) continue;
+                    int y=bodyTop+i*(height+2)/sectors.length;
+                    int end=bodyTop+(i+1)*(height+2)/sectors.length;
+                    sectors[i]=destination(target,babel,Text.translatable(KEY+"sector."+i),
+                            left+viewWidth+6,y,w-viewWidth-6,end-y-2);
+                    sectors[i].sector=i;
+                } else if (target.sector<=0) {
+                    int i=slot++, col=(w-4)/2;
+                    int y=bodyTop+(i/2)*(height+2)/7;
+                    int end=bodyTop+(i/2+1)*(height+2)/7;
+                    destination(target,babel,transferName(target),left+(i%2)*(col+4),y,col,end-y-2);
+                }
+            }
+        }
+
+        private void choose(InfrastructureRoute trip) {
+            if (scale==menuScale) {
+                route=trip;
+                manual=true;
+                disabled=false;
+                leg=null;
+                course=null;
+            }
+            close();
+        }
+
+        private Control destination(Transfer target, BabelComplex.Site babel, Text name,
+                                    int x, int y, int width, int height) {
+            var trip = new InfrastructureRoute(menuScale,target,babel);
+            var button = control(x,y,width,height,name,b->choose(trip));
+            button.marked=!disabled && manual && prior==target;
+            var pos=trip.destination().point();
+            var coords=Text.translatable(KEY+"coordinates",(int)Math.floor(pos.x),(int)Math.floor(pos.y),(int)Math.floor(pos.z));
+            if (page==Page.RING && height>=29 && width>=190 && textRenderer.getWidth(coords)<=width-33) button.detail=coords;
+            var tip=coords.copy();
+            if (client != null && client.player != null) {
+                var step=trip.guide(client.player.getPos());
+                tip.append("\n").append(Text.translatable(KEY+"remaining",distance(step.remaining())));
+                if (step.next() != trip.destination())
+                    tip.append("\n").append(Text.translatable(KEY+"via",stopName(step.next()),distance(step.distance())));
+            }
+            button.setTooltip(Tooltip.of(tip));
+            return button;
         }
 
         private void refresh() {
@@ -351,20 +446,166 @@ final class InfrastructureNavigation {
                     dest==null || DescentClientState.enabled && !manual ? Text.translatable(KEY+"auto") :
                     dest.transfer()==null ? Text.translatable(KEY+"active",zoneName(dest.zone()),nodeName(dest.node()))
                             : stopName(dest);
-            if (orbital || menuScale==null) return;
+            if (page!=Page.TUNNELS || menuScale==null) return;
+            district.setMessage(Text.translatable(KEY+"zone").append("  ‹  L"+(zone.ordinal()+1)+" ")
+                    .append(zoneName(zone)).append(" · Y "+PlanetInfrastructure.position(menuScale,zone,Node.MAIN).getY()+"  ›"));
+            entrance.setMessage(Text.translatable(KEY+"entrance").append("  ‹  ").append(nodeName(entry)).append("  ›"));
             for (var node:Node.values()) {
                 var pos=PlanetInfrastructure.position(menuScale,zone,node);
-                buttons[node.ordinal()].setTooltip(Tooltip.of(Text.translatable(KEY+"coordinates",pos.getX(),pos.getY(),pos.getZ())));
+                var button=buttons[node.ordinal()];
+                button.marked=!disabled && dest!=null && dest.zone()==zone && dest.node()==node
+                        && (manual || !DescentClientState.enabled);
+                button.setTooltip(Tooltip.of(Text.translatable(KEY+"coordinates",pos.getX(),pos.getY(),pos.getZ())));
             }
         }
 
-        @Override public void render(DrawContext ctx,int x,int y,float delta) {
-            super.render(ctx,x,y,delta);
-            ctx.drawCenteredTextWithShadow(textRenderer,orbital ? Text.translatable(KEY+"orbit") : title,width/2,top+2,0xffffffff);
-            ctx.drawCenteredTextWithShadow(textRenderer,active,width/2,top+16,0xff74e3ff);
+        private Control control(int x, int y, int w, int h, Text text, ButtonWidget.PressAction action) {
+            return addDrawableChild(new Control(x,y,w,h,text,action));
+        }
+
+        private final class Control extends ButtonWidget {
+            boolean marked;
+            int sector=-1;
+            Text detail;
+
+            Control(int x,int y,int w,int h,Text text,PressAction action) {
+                super(x,y,w,h,text,action,DEFAULT_NARRATION_SUPPLIER);
+            }
+
+            @Override protected void renderWidget(DrawContext ctx, int mx, int my, float delta) {
+                boolean hot=active && (isSelected() || sector>=0 && hover==sector);
+                int color=hot ? GOLD : marked ? CYAN : 0xffd3e7ef;
+                int x=getX(), y=getY(), cy=y+getHeight()/2;
+                ctx.fill(x,y,getRight(),getBottom(),marked?0xff104547:hot?0xff23485a:0xff183142);
+                if (marked) ctx.fill(x,y,x+2,getBottom(),CYAN);
+                if (hot) ctx.drawBorder(x,y,getWidth(),getHeight(),GOLD);
+                if (sector<0) {
+                    drawScrollableText(ctx,textRenderer,getMessage(),x+4,y,getRight()-4,getBottom(),color);
+                    return;
+                }
+                int number=hot ? GOLD : sector==0 ? CYAN : LABEL;
+                ctx.drawCenteredTextWithShadow(textRenderer,"0"+(sector+1),x+12,cy-4,number);
+                ctx.fill(x+22,y+4,x+23,getBottom()-4,hot?GOLD:0xff396475);
+                int start=x+28;
+                if (textRenderer.getWidth(getMessage())>getRight()-start-4) {
+                    drawScrollableText(ctx,textRenderer,getMessage(),start,y,getRight()-4,getBottom(),color);
+                } else {
+                    ctx.drawTextWithShadow(textRenderer,getMessage(),start,cy-(detail==null?4:10),color);
+                    if (detail!=null) ctx.drawText(textRenderer,detail,start,cy+2,LABEL,false);
+                }
+            }
+        }
+
+        // Top-down XZ projection. Preserve the physical gaps and longitude of
+        // each sector, even when none of the corresponding chunks are loaded.
+        private record Arc(int[] x, int[] z, int labelX, int labelZ) {
+            static Arc of(int sector,int radius) {
+                double centre = sector * 2*Math.PI / EarthHalo.SECTORS;
+                double half = EarthHalo.halfArc(sector);
+                int steps = 2*(int)Math.ceil(half*radius);
+                int[] x = new int[steps+1], z = new int[steps+1];
+                for (int i=0; i<=steps; i++) {
+                    double angle = centre-half+2*half*i/steps;
+                    x[i] = (int)Math.round(radius*Math.cos(angle));
+                    z[i] = (int)Math.round(radius*Math.sin(angle));
+                }
+                return new Arc(x,z,(int)Math.round((radius+10)*Math.cos(centre)),
+                        (int)Math.round((radius+10)*Math.sin(centre)));
+            }
+        }
+
+        private int sectorAt(double x,double y) {
+            double dx=x-ringX, dz=y-ringY;
+            int i=EarthHalo.sector(Math.atan2(dz,dx));
+            var arc=arcs[i];
+            if (Math.abs(dx-arc.labelX)<=6 && Math.abs(dz-arc.labelZ)<=6) return i;
+            if (Math.abs(Math.hypot(dx,dz)-radius)>6) return -1;
+            double angle=Math.atan2(dz,dx)-i*2*Math.PI/arcs.length;
+            return Math.cos(angle)>=Math.cos(EarthHalo.halfArc(i)) ? i : -1;
+        }
+
+        @Override public boolean mouseClicked(double x,double y,int button) {
+            if (page==Page.RING && button==0) {
+                int i=sectorAt(x,y);
+                if (i>=0) {
+                    sectors[i].onPress();
+                    return true;
+                }
+            }
+            return super.mouseClicked(x,y,button);
+        }
+
+        private void drawRing(DrawContext ctx,int mx,int my) {
+            int cx=ringX, cy=ringY, edge=left+viewWidth;
+            double factor=(double)radius/EarthHalo.radius(menuScale);
+            int r=(int)(factor*menuScale.earthRadius());
+            ctx.fillGradient(left,bodyTop,edge,bodyBottom,0xff102939,0xff07121b);
+            for (int x=left+(cx-left)%14;x<edge;x+=14)
+                ctx.fill(x,bodyTop,x+1,bodyBottom,0x162a96ad);
+            for (int y=bodyTop+(cy-bodyTop)%14;y<bodyBottom;y+=14)
+                ctx.fill(left,y,edge,y+1,0x162a96ad);
+            ctx.drawBorder(left,bodyTop,viewWidth,bodyBottom-bodyTop,0xff24536a);
+            for (int y=-r;y<=r;y++) {
+                int span=(int)Math.sqrt(r*r-y*y);
+                int light=18*(r-y)/(2*r);
+                int color=0xff0d2232+light*0x00010202;
+                ctx.fill(cx-span,cy+y,cx+span+1,cy+y+1,color);
+                if ((y&1)==0) {
+                    for (int j=-2;j<=2;j++) {
+                        int x=cx+span*j/3;
+                        ctx.fill(x,cy+y,x+1,cy+y+1,0xff2a5563);
+                    }
+                }
+                if (y%(r/3)==0) ctx.fill(cx-span,cy+y,cx+span+1,cy+y+1,0xff2a5563);
+            }
+            hover=sectorAt(mx,my);
+            for (int i=0;i<arcs.length;i++) {
+                var arc=arcs[i];
+                boolean focus=hover==i || sectors[i].isSelected() || sectors[i].isMouseOver(mx,my);
+                int color=focus?GOLD:sectors[i].marked?0xffdcfff2:i==0?CYAN:LABEL;
+                int size=focus || sectors[i].marked ? 2 : 1;
+                for (int j=0;j<arc.x.length;j++) {
+                    int px=cx+arc.x[j], py=cy+arc.z[j];
+                    ctx.fill(px-size,py-size,px+size+1,py+size+1,color);
+                }
+                int mid=arc.x.length/2;
+                int x=cx+arc.x[mid], y=cy+arc.z[mid];
+                ctx.fill(x-3,y-3,x+4,y+4,0xff07121b);
+                ctx.drawBorder(x-3,y-3,7,7,color);
+                if (focus || sectors[i].marked) ctx.fill(x-1,y-1,x+2,y+2,color);
+                ctx.drawCenteredTextWithShadow(textRenderer,Integer.toString(i+1),
+                        cx+arc.labelX,cy+arc.labelZ-4,color);
+            }
+            if (client!=null && client.player!=null) {
+                var pos=client.player.getPos();
+                int x=(int)Math.round(factor*pos.x), z=(int)Math.round(factor*pos.z);
+                if ((long)x*x+(long)z*z <= (radius+3)*(radius+3)) {
+                    ctx.fill(cx+x-3,cy+z-3,cx+x+4,cy+z+4,0xff07121b);
+                    ctx.fill(cx+x-2,cy+z-2,cx+x+3,cy+z+3,GOLD);
+                }
+                ctx.drawCenteredTextWithShadow(textRenderer,"Y "+(int)Math.floor(pos.y),cx,bodyBottom-12,GOLD);
+            }
+        }
+
+        @Override public void renderBackground(DrawContext ctx,int mx,int my,float delta) {
+            ctx.fill(0,0,width,height,0x98030c14);
+            ctx.fill(left-8,top,right+8,bottom,0xff09151f);
+            ctx.drawBorder(left-8,top,right-left+16,bottom-top,0xff315363);
+            ctx.fill(left-8,top,left+42,top+2,GOLD);
+            ctx.fill(left+44,top,left+55,top+2,CYAN);
+            ctx.drawTextWithShadow(textRenderer,caption,left+1,top+9,CYAN);
+            int space=right-left-textRenderer.getWidth(caption)-12;
+            String status=active.getString();
+            if (textRenderer.getWidth(status)>space)
+                status=textRenderer.trimToWidth(status,space-textRenderer.getWidth("…"))+"…";
+            ctx.drawTextWithShadow(textRenderer,status,right-textRenderer.getWidth(status)-1,top+9,GOLD);
+            ctx.fill(left,bottom-33,right,bottom-32,0xff264455);
             if (menuScale==null) return;
-            if (!orbital) ctx.drawCenteredTextWithShadow(textRenderer,Text.translatable(KEY+"target"),width/2,top+80,0xffffffff);
-            ctx.drawCenteredTextWithShadow(textRenderer,Text.translatable(KEY+"planned"),width/2,top+185,0xffb0c2ce);
+            if (page==Page.RING) drawRing(ctx,mx,my);
+            if (page==Page.TUNNELS) {
+                ctx.drawCenteredTextWithShadow(textRenderer,Text.translatable(KEY+"target"),width/2,nodeTop-11,LABEL);
+                ctx.drawCenteredTextWithShadow(textRenderer,Text.translatable(KEY+"planned"),width/2,bodyBottom-10,LABEL);
+            }
         }
     }
 }

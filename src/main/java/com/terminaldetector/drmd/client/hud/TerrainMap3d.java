@@ -48,8 +48,8 @@ public final class TerrainMap3d {
 
 	public static boolean isOpen() { return open; }
 
-	public static void toggle() {
-		if (InfrastructureNavigation.openPicker(MinecraftClient.getInstance())) {
+	public static void toggle(boolean controlAtPress) {
+		if (InfrastructureNavigation.openPicker(MinecraftClient.getInstance(),controlAtPress)) {
 			open = false;
 			return;
 		}
