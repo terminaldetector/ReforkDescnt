@@ -182,7 +182,6 @@ public final class LivingBodyContactSystem {
         var ordered = new ArrayList<>(map.values());
         ordered.sort(Comparator.comparingInt(p -> p.actor.get() == null ? Integer.MAX_VALUE : p.actor.get().getId()));
         var motions = new HashMap<Integer, BodyMotion>();
-        var changed = new LinkedHashMap<Integer, BlockBodyEntity>();
         for (var p : ordered) {
             var actor = p.actor.get();
             if (actor == null) continue;
@@ -199,7 +198,7 @@ public final class LivingBodyContactSystem {
             for (var body : bodies) {
                 var motion = motions.computeIfAbsent(body.getId(), ignored -> body.boardingMotion());
                 if (interacts(actor, motion, moving)) {
-                    near.add(motion); changed.put(body.getId(), body);
+                    near.add(motion);
                 }
             }
             var geometry = new LooseItemWorldMotion(actor);
@@ -232,6 +231,6 @@ public final class LivingBodyContactSystem {
             }
             actor.velocityModified = true; actor.velocityDirty = true;
         }
-        changed.values().forEach(BlockBodyEntity::publishPhysicsState);
+        BoardingSystem.publishReactions(world,motions.values());
     }
 }

@@ -78,7 +78,8 @@ public final class CubismEarthMesh {
         positions[at] = (float) (nx * top);
         positions[at + 1] = (float) (ny * top);
         positions[at + 2] = (float) (nz * top);
-        colours[vertex] = PlanetCoast.polarTint(ny,height,surfaceColour(height, ny > 0));
+        colours[vertex] = PlanetCoast.polarTint(scale, salt, radius*nx, ny, radius*nz,
+                height, surfaceColour(height, ny > 0));
     }
 
     // Pack X planes first, then Y without X edges, then Z without either pair of edges.

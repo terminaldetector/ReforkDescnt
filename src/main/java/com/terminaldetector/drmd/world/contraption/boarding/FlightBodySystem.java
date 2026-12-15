@@ -137,7 +137,7 @@ public final class FlightBodySystem {
         for(var player:players)if(owns(player))PENDING.put(player.getUuid(),
             new Deferred(new WeakReference<>(player),world.getTime(),world));
         if (PENDING.isEmpty() && LEASES.isEmpty()) return;
-        var touched=new HashSet<BlockBodyEntity>();var motions=new HashMap<Integer,BodyMotion>();
+        var motions=new HashMap<Integer,BodyMotion>();
         for(var d:PENDING.values().stream().filter(d->d.world==world).sorted(Comparator.comparing(d->{var p=d.player.get();return p==null?"":p.getUuid().toString();})).toList()) {
             var p=d.player.get();if(p==null||p.getWorld()!=world||!eligible(p)||d.tick!=world.getTime())continue;
             var data=DescentPlayerData.get(p);
@@ -168,7 +168,7 @@ public final class FlightBodySystem {
             }
             // A first impact can redirect the pilot toward a second hull. Reject
             // the entire set only when no body could deliver that first impact.
-            if(contactPossible)touched.addAll(candidates);else bodies=List.of();
+            if(!contactPossible)bodies=List.of();
             var worldMotion=BoardingWorldMotion.captureFlight(p,state,bodies);
             if(candidates.isEmpty()&&PortalTravel.crossFreeFlight(p,state.velocity().scaled(.05),worldMotion))continue;
             var after=DynamicBodyAttachment.freeFlight(state,bodies,p.getWidth(),p.getHeight(),.05,worldMotion);
@@ -181,7 +181,7 @@ public final class FlightBodySystem {
             if(!active)LEASES.remove(p.getUuid());
         }
         PENDING.values().removeIf(d->d.world==world);
-        for(var b:touched)b.publishPhysicsState();
+        BoardingSystem.publishReactions(world,motions.values());
         for(var entry:List.copyOf(LEASES.entrySet())) {
             var l=entry.getValue();if(l.world!=world)continue;var p=l.player.get();
             if(p==null||p.isRemoved()||p.getWorld()!=world||!eligible(p)) {

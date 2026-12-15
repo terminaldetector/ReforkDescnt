@@ -10,6 +10,12 @@ import com.terminaldetector.drmd.world.contraption.*;
 import com.terminaldetector.drmd.world.contraption.boarding.*;
 import com.terminaldetector.drmd.world.mega.SkyUfoEntity;
 import com.terminaldetector.drmd.world.mega.SkyUfoEscorts;
+import com.terminaldetector.drmd.world.mega.SkyUfoBeaconItem;
+import com.terminaldetector.drmd.world.mega.SkyUfoMothership;
+import com.terminaldetector.drmd.world.mega.UfoControlSystem;
+import com.terminaldetector.drmd.weapon.items.ModItems;
+import net.minecraft.item.ItemStack;
+import net.minecraft.util.Hand;
 import net.minecraftforge.gametest.GameTestPrefix;
 import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 import net.minecraft.block.Blocks;
@@ -110,6 +116,67 @@ public final class PhysicalUfoGameTests {
             b.discard();c.assertTrue(!com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(p),"actual entity removal releases the pilot immediately");
         } finally {com.terminaldetector.drmd.world.mega.UfoControlSystem.release(p);p.discard();b.discard();}c.complete();
     }
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="ufo-mothership")
+    public void offHandBeaconBuildsRealServiceBaysAndKeepsDamageOnReload(TestContext c) {
+        var world = c.getWorld();
+        var origin = c.getAbsolutePos(new BlockPos(8,190,8));
+        for (int x=-2; x<=2; x++) for (int z=-2; z<=2; z++)
+            world.getChunk((origin.getX() >> 4) + x, (origin.getZ() >> 4) + z);
+        var player = c.createMockCreativeServerPlayerInWorld();
+        SkyUfoEntity ship = null, copy = null;
+        try {
+            DescentPlayerData.get(player).setEnabled(false);
+            player.changeGameMode(net.minecraft.world.GameMode.CREATIVE);
+            player.getAbilities().flying = false;
+            player.setPosition(Vec3d.ofCenter(origin.south(24).down(14)));
+            player.setYaw(180);
+            player.setStackInHand(Hand.MAIN_HAND, ItemStack.EMPTY);
+            var beacon = new ItemStack(ModItems.SKY_UFO_BEACON);
+            player.setStackInHand(Hand.OFF_HAND, beacon);
+            var edge = origin.add(SkyUfoMothership.HALF_SPAN, 1, 7);
+            var before = world.getBlockState(edge);
+            try {
+                world.setBlockState(edge, Blocks.BEDROCK.getDefaultState(), 2);
+                c.assertTrue(!beacon.use(world,player,Hand.OFF_HAND).getResult().isAccepted(), "wing volume is reserved");
+            } finally {
+                world.setBlockState(edge, before, 2);
+            }
+            c.assertTrue(beacon.use(world,player,Hand.OFF_HAND).getResult().isAccepted(), "creative off-hand launch");
+            ship = world.getEntitiesByClass(SkyUfoEntity.class,new Box(origin),SkyUfoEntity::isMothership).getFirst();
+            ship.tick();
+            c.assertTrue(ship.hasPoweredReactor() && ship.hasControlConsole() && ship.activeThrusters()==4
+                    && ship.intactBays()==4, "original control and boarding hull with four extra bays");
+            var list = ship.writeNbt(new NbtCompound()).getList("swarm",net.minecraft.nbt.NbtElement.COMPOUND_TYPE);
+            c.assertTrue(list.size()==1, "first available bay launches exactly one escort");
+            var drone = (DroneEntity)world.getEntity(list.getCompound(0).getUuid("id"));
+            var link = drone.ufoEscort();
+            drone.setHealth(drone.getMaxHealth()*.4f);
+            float damaged = drone.getHealth();
+            drone.age = Math.floorMod(-link.slot().ordinal(), SkyUfoMothership.SERVICE_INTERVAL);
+            link.tick(drone);
+            c.assertTrue(link.returningToBay() && drone.getHealth()>damaged && ship.repairStock()<SkyUfoMothership.CAPACITY,
+                    "own escort receives a finite repair at its actual dock");
+            int left = ship.repairStock();
+            player.setPosition(ship.localToWorld(new Vec3d(3.5,.1,-1)));
+            c.assertTrue(ship.useLocalBlock(player,UfoControlSystem.CONSOLE), "real pilot takes over");
+            drone.age += SkyUfoMothership.SERVICE_INTERVAL;
+            link.tick(drone);
+            c.assertTrue(!link.returningToBay() && ship.repairStock()==left, "capture suspends hostile service");
+            UfoControlSystem.release(player);
+            c.assertTrue(ship.setLocalBlock(link.slot().dock(), Blocks.AIR.getDefaultState()), "bay removed");
+            copy = ModEntities.SKY_UFO.create(world);
+            copy.readNbt(ship.writeNbt(new NbtCompound()));
+            c.assertTrue(copy.isMothership() && copy.intactBays()==3 && copy.repairStock()==left
+                    && copy.cells().equals(ship.cells()), "reload keeps cut hull and actual inventory");
+            c.assertTrue(list.equals(copy.writeNbt(new NbtCompound()).get("swarm")), "saved roster stays consumed");
+        } finally {
+            if (copy != null) copy.discard();
+            if (ship != null) cleanupBay(ship,player);
+            else player.discard();
+        }
+        c.complete();
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="ufo-control-bay",tickLimit=220)
     public void capturedCarrierStopsItsAutonomousHostileBayAndReleaseRestartsIt(TestContext c) {
         var b=create(c);var p=pilot(c,b);p.setNoGravity(true);b.setAutopilot(true);

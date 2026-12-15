@@ -70,6 +70,7 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 	public static void register() {
 		ArchonRouteMaterial.register();
 		PlanetMaterial.register();
+		TechCityCommand.register();
 		CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) ->
 				dispatcher.register(CommandManager.literal("drmdhalo")
 						.executes(ctx -> EarthHalo.locate(ctx.getSource()))));
@@ -168,6 +169,7 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 
 	private double planetDensity(NoisePos pos, PlanetScale profile) {
 		int x = pos.blockX(), y = pos.blockY(), z = pos.blockZ();
+		if (TechCity.reserve(x,y,z)) return 1;
 		if (CoastStation.reserve(x,y,z) || EarthHalo.reserve(profile,x,y,z)) return 1;
 		if (DistrictSettlement.near(profile,x,y,z)!=null) return 1;
 		double depth = profile.depth(x, y, z);

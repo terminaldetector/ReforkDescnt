@@ -43,9 +43,17 @@ public final class OrbitalConstruction {
 
     private OrbitalConstruction() {}
 
+    /** Vertical-only compatibility check for older callers on the polar axis. */
     public static boolean inOrbit(World world, double y) {
         return ContinuumAltitudeProfile.applies(world)
             && y >= world.getBottomY() && y < world.getTopY() && FlightEnvironment.ambientGravity(world, y) == 0;
+    }
+
+    /** Equatorial open space can be hundreds of thousands of blocks below world zero. */
+    public static boolean inOrbit(World world, Vec3d position) {
+        return ContinuumAltitudeProfile.applies(world)
+            && position.y >= world.getBottomY() && position.y < world.getTopY()
+            && FlightEnvironment.ambientGravity(world, position) == 0;
     }
 
     public static int length(ConstructLaserTier tier) {
@@ -131,7 +139,7 @@ public final class OrbitalConstruction {
 
     private static Admission evaluate(World world, PlayerEntity player, ConstructLaserTier tier,
                                       List<BlockPos> cells, BlockState material) {
-        if (!inOrbit(world, player.getEyeY())) return Admission.REQUIRES_ORBIT;
+        if (!inOrbit(world, player.getEyePos())) return Admission.REQUIRES_ORBIT;
         if (!player.isAlive() || player.isSpectator() || !player.getAbilities().allowModifyWorld) return Admission.NO_PERMISSION;
         if (!isFootprint(cells, tier)) return Admission.CHANGED;
         ItemStack held = player.getOffHandStack();
@@ -142,7 +150,7 @@ public final class OrbitalConstruction {
         for (BlockPos cell : cells) {
             if (eye.squaredDistanceTo(cell.toCenterPos()) > MAX_REACH * MAX_REACH || world.isOutOfHeightLimit(cell)
                 || !world.getWorldBorder().contains(cell)) return Admission.OUT_OF_REACH;
-            if (!inOrbit(world, cell.getY())) return Admission.REQUIRES_ORBIT;
+            if (!inOrbit(world, cell.toCenterPos())) return Admission.REQUIRES_ORBIT;
             if (!WorldEditSafety.neighbourhoodLoaded(world, cell)) return Admission.UNLOADED;
             if (!world.canPlayerModifyAt(player, cell)) return Admission.NO_PERMISSION;
             if (!world.getBlockState(cell).isAir()) return Admission.OCCUPIED;

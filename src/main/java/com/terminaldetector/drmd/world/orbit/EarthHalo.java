@@ -70,6 +70,7 @@ public final class EarthHalo {
     private static boolean citadelEnvelope(int dx, int h, int dz) {
         int u = Math.max(dx,dz), v = Math.min(dx,dz);
         if (h < 0) return u <= 31 || h >= -60 && u <= 72 && v <= 11; // keel and vanes
+        if (CitadelPier.reserve(u,h,v)) return true;
         if (u <= 50) return true; // central tower, observation deck and antenna
         if (h > 120) return false;
         if (u <= 70 && v <= 15) return true; // reactor bus
@@ -112,6 +113,10 @@ public final class EarthHalo {
         int h = y - deckY(scale), s = wedge(x,z);
         int dx = x-centerX(scale,s), dz = z-centerZ(scale,s);
         int distance = Math.max(Math.abs(dx),Math.abs(dz));
+        if (s==0 && distance>=CitadelPier.START && distance<=CitadelPier.END) {
+            var pier=CitadelPier.sample(distance,h,Math.min(Math.abs(dx),Math.abs(dz)));
+            if (pier!=CitadelPier.Part.OPEN) return HaloCitadel.pier(pier);
+        }
         if (distance <= 192) {
             if (s == 0 && h >= -80 && h <= 255) {
                 var active = HaloCitadel.sample(dx,h,dz);

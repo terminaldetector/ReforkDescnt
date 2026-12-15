@@ -71,8 +71,17 @@ public record StormFront(long id, Vec3d centre, Vec3d heading, Vec3d across,
         boolean electrical = (id & 7) < 2;
         double length = STEP * (.6 + ((id >>> 8) & 255) * .0005);
         double width = STEP * (.34 + ((id >>> 16) & 255) * .0006);
-        double intensity = electrical ? 1 : .46 + ((id >>> 24) & 255) * .0015;
+        double intensity = peak(id, electrical);
         return new StormFront(id, centre, heading, side, length, width, power * intensity, moisture, electrical, phase);
+    }
+
+    private static double peak(long id, boolean electrical) {
+        return electrical ? 1 : .46 + ((id >>> 24) & 255) * .0015;
+    }
+
+    /** Normalized shape weight, continuous at the boundaries of the mature phase. */
+    public double maturity() {
+        return Math.clamp(strength / peak(id, electrical), 0, 1);
     }
 
     /** Stormcell's elliptical core in the transported local tangent basis. */

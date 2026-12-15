@@ -38,6 +38,36 @@ public final class SkyUfoHull {
 	 */
 	public static final StructureTemplate TEMPLATE = captureTemplate();
 
+    public static StructureTemplate template(boolean mothership) {
+        return mothership ? CarrierTemplate.INSTANCE : TEMPLATE;
+    }
+
+    private static final class CarrierTemplate {
+        static final StructureTemplate INSTANCE = captureMothership();
+    }
+
+    private static StructureTemplate captureMothership() {
+        var cells = new HashMap<>(TEMPLATE.cells());
+        int r = SkyUfoMothership.HALF_SPAN;
+        for (int x = -r; x <= r; x++) for (int z = -MAJOR; z <= MAJOR; z++) {
+            for (int y = -MINOR; y <= MINOR + 1; y++) {
+                var part = SkyUfoMothership.classify(x, y, z);
+                if (part == null) continue;
+                Block material = switch (part) {
+                    case ARM -> Blocks.POLISHED_DEEPSLATE;
+                    case PLATE -> Blocks.IRON_BLOCK;
+                    case TRIM -> Blocks.ORANGE_CONCRETE;
+                    case LIGHT -> Blocks.SEA_LANTERN;
+                    case DOCK -> Blocks.EMERALD_BLOCK;
+                    case FIN -> Blocks.BLACK_CONCRETE;
+                };
+                cells.putIfAbsent(new StructureDelta.Cell(x,y,z), material.getDefaultState());
+            }
+        }
+        return new StructureTemplate(cells, Map.of("core", TEMPLATE.marker("core")),
+                -8.5, -1.5, -8.5, 8.5, 3.5, 8.5);
+    }
+
 	private SkyUfoHull() {}
 
 	private static StructureTemplate captureTemplate() {

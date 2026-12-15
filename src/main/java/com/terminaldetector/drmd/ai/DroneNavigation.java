@@ -98,18 +98,18 @@ public final class DroneNavigation {
     Vec3d steer(Vec3d velocity,Vec3d target){return steer(velocity,target,false);}
     Vec3d steer(Vec3d velocity,Vec3d target,boolean seekSight) {
         var enemy=seekSight&&drone!=null?drone.getTarget():null;
-        return steer(velocity,target,seekSight,false,drone!=null&&drone.ufoEscort()!=null,enemy==null?null:enemy.getUuid());
+        return steer(velocity,target,seekSight,false,enemy==null?null:enemy.getUuid());
     }
     Vec3d investigate(Vec3d velocity,Vec3d target,UUID reported) {
-        return steer(velocity,target,true,true,drone.ufoEscort()!=null,reported);
+        return steer(velocity,target,true,true,reported);
     }
     /** Scanner and Seeker retain their weapon-specific manoeuvres in open space. */
     public Vec3d steerFlyer(Vec3d velocity,Vec3d target,boolean trackingEnemy) {
         boolean obstructed=trackingEnemy&&occluded(target);
-        return steer(velocity,target,obstructed,false,true,null);
+        return steer(velocity,target,obstructed,false,null);
     }
     /** Quiet repair must not rely on vanilla terrain stalls to notice a moving-grid wall. */
-    Vec3d quietSupport(Vec3d velocity,Vec3d target){return steer(velocity,target,false,false,true,null);}
+    Vec3d quietSupport(Vec3d velocity,Vec3d target){return steer(velocity,target,false,false,null);}
     private int pathMargin(){return 2+MathHelper.ceil(Math.max(actor.getWidth(),actor.getHeight())*.5);}
     private boolean passageChanged() {
         return routeBounds!=null ? routeBounds.changed(pathChanges) : changed(pathChanges,pathOrigin,destination,pathMargin());
@@ -138,7 +138,15 @@ public final class DroneNavigation {
         trace("joined "+leader.pilot());
         return true;
     }
-    private Vec3d steer(Vec3d velocity,Vec3d target,boolean seekSight,boolean investigation,boolean guardMaterial,UUID goalId) {
+    /** Look two commands ahead in free flight, without testing past a rendezvous or
+     * extending a sweep beyond the loaded-only four-block limit. */
+    static Vec3d lookAhead(Vec3d velocity,double remainingSquared) {
+        double speedSquared=velocity.lengthSquared();
+        if(speedSquared<1e-8||speedSquared>=15.21||remainingSquared<=speedSquared)return velocity;
+        double reachSquared=Math.min(15.21,Math.min(remainingSquared,speedSquared*4));
+        return velocity.multiply(Math.sqrt(reachSquared/speedSquared));
+    }
+    private Vec3d steer(Vec3d velocity,Vec3d target,boolean seekSight,boolean investigation,UUID goalId) {
         if(actor.getWorld().isClient)return velocity;
         currentFrame();
         var centre=actor.getBoundingBox().getCenter();long tick=actor.getWorld().getTime();
@@ -158,8 +166,13 @@ public final class DroneNavigation {
             stalled=progress<issued.length()*.5?stalled+1:0;
         }
         if((search!=null||!route.isEmpty())&&(tick>expires||destination.squaredDistanceTo(target)>64))cancel(tick,2);
-        boolean directBlocked=guardMaterial&&!FlightRouteSpace.clearMovement(actor,velocity);
-        if(directBlocked&&route.isEmpty())stalled=Math.max(stalled,3);
+        // Ordinary drones and mechanoids need the same swept clearance as escorts.
+        // A turn on the next tick can avoid a collision before a physical stall.
+        var probe=route.isEmpty()&&search==null&&tick>=retryAt
+                ?lookAhead(velocity,target.squaredDistanceTo(centre)):velocity;
+        boolean danger=!FlightRouteSpace.clearMovement(actor,probe);
+        boolean directBlocked=danger&&(probe==velocity||!FlightRouteSpace.clearMovement(actor,velocity));
+        if(danger&&route.isEmpty())stalled=Math.max(stalled,3);
         if(!route.isEmpty()&&stalled>=3){
             // Vanilla may resolve a diagonal one axis at a time or a crowd may
             // obstruct it. Re-anchor here and keep the next route conservative.
@@ -239,7 +252,7 @@ public final class DroneNavigation {
         }
         // The unmodified velocity already passed the full sweep above. Only probe a changed
         // command again, so open-space Scanner and Seeker flight needs one sweep per update.
-        if(guardMaterial&&result!=velocity&&result!=Vec3d.ZERO
+        if(result!=velocity&&result!=Vec3d.ZERO
                 && !(route.isEmpty()||tick<strictUntil ? FlightRouteSpace.clearMovement(actor,result) : space.clearShortcut(result)))
             result=Vec3d.ZERO;
         previous=centre;issued=result;return result;

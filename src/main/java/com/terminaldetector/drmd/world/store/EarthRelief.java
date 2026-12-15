@@ -57,6 +57,15 @@ public final class EarthRelief {
 
     public boolean spherical() { return scale != null; }
 
+    /** The local survey grid covers the landing hemisphere. Old packets without
+     * a coast salt keep their original colours rather than guessing the ice front. */
+    public int polarTint(int x, int z, double elevation, int colour) {
+        if (scale == null || salt.isEmpty() || elevation == SurfaceSection.NO_HEIGHT) return colour;
+        double r = scale.earthRadius();
+        double north = Math.sqrt(Math.max(0, r*r - (double)x*x - (double)z*z))/r;
+        return PlanetCoast.polarTint(scale, salt.getAsLong(), x, north, z, elevation, colour);
+    }
+
     static EarthRelief coast(PlanetScale scale, long salt) {
         var relief = new EarthRelief(scale, OptionalLong.of(salt));
         for (int row = 0; row < SIDE; row++) {

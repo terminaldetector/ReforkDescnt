@@ -139,4 +139,15 @@ class BabelComplexTest {
             assertTrue(count>1000);
         }
     }
+
+    @Test void crownHasAServicedLaunchPadAtTheNavigationPoint() {
+        for(var scale:PlanetScale.values()) for(int seed=0;seed<2;seed++) {
+            Site s=site(scale,seed);
+            assertEquals(Cell.HAZARD,s.cell(s.x()+LAUNCH_PAD,s.topY(),s.z()));
+            assertEquals(Cell.SERVICE,s.cell(s.x()+54,s.topY()+1,s.z()+12));
+            assertEquals(Cell.WORKBENCH,s.cell(s.x()+54,s.topY()+1,s.z()+9));
+            for(int h=1;h<=24;h++) assertEquals(Cell.AIR,s.cell(s.x()+LAUNCH_PAD,s.topY()+h,s.z()));
+            assertTrue(s.reserve(s.x()+60,s.topY()+8,s.z()+12));
+        }
+    }
 }

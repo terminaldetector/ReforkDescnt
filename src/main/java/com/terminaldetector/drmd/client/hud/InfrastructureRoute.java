@@ -6,6 +6,10 @@ import com.terminaldetector.drmd.world.level.PlanetInfrastructure.Node;
 import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.level.LunarTransferRoute;
 import com.terminaldetector.drmd.world.level.PlanetSurvey;
+import com.terminaldetector.drmd.world.level.BabelComplex;
+import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
+import com.terminaldetector.drmd.world.orbit.EarthHalo;
+import com.terminaldetector.drmd.world.orbit.CitadelPier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 
@@ -23,7 +27,7 @@ final class InfrastructureRoute {
 
     enum Transfer { LAUNCH, FAR, APPROACH, LOWER, UPPER,
         CRUST, LOGISTICS, INDUSTRY, RESEARCH, COMMAND, SHIELD, REACTOR,
-        SHAFT, FREIGHT }
+        CITADEL, SHAFT, FREIGHT, HALO, BABEL }
 
     record Stop(Zone zone, Node node, Vec3d point, Transfer transfer) {
         Stop(Zone zone, Node node, Vec3d point) { this(zone,node,point,null); }
@@ -34,6 +38,7 @@ final class InfrastructureRoute {
     record Leg(Stop next, double distance, double remaining, boolean arrived) {}
     private record Edge(int a, int b, Vec3d delta, double lengthSquared) {}
 
+    private final PlanetScale scale;
     private final Stop[] stops;
     private final List<Edge> edges = new ArrayList<>();
     private final int[] next;
@@ -44,21 +49,48 @@ final class InfrastructureRoute {
     /** All physical junctions are separate from the workshop or bay they lead to.
      * The cargo trunk terminates at L2, the pilot trunk exits at the far pole. */
     InfrastructureRoute(PlanetScale scale, Transfer target) {
-        if (target.ordinal()>=Transfer.SHAFT.ordinal()) throw new IllegalArgumentException("junction only");
+        this(scale,target,null);
+    }
+
+    InfrastructureRoute(PlanetScale scale, Transfer target, BabelComplex.Site babel) {
+        if (target==Transfer.BABEL ? babel==null : target.ordinal()>=Transfer.SHAFT.ordinal())
+            throw new IllegalArgumentException("unavailable transfer");
+        this.scale = scale;
         var route = LunarTransferRoute.of(scale);
         var ids = Transfer.values();
         int x = LunarTransferRoute.PILOT_X, west = LunarTransferRoute.CARGO_X;
         int spine = Transfer.SHAFT.ordinal();
         int cargo = spine + LunarTransferRoute.STATIONS + 7;
-        stops = new Stop[cargo+4];
+        int ring = cargo+4, summit=ring+9;
+        stops = new Stop[summit+(babel==null?0:1)];
         next = new int[stops.length];
         costs = new double[stops.length];
         approach = Transfer.LAUNCH.ordinal();
-        goal = target.ordinal();
+        goal = target==Transfer.BABEL ? summit : target.ordinal();
         stops[approach] = new Stop(Transfer.LAUNCH,x,LunarTransferRoute.LAUNCH_Y);
         stops[cargo] = new Stop(Transfer.FREIGHT,west,LunarTransferRoute.LAUNCH_Y);
         connect(approach,cargo);
-        int previous = approach;
+        // Reach the transfer axis above Babel and below the first lunar workshop.
+        // A single chord to the equatorial station goes straight through the planet.
+        int radius=EarthHalo.radius(scale), equator=EarthHalo.deckY(scale);
+        stops[ring] = new Stop(Transfer.HALO,x,equator+radius);
+        connect(approach,ring);
+        if (babel!=null) {
+            stops[summit]=new Stop(Transfer.BABEL,babel.x()+BabelComplex.LAUNCH_PAD,babel.topY()+4);
+            connect(ring,summit);
+        }
+        // Eight chords keep even Extreme above the local zero-gravity threshold.
+        for (int i=1;i<=8;i++) {
+            double angle=i*Math.PI/16;
+            double y=i==8 ? 512 : radius*Math.cos(angle);
+            stops[ring+i]=new Stop(null,null,new Vec3d(radius*Math.sin(angle)+.5,
+                    equator+y+.5,CitadelPier.BERTH+.5),Transfer.HALO);
+            connect(ring+i-1,ring+i);
+        }
+        stops[Transfer.CITADEL.ordinal()]=new Stop(null,null,new Vec3d(radius+.5,
+                equator+CitadelPier.DECK+5.5,CitadelPier.BERTH+.5),Transfer.CITADEL);
+        connect(ring+8,Transfer.CITADEL.ordinal());
+        int previous = ring;
         for (int i=0; i<LunarTransferRoute.STATIONS; i++) {
             int deck = route.deck(i)+3;
             int branch = Transfer.FAR.ordinal()+i, junction = spine+i;
@@ -88,6 +120,7 @@ final class InfrastructureRoute {
     }
 
     InfrastructureRoute(PlanetScale scale, Zone zone, Node node, Node entrance) {
+        this.scale = scale;
         stops = new Stop[MOUTH + 2];
         next = new int[stops.length];
         costs = new double[stops.length];
@@ -152,7 +185,11 @@ final class InfrastructureRoute {
 
     Leg guide(Vec3d player) {
         if (destination().transfer()!=null) {
-            if (player.y<LunarTransferRoute.LAUNCH_Y-REACHED) return leg(player,approach);
+            // The shipyard is below world zero. Do not send a pilot already on
+            // that side of the globe straight back through the crust to launch.
+            if (player.y<LunarTransferRoute.LAUNCH_Y-REACHED
+                    && scale.depth(player.x,player.y,player.z)>-ContinuumAltitudeProfile.END_START)
+                return leg(player,approach);
             return closestPassage(player);
         }
         Vec3d entry = stops[approach].point;

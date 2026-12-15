@@ -21,6 +21,7 @@ public final class BabelComplex {
     public static final Point LIFT_BOTTOM = new Point(5,-127,480);
 
     public static final int ORBIT_NODE = 3840;
+    public static final int LAUNCH_PAD = 44;
     private static final int TERRACE = 608, OUTER = 736;
     private static final int CROWN = 2304;
     private static final Site[][] SITES = sites();
@@ -99,6 +100,21 @@ public final class BabelComplex {
                 if (r>OUTER || h < -192 || h>TERRACE-r) return null;
                 if (h==TERRACE-r) return Math.min(a,b)<16 ? Cell.DECK : Cell.ICE;
                 return h>TERRACE-r-5 ? Cell.PANEL : Cell.ROCK;
+            }
+            // Four open pads flank the existing pilot bore. Keep the ascent
+            // clear even for the long constructor tier and keep the roof intact.
+            if (h>=HEIGHT && h<=HEIGHT+5) {
+                int along=Math.max(a,b), across=Math.min(a,b);
+                if (along>=36 && along<=62 && across<=13) {
+                    if (h==HEIGHT) {
+                        if (across==7) return along%5==0 ? Cell.LIGHT : Cell.GUIDE;
+                        if (along==LAUNCH_PAD && across<=3) return Cell.HAZARD;
+                    } else if (h==HEIGHT+1 && along==54) {
+                        if (across==9) return Cell.WORKBENCH;
+                        if (across==12) return Cell.SERVICE;
+                    } else if (across==12 && (along==40 || along==60))
+                        return h==HEIGHT+5 ? Cell.LIGHT : Cell.RIB;
+                }
             }
             if (h > HEIGHT) return Cell.AIR;
             if (v>=408 && v<=438 && u>=17 && u<=68) {

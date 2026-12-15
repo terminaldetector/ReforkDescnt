@@ -46,6 +46,16 @@ final class PlanetMaterial extends MaterialRules implements MaterialRules.Materi
         }
         if (y >= ContinuumAltitudeProfile.MOON_BASE_Y) return lunar(x,y,z);
         if (EarthHalo.candidate(scale,x,y,z)) return EarthHalo.sample(scale,x,y,z);
+        if (TechCity.candidate(x,y,z)) {
+            var cell=TechCity.cell(x,y,z);
+            if (cell!=null) return TechCityPalette.state(cell);
+            // At the density interpolation margin, restore the natural skyline
+            // including the seeded coast rather than leaving a wall of stone.
+            double depth=scale.depth(x,y,z);
+            if (depth < -48 || depth < PlanetCoast.SEA_DEPTH
+                    && depth+PlanetCoast.height(scale,x,y,z,depth,coastSeed)<0)
+                return Blocks.AIR.getDefaultState();
+        }
         if (CoastStation.candidate(x,y,z)) {
             var cell = CoastStation.sample(x,y,z);
             if (cell != null) return cell;

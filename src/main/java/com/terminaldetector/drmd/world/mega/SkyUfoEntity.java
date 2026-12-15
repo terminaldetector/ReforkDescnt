@@ -35,6 +35,9 @@ public class SkyUfoEntity extends BlockBodyEntity {
     private final SkyUfoEscorts escorts=new SkyUfoEscorts();
     private boolean initialized,crashing,detonated,legacyThrusters,autopilot=true;
     private boolean legacyMotionPending;
+    // Server-only equipment ledger. Zero is an exhausted mothership, absence is a standard UFO.
+    private int repairStock = -1;
+
     private int crashTicks,laserCooldown,rocketCooldown;
     private int reactorEscapeTicks=ReactorEscapeWindow.DEFAULT_TICKS;
     private String reactorFailureCause="reactor material destroyed";
@@ -46,6 +49,41 @@ public class SkyUfoEntity extends BlockBodyEntity {
     private DestructionMode destructionMode=DestructionMode.CRASH;
 
     public SkyUfoEntity(EntityType<? extends SkyUfoEntity> type,World world){super(type,world);}
+    void configureMothership() {
+        if (initialized || isMothership()) throw new IllegalStateException("UFO already configured");
+        repairStock = SkyUfoMothership.CAPACITY;
+    }
+    public boolean isMothership() { return repairStock >= 0; }
+    public int repairStock() { return Math.max(0, repairStock); }
+
+    boolean bayIntact(SkyUfoEscorts.Slot slot) {
+        return isMothership() && getLocalBlock(slot.dock()).isOf(Blocks.EMERALD_BLOCK);
+    }
+
+    public int intactBays() {
+        int intact = 0;
+        for (var slot : SkyUfoEscorts.Slot.values()) if (bayIntact(slot)) intact++;
+        return intact;
+    }
+
+    /** Invoked only after a live escort reaches its unobstructed local bay. */
+    void serviceEscort(DroneEntity drone) {
+        if (repairStock <= 0 || !(getWorld() instanceof ServerWorld world)
+                || !world.getServer().isOnThread() || !escorts.owns(this, drone)) return;
+        int used = drone.repairModule(Math.min(SkyUfoMothership.MAX_REPAIR, repairStock));
+        if (used == 0 && drone.getHealth() < drone.getMaxHealth()) {
+            float before = drone.getHealth();
+            int offered = Math.min(2, repairStock);
+            drone.heal(offered);
+            used = Math.clamp((int)Math.ceil(drone.getHealth() - before), 0, offered);
+        }
+        if (used > 0) {
+            repairStock -= used;
+            var at = drone.physicsCentre();
+            world.spawnParticles(ParticleTypes.ELECTRIC_SPARK, at.x, at.y, at.z, 3, .22, .18, .22, 0);
+        }
+    }
+
     public boolean isMaterialized(){return !cells().isEmpty();}
     public boolean isVirtualFlight(){return false;}
     public boolean isCrashing(){return crashing;}
@@ -83,6 +121,8 @@ public class SkyUfoEntity extends BlockBodyEntity {
     @Override public boolean useLocalBlock(net.minecraft.server.network.ServerPlayerEntity player,BlockPos local){
         if(!local.equals(UfoControlSystem.CONSOLE))return super.useLocalBlock(player,local);
         if(!canUseLocalBlock(local)||!UfoControlSystem.claim(player,this))return false;
+        if (isMothership()) player.sendMessage(Text.translatable("message.drmd.sky_ufo_beacon.bays",
+                intactBays(), repairStock, SkyUfoMothership.CAPACITY), true);
         if (player.isSneaking() && player.getMainHandStack().isEmpty()) UfoControlSystem.requestBridge(player);
         if(player.getMainHandStack().isOf(ModWorldBlocks.SHIP_TURRET_KIT)){
             var installed=SkyUfoTurret.install(this,player);if(installed==null){player.sendMessage(net.minecraft.text.Text.translatable("message.drmd.turret.blocked"),true);return false;}turret=installed;
@@ -148,7 +188,7 @@ public class SkyUfoEntity extends BlockBodyEntity {
         if(getWorld().isClient){super.tick();return;}
         var world=(ServerWorld)getWorld();
         if(!initialized) {
-            var blueprint=SkyUfoHull.TEMPLATE.cells().entrySet().stream().filter(e->!e.getValue().isAir())
+            var blueprint=SkyUfoHull.template(isMothership()).cells().entrySet().stream().filter(e->!e.getValue().isAir())
                 .map(e->new Cell(new BlockPos(e.getKey().x(),e.getKey().y(),e.getKey().z()),e.getValue())).toList();
             // The legacy virtual hull used the saved entity position as its template origin.
             // Cruise used vanilla Motion. A virtual crash advanced its separate descent curve.
@@ -342,6 +382,8 @@ public class SkyUfoEntity extends BlockBodyEntity {
         }
         laserCooldown=MathHelper.clamp(n.getInt("laserCooldown"),0,8);rocketCooldown=MathHelper.clamp(n.getInt("rocketCooldown"),0,24);
         turret=n.contains("turret",NbtElement.COMPOUND_TYPE)?SkyUfoTurret.read(n.getCompound("turret")):null;
+        repairStock = n.contains("mothershipParts", NbtElement.INT_TYPE)
+                ? Math.clamp(n.getInt("mothershipParts"), 0, SkyUfoMothership.CAPACITY) : -1;
         escorts.read(n,getUuid());
         cargo.read(n);
     }
@@ -353,6 +395,7 @@ public class SkyUfoEntity extends BlockBodyEntity {
         n.putInt("reactorEscapeTicks",reactorEscapeTicks);n.putString("reactorFailureCause",reactorFailureCause);
         n.putString("destructionMode",destructionMode.name());n.putInt("laserCooldown",laserCooldown);n.putInt("rocketCooldown",rocketCooldown);
         if(turret!=null)n.put("turret",turret.write());
+        if (isMothership()) n.putInt("mothershipParts", repairStock);
         escorts.write(n,getUuid());
         cargo.write(n,this);
     }

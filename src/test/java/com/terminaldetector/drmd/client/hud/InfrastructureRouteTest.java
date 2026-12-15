@@ -4,6 +4,10 @@ import com.terminaldetector.drmd.world.level.PlanetGeology.Zone;
 import com.terminaldetector.drmd.world.level.PlanetInfrastructure;
 import com.terminaldetector.drmd.world.level.PlanetInfrastructure.Node;
 import com.terminaldetector.drmd.world.level.PlanetScale;
+import com.terminaldetector.drmd.world.level.BabelComplex;
+import com.terminaldetector.drmd.world.orbit.CitadelPier;
+import com.terminaldetector.drmd.world.orbit.EarthHalo;
+import com.terminaldetector.drmd.client.hud.InfrastructureRoute.Transfer;
 import net.minecraft.util.math.Vec3d;
 import org.junit.jupiter.api.Test;
 
@@ -72,6 +76,33 @@ class InfrastructureRouteTest {
                     assertTrue(leg.arrived(),target.name());
                     assertEquals(target,leg.next().transfer());
                 }
+            }
+        }
+    }
+
+    @Test void polarCrownAndShipyardConnectToTheLunarAxisWithoutCuttingThroughEarth() {
+        for (var scale:PlanetScale.values()) for(int seed=0;seed<2;seed++) {
+            var site=BabelComplex.site(scale,seed);
+            var yard=new InfrastructureRoute(scale,Transfer.CITADEL,site);
+            var tower=new InfrastructureRoute(scale,Transfer.BABEL,site);
+            var moon=new InfrastructureRoute(scale,Transfer.FAR,site);
+            var expected=new Vec3d(EarthHalo.radius(scale)+.5,
+                    EarthHalo.deckY(scale)+CitadelPier.DECK+5.5,CitadelPier.BERTH+.5);
+            assertEquals(expected,yard.destination().point());
+            assertEquals(site.x()+BabelComplex.LAUNCH_PAD+.5,tower.destination().point().x);
+            var at=tower.destination().point();
+            for(var route:new InfrastructureRoute[]{yard,moon,yard,tower}) {
+                for(int n=0;n<24;n++) {
+                    var leg=route.guide(at);
+                    if (leg.arrived()) break;
+                    var target=leg.next().point();
+                    for (int j=0;j<=16;j++) {
+                        var point=at.lerp(target,j/16.);
+                        assertTrue(-scale.depth(point.x,point.y,point.z)>=2000);
+                    }
+                    at=target;
+                }
+                assertTrue(route.guide(at).arrived());
             }
         }
     }

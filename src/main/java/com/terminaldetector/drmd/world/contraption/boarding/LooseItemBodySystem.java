@@ -126,7 +126,7 @@ public final class LooseItemBodySystem {
         var frame = PENDING.remove(world); if (frame == null || frame.tick != world.getTime()) return;
         var ordered = new ArrayList<>(frame.items.values());
         ordered.sort(Comparator.comparingInt(p -> p.item.get() == null ? Integer.MAX_VALUE : p.item.get().getId()));
-        var motions = new HashMap<Integer, BodyMotion>(); var changed = new LinkedHashMap<Integer, BlockBodyEntity>();
+        var motions = new HashMap<Integer, BodyMotion>();
         var merges = new ArrayList<Pending>();
         for (var p : ordered) {
             var item = p.item.get();
@@ -138,7 +138,7 @@ public final class LooseItemBodySystem {
             if (!Double.isFinite(moving.lengthSquared())) continue;
             var bodies = nearby(item, moving); if (bodies.size() > MAX_BODIES) continue;
             var near = new ArrayList<BodyMotion>();
-            for (var body : bodies) {near.add(motions.computeIfAbsent(body.getId(), id -> body.boardingMotion())); changed.put(body.getId(), body);}
+            for (var body : bodies) {near.add(motions.computeIfAbsent(body.getId(), id -> body.boardingMotion()));}
             var geometry = new LooseItemWorldMotion(item);
             if (!geometry.available(item.getBoundingBox())) continue;
             double reach = near.stream().mapToDouble(BodyMotion::travelBound).max().orElse(0) + .5;
@@ -174,6 +174,6 @@ public final class LooseItemBodySystem {
             var item = p.item.get();
             if (item != null && item.isAlive() && item.getWorld() == world) ((LooseItemBodyAccess)item).drmd$nativeTryMerge();
         }
-        changed.values().forEach(BlockBodyEntity::publishPhysicsState);
+        BoardingSystem.publishReactions(world,motions.values());
     }
 }

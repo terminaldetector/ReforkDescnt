@@ -39,6 +39,8 @@ public final class SkyUfoEscorts {
         private final AiRole role, weapon;
         private final Vec3d side;
         private final int color;
+        private final BlockPos dock;
+        private final Vec3d dockingPoint, nozzle;
 
         Slot(String id, AiRole role, AiRole weapon, Vec3d side, int color) {
             this.id = id;
@@ -46,11 +48,16 @@ public final class SkyUfoEscorts {
             this.weapon = weapon;
             this.side = side;
             this.color = color;
+            dock = new BlockPos((int)side.x * SkyUfoMothership.BAY_X, SkyUfoMothership.BAY_Y,
+                    (int)side.z * SkyUfoMothership.BAY_Z);
+            dockingPoint = Vec3d.ofCenter(dock).add(0, -4, 0);
+            nozzle = Vec3d.ofCenter(dock).add(0, -.6, 0);
         }
 
         public AiRole weapon() { return weapon; }
 
         public String id() { return id; }
+        public BlockPos dock() { return dock; }
         public AiRole flightRole() { return role; }
         public byte wireId() { return (byte)(ordinal()+1); }
         public static Slot fromWire(int id) { return id>=1 && id<=SLOTS.length ? SLOTS[id-1] : null; }
@@ -90,6 +97,13 @@ public final class SkyUfoEscorts {
         cooldown = RETRY_INTERVAL;
     }
 
+    boolean owns(SkyUfoEntity carrier, DroneEntity drone) {
+        var assignment = drone.ufoEscort();
+        return assignment != null && assignment.carrierId.equals(carrier.getUuid())
+                && deployed.contains(assignment.slot) && drone.getWorld() == carrier.getWorld()
+                && assignment.slot.craftId(carrier.getUuid()).equals(drone.getUuid());
+    }
+
     private static boolean launch(SkyUfoEntity carrier, ServerWorld world, Slot slot) {
         UUID id = slot.craftId(carrier.getUuid());
         Entity existing = world.getEntity(id);
@@ -97,7 +111,8 @@ public final class SkyUfoEscorts {
             return existing instanceof DroneEntity drone && drone.ufoEscort() != null
                 && drone.ufoEscort().matches(carrier.getUuid(), slot);
         }
-        var at = carrier.localToWorld(slot.side.multiply(4).add(0, -5, 0));
+        if (carrier.isMothership() && !carrier.bayIntact(slot)) return false;
+        var at = carrier.localToWorld(carrier.isMothership() ? slot.dockingPoint : slot.side.multiply(4).add(0, -5, 0));
         var access = WorldAccess.of(world);
         var base = BlockPos.ofFloored(at);
         for (var pos : BlockPos.iterate(base.add(-1, -1, -1), base.add(1, 1, 1))) {
@@ -109,6 +124,8 @@ public final class SkyUfoEscorts {
         drone.setUuid(id);
         drone.assignUfoEscort(new Assignment(carrier.getUuid(), slot));
         drone.refreshPositionAndAngles(at.x, at.y, at.z, carrier.getYaw(), 0);
+        if (carrier.isMothership() && (!FlightRouteSpace.clearMovement(drone, Vec3d.ZERO)
+                || !FlightRouteSpace.clearSight(drone, drone.physicsCentre(), carrier.localToWorld(slot.nozzle), 6))) return false;
         if (!world.isSpaceEmpty(drone, drone.getBoundingBox())) return false;
         drone.setVelocity(carrier.surfaceVelocityAt(at).multiply(.05));
         return world.spawnEntity(drone);
@@ -158,7 +175,9 @@ public final class SkyUfoEscorts {
         public static final double SERVICE_RANGE=56;
         private int ownerMissing, egressTicks;
         private Vec3d egressDirection;
-        private boolean lostCarrier;
+        private boolean lostCarrier, returningToBay;
+        private int retryDockAt;
+        public boolean returningToBay() { return returningToBay; }
         private Vec3d rally, flank, normal;
         public boolean regrouped(){return rally!=null;}
 
@@ -191,9 +210,30 @@ public final class SkyUfoEscorts {
         }
 
         private boolean engages(DroneEntity drone, LivingEntity target, SkyUfoEntity carrier) {
-            return active(carrier) && HostileEnvironment.isHostileTarget(drone, target) && target.getWorld() == drone.getWorld()
+            return !returningToBay && active(carrier) && HostileEnvironment.isHostileTarget(drone, target) && target.getWorld() == drone.getWorld()
                 && drone.squaredDistanceTo(carrier) < LEASH * LEASH && target.squaredDistanceTo(carrier) < LEASH * LEASH
                 && !carrier.containsPos(target.getPos());
+        }
+
+        /** Dock guidance follows the actual rolling hull. A disabled port falls back to the wing's tender. */
+        private void updateDocking(DroneEntity drone, SkyUfoEntity carrier) {
+            returningToBay = carrier != null && carrier.isMothership() && drone.age >= retryDockAt && !drone.isAiDisabled()
+                    && SkyUfoMothership.returnToBay(returningToBay, carrier.repairStock(),
+                        drone.moduleState() != 0, drone.getHealth(), drone.getMaxHealth())
+                    && active(carrier) && carrier.bayIntact(slot)
+                    && carrier.hasSimulatedPhysics() && drone.squaredDistanceTo(carrier) < LEASH * LEASH;
+            if (!returningToBay || Math.floorMod(drone.age + slot.ordinal(),
+                    SkyUfoMothership.SERVICE_INTERVAL) != 0) return;
+            var contact = carrier.localToWorld(slot.dockingPoint);
+            var nozzle = carrier.localToWorld(slot.nozzle);
+            if (!FlightRouteSpace.clearSight(drone, contact, nozzle, 6)
+                    || !FlightRouteSpace.clearMovementFrom(drone, contact, Vec3d.ZERO)) {
+                returningToBay = false;
+                retryDockAt = drone.age + 60;
+                return;
+            }
+            if (drone.physicsCentre().squaredDistanceTo(contact) <= 2.5 * 2.5
+                    && FlightRouteSpace.clearSight(drone, drone.physicsCentre(), nozzle, 6)) carrier.serviceEscort(drone);
         }
 
         public void tick(DroneEntity drone) {
@@ -210,6 +250,7 @@ public final class SkyUfoEscorts {
                     egressTicks=0;
                 }
             }
+            updateDocking(drone, carrier);
             if (withdrawing()) {
                 drone.setTarget(null);
                 if (egressTicks<EGRESS_TICKS)egressTicks++;
@@ -226,6 +267,7 @@ public final class SkyUfoEscorts {
         }
 
         private void beginEgress(DroneEntity drone, SkyUfoEntity carrier) {
+            returningToBay = false;
             if(carrier!=null)lostCarrier=true;
             if (withdrawing()) return;
             var outward = carrier == null ? drone.getRotationVector() : drone.getPos().subtract(carrier.physicsCentre()).normalize();
@@ -271,6 +313,7 @@ public final class SkyUfoEscorts {
             if (withdrawing()) return drone.getPos().add(egressDirection.multiply(14));
             var carrier = carrier(drone);
             if (carrier == null) return drone.getPos();
+            if (returningToBay) return carrier.localToWorld(slot.dockingPoint).subtract(0, drone.getHeight() * .5, 0);
             double t=cycle(time,switch(slot){case GUNNER->260;case MISSILE->480;case LASER->200;case SUPPORT->360;});
             var station=switch(slot){
                 case GUNNER -> new Vec3d(-13+3*Math.sin(t),-6,15+2*Math.cos(t));
@@ -319,9 +362,9 @@ public final class SkyUfoEscorts {
             return imbalance*(slot==Slot.LASER?22f:13f)/DroneModuleRig.HEALTH;
         }
 
-        public boolean canSupport(DroneEntity drone) { return regrouped()||active(carrier(drone)); }
+        public boolean canSupport(DroneEntity drone) { return !returningToBay && (regrouped()||active(carrier(drone))); }
         public boolean mayService(DroneEntity other){
-            return isWingman(other)&&(regrouped()?other.ufoEscort().regrouped():!other.ufoEscort().withdrawing());
+            return isWingman(other)&&!other.ufoEscort().returningToBay&&(regrouped()?other.ufoEscort().regrouped():!other.ufoEscort().withdrawing());
         }
 
         public boolean isWingman(DroneEntity ally) {
@@ -368,6 +411,7 @@ public final class SkyUfoEscorts {
             data.putUuid("carrier", carrierId);
             data.putString("slot", slot.id);
             data.putInt("ownerMissing", ownerMissing);
+            if (returningToBay) data.putBoolean("returningToBay", true);
             if (withdrawing()) {
                 data.putInt("egressTicks", egressTicks);
                 data.putBoolean("lostCarrier",lostCarrier);
@@ -390,6 +434,7 @@ public final class SkyUfoEscorts {
             var carrier = data.getUuid("carrier");
             if (!slot.craftId(carrier).equals(craftId)) return null;
             var result = new Assignment(carrier, slot);
+            result.returningToBay = data.getBoolean("returningToBay");
             result.ownerMissing = Math.clamp(data.getInt("ownerMissing"), 0, OWNER_WAIT);
             if (data.contains("egressTicks", NbtElement.INT_TYPE)) {
                 var direction = new Vec3d(data.getDouble("egressX"), data.getDouble("egressY"), data.getDouble("egressZ"));

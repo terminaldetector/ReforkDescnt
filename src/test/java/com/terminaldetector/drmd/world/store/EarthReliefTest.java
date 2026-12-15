@@ -62,6 +62,10 @@ class EarthReliefTest {
                 var copy = EarthRelief.decode(wire);
                 assertEquals(OptionalLong.of(salt), source.coastSalt(scale));
                 assertEquals(OptionalLong.of(salt), copy.coastSalt(scale));
+                int nearIce = copy.polarTint(0,2048,copy.elevation(0,2048),0x123e68);
+                assertNotEquals(0x123e68,nearIce);
+                assertEquals(source.polarTint(0,2048,source.elevation(0,2048),0x123e68),nearIce);
+                assertEquals(0x123e68,copy.polarTint(8,-128,copy.elevation(8,-128),0x123e68));
                 for (var other : PlanetScale.values())
                     if (other != scale) assertTrue(copy.coastSalt(other).isEmpty());
                 assertArrayEquals(wire, copy.encode());
@@ -76,6 +80,7 @@ class EarthReliefTest {
                 var old = EarthRelief.decode(legacy);
                 assertTrue(old.spherical());
                 assertTrue(old.coastSalt(scale).isEmpty());
+                assertEquals(0x123e68,old.polarTint(0,2048,old.elevation(0,2048),0x123e68));
                 assertArrayEquals(legacy, old.encode());
             }
         }

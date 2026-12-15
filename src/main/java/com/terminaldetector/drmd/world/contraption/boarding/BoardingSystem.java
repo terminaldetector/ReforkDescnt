@@ -4,6 +4,7 @@ import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.network.BoardingNetworking;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
+import com.terminaldetector.drmd.world.contraption.BodyJointSystem;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import com.terminaldetector.drmd.physics.collision.BodyBounds;
 import com.terminaldetector.drmd.world.gravity.FootGravitySystem;
@@ -79,8 +80,16 @@ public final class BoardingSystem {
         return p.isAlive()&&!p.isSpectator()&&!p.hasVehicle()&&!p.getAbilities().flying&&!p.isSleeping()
             &&!p.isTouchingWater()&&!p.isInLava()&&!DescentPlayerData.get(p).isEnabled()&&!FootGravitySystem.isActive(p);
     }
+    /** Late actor contacts only change velocities. Publish each loaded joint
+     * island after its passive response, before sending passenger corrections. */
+    static void publishReactions(ServerWorld world,Collection<BodyMotion> motions) {
+        if(motions.isEmpty())return;
+        var changed=new ArrayList<Integer>();
+        for(var motion:motions)if(motion.hasReaction())changed.add(motion.id);
+        BodyJointSystem.reconcilePassengerImpulses(world,changed);
+    }
     public static void tick(ServerWorld world) {
-        var motions=new HashMap<Integer,BodyMotion>();var touched=new HashSet<BlockBodyEntity>();
+        var motions=new HashMap<Integer,BodyMotion>();
         var publish=new LinkedHashMap<ServerPlayerEntity,Lease>();
         var players=players(world);
         if (players.size()>1) {
@@ -107,7 +116,7 @@ public final class BoardingSystem {
                 continue;
             }
             var near=new ArrayList<BodyMotion>(candidates.size());
-            for(var b:candidates){near.add(motions.computeIfAbsent(b.getId(),id->b.boardingMotion()));touched.add(b);}
+            for(var b:candidates){near.add(motions.computeIfAbsent(b.getId(),id->b.boardingMotion()));}
             if(l==null) {
                 l=acquire(p,near);if(l!=null){LEASES.put(p.getUuid(),l);BoardingRestore.remember(p,l.state);publish.put(p,l);}
                 PREVIOUS.put(p.getUuid(),new Previous(new WeakReference<>(world),pure(p.getPos())));continue;
@@ -147,7 +156,7 @@ public final class BoardingSystem {
             if(!l.state.grounded()&&l.state.gravityOwner()<0&&l.state.frame().equals(Quat.IDENTITY))release(p,l,l.state.velocity());else publish.put(p,l);
             PREVIOUS.put(p.getUuid(),new Previous(new WeakReference<>(world),pure(p.getPos())));
         }
-        for(var body:touched)body.publishPhysicsState();
+        publishReactions(world,motions.values());
         publish.forEach((p,l)->sync(p,l,true));
         LEASES.entrySet().removeIf(e->{var l=e.getValue();var p=l.owner.get();return p==null||p.isRemoved()||p.getWorld()!=l.world;});
         var present=new HashSet<UUID>();for(var p:players)present.add(p.getUuid());
@@ -196,17 +205,10 @@ public final class BoardingSystem {
         Previous prev=PREVIOUS.get(p.getUuid());
         Vec3 from=prev!=null&&prev.world.get()==p.getWorld()?prev.feet:feet;
         Vec3 delta=feet.minus(from);boolean swept=delta.length()<8;
-        BodyMotion best=null;double fraction=Double.POSITIVE_INFINITY;
-        for(var b:bodies) {
-            if(swept) {
-                var hit=b.query(0).sweep(DynamicBodyAttachment.box(from,p.getWidth(),p.getHeight()),delta,b.position(1).minus(b.position(0)));
-                if(hit.isPresent()&&hit.get().normal().y()>.6&&hit.get().fraction()<fraction){best=b;fraction=hit.get().fraction();}
-            }
-            if(best==null)for(var c:b.query(1).contacts(DynamicBodyAttachment.box(feet,p.getWidth(),p.getHeight()),.002))
-                if(c.normal().y()>.6&&c.penetration()<.15){best=b;fraction=1;break;}
-        }
-        if(best==null)return null;
-        Vec3 at=from.plus(delta.scaled(Math.min(1,fraction)));Vec3 velocity=delta.lengthSquared()>1e-10&&swept?delta.scaled(20):pure(p.getVelocity()).scaled(20);
+        var landing=DynamicBodyAttachment.landing(bodies,from,feet,p.getWidth(),p.getHeight());
+        if(landing==null)return null;
+        BodyMotion best=landing.body();
+        Vec3 at=from.plus(delta.scaled(landing.fraction()));Vec3 velocity=delta.lengthSquared()>1e-10&&swept?delta.scaled(20):pure(p.getVelocity()).scaled(20);
         // Contact correction only at impact; ordinary movement handles static-world obstructions.
         p.move(net.minecraft.entity.MovementType.SELF,mc(at.minus(feet)));at=pure(p.getPos());
         if(best.query(1).contacts(DynamicBodyAttachment.box(at,p.getWidth(),p.getHeight()),.16).stream().noneMatch(c->c.normal().y()>.6))return null;
@@ -253,6 +255,7 @@ public final class BoardingSystem {
         PREVIOUS.put(player.getUuid(),new Previous(new WeakReference<>(player.getServerWorld()),feet));
         player.setVelocity(flightVelocity.multiply(.05));
         var lease=acquire(player,nearby);
+        publishReactions(player.getServerWorld(),nearby);
         if (lease==null) return;
         LEASES.put(player.getUuid(),lease);
         BoardingRestore.remember(player,lease.state);

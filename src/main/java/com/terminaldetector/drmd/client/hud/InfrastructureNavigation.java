@@ -13,6 +13,8 @@ import com.terminaldetector.drmd.world.level.PlanetGeology.Zone;
 import com.terminaldetector.drmd.world.level.PlanetInfrastructure;
 import com.terminaldetector.drmd.world.level.PlanetInfrastructure.Node;
 import com.terminaldetector.drmd.world.level.PlanetScale;
+import com.terminaldetector.drmd.world.level.BabelComplex;
+import com.terminaldetector.drmd.client.planet.PlanetClientState;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
@@ -140,7 +142,7 @@ final class InfrastructureNavigation {
 
     private static Text transferName(Transfer target) {
         return switch (target) {
-            case LAUNCH -> Text.translatable(KEY+"launch");
+            case LAUNCH, CITADEL, BABEL, HALO -> Text.translatable(KEY+id(target));
             case SHAFT -> Text.translatable(KEY+"shaft");
             case FREIGHT -> Text.translatable(KEY+"logistics");
             case FAR, APPROACH, LOWER, UPPER ->
@@ -295,10 +297,13 @@ final class InfrastructureNavigation {
                 init();
             }).dimensions(left,top+166,w,18).build());
             if (orbital) {
+                var salt=PlanetClientState.INSTANCE.coastSalt(menuScale);
+                var babel=salt.isPresent()?BabelComplex.site(menuScale,salt.getAsLong()):null;
+                int slot=0;
                 for (var target:Transfer.values()) {
-                    if (target.ordinal()>=Transfer.SHAFT.ordinal()) break;
-                    int i=target.ordinal();
-                    var trip=new InfrastructureRoute(menuScale,target);
+                    if (target==Transfer.BABEL ? babel==null : target.ordinal()>=Transfer.SHAFT.ordinal()) continue;
+                    int i=slot++;
+                    var trip=new InfrastructureRoute(menuScale,target,babel);
                     var pos=trip.destination().point();
                     var button=ButtonWidget.builder(transferName(target),b->{
                         if (scale==menuScale) {
@@ -309,7 +314,7 @@ final class InfrastructureNavigation {
                             course=null;
                         }
                         close();
-                    }).dimensions(left+(i%2)*(col+6),top+31+(i/2)*22,col,20).build();
+                    }).dimensions(left+(i%2)*(col+6),top+31+(i/2)*19,col,18).build();
                     button.setTooltip(Tooltip.of(Text.translatable(KEY+"coordinates",
                             (int)Math.floor(pos.x),(int)Math.floor(pos.y),(int)Math.floor(pos.z))));
                     addDrawableChild(button);

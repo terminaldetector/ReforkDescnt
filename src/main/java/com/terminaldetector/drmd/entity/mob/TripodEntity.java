@@ -1,6 +1,8 @@
 package com.terminaldetector.drmd.entity.mob;
 
 import com.terminaldetector.drmd.ai.FlightAttitude;
+import com.terminaldetector.drmd.ai.FlightRouteSpace;
+import com.terminaldetector.drmd.ai.TripodNavigation;
 import com.terminaldetector.drmd.entity.ProjectileEntity;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
 import com.terminaldetector.drmd.weapon.core.WeaponCore;
@@ -140,8 +142,9 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
         return tangent.add(up.multiply(Math.clamp(normal,-.06,.06)-sink));
     }
 
+    private final TripodNavigation flightRoute=new TripodNavigation();
     private void updateFlight(){
-        if(GravyPhysics.controls(this))return;
+        if(GravyPhysics.controls(this)){flightRoute.stop();return;}
         boolean flying=tripodClass()==TripodClass.FLYING;
         boolean left=engineWear(-1)<1,right=engineWear(1)<1;
         boolean lift=flying&&isAlive()&&!isStowed()&&!deploying&&!hasVehicle()&&!isAiDisabled()
@@ -151,7 +154,7 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
             setNoGravity(lift);
             if(!lift){hoverY=Double.NaN;nextLandingProbe=0;}
         }
-        if(!lift)return;
+        if(!lift){flightRoute.stop();return;}
         getNavigation().stop();
         // The hover setpoint is measured along the active gravity normal.
         // Rebase it on a frame change so wall and ceiling transitions do not
@@ -180,8 +183,13 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
         double yaw=Math.toRadians(bodyYaw);
         var starboard=ActorFrameMath.toWorld(new Vec3d(Math.cos(yaw),0,Math.sin(yaw)),up);
         var slip=starboard.multiply(.075*(engineWear(1)-engineWear(-1)));
-        if(left&&right)goal=goal.add(up.multiply(climb)).add(slip);
-        else {
+        if(left&&right){
+            goal=goal.add(up.multiply(climb));
+            if(enemy!=null&&enemy.isAlive())goal=flightRoute.steer(this,enemy,up,goal,authority);
+            else flightRoute.stop();
+            goal=goal.add(slip);
+        }else {
+            flightRoute.stop();
             stopWalking();
             goal=descentGoal(up,slip);
         }
@@ -627,12 +635,13 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
     // Even the small frame occupies a 5 x 10 x 5 volume. A vanilla land
     // path for it queries hundreds of collision cells per candidate. Plan a
     // single foothold instead, then let the normal mover resolve the hull.
-    private int nextFoothold, sidestep;
+    private int nextFoothold;
+    private final TripodNavigation.Flank flank=new TripodNavigation.Flank();
     private Vec3d heading=Vec3d.ZERO;
     private void stopWalking() {
         heading=Vec3d.ZERO;
         nextFoothold=age;
-        sidestep=0;
+        flank.reset();
         getNavigation().stop();
         setForwardSpeed(0);
         setSidewaysSpeed(0);
@@ -642,27 +651,28 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
         Vec3d forward=ActorFrames.tangent(this,wish).normalize();
         if(forward.lengthSquared()<.5 || gait.braking()) {stopWalking();return;}
         Vec3d up=TripodSupport.up(this);
-        if(age>=nextFoothold || heading.dotProduct(forward)<-.2) {
-            // One terrain sample per decision. On a missing or blocked
-            // foothold try the two flanks on successive decisions.
-            if(horizontalCollision && sidestep==0) sidestep=1;
-            double turn=(getId()&1)==0?1:-1;
-            Vec3d dir=sidestep==0?forward:forward.multiply(.5)
-                    .add(up.crossProduct(forward).multiply(sidestep*turn*.8660254037844386));
+        if(Math.abs(heading.dotProduct(up))>.05||heading.dotProduct(forward)<-.2){
+            flank.reset();nextFoothold=age;
+        }
+        if(age>=nextFoothold){
+            var dir=flank.candidate(forward,up,horizontalCollision,getId());
             double reach=tripodClass().footRadius()+Math.min(1.25,tripodClass().step*.65);
             var foot=TripodSupport.prospect(this,getPos().add(dir.multiply(reach)),up);
-            if(foot.normal().dotProduct(up)>=.5) {
-                heading=dir;
-                nextFoothold=age+6;
-                if(horizontalCollision) sidestep=sidestep>0?-1:1;
-                else sidestep=0;
-            } else {
-                heading=Vec3d.ZERO;
-                nextFoothold=age+3;
-                sidestep=sidestep==0?1:sidestep==1?-1:0;
+            if(foot.normal().dotProduct(up)>=.5
+                    &&FlightRouteSpace.clearStride(this,up,tripodClass().step,dir.multiply(1.5))){
+                heading=dir;nextFoothold=age+6;
+                flank.accept();
+            }else{
+                heading=Vec3d.ZERO;nextFoothold=age+3;
+                flank.reject(getId());
             }
         }
-        if(heading.lengthSquared()<.5){setForwardSpeed(0);return;}
+        if(heading.lengthSquared()<.5){
+            setForwardSpeed(0);
+            setSidewaysSpeed(0);
+            if(ActorFrames.active(this))ActorFrames.driveSurface(this,Vec3d.ZERO,0);
+            return;
+        }
         if(ActorFrames.active(this)) {
             ActorFrames.driveSurface(this,heading,speed*getAttributeValue(EntityAttributes.GENERIC_MOVEMENT_SPEED)*.77);
         } else {
@@ -711,9 +721,12 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
 			FlightAttitude.steer(tripod, com.terminaldetector.drmd.world.gravity.ActorFrames.tangent(tripod,toTarget), (float)kind.turn, dt);
 			if(!com.terminaldetector.drmd.world.gravity.ActorFrames.active(tripod))tripod.getLookControl().lookAt(target, 30f, 30f);
 
-            if (tripod.underThrust() || dist>=standoff-4 && dist<=standoff+3) {
+            // Standing at the right distance behind a solid wall isn't a usable standoff.
+            boolean visible=dist<kind.range&&FlightRouteSpace.clearSight(tripod,tripod.getEyePos(),
+                    target.getEyePos(),kind.range)&&tripod.canSee(target);
+            if (tripod.underThrust() || visible&&dist>=standoff-4 && dist<=standoff+3) {
                 tripod.stopWalking();
-            } else if (dist>standoff+3) {
+            } else if (!visible||dist>standoff+3) {
                 tripod.steerWalker(toTarget,1);
             } else {
                 tripod.steerWalker(toTarget.negate(),.9);
@@ -722,7 +735,7 @@ public class TripodEntity extends CyberMobEntity implements PhysicsTarget {
 			if (dist <= STOMP_RANGE) {
 				tripod.stomp();
 			}
-			if (dist < kind.range && tripod.canSee(target)) {
+			if (visible) {
 				tripod.tickLance(target, dt);
 			}
 		}

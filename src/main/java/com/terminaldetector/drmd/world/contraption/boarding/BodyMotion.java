@@ -62,6 +62,9 @@ public final class BodyMotion {
             .withAngularMomentum(momentum.plus(reactionMomentum));
     }
     public Vec3 surfaceVelocity(Vec3 point,double t) {var p=proxy(t);return p.velocityAtPoint(point.minus(p.position()));}
+    boolean hasReaction() {
+        return reactionVelocity.lengthSquared()>0||reactionMomentum.lengthSquared()>0;
+    }
     public void react(Vec3 impulse,Vec3 offset) {
         if(paused||dynamics.mass()<=1e-9)return;
         dynamics.applyImpulse(impulse,offset);

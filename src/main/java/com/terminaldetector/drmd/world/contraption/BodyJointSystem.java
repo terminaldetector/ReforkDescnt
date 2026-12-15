@@ -91,6 +91,20 @@ public final class BodyJointSystem {
     public static void reconcileImpulse(ServerWorld world,BlockBodyEntity seed) {
         if(!world.getServer().isOnThread())throw new IllegalStateException("server-owned joint impulses required");
         if (BodySpatialIndex.find(world,seed.getUuid()).orElse(null) != seed) return;
+        reconcileImpulse(world,seed,null);
+    }
+    /** Resolve all passengers' accumulated reactions once per connected assembly.
+     * Process the same seed first independent of player / broadphase ordering. */
+    public static void reconcilePassengerImpulses(ServerWorld world,Collection<Integer> changed) {
+        if(changed.isEmpty())return;
+        if(!world.getServer().isOnThread())throw new IllegalStateException("server-owned joint impulses required");
+        var resolved=new HashSet<UUID>();
+        for(int id:new TreeSet<>(changed)) {
+            var seed=BodySpatialIndex.find(world,id).orElse(null);
+            if(seed!=null&&!resolved.contains(seed.getUuid()))reconcileImpulse(world,seed,resolved);
+        }
+    }
+    private static void reconcileImpulse(ServerWorld world,BlockBodyEntity seed,Set<UUID> resolved) {
         var registry=BodyJointRegistry.get(world);
         if (!registry.containsBody(seed.getUuid())) {seed.publishPhysicsState();return;}
         var bodies=new LinkedHashMap<UUID,BlockBodyEntity>();
@@ -112,6 +126,7 @@ public final class BodyJointSystem {
                 links.put(link.id(),link);
             }
         }
+        if(resolved!=null)resolved.addAll(bodies.keySet());
         var constraints=new LinkedHashMap<UUID,BodyJointConstraint>();
         for(var link:links.values()){var a=bodies.get(link.a().body());var b=bodies.get(link.b().body());constraints.put(link.id(),BodyJointConstraint.velocityOnly(a.physics(),b.physics(),link.bind(a,b),.05));}
         var anchors=passiveMounts(world,registry,bodies.values());

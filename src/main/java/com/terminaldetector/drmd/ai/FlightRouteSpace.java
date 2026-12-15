@@ -116,19 +116,70 @@ public final class FlightRouteSpace implements BoundedFlightPath.Space {
         var box=actor.getBoundingBox();
         return clear(actor,actor.getWorld(),box.offset(centre.subtract(box.getCenter())),delta);
     }
+    /** A search edge starts at a previously admitted position. Query only the newly
+     * entered terrain, but always require the full loaded halo and sweep real hulls.
+     * Actual movement and waypoint revalidation use the full-volume path. */
+    static boolean clearAxisEdge(Entity actor,Vec3d centre,Vec3d delta){
+        var box=actor.getBoundingBox();
+        return clear(actor,actor.getWorld(),box.offset(centre.subtract(box.getCenter())),delta,false,true);
+    }
+
+    /** Omit the suspension band only on axis-aligned floors, walls and ceilings.
+     * Support itself is checked separately by TripodSupport.prospect. */
+    static Box chassis(Box b,Vec3d up,double step){
+        return new Box(b.minX+(up.x>.999?step:0),b.minY+(up.y>.999?step:0),b.minZ+(up.z>.999?step:0),
+                b.maxX-(up.x<-.999?step:0),b.maxY-(up.y<-.999?step:0),b.maxZ-(up.z<-.999?step:0));
+    }
+    public static boolean clearStride(Entity actor,Vec3d up,double step,Vec3d delta){
+        return clear(actor,actor.getWorld(),chassis(actor.getBoundingBox(),up,step),delta,false,true);
+    }
+    static Box leadingFace(Box b,Box swept,int axis,double motion){
+        return switch(axis){
+            case 0 -> new Box(motion>0?b.maxX:swept.minX,swept.minY,swept.minZ,
+                    motion>0?swept.maxX:b.minX,swept.maxY,swept.maxZ);
+            case 1 -> new Box(swept.minX,motion>0?b.maxY:swept.minY,swept.minZ,
+                    swept.maxX,motion>0?swept.maxY:b.minY,swept.maxZ);
+            default -> new Box(swept.minX,swept.minY,motion>0?b.maxZ:swept.minZ,
+                    swept.maxX,swept.maxY,motion>0?swept.maxZ:b.minZ);
+        };
+    }
     private boolean clear(Box from,Vec3d delta){return clear(actor,world,from,delta);}
     private static boolean clear(Entity actor,World world,Box from,Vec3d delta) {
         return clear(actor,world,from,delta,false);
     }
     private static boolean clear(Entity actor,World world,Box from,Vec3d delta,boolean shortcut) {
+        return clear(actor,world,from,delta,shortcut,false);
+    }
+    private static boolean clear(Entity actor,World world,Box from,Vec3d delta,boolean shortcut,boolean leadingOnly) {
         if(!CubicAvailability.onWorldThread(world)||!Double.isFinite(delta.lengthSquared())||delta.lengthSquared()>16)return false;
         Box swept=from.union(from.offset(delta)).contract(1e-6),halo=swept.expand(1);
+        // A vanilla scale attribute can make an otherwise bounded probe enormous.
+        // The largest normal walker (29 x 50 x 29) fits with its entire stride.
+        if(swept.getLengthX()>64||swept.getLengthY()>64||swept.getLengthZ()>64
+                ||swept.getLengthX()*swept.getLengthY()*swept.getLengthZ()>65536)return false;
         if(swept.minY<world.getBottomY()||swept.maxY>world.getTopY()||!world.getWorldBorder().contains(swept))return false;
         var access=WorldAccess.of(world);
         for(int x=MathHelper.floor(halo.minX)>>4;x<=MathHelper.floor(halo.maxX)>>4;x++)
             for(int y=MathHelper.floor(halo.minY)>>4;y<=MathHelper.floor(halo.maxY)>>4;y++)
                 for(int z=MathHelper.floor(halo.minZ)>>4;z<=MathHelper.floor(halo.maxZ)>>4;z++)
                     if(!access.isVolumeAvailable(new D6ChunkPos(x,y,z)))return false;
+        if(leadingOnly){
+            // One slab per moving axis. A 29 x 50 x 29 walker should not rescan
+            // its entire occupied interior when choosing each new foothold.
+            for(int i=0;i<3;i++){
+                double motion=i==0?delta.x:i==1?delta.y:delta.z;
+                if(Math.abs(motion)>1e-6&&world.getBlockCollisions(actor,leadingFace(from,swept,i,motion))
+                        .iterator().hasNext())return false;
+            }
+        }else if(!clearTerrain(actor,world,from,delta,shortcut,swept))return false;
+        var bodies=BodySpatialIndex.query(world,swept);if(bodies.size()>32)return false;
+        var centre=from.getCenter();var half=new Vec3(from.getLengthX()/2,from.getLengthY()/2,from.getLengthZ()/2);
+        var box=new OrientedBox(new Vec3(centre.x,centre.y,centre.z),half,Quat.IDENTITY);
+        var move=new Vec3(delta.x,delta.y,delta.z);
+        for(var body:bodies)if(body.collisionQuery().sweep(box,move,new Vec3(0,0,0),true).isPresent())return false;
+        return true;
+    }
+    private static boolean clearTerrain(Entity actor,World world,Box from,Vec3d delta,boolean shortcut,Box swept){
         var collisions=world.getBlockCollisions(actor,swept).iterator();
         if(collisions.hasNext()){
             if(!shortcut || (delta.x==0?0:1)+(delta.y==0?0:1)+(delta.z==0?0:1)<2)return false;
@@ -142,11 +193,6 @@ public final class FlightRouteSpace implements BoundedFlightPath.Space {
                     if(--budget<0 || crosses(hull,delta,obstacle))return false;
             }while(collisions.hasNext());
         }
-        var bodies=BodySpatialIndex.query(world,swept);if(bodies.size()>32)return false;
-        var centre=from.getCenter();var half=new Vec3(from.getLengthX()/2,from.getLengthY()/2,from.getLengthZ()/2);
-        var box=new OrientedBox(new Vec3(centre.x,centre.y,centre.z),half,Quat.IDENTITY);
-        var move=new Vec3(delta.x,delta.y,delta.z);
-        for(var body:bodies)if(body.collisionQuery().sweep(box,move,new Vec3(0,0,0),true).isPresent())return false;
         return true;
     }
 }

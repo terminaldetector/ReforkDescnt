@@ -47,7 +47,8 @@ public final class DhTerrainCoverage {
 
     private static boolean excluded() {
         return OffscreenWorldView.busy() || OptiFineBridge.shadowPass() || OptiFineBridge.mode().ownsTargets()
-                || SkyContinuum.shaderPackActive() || !DescentConfig.hybridRender || !DescentConfig.planetFloor;
+                || SkyContinuum.shaderPackActive() || !DescentConfig.hybridRender
+                || !(DescentConfig.planetFloor || DescentConfig.levelSky);
     }
 
     public static void enteredTerrain() {
@@ -65,7 +66,7 @@ public final class DhTerrainCoverage {
 
     /** DH can return early, e.g. when its level is between renderers. Only a
      * known hook pair in this session can tell a skipped pass from missing hooks. */
-    static boolean skipped(World world) {
+    public static boolean skipped(World world) {
         return MAIN.skipped(world) && verifiedSession == PlanetClientState.INSTANCE.session() && !excluded();
     }
 
@@ -88,7 +89,7 @@ public final class DhTerrainCoverage {
         if (copied != null && MAIN.entered) verifiedSession = PlanetClientState.INSTANCE.session();
     }
 
-    static DistantHorizonsCompat.Depth depth(MinecraftClient client) {
+    public static DistantHorizonsCompat.Depth depth(MinecraftClient client) {
         if (!MAIN.ready(client.world) || copied == null || excluded()) return null;
         var main = client.getFramebuffer();
         if (main.fbo != targetFbo || main.getColorAttachment() != targetColour

@@ -6,6 +6,7 @@ import net.minecraft.block.Blocks;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.registry.RegistryKeys;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.noise.DoublePerlinNoiseSampler;
 import net.minecraft.world.gen.densityfunction.DensityFunction;
 import net.minecraft.world.gen.noise.NoiseConfig;
@@ -54,7 +55,7 @@ public final class PlanetCoast {
 
     /** Vertical runs in a cube usually stay in one cell of each octave. The
      * eight corner values depend on h alone, including the seed. Each worker
-     * retains four cells of primitives and no references to worlds or chunks. */
+     * retains a few cells of primitives and no references to worlds or chunks. */
     private static final class Corners {
         private long hash;
         private boolean valid;
@@ -88,6 +89,7 @@ public final class PlanetCoast {
         WeakReference<DensityFunction> source;
         long seed;
         final Corners macro = new Corners(), shelves = new Corners(), detail = new Corners(), bay = new Corners();
+        final Corners iceFront = new Corners(), iceWind = new Corners();
     }
     private static final ThreadLocal<Octaves> LOCAL = ThreadLocal.withInitial(Octaves::new);
 
@@ -140,19 +142,46 @@ public final class PlanetCoast {
         return height;
     }
 
-    /** One snow line for the distant planet and the material pass. */
-    private static boolean glacier(double latitudeSin,double height) {
-        return height > 1.5 && Math.abs(latitudeSin) > .965 - .002 * height;
+    static double iceDrift(long seed, double x, double latitudeSin, double z) {
+        var cells = LOCAL.get();
+        double front = cells.iceFront.noise(seed^X, x/1536, latitudeSin*19, z/1536);
+        double wind = cells.iceWind.noise(seed^Z, x/112, latitudeSin*53, z/112);
+        return .72*front + .28*wind;
     }
 
-    public static int polarTint(double latitudeSin,double height,int rgb) {
-        if (!glacier(latitudeSin,height)) return rgb;
-        return height>24 ? 0xeaf5fa : 0xa5d5ed;
+    /** Same reference sphere coordinates and surface layer as the block pass. */
+    public static int polarTint(PlanetScale scale, long seed, double x, double latitudeSin,
+                                double z, double height, int rgb) {
+        var layer = PolarIce.at(scale, seed, x, latitudeSin, z, height, 0);
+        return layer == PolarIce.NONE ? rgb : layer.colour;
+    }
+
+    static PolarIce ice(PlanetScale scale, int x, int y, int z, double depth, double relief, long seed) {
+        if (depth < -36 || depth >= 33) return PolarIce.NONE;
+        double inv = 1 / (scale.earthRadius() - depth);
+        double projection = scale.earthRadius()*inv;
+        return PolarIce.at(scale, seed, x*projection, (y-scale.earthCenterY())*inv, z*projection,
+                relief, depth + Math.max(-SEA_DEPTH, relief));
+    }
+
+    /** Exterior 6DoF viewpoints clear of the landing and harbour approaches.
+     * Even on the lower face there is room between this point and the save limit. */
+    public static BlockPos iceView(PlanetScale scale, boolean north) {
+        int z = 2048;
+        double shell = scale.earthRadius()+48;
+        int dy = (int)Math.ceil(Math.sqrt(shell*shell - (double)z*z));
+        return new BlockPos(0,scale.earthCenterY() + (north ? dy : -dy),z);
     }
 
     static BlockState material(PlanetScale scale, int x, int y, int z, double depth, long seed) {
         if (depth > MAX_BASIN + 5) return Blocks.STONE.getDefaultState();
         double relief = height(scale,x,y,z,depth,seed);
+        switch (ice(scale,x,y,z,depth,relief,seed)) {
+            case SNOW -> { return Blocks.SNOW_BLOCK.getDefaultState(); }
+            case PACKED -> { return Blocks.PACKED_ICE.getDefaultState(); }
+            case BLUE -> { return Blocks.BLUE_ICE.getDefaultState(); }
+            case NONE -> { }
+        }
         double cover = depth + relief;
         if (cover < 0 && depth >= SEA_DEPTH) return Blocks.WATER.getDefaultState();
         if (cover > 4) return Blocks.STONE.getDefaultState();
@@ -160,8 +189,6 @@ public final class PlanetCoast {
             // Sandstone stays attached on the lower hemisphere, unlike falling sand.
             return (relief < -12 ? Blocks.CLAY : Blocks.SANDSTONE).getDefaultState();
         }
-        if (glacier((y-scale.earthCenterY())/(scale.earthRadius()-depth), relief))
-            return (cover<1.2 && relief>24 ? Blocks.SNOW_BLOCK : Blocks.PACKED_ICE).getDefaultState();
         if (relief > 27) return Blocks.ANDESITE.getDefaultState();
         if (cover < 1.2 && y > scale.earthCenterY()) return Blocks.GRASS_BLOCK.getDefaultState();
         return Blocks.DIRT.getDefaultState();

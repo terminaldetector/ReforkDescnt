@@ -37,6 +37,20 @@ public final class HaloCitadel {
         return Math.max(Math.max(a,b), (5*(a+b)+6)/7);
     }
 
+    static BlockState pier(CitadelPier.Part part) {
+        return (switch (part) {
+            case DOCK -> ModBlocks.DOCK;
+            case BENCH -> Blocks.CRAFTING_TABLE;
+            case SMITH -> Blocks.SMITHING_TABLE;
+            case LIGHT -> LIGHT;
+            case FRAME -> FRAME;
+            case RAIL -> STRIPE;
+            case DECK -> PANEL;
+            case GLASS -> GLASS;
+            case OPEN -> Blocks.AIR;
+        }).getDefaultState();
+    }
+
     public static BlockState sample(int x, int y, int z) {
         if (x < -176 || x > 176 || z < -176 || z > 176 || y < -76 || y > 244) return null;
         int ax = Math.abs(x), az = Math.abs(z);

@@ -144,10 +144,9 @@ final class MeshSurfaceReader {
         short h = relief.elevation(x, z);
         if (h == SurfaceSection.NO_HEIGHT) return 0;
         if (relief.spherical()) {
-            if (h < -12) return 0x123e68;
-            if (h < -1) return 0x24638a;
-            if (h <= 2) return 0xbfa978;
-            return h > 27 ? 0x77756b : 0x49773e;
+            int colour = h < -12 ? 0x123e68 : h < -1 ? 0x24638a
+                    : h <= 2 ? 0xbfa978 : h > 27 ? 0x77756b : 0x49773e;
+            return relief.polarTint(x,z,h,colour);
         }
         if (h < 49) return 0x123e68;
         if (h < PlanetMap.SEA_LEVEL) return 0x24638a;

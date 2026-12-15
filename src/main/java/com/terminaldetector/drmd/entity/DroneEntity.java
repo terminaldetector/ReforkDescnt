@@ -159,19 +159,26 @@ public class DroneEntity extends HostileEntity implements PhysicsTarget {
         for(int i=1;i<=4;i++)health=Math.min(health,1-DroneModuleRig.wear(state,i)/(float)DroneModuleRig.HEALTH);
         return health;
     }
+    /** Both the tender and a physical repair bay spend only the units actually restored. */
+    public int repairModule(int budget){
+        if(budget<=0||!isAlive()||!(getWorld() instanceof ServerWorld world)||!world.getServer().isOnThread())return 0;
+        int state=moduleState(),most=0;
+        for(int i=1;i<=4;i++)if(DroneModuleRig.wear(state,i)>DroneModuleRig.wear(state,most))most=i;
+        int used=Math.min(budget,DroneModuleRig.wear(state,most));
+        if(used>0)dataTracker.set(MODULES,DroneModuleRig.change(state,most,-used));
+        return used;
+    }
+
     /** Called by the support goal only after its loaded-volume, allegiance and sight checks. */
     public void service(DroneEntity patient){
         if(role!=AiRole.SUPPORT||!canOperate()||patient==this||!(getWorld() instanceof ServerWorld)
             ||patient.getWorld()!=getWorld()||!patient.isAlive()||squaredDistanceTo(patient)>=36)return;
-        int state=patient.moduleState();
-        int most=0;
-        for(int i=1;i<=4;i++)if(DroneModuleRig.wear(state,i)>DroneModuleRig.wear(state,most))most=i;
-        if(most!=0&&serviceStock>0){
+        if(patient.moduleState()!=0&&serviceStock>0){
             if(modEnergy<3)return;
-            int used=Math.min(2,Math.min(serviceStock,DroneModuleRig.wear(state,most)));
+            int used=patient.repairModule(Math.min(2,serviceStock));
+            if(used==0)return;
             modEnergy-=3;
             stock(serviceStock-used);
-            patient.dataTracker.set(MODULES,DroneModuleRig.change(state,most,-used));
         }else{
             if(modEnergy<1||patient.getHealth()>=patient.getMaxHealth())return;
             modEnergy-=1;

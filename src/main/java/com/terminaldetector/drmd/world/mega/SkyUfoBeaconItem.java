@@ -34,7 +34,8 @@ public final class SkyUfoBeaconItem extends Item {
     @Override public TypedActionResult<ItemStack> use(World world, PlayerEntity user, Hand hand) {
         var stack = user.getStackInHand(hand);
         if (world.isClient) return TypedActionResult.success(stack);
-        if (!(user instanceof ServerPlayerEntity player) || summon(player, player.isSneaking()) == null)
+        if (!(user instanceof ServerPlayerEntity player) || summon(player, player.isSneaking(),
+                hand == Hand.OFF_HAND && player.getMainHandStack().isEmpty()) == null)
             return TypedActionResult.fail(stack);
         return TypedActionResult.consume(stack);
     }
@@ -47,6 +48,7 @@ public final class SkyUfoBeaconItem extends Item {
     @Override public void appendTooltip(ItemStack stack, TooltipContext context, List<Text> tooltip, TooltipType type) {
         tooltip.add(Text.translatable("tooltip.drmd.sky_ufo_beacon.use"));
         tooltip.add(Text.translatable("tooltip.drmd.sky_ufo_beacon.training"));
+        tooltip.add(Text.translatable("tooltip.drmd.sky_ufo_beacon.carrier"));
     }
 
     /** Ignore pitch so aiming at a nearby block cannot put the hull into the ground. */
@@ -56,20 +58,24 @@ public final class SkyUfoBeaconItem extends Item {
     }
 
     public static SkyUfoEntity summon(ServerPlayerEntity player, boolean training) {
+        return summon(player, training, false);
+    }
+
+    private static SkyUfoEntity summon(ServerPlayerEntity player, boolean training, boolean mothership) {
         var world = player.getServerWorld();
         if (!world.getServer().isOnThread() || !player.isAlive() || player.isRemoved()) return null;
         if (player.interactionManager.getGameMode() != GameMode.CREATIVE) return reject(player, "creative");
         var cooldown = player.getItemCooldownManager();
         if (cooldown.isCoolingDown(ModItems.SKY_UFO_BEACON)) return null;
 
-        var launch=prepareLaunch(world,spawnOrigin(player));
+        var launch=prepareLaunch(world,spawnOrigin(player),mothership);
         var ship=launch.ship();
         if (ship==null) return reject(player,launch.failure());
         if (!world.spawnEntity(ship)) return reject(player, "failed");
         if (training) ship.setTrainingTarget(player);
         cooldown.set(ModItems.SKY_UFO_BEACON, 40);
         player.sendMessage(Text.translatable(training ? "message.drmd.sky_ufo_beacon.training"
-                : "message.drmd.sky_ufo_beacon.launched"), true);
+                : mothership ? "message.drmd.sky_ufo_beacon.carrier" : "message.drmd.sky_ufo_beacon.launched"), true);
         return ship;
     }
 
@@ -77,10 +83,15 @@ public final class SkyUfoBeaconItem extends Item {
      * this hull after recording its own slot. Never bypass the loaded-volume check. */
     public record Launch(SkyUfoEntity ship, String failure) {}
     public static Launch prepareLaunch(ServerWorld world, BlockPos origin) {
+        return prepareLaunch(world, origin, false);
+    }
+
+    public static Launch prepareLaunch(ServerWorld world, BlockPos origin, boolean mothership) {
         if (!world.getServer().isOnThread()) return new Launch(null,"failed");
         int r = SkyUfoHull.MAJOR, h = SkyUfoHull.MINOR;
-        var min = origin.add(-r, -h, -r);
-        var max = origin.add(r, h + 1, r);
+        int span = mothership ? SkyUfoMothership.HALF_SPAN : r;
+        var min = origin.add(-span, -h, -r);
+        var max = origin.add(span, h + 1, r);
         if (world.isOutOfHeightLimit(min) || world.isOutOfHeightLimit(max)
                 || !world.getWorldBorder().contains(min) || !world.getWorldBorder().contains(max))
             return new Launch(null, "bounds");
@@ -89,6 +100,7 @@ public final class SkyUfoBeaconItem extends Item {
 
         var ship = ModEntities.SKY_UFO.create(world);
         if (ship == null) return new Launch(null, "failed");
+        if (mothership) ship.configureMothership();
         ship.refreshPositionAndAngles(origin.getX(), origin.getY(), origin.getZ(), 0, 0);
         // Reserve the whole blueprint immediately, even for two players using beacons on the same tick.
         ship.setBoundingBox(Box.enclosing(min, max));

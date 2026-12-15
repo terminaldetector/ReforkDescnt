@@ -127,12 +127,14 @@ public final class DynamicBodyAttachment {
         double dt=seconds/steps;Vec3 feet=state.feet,velocity=state.velocity;
         boolean grounded=state.grounded;
         BodyMotion platform=null;
-        if (!flight && grounded && (input.jump||owner==null||owner.id!=state.support)) {
+        int preferred=state.support;
+        boolean transfer=!flight&&bodies.size()>1;
+        if (transfer || !flight && grounded && (input.jump||owner==null||owner.id!=state.support)) {
             // Compare both velocities at the same material point. With a rolling
             // deck the toe has a normal velocity even if the feet centre does not.
             Vec3 spin=owner==null?ZERO:PassengerFrame.angularVelocity(owner.rotation(0),owner.rotation(1),seconds);
             var bearing = bearing(bodies, 0, feet, frame, velocity, spin, width, height, state.support, PassengerFrame.up(frame), feet);
-            if (!input.jump) {
+            if (!input.jump || !grounded) {
                 if(bearing!=null)platform=bearing.body;
             } else if (bearing != null) {
                 // World velocity already contains the carrier point speed. The foot supplies only
@@ -149,8 +151,13 @@ public final class DynamicBodyAttachment {
             double t=(double)s/steps,end=(double)(s+1)/steps;
             if(!flight&&s>0) {
                 centre=feet.plus(PassengerFrame.up(frame).scaled(height/2));
-                owner=continueGravity(bodies,centre,t,owner,state.support);
+                owner=continueGravity(bodies,centre,t,owner,preferred);
+                if (transfer && grounded) {
+                    var underfoot=bearing(bodies,t,feet,frame,velocity,lastSpin,width,height,preferred,PassengerFrame.up(frame),feet);
+                    platform=underfoot==null?null:underfoot.body;
+                }
             }
+            if(transfer&&platform!=null)preferred=platform.id;
             Quat carried=flight?frame:PassengerFrame.carry(frame,owner,grounded?platform:null,t,end);
             Quat candidate=flight?frame:PassengerFrame.turn(carried,owner==null?UP:owner.gravityUp(end),6*dt);
             if(!candidate.equals(frame)) {
@@ -173,20 +180,28 @@ public final class DynamicBodyAttachment {
                 if(!grounded&&wish.lengthSquared()>1e-8)velocity=velocity.plus(wish.normalized().scaled(2*dt));
                 velocity=velocity.plus((owner==null?new Vec3(0,-32,0):owner.acceleration((t+end)/2)).scaled(dt));
             }
+            // A toe may still touch the parent as the sole crosses onto a slider.
+            // Solve the load-bearing contact first: the first floor takes the
+            // normal impulse and therefore owns the available traction.
+            BodyMotion primary=transfer?platform:null;
             grounded=false;
             platform=null;
             var actor=new D6PhysicsBody().withMass(mass).withInertia(D6Mat3.diagonal(1e12,1e12,1e12))
                 .withPosition(feet.plus(centreOffset)).withRotation(frame).withAngularVelocity(spin)
                 .withLinearVelocity(velocity.plus(spin.cross(centreOffset)));
             // Resolve a small old-pose overlap (e.g. bounded angular substeps), never chase an anchor.
-            for(var b:bodies)for(var c:b.query(t).contacts(PassengerFrame.box(feet,width,height,frame),SKIN)) {
-                if(c.penetration()>.2)continue;
-                if(c.penetration()>1e-7)feet=feet.plus(world.move(feet,frame,c.normal().scaled(c.penetration()+SEPARATION)).displacement());
-                actor.withPosition(feet.plus(up.scaled(height/2)));
-                contact(actor,b,t,c.point(),c.normal(),wish,up,flight&&!passive);
-                if(c.normal().dot(up)>.6 && actor.velocityAtPoint(c.point().minus(actor.position())).minus(b.surfaceVelocity(c.point(),t)).dot(c.normal())<.05) {
-                    if(platform==null||preferSupport(b.id,platform.id,state.support))platform=b;
-                    grounded=true;
+            for(int i=primary==null?0:-1;i<bodies.size();i++) {
+                var b=i<0?primary:bodies.get(i);
+                if(i>=0&&b==primary)continue;
+                for(var c:b.query(t).contacts(PassengerFrame.box(feet,width,height,frame),SKIN)) {
+                    if(c.penetration()>.2)continue;
+                    if(c.penetration()>1e-7)feet=feet.plus(world.move(feet,frame,c.normal().scaled(c.penetration()+SEPARATION)).displacement());
+                    actor.withPosition(feet.plus(up.scaled(height/2)));
+                    contact(actor,b,t,c.point(),c.normal(),wish,up,flight&&!passive);
+                    if(c.normal().dot(up)>.6 && actor.velocityAtPoint(c.point().minus(actor.position())).minus(b.surfaceVelocity(c.point(),t)).dot(c.normal())<.05) {
+                        if(platform==null||preferSupport(b.id,platform.id,preferred))platform=b;
+                        grounded=true;
+                    }
                 }
             }
             double current=t;
@@ -203,9 +218,11 @@ public final class DynamicBodyAttachment {
                 }
                 BodyMotion hitBody=null;BodyCollisionQuery.Sweep hit=null;
                 for(var b:bodies) {
-                    var sweep=b.query(current).sweep(PassengerFrame.box(feet,width,height,frame),move,b.position(end).minus(b.position(current)),true,candidateHit->planes.stream().noneMatch(
+                    var sweep=b.query(current).sweepPassenger(PassengerFrame.box(feet,width,height,frame),move,b.position(end).minus(b.position(current)),candidateHit->planes.stream().noneMatch(
                         plane->plane.body==b&&plane.shape.equals(candidateHit.localShape())&&plane.normal.dot(candidateHit.normal())>.99));
-                    if(sweep.isPresent() && (hit==null||sweep.get().fraction()<hit.fraction())) {hit=sweep.get();hitBody=b;}
+                    if(sweep.isPresent() && (hit==null||firstImpact(b,sweep.get(),hitBody,hit,feet,move,up,current,end,preferred,transfer))) {
+                        hit=sweep.get();hitBody=b;
+                    }
                 }
                 if(hit==null) {
                     Move allowed=world.move(feet,frame,move);feet=feet.plus(allowed.displacement());
@@ -237,7 +254,7 @@ public final class DynamicBodyAttachment {
                 // its frozen old orientation would stop valid rotational surface movement.
                 planes.add(new Plane(normal,hitBody.localOffset(point,impact),point.minus(feet),hit.localShape(),hitBody));
                 if(normal.dot(up)>.6 && before<=.05) {
-                    if(platform==null||preferSupport(hitBody.id,platform.id,state.support))platform=hitBody;
+                    if(platform==null||preferSupport(hitBody.id,platform.id,preferred))platform=hitBody;
                     grounded=true;
                 }
                 // A solved touching contact should slide on the next sweep. Bound a degenerate
@@ -245,12 +262,13 @@ public final class DynamicBodyAttachment {
                 if(fraction<1e-10 && actor.velocityAtPoint(point.minus(actor.position())).minus(hitBody.surfaceVelocity(point,impact)).dot(normal)< -1e-6)break;
                 current=impact;
             }
+            if(transfer&&platform!=null)preferred=platform.id;
             velocity=actor.linearVelocity().minus(spin.cross(centreOffset));
         }
         // Grounding belongs to the final pose, not the start of the last angular substep. A small
         // resting margin preserves a genuine near contact while still letting an opening jump go.
         if(flight&&(!passive||deferBearing))return new State(feet,velocity,false,-1,frame,-1);
-        var support = bearing(bodies, 1, feet, frame, velocity, lastSpin, width, height, state.support,PassengerFrame.up(frame),feet);
+        var support = bearing(bodies, 1, feet, frame, velocity, lastSpin, width, height, preferred,PassengerFrame.up(frame),feet);
         // A rotating slider can briefly lift the sole off both touching edges.
         // Keep walking authority through a short step only if the sole spans
         // two real floors and gravity can arrest separation within one tick.
@@ -259,9 +277,9 @@ public final class DynamicBodyAttachment {
                 && (input.forward != 0 || input.strafe != 0)) {
             // The last substep can cross a field boundary. Probe along the actual
             // local down at the final pose, including inverted and banked decks.
-            var field = continueGravity(bodies,feet.plus(PassengerFrame.up(frame).scaled(height/2)),1,owner,state.support);
+            var field = continueGravity(bodies,feet.plus(PassengerFrame.up(frame).scaled(height/2)),1,owner,preferred);
             Vec3 gravity = field == null ? UP.scaled(-32) : field.acceleration(1);
-            support = seam(bodies, feet, frame, velocity, lastSpin, width, height, state.support, seconds, gravity);
+            support = seam(bodies, feet, frame, velocity, lastSpin, width, height, preferred, seconds, gravity);
         }
         Vec3 up=PassengerFrame.up(frame);
         // Do not release the lease to vanilla for a tick when crossing directly
@@ -273,6 +291,55 @@ public final class DynamicBodyAttachment {
     }
 
     private record Bearing(BodyMotion body, Vec3 point, double distance, double alignment) {}
+
+    record Landing(BodyMotion body,double fraction) {}
+    /** First contact before the walking motor owns a vanilla upright actor. */
+    static Landing landing(List<BodyMotion> bodies, Vec3 from, Vec3 feet, double width, double height) {
+        Vec3 delta=feet.minus(from);
+        if(delta.lengthSquared()<64) {
+            var actor=box(from,width,height);
+            BodyMotion selected=null;
+            BodyCollisionQuery.Sweep best=null;
+            for(var body:bodies) {
+                var hit=body.query(0).sweep(actor,delta,body.position(1).minus(body.position(0))).orElse(null);
+                if(hit==null||hit.normal().y()<=.6)continue;
+                if(best==null||firstImpact(body,hit,selected,best,from,delta,UP,0,1,-1,true)) {
+                    best=hit;
+                    selected=body;
+                }
+            }
+            if(best!=null)return new Landing(selected,best.fraction());
+        }
+        // A stationary passenger can have skin contact without closing motion.
+        var actor=box(feet,width,height);
+        Bearing best=null;
+        for(var body:bodies) {
+            var query=body.query(1);
+            for(var c:query.contacts(actor,SKIN)) {
+                if(c.normal().y()<=.6||c.penetration()>=.15)continue;
+                double distance=query.closestPoint(c.localShape(),feet).minus(feet).lengthSquared();
+                if(best==null||nearer(distance,c.normal().y(),body.id,best.distance,best.alignment,best.body.id,-1))
+                    best=new Bearing(body,c.point(),distance,c.normal().y());
+            }
+        }
+        return best==null?null:new Landing(best.body,1);
+    }
+
+    /** Only simultaneous walkable impacts compete for the landing load.
+     * A wall, ceiling or earlier hit always keeps its ordinary CCD priority. */
+    private static boolean firstImpact(BodyMotion candidate,BodyCollisionQuery.Sweep next,
+                                       BodyMotion selected,BodyCollisionQuery.Sweep current,
+                                       Vec3 feet,Vec3 move,Vec3 up,double start,double end,int previous,boolean transfer) {
+        double delta=next.fraction()-current.fraction();
+        if(!transfer||Math.abs(delta)>1e-9)return delta<0;
+        double a=next.normal().dot(up),b=current.normal().dot(up);
+        if(a<=.6||b<=.6)return delta<0;
+        double time=start+(end-start)*next.fraction();
+        var landing=feet.plus(move.scaled(next.fraction()));
+        double d=candidate.query(time).closestPoint(next.localShape(),landing).minus(landing).lengthSquared();
+        double best=selected.query(time).closestPoint(current.localShape(),landing).minus(landing).lengthSquared();
+        return nearer(d,a,candidate.id,best,b,selected.id,previous);
+    }
 
     private static Bearing seam(List<BodyMotion> bodies, Vec3 feet, Quat frame, Vec3 velocity,
                                 Vec3 spin, double width, double height, int previous, double seconds, Vec3 gravity) {
@@ -312,14 +379,17 @@ public final class DynamicBodyAttachment {
                 if (relative.dot(contact.normal()) >= .1) continue;
                 double distance = query.closestPoint(contact.localShape(), reference).minus(reference).lengthSquared();
                 // Prefer the actual nearest bearing surface, then its alignment and previous owner.
-                boolean tied = best != null && Math.abs(distance - best.distance) <= 1e-8;
-                if (best == null || distance < best.distance - 1e-8 || tied && (alignment > best.alignment + 1e-7
-                        || Math.abs(alignment - best.alignment) <= 1e-7 && preferSupport(body.id, best.body.id, previous))) {
+                if (best == null || nearer(distance,alignment,body.id,best.distance,best.alignment,best.body.id,previous)) {
                     best = new Bearing(body, contact.point(), distance, alignment);
                 }
             }
         }
         return best;
+    }
+    private static boolean nearer(double distance,double alignment,int id,double best,double bestAlignment,int bestId,int previous) {
+        if(Math.abs(distance-best)>1e-8)return distance<best;
+        if(Math.abs(alignment-bestAlignment)>1e-7)return alignment>bestAlignment;
+        return preferSupport(id,bestId,previous);
     }
     private static boolean preferSupport(int candidate,int selected,int previous) {
         if(candidate==previous)return true;

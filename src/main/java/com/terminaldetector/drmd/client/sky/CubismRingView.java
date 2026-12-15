@@ -6,6 +6,7 @@ import com.terminaldetector.drmd.diag.DiagProblems;
 import com.terminaldetector.drmd.forge.client.rendering.v1.CoreShaderRegistrationCallback;
 import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.orbit.EarthHalo;
+import com.terminaldetector.drmd.world.orbit.CitadelPier;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.ShaderProgram;
 import net.minecraft.client.gl.VertexBuffer;
@@ -135,6 +136,15 @@ final class CubismRingView {
             box(b,x,z+side*13,2,2,y+205,y+245,LAMP);
             octagon(b,x+side*124,z,0,22,y,y+(side<0?81:113),STEEL);
             octagon(b,x,z+side*124,0,22,y,y+113,STEEL);
+        }
+        for (int axis=0;axis<2;axis++) for (int side=-1;side<=1;side+=2) {
+            int dx=axis==0?side:0, dz=axis==1?side:0;
+            int r=CitadelPier.BERTH;
+            double base=y+CitadelPier.DECK, cx=x+dx*r, cz=z+dz*r;
+            box(b,x+dx*204,z+dz*204,dx==0?7:28,dz==0?7:28,base-4,base+12,STEEL);
+            box(b,cx,cz,dx==0?CitadelPier.HALF:32,dz==0?CitadelPier.HALF:32,base-9,base+1,SHELL);
+            for (int flank=-1;flank<=1;flank+=2)
+                box(b,cx+dz*flank*29,cz+dx*flank*29,dx==0?7:20,dz==0?7:20,base+25,base+29,LAMP);
         }
         for (int level=32;level<=64;level+=32) {
             box(b,x,z,176,7,y+level,y+level+12,SHELL);

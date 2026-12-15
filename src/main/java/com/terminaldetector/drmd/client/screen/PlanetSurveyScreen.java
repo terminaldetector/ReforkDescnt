@@ -151,7 +151,11 @@ final class PlanetSurveyScreen extends Screen {
         int rgb=elevation < -PlanetCoast.SEA_DEPTH ? elevation < -18 ? 0x122f55 : 0x166889
                 : elevation<=1.5 ? 0xe0c486 : elevation>27 ? 0x8b8582
                 : p.latitude>0 ? 0x478a5b : 0x806342;
-        rgb=PlanetCoast.polarTint(p.latitude,elevation,rgb);
+        double reference=scale.earthRadius()/(scale.earthRadius()+elevation);
+        int polar=PlanetCoast.polarTint(scale,coast,p.x*reference,p.latitude,p.z*reference,elevation,rgb);
+        // A frozen sea is lit at the ice surface, independent of the seabed depth.
+        if (polar != rgb) elevation = Math.max(-PlanetCoast.SEA_DEPTH, elevation);
+        rgb=polar;
         double gain=.83+Math.clamp(elevation/145,-.18,.17);
         int r=(int)((rgb>>16&255)*gain), g=(int)((rgb>>8&255)*gain), b=(int)((rgb&255)*gain);
         return r<<16 | g<<8 | b;
@@ -200,6 +204,11 @@ final class PlanetSurveyScreen extends Screen {
         profile.addProperty("contentVersion",PlanetScale.CONTENT_VERSION);
         profile.addProperty("earthDiameter",scale.earthDiameter());
         profile.add("earthCenter",point(0,scale.earthCenterY(),0));
+        profile.add("techCityDeck",point(TechCity.CENTER_X,TechCity.DECK_Y,TechCity.CENTER_Z));
+        var north = PlanetCoast.iceView(scale,true);
+        var south = PlanetCoast.iceView(scale,false);
+        profile.add("northIceView",point(north.getX(),north.getY(),north.getZ()));
+        profile.add("southIceView",point(south.getX(),south.getY(),south.getZ()));
         profile.add("moonCenter",point(ArchonMoon.CENTER_X,scale.moonCenterY(),ArchonMoon.CENTER_Z));
         profile.addProperty("moonEdge",scale.moonEdge());
         profile.add("babel",point(babel.x(),babel.y(),babel.z()));

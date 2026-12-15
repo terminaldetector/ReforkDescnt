@@ -64,6 +64,16 @@ public final class BodyCollisionQuery {
         return sweep(actor,movement,bodyMovement,openingOverlaps,hit->true);
     }
     public Optional<Sweep> sweep(OrientedBox actor,Vec3 movement,Vec3 bodyMovement,boolean openingOverlaps,java.util.function.Predicate<Sweep> accepted) {
+        return sweep(actor,movement,bodyMovement,openingOverlaps,accepted,false);
+    }
+    /** Walking passengers already solve resting contacts separately. A sole
+     * gliding flush with a neighbouring deck must not hit its vertical edge. */
+    public Optional<Sweep> sweepPassenger(OrientedBox actor,Vec3 movement,Vec3 bodyMovement,
+                                          java.util.function.Predicate<Sweep> accepted) {
+        return sweep(actor,movement,bodyMovement,true,accepted,true);
+    }
+    private Optional<Sweep> sweep(OrientedBox actor,Vec3 movement,Vec3 bodyMovement,boolean openingOverlaps,
+                                  java.util.function.Predicate<Sweep> accepted,boolean interior) {
         BodyBounds.finite(movement); BodyBounds.finite(bodyMovement);
         Vec3 relative = movement.minus(bodyMovement);
         BodyBounds swept = actor.bounds().union(translate(actor.bounds(), relative));
@@ -72,7 +82,7 @@ public final class BodyCollisionQuery {
             var hull=OrientedBox.local(shape,position,localCom,rotation);
             var overlap=openingOverlaps?actor.contact(hull,0):Optional.<OrientedBox.Contact>empty();
             if(overlap.isPresent()&&overlap.get().penetration()>1e-9&&relative.dot(overlap.get().normal())>=-1e-12)continue;
-            var hit = actor.sweep(hull, movement, bodyMovement);
+            var hit = interior ? actor.sweepInterior(hull,movement,bodyMovement) : actor.sweep(hull,movement,bodyMovement);
             if (hit.isPresent() && (best == null || hit.get().fraction() < best.fraction())) {
                 var h = hit.get();var candidate=new Sweep(shape,h.fraction(),h.normal());
                 if(accepted.test(candidate))best=candidate;
