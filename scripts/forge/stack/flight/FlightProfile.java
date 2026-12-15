@@ -1,4 +1,4 @@
-// Optional, offline migration of the Sol 66/67 NeoForge profiles.
+// Optional, offline migration of the NeoForge flight profiles.
 // Run from the profile root after closing the game. Only edit known single-line settings.
 import java.io.IOException;
 import java.nio.file.*;
@@ -56,6 +56,12 @@ public final class FlightProfile {
         if (mode.equals("keep")) return text;
         String quality = "client.advanced.graphics.quality";
         boolean far = mode.equals("far");
+        // Keep the existing worker limit on orbit. More vertical coverage alone
+        // is costly enough, particularly when flying over an empty database.
+        if (mode.equals("orbit")) {
+            text = option(text, quality, "lodChunkRenderDistanceRadius", "384");
+            return option(text, quality, "cubicVerticalRenderDistanceRadius", "320");
+        }
         // Only the opt-in far preset relaxes the shipped DH worker cap. Let
         // DH decide on the game JVM, not the JVM running this installer.
         if (far) text = option(text, "common.multiThreading", "numberOfThreads", null);
@@ -64,7 +70,7 @@ public final class FlightProfile {
     }
 
     private static void write(Path file, String text) throws IOException {
-        Path tmp = Files.createTempFile(file.getParent(), "sol68-", ".tmp");
+        Path tmp = Files.createTempFile(file.getParent(), "sol71-", ".tmp");
         try {
             Files.writeString(tmp, text);
             Files.move(tmp, file, ATOMIC_MOVE, REPLACE_EXISTING);
@@ -74,8 +80,8 @@ public final class FlightProfile {
     }
 
     public static void main(String[] args) throws IOException {
-        if (args.length != 1 || !args[0].matches("keep|far|light"))
-            throw new IllegalArgumentException("Close Minecraft. From a Sol profile use FlightProfile keep, far or light");
+        if (args.length != 1 || !args[0].matches("keep|far|light|orbit"))
+            throw new IllegalArgumentException("Close Minecraft. From a Sol profile use FlightProfile keep, far, light or orbit");
         Path dir = Path.of("config");
         if (!Files.isDirectory(dir, NOFOLLOW_LINKS)) throw new IOException("Run from a Sol profile");
         Path bcc = dir.resolve("bettercubicchunks.json"), dh = dir.resolve("DistantHorizons.toml");
@@ -85,7 +91,7 @@ public final class FlightProfile {
             System.out.println("Already configured.");
             return;
         }
-        Path backup = Files.createTempDirectory(Path.of("."), "Sol68-backup-");
+        Path backup = Files.createTempDirectory(Path.of("."), "Sol71-backup-");
         Files.copy(bcc, backup.resolve(bcc.getFileName()));
         Files.copy(dh, backup.resolve(dh.getFileName()));
         System.out.println("Original configurations saved in " + backup);
