@@ -16,7 +16,7 @@ def check_continuum(mod):
     package = "com/terminaldetector/drmd/"
     for name in ("client/sky/CubismUpload", "client/sky/CubismPlanetView", "client/sky/CubismRingView",
                  "client/render/MineHull", "entity/MineDeployment", "entity/AirMineTick",
-                 "world/contraption/boarding/VanillaBodyClip", "world/contraption/boarding/FlightHullContact",
+                 "world/contraption/boarding/DeckExitStep", "world/contraption/boarding/VanillaBodyClip", "world/contraption/boarding/FlightHullContact",
                  "world/level/LegacyHaloTerrain", "world/orbit/HaloCitadel", "world/orbit/EarthHalo"):
         mod.getinfo(package + name + ".class")
     for name in ("cubism_planet", "cubism_halo", "cubism_station", "lunar_shell", "meridian"):
@@ -24,7 +24,8 @@ def check_continuum(mod):
             mod.getinfo(f"assets/drmd/shaders/core/{name}.{ext}")
     mixins = json.loads(mod.read("drmd.mixins.json"))
     names = set(mixins["mixins"] + mixins["client"])
-    for key in ("CubicDhLevelKeyMixin", "BoardingWorldMovementMixin", "BoardingServerMovementMixin", "NativeCubicColumnMemoryMixin",
+    for key in ("CubicDhLevelKeyMixin", "client.CubicDhPayloadMixin", "client.CubicDhNetworkQueueMixin",
+                "BoardingWorldMovementMixin", "BoardingServerMovementMixin", "NativeCubicColumnMemoryMixin",
                 "NativeCubeSendMixin", "SparseLightPacketMixin", "client.NativeCubicColumnHeaderMixin",
                 "client.NativeCubicRenderSnapshotMixin", "client.SparseLightReceiveMixin"):
         if key not in names:

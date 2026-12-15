@@ -126,6 +126,8 @@
     "client.AltitudeCloudVanillaMixin",
     "client.AltitudeCloudSodiumMixin",
     "client.CubicDhLevelStartupMixin",
+    "client.CubicDhPayloadMixin",
+    "client.CubicDhNetworkQueueMixin",
     "client.CubicDhCloudMixin",
     "client.CubicDhSecondaryViewMixin",
     "client.CubicDhTerrainPassMixin",

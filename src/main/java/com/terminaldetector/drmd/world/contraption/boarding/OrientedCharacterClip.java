@@ -21,6 +21,7 @@ public final class OrientedCharacterClip implements DynamicBodyAttachment.Motion
         this.geometry=Objects.requireNonNull(geometry);this.width=width;this.height=height;
         PassengerFrame.box(ZERO,width,height,Quat.IDENTITY);
     }
+    @Override public OrientedCharacterClip preview() { return this; }
     @Override public boolean canOrient(Vec3 feet,Quat frame) {
         var actor=PassengerFrame.box(feet,width,height,frame);
         for(var bounds:geometry.query(actor.bounds())) {

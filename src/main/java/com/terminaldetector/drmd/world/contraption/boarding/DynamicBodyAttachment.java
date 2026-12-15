@@ -38,6 +38,9 @@ public final class DynamicBodyAttachment {
     public interface Motion {
         Move move(Vec3 feet,Quat frame,Vec3 requested);
         default boolean canOrient(Vec3 feet,Quat frame){return true;}
+        /** Optional, side-effect-free world sweep for deck-to-terrain steps. */
+        default Motion preview(){return null;}
+        default double stepHeight(){return .6;}
     }
     /** Return the actual displacement permitted by ordinary world collisions. */
     @FunctionalInterface public interface WorldMove {Vec3 move(Vec3 feet,Vec3 requested);}
@@ -154,6 +157,7 @@ public final class DynamicBodyAttachment {
             }
             if(input.jump)grounded=false;
         }
+        boolean stepAvailable=!flight && state.grounded && !input.jump && (input.forward!=0 || input.strafe!=0);
         Vec3 lastSpin=ZERO;
         for(int s=0;s<steps;s++) {
             Quat frameBefore=frame;
@@ -235,6 +239,16 @@ public final class DynamicBodyAttachment {
                 }
                 if(hit==null) {
                     Move allowed=world.move(feet,frame,move);feet=feet.plus(allowed.displacement());
+                    if(stepAvailable && owner==null && grounded && !allowed.blockingNormals().isEmpty()) {
+                        var raised=DeckExitStep.tryMove(world,feet,frame,move.minus(allowed.displacement()),
+                                wish,width,height,bodies,end);
+                        if (raised!=feet) {
+                            feet=raised;
+                            stepAvailable=false;
+                            grounded=false;
+                            platform=null;
+                        }
+                    }
                     actor.withLinearVelocity(blockedVelocity(actor.linearVelocity().minus(spin.cross(centreOffset)),allowed.blockingNormals()).plus(spin.cross(centreOffset)));current=end;break;
                 }
                 double fraction=hit.fraction(),impact=current+(end-current)*fraction;

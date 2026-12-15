@@ -73,9 +73,10 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
         return capture(player,state,false,hulls.isEmpty()?CaptureMode.FREE:CaptureMode.HULL,null);
     }
     /** A correction can preview hull reactions and apply its result against the same captured world. */
-    public BoardingWorldMotion preview() {
+    @Override public BoardingWorldMotion preview() {
         return replay ? this : new BoardingWorldMotion(player,clip,true,loading,flightReplayBounds);
     }
+    @Override public double stepHeight() { return player.getStepHeight(); }
     /** Reuse only the previous read-only capture from the same synchronous packet replay. */
     public static BoardingWorldMotion captureFlightReplay(PlayerEntity player,DynamicBodyAttachment.State state,
                                                            List<BodyMotion> hulls,BoardingWorldMotion previous) {
