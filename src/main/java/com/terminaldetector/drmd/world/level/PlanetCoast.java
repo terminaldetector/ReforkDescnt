@@ -10,6 +10,8 @@ import net.minecraft.util.math.noise.DoublePerlinNoiseSampler;
 import net.minecraft.world.gen.densityfunction.DensityFunction;
 import net.minecraft.world.gen.noise.NoiseConfig;
 
+import java.lang.ref.WeakReference;
+
 /** Seeded, three-dimensional coastline. Sampling a direction on the reference sphere
  * makes the bottom of each sea independent of the radial sample depth. */
 public final class PlanetCoast {
@@ -20,10 +22,16 @@ public final class PlanetCoast {
     static final int MAX_BASIN = 34;
     private PlanetCoast() {}
 
-    // (0,0,0) is invariant under the router's XZ/Y multipliers. No global seed,
-    // generator thread state or full-sized climate map is retained.
+    // The bound fault noise is immutable. Its origin is invariant under the
+    // router's XZ/Y multipliers. Compare by identity (different worlds can
+    // have equal noise settings) and never keep a discarded router alive.
     static long seed(DensityFunction fault) {
-        return Double.doubleToLongBits(fault.sample(ORIGIN));
+        var cache = LOCAL.get();
+        if (cache.source == null || !cache.source.refersTo(fault)) {
+            cache.seed = Double.doubleToLongBits(fault.sample(ORIGIN));
+            cache.source = new WeakReference<>(fault);
+        }
+        return cache.seed;
     }
 
     static long seed(Object context) {
@@ -44,22 +52,54 @@ public final class PlanetCoast {
     private static double fade(double t) { return t * t * (3 - 2*t); }
     private static double lerp(double a, double b, double f) { return a + (b-a)*f; }
 
-    private static double noise(long seed, double x, double y, double z) {
-        int i = (int)Math.floor(x), j = (int)Math.floor(y), k = (int)Math.floor(z);
-        double u = fade(x-i), v = fade(y-j), w = fade(z-k);
-        long h = seed + i*X + j*Y + k*Z;
-        return lerp(lerp(lerp(value(h),value(h+X),u),lerp(value(h+Y),value(h+Y+X),u),v),
-                lerp(lerp(value(h+Z),value(h+Z+X),u),lerp(value(h+Y+Z),value(h+Y+Z+X),u),v),w);
+    /** Vertical runs in a cube usually stay in one cell of each octave. The
+     * eight corner values depend on h alone, including the seed. Each worker
+     * retains four cells of primitives and no references to worlds or chunks. */
+    private static final class Corners {
+        private long hash;
+        private boolean valid;
+        private double a,b,c,d,e,f,g,h;
+
+        private void fill(long key) {
+            hash = key;
+            a = value(key);
+            b = value(key+X);
+            c = value(key+Y);
+            d = value(key+Y+X);
+            e = value(key+Z);
+            f = value(key+Z+X);
+            g = value(key+Y+Z);
+            h = value(key+Y+Z+X);
+            valid = true;
+        }
+
+        double noise(long seed, double x, double y, double z) {
+            int i = (int)Math.floor(x), j = (int)Math.floor(y), k = (int)Math.floor(z);
+            long key = seed + i*X + j*Y + k*Z;
+            if (!valid || hash != key) fill(key);
+            double u = fade(x-i), v = fade(y-j), w = fade(z-k);
+            // Preserve the original interpolation order for existing saves.
+            return lerp(lerp(lerp(a,b,u),lerp(c,d,u),v),
+                    lerp(lerp(e,f,u),lerp(g,h,u),v),w);
+        }
     }
+
+    private static final class Octaves {
+        WeakReference<DensityFunction> source;
+        long seed;
+        final Corners macro = new Corners(), shelves = new Corners(), detail = new Corners(), bay = new Corners();
+    }
+    private static final ThreadLocal<Octaves> LOCAL = ThreadLocal.withInitial(Octaves::new);
 
     /** Height relative to the geological surface. The sea lies one block below it. */
     public static double height(PlanetScale scale, double x, double y, double z, double depth, long seed) {
         double radius = scale.earthRadius();
         double inv = 1 / (radius - depth);
         double u = x*inv, v = (y-scale.earthCenterY())*inv, w = z*inv;
-        double macro = noise(seed, u*11, v*11, w*11);
-        double shelves = noise(seed+X, u*53, v*53, w*53);
-        double detail = noise(seed+Y,u*radius/128,v*radius/128,w*radius/128);
+        var cells = LOCAL.get();
+        double macro = cells.macro.noise(seed, u*11, v*11, w*11);
+        double shelves = cells.shelves.noise(seed+X, u*53, v*53, w*53);
+        double detail = cells.detail.noise(seed+Y,u*radius/128,v*radius/128,w*radius/128);
         double base = 54*macro + 20*shelves + 6*detail - 13;
         // The two caps have opposite drainage. Perturb both margins with the
         // same 3-D continental field, never longitude or world-space Y.
@@ -91,7 +131,7 @@ public final class PlanetCoast {
             double east = u*radius, south = w*radius;
             double edge = Math.max(Math.abs(east-112), Math.abs(south-8));
             double weight = fade(Math.clamp((432-edge)/160,0,1));
-            double shore = south + 56 + 10*detail + 5*noise(seed+Z,east/60,0,south/60);
+            double shore = south + 56 + 10*detail + 5*cells.bay.noise(seed+Z,east/60,0,south/60);
             double cape = lerp(-21 + 6*detail, 5 + 3*detail, fade(Math.clamp((shore+52)/92,0,1)));
             double landing = Math.max(Math.abs(east-8),Math.abs(south-8));
             cape = lerp(4.5,cape,fade(Math.clamp((landing-22)/28,0,1)));

@@ -29,7 +29,9 @@ class HybridMeshTest {
         var m=mesh((x,y,z)-> x==0&&y==0&&z==0?SOFT:HybridMesh.Block.AIR,0,0,0);
         assertEquals(new HybridMesh.Point(.25,.25,.25),m.vertex(0,0,0));
         assertEquals(new HybridMesh.Point(.75,.75,.75),m.vertex(4,4,4));
-        assertEquals(.25,m.collisionBounds().stream().mapToDouble(HybridMesh.Bounds::minX).min().orElseThrow(),1e-12);
+        // Corners stay fixed, the new face midpoint lies on the circumsphere.
+        assertEquals(.5-Math.sqrt(3)/4,m.collisionBounds().stream().mapToDouble(HybridMesh.Bounds::minX).min().orElseThrow(),1e-12);
+        assertEquals(96,m.faces().size());
         for(var f:m.faces()) assertOutward(f);
     }
     @Test void flatGroundRemainsFlatAndHasNoInternalFaces() {

@@ -12,6 +12,11 @@ public final class ClientCallbacks<T> {
         listeners.add(listener);
     }
 
+    /** A world background must precede the first-person overlays on the same render stage. */
+    public void registerFirst(Consumer<T> listener) {
+        listeners.addFirst(listener);
+    }
+
     public void fire(T value) {
         for (int i = 0; i < listeners.size(); i++) listeners.get(i).accept(value);
     }

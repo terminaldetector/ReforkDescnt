@@ -1,0 +1,22 @@
+_version = 5
+
+# Leave thread allocation to DH on the computer that actually loads the world.
+[common.worldGenerator]
+    generationMaxChunkRadius = 0
+    generatorPlan = "SURFACE_THEN_CHUNKS"
+    limitIfServerUnhealthy = true
+    pauseIfMovingQuickly = false
+
+[client]
+    showDhOptionsButtonInMinecraftUi = true
+
+[client.advanced.autoUpdater]
+    enableAutoUpdater = false
+    enableSilentUpdates = false
+
+[client.advanced.debugging]
+    rendererMode = "DEFAULT"
+
+[client.advanced.graphics.quality]
+    lodChunkRenderDistanceRadius = 384
+    cubicVerticalRenderDistanceRadius = 96

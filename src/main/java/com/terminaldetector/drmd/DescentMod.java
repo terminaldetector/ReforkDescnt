@@ -137,6 +137,7 @@ public class DescentMod {
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             com.terminaldetector.drmd.world.gravity.EntityGravitySystem.clear();
             com.terminaldetector.drmd.world.build.ConstructionMode.clearAll();
+			com.terminaldetector.drmd.world.store.SurfaceStreamer.clear();
 			com.terminaldetector.drmd.world.store.SurfaceIngest.close();
 			com.terminaldetector.drmd.world.cubic.CubicWorldSystem.close();
 			com.terminaldetector.drmd.world.access.CubeLifecycle.closeServer(server);
@@ -190,10 +191,11 @@ public class DescentMod {
 			com.terminaldetector.drmd.world.trap.MagneticAnomalySystem.clear();
 			com.terminaldetector.drmd.world.sync.DimensionSync.load(server);
 			com.terminaldetector.drmd.world.planet.PlanetSync.reset();
+			com.terminaldetector.drmd.world.store.SurfaceStreamer.clear();
 			if (WorldModeAuthority.hasGroundBackdrop(ow)) {
 				com.terminaldetector.drmd.world.store.SurfaceIngest.onServerStarted(server);
+				com.terminaldetector.drmd.world.store.SurfaceStreamer.prepareCoast(ow);
 			}
-			com.terminaldetector.drmd.world.store.SurfaceStreamer.clear();
 			// Both halves of worldgen are kept off the join path. Seeding only queues the landmarks
 			// and spends one per tick; the CHUNK_LOAD generators stay idle until that hand-off is
 			// done, so nothing of the mod's runs while the server is still preparing spawn.

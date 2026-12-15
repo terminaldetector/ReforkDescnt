@@ -257,6 +257,9 @@ public final class PlanetSurfaceMesh {
         void emitRing(HorizonGrid.Bounds bounds, HorizonGrid.Bounds inner, int cell, int outsidePitch,
 					  boolean last) {
 			int level = PlanetClientState.levelForCell(cell);
+            // Share colour refinements across octants so scan order cannot spend
+            // the entire allowance in the north. Heights still take priority.
+            int[] splits = new int[8];
 			double coverage = HorizonProjection.MAX_TRUE_RADIUS + ORIGIN_SLACK;
 			for (int z0 = bounds.minZ(); z0 < bounds.maxZ(); z0 += cell) {
 				for (int x0 = bounds.minX(); x0 < bounds.maxX(); x0 += cell) {
@@ -272,7 +275,7 @@ public final class PlanetSurfaceMesh {
 					// Actual observations, including repairs, supersede the historical
 					// scar tint. A deferred target merely annotates the current patch.
 					if (measured != SurfaceSection.NO_HEIGHT) {
-                        filtered = observations.areaColour(x0,z0,level);
+                        filtered = observations.areaColour(x0,z0,level,detailColours);
                         rgb = filtered >= 0 ? filtered : observations.colour(centreX, centreZ, level);
                         if (cell < outsidePitch) {
                             double blend = transition(bounds,centreX,centreZ,outsidePitch);
@@ -325,7 +328,14 @@ public final class PlanetSurfaceMesh {
                         int dx=quadrant<0 ? cell/2 : cell/4+(quadrant&1)*cell/2;
                         int dz=quadrant<0 ? cell/2 : cell/4+(quadrant>>1)*cell/2;
                         SurveyPatch.fan(patch,y00,y10,y11,y01,measured,(double)dx/cell,(double)dz/cell);
-                        emitSummit(x0,z0,cell,dx,dz,rgb);
+                        emitFan(x0,z0,cell,dx,dz,rgb);
+                    } else if (filtered >= 0 && relief == 0 && !pit && detailBudget >= SurveyPatch.FAN_COST
+                            && splitMaterial(x0,z0,cell,level,measured,inner,bounds,rgb,splits)) {
+                        detailBudget -= SurveyPatch.FAN_COST;
+                        // This is a material boundary, not a new peak. Preserve
+                        // both the parent slope and the exact shared edge lines.
+                        SurveyPatch.fan(patch,y00,y10,y11,y01,(y00+y10+y11+y01)*.25);
+                        emitFan(x0,z0,cell,cell/2,cell/2,-1);
 					} else {
 						int shaded = relief == 0 ? rgb : SurfaceRelief.shade(rgb, SurfaceRelief.mean(relief) * 256f);
 						quad(x0, y00, z0, x1, y10, z0, x1, y11, z1, x0, y01, z1, 0xff000000 | shaded);
@@ -353,13 +363,55 @@ public final class PlanetSurfaceMesh {
             return selected;
         }
 
-        private void emitSummit(int x,int z,int cell,int dx,int dz,int rgb) {
+        /** Projected-size refinement with parent fallback, informed by MCRcortex/voxy
+         * 1db539c05e86e9d655f4ba4af1a349ef239c938f, traversal_dev.comp and screenspace.glsl.
+         * The CPU mesh persists during 6DoF roll, so use a rotation-independent angular
+         * bound. areaColour has already verified all four children and the parent. */
+        private boolean splitMaterial(int x,int z,int cell,int level,float height,HorizonGrid.Bounds inner,
+                                      HorizonGrid.Bounds outer,int rgb,int[] splits) {
+            double cx=x+cell*.5, cz=z+cell*.5;
+            double dx=cx-camX, dz=cz-camZ, dy=height-camY;
+            int octant=(dx<0?1:0) | (dz<0?2:0) | (Math.abs(dx)>Math.abs(dz)?4:0);
+            if (splits[octant]>=32) return false;
+            // At a 768px focal length the half-cell fades between four and two pixels.
+            double distance2=(dx*dx+dy*dy+dz*dz)/(cell*cell);
+            if (distance2>=192*192) return false;
+            int nw=detailColours[0], ne=detailColours[1], sw=detailColours[2], se=detailColours[3];
+            if (nw==ne && nw==sw && nw==se) return false;
+            // Contrast between opposite edge means rejects high-frequency
+            // checkerboards while retaining coherent shores, roads and roof edges.
+            int contrast=0;
+            for (int shift=0;shift<=16;shift+=8) {
+                int a=nw>>shift&255, b=ne>>shift&255, c=sw>>shift&255, d=se>>shift&255;
+                contrast=Math.max(contrast,Math.max(Math.abs(a+b-c-d),Math.abs(a+c-b-d)));
+            }
+            if (contrast<=64) return false;
+            double edge=Math.min(Math.min(cx-outer.minX(),outer.maxX()-cx),
+                    Math.min(cz-outer.minZ(),outer.maxZ()-cz));
+            if (inner!=null) edge=Math.min(edge,Math.max(Math.max(inner.minX()-cx,cx-inner.maxX()),
+                    Math.max(inner.minZ()-cz,cz-inner.maxZ())));
+            // The neighbouring ring blends into this parent's area colour. Leave
+            // the first row untouched and bring detail in over the next two rows.
+            double weight=Math.clamp((edge/cell-.5)*.5,0.0,1.0)
+                    * Math.min(1.0,(192*192-distance2)/(192*192-96*96))
+                    * Math.min(1.0,(contrast-64)/96.0);
+            if (weight<=0) return false;
+            weight=weight*weight*(3-2*weight);
+            for (int i=0;i<4;i++) {
+                int child=impacts.tint(x+(i&1)*cell/2,z+(i>>1)*cell/2,level-1,detailColours[i]);
+                detailColours[i]=blendColour(rgb,child,weight);
+            }
+            splits[octant]++;
+            return true;
+        }
+
+        private void emitFan(int x,int z,int cell,int dx,int dz,int rgb) {
             for (int row=0;row<2;row++) for (int col=0;col<2;col++) {
                 int i=row*3+col;
                 int x0=x+(col==0?0:dx), z0=z+(row==0?0:dz);
                 int x1=x+(col==0?dx:cell), z1=z+(row==0?dz:cell);
                 quad(x0,patch[i],z0, x1,patch[i+1],z0,
-                        x1,patch[i+4],z1, x0,patch[i+3],z1, 0xff000000|rgb);
+                        x1,patch[i+4],z1, x0,patch[i+3],z1, 0xff000000|(rgb<0 ? detailColours[2*row+col] : rgb));
             }
         }
 

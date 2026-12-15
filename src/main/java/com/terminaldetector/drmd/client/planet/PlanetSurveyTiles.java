@@ -15,7 +15,11 @@ import java.util.BitSet;
  */
 public final class PlanetSurveyTiles {
     public static final int SIDE = 16;
-    public static final int WIDTH = SurfaceSection.CELLS, HEIGHT = WIDTH + WIDTH / 4 + 1;
+    public static final int WIDTH = SurfaceSection.CELLS;
+    // Linear mip rows must match cubism_planet.fsh. Keep one absolute key per tile.
+    private static final int COARSE = WIDTH / 4, MIDDLE = WIDTH / 2;
+    static final int MIDDLE_ROW = WIDTH + COARSE * COARSE / WIDTH;
+    public static final int HEIGHT = MIDDLE_ROW + MIDDLE * MIDDLE / WIDTH + 1;
     private final Tile[] slots = new Tile[SIDE * SIDE];
     private final BitSet pending = new BitSet(slots.length);
     private int cursor;
@@ -126,7 +130,9 @@ public final class PlanetSurveyTiles {
 
         public ByteBuffer encode(ByteBuffer bytes) {
             bytes.clear();
-            int[] sums = new int[8 * 8 * 4];
+            // Both filters accumulate observations directly. Averaging the 32m colours
+            // again at 64m would give one lone observation as much weight as four.
+            int[] sums = new int[(COARSE * COARSE + MIDDLE * MIDDLE) * 4];
             for (int v = 0; v < WIDTH; v++) {
                 for (int u = 0; u < WIDTH; u++) {
                     if (!section.known(u, v)) {
@@ -134,28 +140,28 @@ public final class PlanetSurveyTiles {
                         continue;
                     }
                     int rgb = shaded(u, v);
-                    int i = ((v >> 2) * 8 + (u >> 2)) * 4;
+                    int i = ((v >> 2) * COARSE + (u >> 2)) * 4;
+                    int j = (COARSE * COARSE + (v >> 1) * MIDDLE + (u >> 1)) * 4;
                     for (int c = 0; c < 3; c++) {
                         int value = (rgb >> (16 - c * 8)) & 255;
                         bytes.put((byte)value);
                         sums[i+c] += value;
+                        sums[j+c] += value;
                     }
                     sums[i+3]++;
+                    sums[j+3]++;
                     bytes.put((byte)255);
                 }
             }
-            // One independently filtered 64-block mip. Never sample a neighbour
-            // whose slot may belong to a completely different part of Earth.
-            for (int v = 0; v < 8; v++) {
-                for (int u = 0; u < 8; u++) {
-                    int i = (v * 8 + u) * 4, count = sums[i+3];
-                    if (count == 0) bytes.putInt(0);
-                    else {
-                        for (int c = 0; c < 3; c++) bytes.put((byte)(sums[i+c] / count));
-                        bytes.put((byte)((255 * count + 8) / 16));
-                    }
+            // Two rows of 64m, eight rows of 32m. Slots never filter across a key.
+            for (int i = 0; i < sums.length; i += 4) {
+                int count = sums[i+3];
+                if (count == 0) bytes.putInt(0);
+                else {
+                    int area = i < COARSE * COARSE * 4 ? 16 : 4;
+                    for (int c = 0; c < 3; c++) bytes.put((byte)(sums[i+c] / count));
+                    bytes.put((byte)((255 * count + area / 2) / area));
                 }
-                while (bytes.position() % (4 * WIDTH) != 0) bytes.putInt(0);
             }
             bytes.put((byte)x).put((byte)((x + 32768) >> 8));
             bytes.put((byte)z).put((byte)((z + 32768) >> 8));

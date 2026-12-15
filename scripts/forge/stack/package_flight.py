@@ -1,0 +1,81 @@
+"""Offline Sol 68 NeoForge pack. Reuse verified upstream jars and preserve the bundled profile.
+
+python3 scripts/forge/stack/package_flight.py Sol67.zip drmd-*.68.jar evidence-directory
+The evidence directory supplies Sol68-checks.md and Sol68-*.png and receives the ZIP.
+Requires JDK 21. Never copies a live user's configuration, database or saves.
+"""
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from cubic import CONFIG, LIBRARY, SHA
+
+UPSTREAM = {
+    'mods/' + LIBRARY: SHA,
+    'mods/DistantHorizons-3.3.4+cubic.1-1.21.1-fabric-neoforge.jar':
+        'ceb0ef913fa5114c4dda8e8eb3b68fe74b5ca24c89952e427b83cb2595b69285',
+    'mods/create-1.21.1-6.0.10.jar':
+        'ef87fe5709f1ba1f5b8bb20a2925b5afb4669e178fd6d8bf10c167759eefe37a',
+}
+
+
+def sums(files):
+    return ''.join(sha256(data).hexdigest() + '  ' + name + '\n' for name, data in sorted(files.items())).encode()
+
+
+def package(base, mod, report):
+    target = report / 'Ungravity-Sol68-NeoForge-1.21.1-Cubism-DH-Offline.zip'
+    if target.resolve() in (base.resolve(), mod.resolve()):
+        raise ValueError('Input would be overwritten')
+    with ZipFile(base) as z:
+        files = {name: z.read(name) for name in (*UPSTREAM, 'LICENSE_bettercubicchunks.txt', 'config/drmd.properties')}
+    for name, expected in UPSTREAM.items():
+        if sha256(files[name]).hexdigest() != expected:
+            raise ValueError('Wrong upstream binary ' + name)
+    with ZipFile(mod) as jar:
+        if jar.testzip() or b'neoforge.68' not in jar.read('META-INF/MANIFEST.MF'):
+            raise ValueError('Expected the Sol 68 NeoForge build')
+        mixins = json.loads(jar.read('drmd.mixins.json'))
+        for hook in ('CubicDhFlowMixin', 'NativeCubeOrderMixin', 'NativeCubeSendMixin',
+                     'client.CubicDhLevelStartupMixin', 'client.CubicDhTerrainPassMixin'):
+            if hook not in mixins['mixins'] + mixins['client']:
+                raise ValueError(hook)
+            jar.getinfo((mixins['package'] + '.' + hook).replace('.', '/') + '.class')
+    files['mods/' + mod.name] = mod.read_bytes()
+    profile = HERE / 'flight'
+    files['config/bettercubicchunks.json'] = (json.dumps(CONFIG, indent=2) + '\n').encode()
+    files['config/DistantHorizons.toml'] = (profile / 'DistantHorizons.toml').read_bytes()
+    files['README-RU.txt'] = (profile / 'README-RU.txt').read_text().replace('\n', '\r\n').encode('utf-8-sig')
+    files['Stream.cmd'] = (profile / 'Stream.cmd').read_text().replace('\n', '\r\n').encode('ascii')
+    source = profile / 'FlightProfile.java'
+    files['flight/' + source.name] = source.read_bytes()
+    with TemporaryDirectory() as tmp:
+        subprocess.run(['javac', '-proc:none', '--release', '21', '-encoding', 'UTF-8', '-d', tmp, source], check=True)
+        files['flight/FlightProfile.class'] = (Path(tmp) / 'FlightProfile.class').read_bytes()
+    for sol in (66, 67, 68):
+        note = Path(f'SOL{sol}_OPEN_POOL.md')
+        files[note.name] = note.read_bytes()
+    files['checks/Sol68-checks.md'] = (report / 'Sol68-checks.md').read_bytes()
+    for shot in sorted(report.glob('Sol68-*.png')):
+        files['screenshots/' + shot.name] = shot.read_bytes()
+    files['SHA256SUMS.txt'] = sums(files)
+    with ZipFile(target, 'w', compression=ZIP_DEFLATED) as pack:
+        for name, data in files.items():
+            pack.writestr(name, data, compress_type=ZIP_STORED if name.endswith(('.png', '.jar')) else ZIP_DEFLATED)
+    with ZipFile(target) as pack:
+        for name, expected in files.items():
+            if pack.read(name) != expected:
+                raise ValueError(name)
+    digest = sums({p.name: p.read_bytes() for p in [target, mod]})
+    (report / 'Sol68-SHA256.txt').write_bytes(digest)
+    print(digest.decode(), end='')
+
+
+if __name__ == '__main__':
+    package(*map(Path, sys.argv[1:]))

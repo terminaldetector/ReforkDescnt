@@ -43,8 +43,10 @@ public final class RigidFallback {
             var face = faces.get(i);
             if ((visible & (1 << face.direction())) == 0) continue;
             Sprite sprite = inner != null && CutSurface.interior(face) ? inner : outer;
-            float inset = sprite.getAnimationFrameDelta() * .5f;
-            float span = 1 - 2 * inset;
+            // Match the direct pass at full resolution. Clamp just the exposed
+            // block edge, without sliding a quarter boundary on the atlas.
+            float padU = .5f / sprite.getContents().getWidth();
+            float padV = .5f / sprite.getContents().getHeight();
             Direction dir = DIRECTIONS[face.direction()];
             pose.transformNormal(dir.getOffsetX(), dir.getOffsetY(), dir.getOffsetZ(), scratch);
             float nx = scratch.x, ny = scratch.y, nz = scratch.z;
@@ -66,7 +68,7 @@ public final class RigidFallback {
                 };
                 pose.getPositionMatrix().transformPosition((float)p.x(), (float)p.y(), (float)p.z(), scratch);
                 out.vertex(scratch.x, scratch.y, scratch.z, 0xffffffff,
-                        sprite.getFrameU(inset + u * span), sprite.getFrameV(inset + v * span),
+                        sprite.getFrameU(Math.clamp(u,padU,1-padU)), sprite.getFrameV(Math.clamp(v,padV,1-padV)),
                         overlay, light, nx, ny, nz);
             }
         }

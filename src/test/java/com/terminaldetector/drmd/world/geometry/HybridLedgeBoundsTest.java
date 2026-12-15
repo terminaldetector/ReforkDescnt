@@ -50,10 +50,14 @@ class HybridLedgeBoundsTest {
         assertTrue(bounds.stream().anyMatch(b -> contains(b,new Point(.05,.04,.05))));
     }
 
-    @Test void flatFloorAndIsolatedAxisAlignedRockKeepTheSingleBoxPath() {
-        for (var mesh : java.util.List.of(ledge(false,false),ledge(false,true))) {
-            assertFalse(mesh.axisAware());
-            assertEquals(1,mesh.collisionBounds().size());
-        }
+    @Test void flatFloorKeepsOneBoxAndAFreeRockKeepsItsCurvedBounds() {
+        var floor=ledge(false,false);
+        assertFalse(floor.axisAware());
+        assertEquals(1,floor.collisionBounds().size());
+        var rock=ledge(false,true);
+        assertTrue(rock.axisAware());
+        assertTrue(rock.collisionBounds().size()>1);
+        assertFalse(rock.collisionBounds().stream().anyMatch(b -> contains(b,new Point(.1,.1,.1))));
+        assertTrue(rock.collisionBounds().stream().anyMatch(b -> contains(b,new Point(.1,.5,.5))));
     }
 }

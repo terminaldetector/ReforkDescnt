@@ -30,16 +30,26 @@ final class SurfaceInterest {
         revisions.remove(key);
     }
 
-    /** The two observations are one server second apart. Predict the next two
-     * seconds with a one-section cap, resetting at teleports and world changes. */
-    void move(int x, int z) {
-        int dx = x - lastX, dz = z - lastZ;
-        boolean continuous = located && Math.abs((long) dx) <= 512 && Math.abs((long) dz) <= 512;
-        forwardX = x + (continuous ? Math.clamp(dx * 2, -512, 512) : 0);
-        forwardZ = z + (continuous ? Math.clamp(dz * 2, -512, 512) : 0);
+    void move(int x, int z) { move(x, z, 20); }
+
+    /** Predict two seconds from actual elapsed time. A scheduler skip, pause or
+     * portal jump must not project an enormous velocity down the next corridor. */
+    void move(int x, int z, int elapsed) {
+        long dx = (long)x - lastX, dz = (long)z - lastZ;
+        boolean continuous = located && elapsed > 0 && elapsed <= 40
+                && Math.abs(dx) <= 512 && Math.abs(dz) <= 512;
+        forwardX = x + (continuous ? Math.clamp(dx * 40 / elapsed, -512, 512) : 0);
+        forwardZ = z + (continuous ? Math.clamp(dz * 40 / elapsed, -512, 512) : 0);
         lastX = x;
         lastZ = z;
         located = true;
+    }
+
+    boolean observes(long key) {
+        if (watchesEarth && EarthSurfaceWindow.contains(key)) return true;
+        int level = SectionKey.level(key);
+        return located && Math.abs(SectionKey.sectionX(key) - SectionKey.sectionOf(lastX, level)) <= reach(level)
+                && Math.abs(SectionKey.sectionZ(key) - SectionKey.sectionOf(lastZ, level)) <= reach(level);
     }
 
     /** Service an already displayed edit before a new survey, including tiles
@@ -48,10 +58,7 @@ final class SurfaceInterest {
         int tries = Math.min(8, revisions.size());
         for (int i = 0; i < tries; i++) {
             long key = revisions.removeFirst();
-            int l = SectionKey.level(key);
-            if (!(watchesEarth && EarthSurfaceWindow.contains(key))
-                    && (Math.abs(SectionKey.sectionX(key) - SectionKey.sectionOf(lastX, l)) > reach(l)
-                    || Math.abs(SectionKey.sectionZ(key) - SectionKey.sectionOf(lastZ, l)) > reach(l))) continue;
+            if (!observes(key)) continue;
             if (send.test(key)) return true;
             revisions.add(key);
         }

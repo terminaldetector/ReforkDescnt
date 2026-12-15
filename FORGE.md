@@ -1,6 +1,12 @@
-# Ungravity Sol · 1.1.36-stage-b.12.9-forge.67
+# Ungravity Sol · 1.1.36-stage-b.12.9-forge.68
 
 Minecraft Java 1.21.1 · [Minecraft Forge 52.1.2](https://files.minecraftforge.net/net/minecraftforge/forge/index_1.21.1.html) · Java 21
+
+## Sol 68 · подгрузка мира и HyRender
+
+- [Профили, изменения и ограничения](SOL68_OPEN_POOL.md). Комплект с BCC, DH Cubic и Create проверяется на NeoForge 21.1.219. У Forge 52 отдельный загрузчик и свой комплект адаптеров.
+- Для обновления действующего профиля NeoForge с упаковкой HUGE предусмотрен `Stream.cmd` в ZIP. Сохраните мир, замените JAR Ungravity и запустите утилиту при закрытой игре. В свежем профиле настройки уже применены.
+- Для проверки дальности используйте `/drmdcoast view 1000` и `/drmdcoast view 5000`. У рельефа DH, планетарного обзора и станции раздельные проходы отрисовки.
 
 ## Sol 67 · приборы пилота
 

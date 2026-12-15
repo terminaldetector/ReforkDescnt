@@ -96,6 +96,8 @@
         0
       ]
     },
+    {"name":"SectionBase", "type":"float", "count":4, "values":[0,0,0,0]},
+    {"name":"SectionRows", "type":"float", "count":90, "values":[0]},
     {
       "name": "Sun",
       "type": "float",

@@ -150,6 +150,41 @@ class CarvedHorizonTest {
         assertEquals(1,mesh(true).quads,"a repaired flat patch no longer needs extra geometry");
     }
 
+    @Test void measuredCoastIsResolvedOnlyWithAllFourChildrenAndEnoughAngularSize() {
+        var ring=mesh(true).patches.stream().filter(p -> p.pitch()==32).findFirst().orElseThrow();
+        int x=ring.inner().minX()-128;
+        int u=SectionKey.cellInSection(x,0);
+        long key=SectionKey.of(0,SectionKey.sectionOf(x,0),0);
+        var tile=new SurfaceSection();
+        tile.set(u,0,64,0x1833cc);
+        tile.set(u,1,64,0x2033cc);
+        tile.set(u+1,0,64,0xddbb33);
+        state.acceptSection(key,tile.toBytes());
+        var partial=mesh(true);
+        assertEquals(1,partial.quads);
+        tile.set(u+1,1,64,0xccbb33);
+        state.acceptSection(key,tile.toBytes());
+        var coast=PlanetSurfaceMesh.build(17,0,EYE,0,0,350,Set.of(),List.of(),true,partial,new long[]{key});
+        assertEquals(4,coast.quads);
+        assertEquals(0x1833cc,colourAt(coast,x,0));
+        assertEquals(0x2033cc,colourAt(coast,x,16));
+        assertEquals(0xddbb33,colourAt(coast,x+16,0));
+        assertEquals(0xccbb33,colourAt(coast,x+16,16));
+        assertEquals(64,vertex(coast,x+16,16));
+        assertArrayEquals(mesh(true).colours,coast.colours);
+        // Rise enough for L1 to cover a different footprint. Place the same
+        // complete patch in that ring and require the area average from orbit.
+        var high=PlanetSurfaceMesh.build(17,0,20000,0,0,350,Set.of(),List.of(),true);
+        var orbit=high.patches.stream().filter(p->p.pitch()==32).findFirst().orElseThrow();
+        int far=orbit.inner().minX()-128;
+        int a=SectionKey.cellInSection(far,0);
+        var remote=new SurfaceSection();
+        for (int i=0;i<2;i++) for (int j=0;j<2;j++) remote.set(a+i,j,64,tile.colour(u+i,j));
+        state.acceptSection(SectionKey.of(0,SectionKey.sectionOf(far,0),0),remote.toBytes());
+        high=PlanetSurfaceMesh.build(17,0,20000,0,0,350,Set.of(),List.of(),true);
+        assertEquals(0x78777f,colourAt(high,far,0));
+    }
+
     @Test void signedRingSeamApproachesTheAreaColourAndCoarserSlopeGradually() {
         var transition = mesh(true).patches.stream()
                 .filter(p -> p.pitch()==16 && p.nextPitch()==32).findFirst().orElseThrow();

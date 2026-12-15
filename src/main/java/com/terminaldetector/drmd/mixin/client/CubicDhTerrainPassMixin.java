@@ -4,6 +4,7 @@ import com.terminaldetector.drmd.client.planet.DhTerrainCoverage;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
@@ -30,7 +31,7 @@ public abstract class CubicDhTerrainPassMixin {
 
     @Inject(method = drmd$pass, at = @At(value = "INVOKE", shift = At.Shift.AFTER,
             target = drmd$meta + "copyToMcTexture" + drmd$arg), require = 0, remap = false)
-    private void drmd$appliedTerrain(CallbackInfo ci) {
-        DhTerrainCoverage.applied();
+    private void drmd$appliedTerrain(@Coerce Object params, @Coerce Object profiler, boolean transparent, CallbackInfo ci) {
+        DhTerrainCoverage.applied(params);
     }
 }

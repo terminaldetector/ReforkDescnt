@@ -149,6 +149,18 @@ public class DescentSettingsScreen extends Screen {
             refreshCubismButton();
             if (client!=null && client.world!=null) client.worldRenderer.reload();
         }),physicsButton);
+        y = addRow(y, ButtonWidget.builder(cutLabel(), button -> {
+            DescentConfig.cutView = switch (DescentConfig.cutView) {
+                case MATERIAL -> DescentConfig.CutView.RELIEF;
+                case RELIEF -> mayInspect() ? DescentConfig.CutView.GHOST : DescentConfig.CutView.MATERIAL;
+                case GHOST -> DescentConfig.CutView.MATERIAL;
+            };
+            HybridTerrainModel.applyVoxelPreference(client);
+            DescentConfig.save();
+            button.setMessage(cutLabel());
+            refreshDirect();
+        }).tooltip(Tooltip.of(Text.translatable("options.drmd.cuts.tip")))
+                .dimensions(left, y, panelWidth, 20).build(), null);
         direct = toggle(left, y, "options.drmd.voxel_direct", DescentConfig.voxelDirect, enabled -> {
             DescentConfig.voxelDirect = enabled;
             HybridTerrainModel.applyVoxelPreference(client);
@@ -421,6 +433,19 @@ public class DescentSettingsScreen extends Screen {
         physicsButton.setTooltip(net.minecraft.client.gui.tooltip.Tooltip.of(Text.translatable(
             DescentClientState.physicsCanChange?"options.drmd.physics.tip":"options.drmd.physics.locked")));
     }
+    private boolean mayInspect() {
+        return client.player == null || client.player.isCreative() || client.player.isSpectator();
+    }
+
+    private Text cutLabel() {
+        String key = switch (DescentConfig.cutView) {
+            case MATERIAL -> "material";
+            case RELIEF -> "relief";
+            case GHOST -> mayInspect() ? "ghost" : "locked";
+        };
+        return Text.translatable("options.drmd.cuts", Text.translatable("options.drmd.cuts." + key));
+    }
+
     private void refreshDirect() {
         direct.setTooltip(Tooltip.of(Text.translatable("options.drmd.voxel_direct.tip")
                 .append("\n").append(HybridTerrainModel.voxelStatus())));

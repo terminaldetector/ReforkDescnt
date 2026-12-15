@@ -4,6 +4,8 @@ import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.forge.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.world.ServerWorld;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.world.World;
 import net.minecraft.world.gen.chunk.FlatChunkGenerator;
@@ -18,6 +20,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongPredicate;
 
 /**
  * Sends observed sections to the pilots who are about to look at them.
@@ -60,11 +63,10 @@ public final class SurfaceStreamer {
 		offsets.sort(Comparator.comparingInt(o -> Math.abs(o[0]) + Math.abs(o[1])));
 		return offsets.toArray(new int[0][]);
 	}
-	/** At most six surface packets per pilot per pass, under 92 KiB of raw section data. */
-	private static final int PER_PASS = 6;
-	/** Ticks between passes. */
-	private static final int INTERVAL = 20;
-    private static final int EDIT_INTERVAL = 5;
+    // A small rotating service slice replaces synchronized one-second bursts.
+    static final int MAX_PILOTS = 8, MAX_PACKETS = 8, MAX_READS = 16;
+    static final int VISIT = 3, CRUISE_PACKETS = 12, IDLE_PACKETS = 6;
+    private static int cursor;
 
 	private static final EarthReliefTask relief = new EarthReliefTask();
 
@@ -87,13 +89,80 @@ public final class SurfaceStreamer {
 		}
 	}
 
-	private static final class Subscription {
-		boolean reliefSent;
-        int spare;
-		final Delivered delivered = new Delivered();
-		final EarthSurfaceWindow earth = new EarthSurfaceWindow();
+    static final class Subscription {
+        boolean reliefSent;
+        final Delivered delivered = new Delivered();
+        private final EarthSurfaceWindow earth = new EarthSurfaceWindow();
         final SurfaceInterest interest = new SurfaceInterest();
-	}
+        private final long[] survey = new long[(SectionKey.MAX_LEVEL + 1) * OFFSETS.length];
+        private boolean started, watchesEarth, moving;
+        private int lastX, lastZ, lastTick, window, packets, reads, cooldown;
+
+        int begin(int tick, int x, int z, boolean watch, int allowance) {
+            int dt = tick - lastTick;
+            boolean moved = x != lastX || z != lastZ;
+            if (!started || tick - window >= 20 || tick - window < 0) {
+                window = tick;
+                packets = reads = 0;
+                moving = !started;
+            }
+            if (started && dt >= 0) {
+                if (dt < 2) return 0;
+                if (dt < cooldown && !moved && watch == watchesEarth && !interest.hasRevisions()) return 0;
+            }
+            moving |= moved || watch != watchesEarth;
+            int limit = moving ? CRUISE_PACKETS : IDLE_PACKETS;
+            if (packets >= limit) return 0;
+            int cx = SectionKey.sectionOf(x,0), cz = SectionKey.sectionOf(z,0);
+            if (!started || cx != SectionKey.sectionOf(lastX,0) || cz != SectionKey.sectionOf(lastZ,0)) {
+                // Coarser section borders are always also level-zero borders.
+                int n = 0;
+                for (int level = 0; level <= SectionKey.MAX_LEVEL; level++) {
+                    int sx = SectionKey.sectionOf(x,level), sz = SectionKey.sectionOf(z,level);
+                    for (int[] offset : OFFSETS)
+                        survey[n++] = SectionKey.of(level, sx + offset[0], sz + offset[1]);
+                }
+            }
+            started = true;
+            lastX = x;
+            lastZ = z;
+            lastTick = tick;
+            interest.move(x, z, dt);
+            watchesEarth = watch;
+            interest.watchEarth(watch);
+            return Math.min(Math.min(limit - packets, VISIT), allowance);
+        }
+
+        int coldBudget() { return (moving ? 2 : 1) * SurfaceLookupBudget.MAX_COLD_READS - reads; }
+
+        int survey(int budget, LongPredicate send) {
+            if (budget <= 0) return 0;
+            int used = send.test(survey[0]) ? 1 : 0;
+            if (used < budget && interest.revision(send)) used++;
+            // Share the pass with the Earth inset, without taking the pilot's centre tile.
+            if (used < budget && watchesEarth) used += earth.send(1, send);
+            for (int i = 1; i < survey.length && used < budget; i++) if (send.test(survey[i])) used++;
+            if (used < budget) used += interest.extend(budget - used, send);
+            return used;
+        }
+
+        void finish(int count, int requested, boolean waiting) {
+            packets += count;
+            reads += requested;
+            cooldown = count > 0 || requested > 0 || waiting ? 2 : 10;
+        }
+
+        void changed(long key) {
+            if (delivered.contains(key)) {
+                interest.changed(key);
+                delivered.invalidate(key);
+            } else if (cooldown > 2 && interest.observes(key)) {
+                // First observation of previously unknown terrain is not an
+                // edit, but it must still wake an idle nearby viewer.
+                cooldown = 2;
+            }
+        }
+    }
 
 	private static final SurfaceLookupBudget lookup = new SurfaceLookupBudget();
 	private static final Map<UUID, Subscription> sent = new ConcurrentHashMap<>();
@@ -106,47 +175,50 @@ public final class SurfaceStreamer {
 
 	public static void clear() {
 		sent.clear();
+        cursor = 0;
 		lookup.reset();
 		relief.clear();
 	}
 
-	public static void tick(MinecraftServer server) {
+    /** Start the seeded overview before the first join. Only the scale and a
+     * scalar seed reach the worker. No chunk request or synchronous join. */
+    public static void prepareCoast(ServerWorld world) {
+        if (world != null && SurfaceIngest.store() != null && PlanetScale.of(world) != null
+                && ContinuumAltitudeProfile.applies(world)) relief.poll(world);
+    }
+
+    public static void tick(MinecraftServer server) {
+        SurfaceStore store = SurfaceIngest.store();
+        if (store == null) return;
         int tick = server.getTicks();
-        if (tick % EDIT_INTERVAL != 0) return;
-        boolean survey = tick % INTERVAL == 0;
-        if (!survey && sent.isEmpty()) return;
-		SurfaceStore store = SurfaceIngest.store();
-		if (store == null) return;
+        var players = server.getPlayerManager().getPlayerList();
+        int size = players.size();
+        int packets = MAX_PACKETS, reads = MAX_READS;
+        for (int n = 0; n < Math.min(size, MAX_PILOTS) && packets > 0; n++) {
+            // Advance even for ineligible pilots. A busy first connection cannot
+            // permanently claim the server's packet or cold-lookup budget.
+            if (cursor >= size) cursor = 0;
+            var player = players.get(cursor++);
+            var world = player.getWorld();
+            if (world.getRegistryKey() != World.OVERWORLD && world.getRegistryKey() != World.END) continue;
+            var sub = sent.computeIfAbsent(player.getUuid(), id -> new Subscription());
+            boolean watch = ContinuumAltitudeProfile.earthRelativeHeight(player.getY()) >= EarthSurfaceWindow.FADE_START
+                    && ContinuumAltitudeProfile.applies(world);
+            int budget = sub.begin(tick, player.getBlockX(), player.getBlockZ(), watch, packets);
+            if (budget == 0) continue;
+            lookup.beginPlayer(store, tick, Math.min(reads, sub.coldBudget()));
+            int used = pump(player, sub, budget);
+            sub.finish(used, lookup.submitted(), lookup.waiting());
+            packets -= used;
+            reads -= lookup.submitted();
+        }
+    }
 
-		for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
-			// Sections are Overworld surface; a pilot in the End is looking at the same ground.
-			if (player.getWorld().getRegistryKey() != World.OVERWORLD
-					&& player.getWorld().getRegistryKey() != World.END) {
-				continue;
-			}
-            if (survey) {
-                lookup.beginPlayer(store, tick);
-                pump(player);
-                continue;
-            }
-            // Only spend packets left over by the regular survey. Never repeat
-            // lookahead, disk I/O or player-motion prediction between surveys.
-            var subscription = sent.get(player.getUuid());
-            if (subscription == null || subscription.spare == 0 || !subscription.interest.hasRevisions()) continue;
-            lookup.revisionsOnly(store, tick);
-            if (subscription.interest.revision(key -> deliver(player, subscription, key))) subscription.spare--;
-		}
-	}
-
-	private static void pump(ServerPlayerEntity player) {
-		var subscription = sent.computeIfAbsent(player.getUuid(), id -> new Subscription());
-		int budget = PER_PASS;
-		int px = player.getBlockX();
-		int pz = player.getBlockZ();
-
+    private static int pump(ServerPlayerEntity player, Subscription subscription, int allowance) {
+        int budget = allowance;
 		// A stock superflat world has no procedural ocean beyond the loaded edge.
 		// Read the generator recipe, including air gaps, without requesting any chunk.
-		if (!subscription.reliefSent && player.getWorld().getRegistryKey() == World.OVERWORLD
+		if (!subscription.reliefSent && budget >= 2 && player.getWorld().getRegistryKey() == World.OVERWORLD
 				&& ServerPlayNetworking.canSend(player, ModNetworking.ReliefPayload.ID)) {
 			var world = player.getServerWorld();
 			if (ContinuumAltitudeProfile.applies(world)) {
@@ -168,31 +240,9 @@ public final class SurfaceStreamer {
 			}
 		}
 
-		// Share the existing packet budget with the fixed Earth window. This must also work
-		// on dedicated servers, which cannot query the client's active DH renderer.
-        boolean watchesEarth = ContinuumAltitudeProfile.earthRelativeHeight(player.getY()) >= EarthSurfaceWindow.FADE_START
-                && ContinuumAltitudeProfile.applies(player.getWorld());
-        subscription.interest.watchEarth(watchesEarth);
-        if (watchesEarth) {
-			budget -= subscription.earth.send(2, key -> deliver(player, subscription, key));
-		}
-
-		subscription.interest.move(px, pz);
-        // Reserve at least one packet for near terrain even on an active edit stream.
-        if (budget > 1 && subscription.interest.revision(key -> deliver(player, subscription, key))) budget--;
-
-        // Fine levels first: they are what the pilot is closest to and notices missing.
-		for (int level = 0; level <= SectionKey.MAX_LEVEL && budget > 0; level++) {
-			int centreX = SectionKey.sectionOf(px, level);
-			int centreZ = SectionKey.sectionOf(pz, level);
-			for (int[] offset : OFFSETS) {
-				if (budget <= 0) break;
-				long key = SectionKey.of(level, centreX + offset[0], centreZ + offset[1]);
-				if (deliver(player, subscription, key)) budget--;
-			}
-		}
-        if (budget > 0) budget -= subscription.interest.extend(budget, key -> deliver(player, subscription, key));
-        subscription.spare = Math.max(0, budget);
+        if (budget > 0 && ServerPlayNetworking.canSend(player, ModNetworking.SurfacePayload.ID))
+            budget -= subscription.survey(budget, key -> deliver(player, subscription, key));
+        return allowance - budget;
     }
 
     private static EarthRelief flatSurface(FlatChunkGenerator flat, int bottom, int top) {
@@ -214,11 +264,10 @@ public final class SurfaceStreamer {
 
 	private static boolean deliver(ServerPlayerEntity player, Subscription subscription, long key) {
 		if (subscription.delivered.contains(key)) return false;
-		SurfaceSection section = lookup.read(key);
+		byte[] section = lookup.packet(key);
 		// Unknown data is never transmitted as air. A known empty section revokes stale observations.
 		if (section == null) return false;
-		if (!ServerPlayNetworking.canSend(player, ModNetworking.SurfacePayload.ID)) return false;
-		ServerPlayNetworking.send(player, new ModNetworking.SurfacePayload(key, section.toBytes()));
+		ServerPlayNetworking.send(player, new ModNetworking.SurfacePayload(key, section));
 		subscription.delivered.sent(key);
         subscription.interest.delivered(key);
 		return true;
@@ -232,9 +281,6 @@ public final class SurfaceStreamer {
 	 */
 	public static void invalidate(long key) {
 		lookup.invalidate(key);
-		for (var subscription : sent.values()) {
-			if (subscription.delivered.contains(key)) subscription.interest.changed(key);
-            subscription.delivered.invalidate(key);
-		}
+        for (var subscription : sent.values()) subscription.changed(key);
 	}
 }

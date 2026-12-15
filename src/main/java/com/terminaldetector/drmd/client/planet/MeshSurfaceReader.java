@@ -98,6 +98,11 @@ final class MeshSurfaceReader {
      * material aliases flat checkerboards and turns changes of pitch into bands.
      * Use the area colour only for a complete, matching, low-relief footprint. */
     int areaColour(int x,int z,int level) {
+        return areaColour(x,z,level,null);
+    }
+
+    /** Optional row-major material samples are valid only if this filter succeeds. */
+    int areaColour(int x,int z,int level,int[] materials) {
         if (level <= 0 || level > SectionKey.MAX_LEVEL) return -1;
         int pitch = SectionKey.cellSize(level);
         x -= Math.floorMod(x,pitch);
@@ -113,6 +118,7 @@ final class MeshSurfaceReader {
             int a = u+(i>>1), b = v+(i&1);
             if (!children.known(a,b)) return -1;
             int colour = children.colour(a,b);
+            if (materials != null) materials[(i>>1) + 2*(i&1)] = colour;
             float height = children.surfaceY(a,b);
             if (height > peak) {
                 peak = height;

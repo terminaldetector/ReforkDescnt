@@ -17,7 +17,7 @@ class SurfaceLookupBudgetTest {
     @Test void missingFootprintSharedAndResidentEditsNeverWaitForDiskBudget() {
         var disk = new Disk();
         var store = new SurfaceStore(disk);
-        var budget = new SurfaceLookupBudget();
+        var budget = new SurfaceLookupBudget(Runnable::run);
         for (int pilot = 0; pilot < 16; pilot++) {
             budget.beginPlayer(store, 20);
             int before = disk.reads;
@@ -37,7 +37,7 @@ class SurfaceLookupBudgetTest {
     }
 
     @Test void invalidationExpiryAndWorldChangeRevealNewData() {
-        var lookup = new SurfaceLookupBudget();
+        var lookup = new SurfaceLookupBudget(Runnable::run);
         var disk = new Disk();
         var store = new SurfaceStore(disk);
         lookup.beginPlayer(store, 0);
@@ -52,7 +52,7 @@ class SurfaceLookupBudgetTest {
     }
 
     @Test void midPassEditsNeverSpendAnotherColdReadOrPublishPendingAncestors() {
-        var lookup = new SurfaceLookupBudget();
+        var lookup = new SurfaceLookupBudget(Runnable::run);
         var disk = new Disk();
         var store = new SurfaceStore(disk);
         long leaf = SectionKey.of(0, 0, 0);

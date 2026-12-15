@@ -16,10 +16,10 @@ class PlanetSurveyTilesTest {
         source.receive(SectionKey.of(0, -1, -257), tile);
         var update = source.poll();
         assertEquals(255, update.slot());
-        var data = update.encode(ByteBuffer.allocate(32 * 41 * 4));
+        var data = update.encode(buffer());
         assertEquals(0x1256adff, data.getInt(4 * 31));
         assertEquals(0x1256ad10, data.getInt(4 * (32 * 32 + 7)));
-        assertEquals(0xff7fff7e, data.getInt(4 * 32 * 40));
+        assertEquals(0xff7fff7e, data.getInt(4 * 32 * 42));
         assertNull(source.poll());
         source.receive(SectionKey.of(0, 15, -241), new SurfaceSection());
         var replaced = source.poll();
@@ -27,7 +27,19 @@ class PlanetSurveyTilesTest {
         replaced.encode(data);
         assertEquals(0, data.getInt(4 * 31));
         assertEquals(0, data.getInt(4 * (32 * 32 + 7)));
-        assertEquals(0x0f800f7f, data.getInt(4 * 32 * 40));
+        assertEquals(0x0f800f7f, data.getInt(4 * 32 * 42));
+    }
+
+    @Test void middleMipResolvesAQuarterOfTheLastCoarsePixelBeforeTheSignedKey() {
+        var ground = new SurfaceSection();
+        for (int v=30; v<32; v++) for (int u=30; u<32; u++) ground.set(u,v,63,0x0033ff);
+        ground.set(28,28,63,0xff3300);
+        var data = new PlanetSurveyTiles.Tile(255,-1,-1,ground).encode(buffer());
+        assertEquals(0x3333cc50, data.getInt(4 * (32*32 + 63)), "5 of 16 observed, not 2 of 4");
+        assertEquals(0xff330040, data.getInt(4 * (34*32 + 14*16 + 14)));
+        assertEquals(0, data.getInt(4 * (34*32 + 254)));
+        assertEquals(0x0033ffff, data.getInt(4 * (34*32 + 255)));
+        assertEquals(0xff7fff7f, data.getInt(4 * 42*32));
     }
 
     @Test void unchangedSurveyReturnsAfterFlyingAcrossAnAtlasPeriod() {

@@ -97,7 +97,9 @@ public final class HybridMesh {
     private Point[] vertices;
     private Point[] cornerOffsets;
     private Point[] cornerNormals, junctionNormals;
-    private int ridgeCorners, tunnelCorners, canopyTips;
+    private int ridgeCorners, tunnelCorners, convexTips, concaveTips;
+    private Hollow[] hollows;
+    private Vertex[] sphere;
     private record Bend(int start, int axis, Point from, Point to, Point normalDelta) {
         double parameter(Point grid) { return axis==1 ? grid.x : axis==4 ? grid.y : grid.z; }
         double weight(Point grid,double t) {
@@ -147,6 +149,10 @@ public final class HybridMesh {
             cornerOffsets[i] = self.organic && self.bores.isEmpty() ? cornerOffset(x,y,z) : ZERO;
         }
         if (!smoothLighting) return;
+        if (convexTips == 255) {
+            sphere = SPHERES[self.relief.ordinal()];
+            return;
+        }
         for (int i=0;i<8;i++) for (int axis=1;axis<=4;axis<<=1) {
             if ((i & axis) == 0) prepareBend(i, axis);
         }
@@ -158,6 +164,10 @@ public final class HybridMesh {
      * anchors or disconnected tips. A planar slope needs no extra tessellation. */
     private void prepareBend(int start, int axis) {
         int end = start | axis;
+        // A spherical cap already bends its incident exposed edges. Applying a
+        // second tangent displacement here could turn a small tip inside out.
+        int ends = (1 << start) | (1 << end);
+        if (((convexTips | concaveTips) & ends) != 0) return;
         Point n = cornerNormals[start], m = cornerNormals[end];
         double nn = squared(n,ZERO), mm = squared(m,ZERO);
         double dot = n.x*m.x+n.y*m.y+n.z*m.z;
@@ -165,7 +175,6 @@ public final class HybridMesh {
         // have no flat endpoints. Keep convex and concave pairs separate
         // so a tunnel opening cannot accidentally join a detached rib.
         if (dot == 0) {
-            int ends = (1 << start) | (1 << end);
             if ((ridgeCorners & ends) == ends) roundSection(start, axis, n, m, 1);
             else if ((tunnelCorners & ends) == ends) roundSection(start, axis, n, m, -1);
             return;
@@ -174,14 +183,22 @@ public final class HybridMesh {
         // A run of successive steps can have no flat corners at all.
         // Opposite convex/concave pairs with the same outward normal form
         // a continuous slope. Its chord depends on the material hardness.
-        int ends=(1<<start)|(1<<end);
         boolean slope=dot==8 && (ridgeCorners&ends)!=0 && (tunnelCorners&ends)!=0;
-        // Otherwise only merge a flat patch into a sloped one.
-        if (!slope && ((nn==16)==(mm==16))) return;
+        // Also blend sloped faces around a diagonal spur. Only use a tangent
+        // where the two normals agree on the outward half-space. A vanishing
+        // gradient or a saddle must keep its original edge.
+        if (!slope && (n.equals(m) || nn<3 || mm<3)) return;
         Point a = cornerOffsets[start], b = cornerOffsets[end];
         double dx = b.x-a.x+(axis==1?1:0), dy = b.y-a.y+(axis==4?1:0), dz = b.z-a.z+(axis==2?1:0);
         double d0 = -(dx*n.x+dy*n.y+dz*n.z)/nn, d1 = (dx*m.x+dy*m.y+dz*m.z)/mm;
         if (Math.abs(d0)+Math.abs(d1)<1e-10) return;
+        if (!slope && nn!=16 && mm!=16) {
+            // Bound each endpoint control on a short mixed-material edge.
+            // The chord and both gradients are the same for every owner.
+            double limit=.55*Math.sqrt(dx*dx+dy*dy+dz*dz);
+            d0=Math.clamp(d0,-limit/Math.sqrt(nn),limit/Math.sqrt(nn));
+            d1=Math.clamp(d1,-limit/Math.sqrt(mm),limit/Math.sqrt(mm));
+        }
         Point from=n.times(d0), to=m.times(d1), normalDelta=ZERO;
         if (slope) {
             // C(t) = A + D*t + from*t*(1-t)*(1-2*t). At both ends
@@ -238,21 +255,26 @@ public final class HybridMesh {
         return new Point(x,y,z);
     }
 
-    // Spherify the existing shrunken leaf cube, preserving its eight corners.
-    // Each component is the delta from trilinear interpolation. Compute the
-    // square roots once for all crowns, irrespective of world or leaf species.
-    private static final Vertex[] LEAF_BALL = new Vertex[LATTICE.length];
-    private static final Point[] LEAF_CURVE = new Point[LATTICE.length];
+    // Equal-area-like cube-to-sphere projection. On any outer plane
+    // x²+y²+z² after projection is exactly 3. The same 125 points, including
+    // interior sites, drive rendering, collision and inverse material picks.
+    private static final Point[] CURVE = new Point[LATTICE.length];
+    private static final Vertex[][] SPHERES = new Vertex[HybridMaterialPolicy.Relief.values().length][LATTICE.length];
     static {
-        double half = .5 - .25 * HybridMaterialPolicy.Relief.CANOPY.smoothing();
         for (int i=0; i<LATTICE.length; i++) {
-            var g = LATTICE[i];
+            Point g=LATTICE[i];
             double x=2*g.x-1, y=2*g.y-1, z=2*g.z-1;
-            var d = new Point(half*x*bulge(y*y,z*z),half*y*bulge(z*z,x*x),half*z*bulge(x*x,y*y));
-            LEAF_CURVE[i] = d;
-            var r = new Point(half*x+d.x,half*y+d.y,half*z+d.z);
-            // Only outer vertices are emitted on an intact leaf cluster.
-            LEAF_BALL[i] = new Vertex(new Point(.5+r.x,.5+r.y,.5+r.z),g,r.times(1/(half*Math.sqrt(3))));
+            var d = new Point(x*bulge(y*y,z*z),y*bulge(z*z,x*x),z*bulge(x*x,y*y));
+            CURVE[i]=d;
+            Point v=new Point(x+d.x,y+d.y,z+d.z);
+            Point normal=v.times(1/Math.sqrt(3));
+            for (var relief:HybridMaterialPolicy.Relief.values()) {
+                // Hard rock has a wide shoulder. A free sphere must still fit
+                // inside a single block to avoid crossing an empty neighbour.
+                double half=Math.min(.5/Math.sqrt(3), .5-.25*relief.smoothing());
+                SPHERES[relief.ordinal()][i]=new Vertex(
+                        new Point(.5+half*v.x,.5+half*v.y,.5+half*v.z), g,normal);
+            }
         }
     }
 
@@ -260,19 +282,41 @@ public final class HybridMesh {
         return Math.sqrt(3 - 1.5*(a+b) + a*b) - 1;
     }
 
-    /** Only exposed tips carry the curvature. Every corner belonging to a
-     * neighbour has zero weight, so a branch, wall, cut or adjacent clump keeps
-     * exactly its shared face, including the intermediate quarter vertices. */
-    private Point canopy(Point p, int index, Point g) {
-        double weight=0;
-        for (int bits=canopyTips; bits!=0; bits&=bits-1) {
-            int i=Integer.numberOfTrailingZeros(bits);
-            weight+=((i&1)==0?1-g.x:g.x)*((i&4)==0?1-g.y:g.y)*((i&2)==0?1-g.z:g.z);
-        }
-        if (weight==0) return p;
-        Point d=LEAF_CURVE[index];
-        return new Point(p.x+weight*d.x,p.y+weight*d.y,p.z+weight*d.z);
+    private static double weight(int i, Point g) {
+        return ((i&1)==0?1-g.x:g.x)*((i&4)==0?1-g.y:g.y)*((i&2)==0?1-g.z:g.z);
     }
+
+    // Inverse caps use the centre of the *empty* neighbour. The owner's
+    // local origin cancels in the subtraction, even across a chunk seam.
+    private record Hollow(int x, int y, int z, double half) {
+        Point delta(int u,int v,int w) {
+            return CURVE[index(Math.clamp(u-x,0,4),Math.clamp(v-y,0,4),Math.clamp(w-z,0,4))];
+        }
+    }
+
+    private Point caps(Point p, Point grid, int x, int y, int z, boolean normal) {
+        double a=p.x,b=p.y,c=p.z;
+        if (convexTips!=0) {
+            double sum=0;
+            for (int bits=convexTips;bits!=0;bits&=bits-1)
+                sum+=weight(Integer.numberOfTrailingZeros(bits),grid);
+            double w=normal ? sum : sum*(.5-.25*self.relief.smoothing());
+            Point delta=CURVE[index(x,y,z)];
+            a+=w*delta.x; b+=w*delta.y; c+=w*delta.z;
+        }
+        for (int bits=concaveTips;bits!=0;bits&=bits-1) {
+            int i=Integer.numberOfTrailingZeros(bits);
+            double w=weight(i,grid);
+            if (w==0) continue;
+            Hollow h=hollows[i];
+            Point d=h.delta(x,y,z);
+            w*=normal ? -1 : h.half;
+            a+=w*d.x; b+=w*d.y; c+=w*d.z;
+        }
+        return new Point(a,b,c);
+    }
+
+    private boolean capped() { return (convexTips|concaveTips)!=0; }
 
     private static Point interpolate(Point[] corners, double x, double y, double z) {
         double a = 0, b = 0, c = 0;
@@ -290,7 +334,7 @@ public final class HybridMesh {
     boolean unwarpedFullCube() {
         if (self.mask != MicroGrid.FULL || axisAware || thermal || fracture) return false;
         prepareCorners();
-        if (bendCount!=0 || canopyTips!=0) return false;
+        if (bendCount!=0 || capped()) return false;
         for (Point offset : cornerOffsets) if (!offset.equals(ZERO)) return false;
         return true;
     }
@@ -303,6 +347,7 @@ public final class HybridMesh {
         if (!smoothLighting) return ZERO;
         prepareCorners();
         Point gradient = interpolate(cornerNormals, tex.x, tex.y, tex.z);
+        if (capped()) gradient=caps(gradient,tex,(int)(tex.x*4),(int)(tex.y*4),(int)(tex.z*4),true);
         double x=gradient.x,y=gradient.y,z=gradient.z;
         for (int bits=slopeBends;bits!=0;bits&=bits-1) {
             Bend bend=bends[Integer.numberOfTrailingZeros(bits)];
@@ -494,7 +539,7 @@ public final class HybridMesh {
         if (thermal || fracture) return true;
         if (shoreline) return !unwarpedFullCube();
         prepareCorners();
-        if (bendCount!=0 || canopyTips!=0) return true;
+        if (bendCount!=0 || capped()) return true;
         // BlockBody would enclose a plain trilinear slope in one box too.
         // The eight corners describe an axis-aligned box only if each
         // coordinate is constant across both of its opposite face planes.
@@ -581,7 +626,7 @@ public final class HybridMesh {
     /** Same eight world blocks choose the offset on either side of any section boundary. */
     private Point cornerOffset(int x, int y, int z) {
         int solid = 0;
-        boolean natural = true;
+        boolean natural = true, dry=true;
         double smoothing = 0;
         for (int dy=0;dy<2;dy++) for (int dz=0;dz<2;dz++) for (int dx=0;dx<2;dx++) {
             Block block = neighbours.at(x+dx-1,y+dy-1,z+dz-1);
@@ -590,7 +635,10 @@ public final class HybridMesh {
             // prepareCorners initialises normals to ZERO before this call.
             if (block.anchor || !block.bores.isEmpty()
                     || (block.mask != 0 && block.mask != MicroGrid.FULL)) return ZERO;
-            if (block.mask == 0) continue;
+            if (block.mask == 0) {
+                dry &= !block.fluid;
+                continue;
+            }
             natural &= block.organic && block.logAxis == LogAxis.NONE;
             smoothing += block.relief.smoothing();
             solid |= 1 << ((dy*2+dz)*2+dx);
@@ -604,8 +652,17 @@ public final class HybridMesh {
             if (Integer.bitCount(solid)==2) ridgeCorners |= 1 << site;
             else if (Integer.bitCount(solid)==6) tunnelCorners |= 1 << site;
         }
-        if (self.relief==HybridMaterialPolicy.Relief.CANOPY && self.mask==MicroGrid.FULL && natural && Integer.bitCount(solid)==1)
-            canopyTips |= 1 << site;
+        if (natural && dry && self.mask==MicroGrid.FULL) {
+            int count=Integer.bitCount(solid);
+            if (count==1) convexTips |= 1 << site;
+            if (count==7) {
+                int air=Integer.numberOfTrailingZeros(255^solid);
+                if (hollows==null) hollows=new Hollow[8];
+                hollows[site]=new Hollow(4*(x+(air&1)-1), 4*(y+(air>>2)-1),
+                        4*(z+((air>>1)&1)-1),.5-.25*smoothing/7);
+                concaveTips |= 1 << site;
+            }
+        }
         if (corner.divisor == 0) return ZERO;
         double weight = corner.scale * smoothing / corner.divisor;
         return new Point(corner.x*weight, corner.y*weight, corner.z*weight);
@@ -665,11 +722,11 @@ public final class HybridMesh {
         if (point != null) return point;
         prepareCorners();
         if (partialFrame && frameContact(x,y,z)) return vertices[index]=LATTICE[index];
-        if (canopyTips==255) return vertices[index]=LEAF_BALL[index].position;
+        if (sphere!=null) return vertices[index]=sphere[index].position;
         var grid = LATTICE[index];
         point = grid.plus(interpolate(cornerOffsets,grid.x,grid.y,grid.z));
         if (bendCount != 0) point = curved(point,grid);
-        if (canopyTips != 0) point = canopy(point,index,grid);
+        if (capped()) point=caps(point,grid,x,y,z,false);
         var rounded = axisAware ? logVertex(grid,x,y,z) : null;
         if (rounded != null) point = rounded;
         else if (fracture) point = point.plus(cavityOffset(x,y,z));
@@ -691,7 +748,7 @@ public final class HybridMesh {
         if (!self.rigid) prepareCorners();
         // A flat seabed still has one surface quad. Only a displaced bank
         // needs the nonlinear merge test for its intermediate water contacts.
-        boolean featureAware=axisAware||thermal||fracture||bendCount!=0||canopyTips!=0
+        boolean featureAware=axisAware||thermal||fracture||bendCount!=0||capped()
                 || shoreline && !unwarpedFullCube();
         List<Face> out=new ArrayList<>();
         Vertex[] shared=null;
@@ -718,12 +775,12 @@ public final class HybridMesh {
                     continue;
                 }
                 // A spherical patch has no straight edges to collapse.
-                boolean merge = canopyTips!=255 && (featureAware || !self.organic || planar(d,slice));
+                boolean merge = sphere==null && (featureAware || !self.organic || planar(d,slice));
                 if (visible==0xffff && merge && !featureAware) {
                     out.add(face(d,plane,0,0,4,4,null));
                     continue;
                 }
-                if (shared==null && canopyTips!=255) shared=new Vertex[125];
+                if (shared==null && sphere==null) shared=new Vertex[125];
                 while (visible!=0) {
                     int first=Integer.numberOfTrailingZeros(visible);
                     int u=first&3,v=first>>2,width=1,height=1;
@@ -752,7 +809,7 @@ public final class HybridMesh {
         int x=d<4?u:plane, y=d<2?plane:v, z=d<2?v:d<4?plane:u;
         int key=index(x,y,z);
         if (self.rigid) return RIGID_VERTICES[key];
-        if (canopyTips==255) return LEAF_BALL[key];
+        if (sphere!=null) return sphere[key];
         Point tex=LATTICE[key];
         // End grain and exposed cuts share positions with bark but have
         // sharp shading rims. Do not cache their normals on the outer arc.

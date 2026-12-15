@@ -175,12 +175,15 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 		double wall = PlanetGeology.passage(profile, x, y, z);
 		if (wall <= -6) return -1;
 		double density = 1;
-		if (depth < 48) {
+		// At depth >= 9 even the sea floor bound yields density >= 1.
+		// Below the crust the gallery seal (96 - depth) / 12 guarantees
+		// the same saturation through depth 84. Keep the wall clamp below.
+		if (depth < 8 + PlanetCoast.SEA_DEPTH) {
 			// Fill the union of crust and sea. The surface rule chooses the actual
 			// material, so neither vacuum nor buried galleries use a global aquifer.
 			double relief = PlanetCoast.height(profile,x,y,z,depth,PlanetCoast.seed(fault));
 			density = (depth + Math.max(relief,-PlanetCoast.SEA_DEPTH)) / 8;
-		} else if (depth > 80 && wall > 6) {
+		} else if (depth > 84 && wall > 6) {
 			double ratio = depth / profile.earthRadius();
 			double width = .105 + .06 * ratio;
 			double tube = (Math.abs(gallery.sample(pos)) - width) * 11;

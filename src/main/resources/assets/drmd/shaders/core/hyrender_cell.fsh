@@ -116,18 +116,26 @@ void main() {
     mat3x2 uvBasis = transpose(mat2x3(uAxis, vAxis));
     vec2 uv = uvBasis * (p - 0.5) + 0.5;
     vec2 pixel = 1.0 / vec2(textureSize(Sampler0, 0));
-    float inset = 2.0 * min(pixel.x, pixel.y);
     // The hit plane belongs to the quarter lattice. Snap only the material
     // decision, keeping true hit depth and gradients even at shallow angles.
     float plane = round(dot(abs(n), p) * 4.0);
     vec2 origin = cutOrigin.x >= 0.0 && plane > 0.0 && plane < 4.0 ? cutOrigin * pixel : sprite.xy;
-    vec2 atlasUv = origin + (inset + clamp(uv, 0.0, 1.0) * (1.0 - 2.0 * inset)) * sprite.zw * pixel;
     // Use gradients on the hit plane, not across discontinuous depth/UVs.
     vec3 slope = ray / dot(n, ray);
     vec2 du = uvBasis * (dx - slope * dot(n, dx)) * t;
     vec2 dv = uvBasis * (dy - slope * dot(n, dy)) * t;
-    vec2 scale = sprite.zw * pixel * (1.0 - 2.0 * inset);
-    vec4 color = textureGrad(Sampler0, atlasUv, du * scale, dv * scale) * light * ColorModulator;
+    // A steep cut can project a pixel across the entire block. Do not
+    // sample a mip coarser than a quarter of this sprite, or let the
+    // bilinear footprint reach neighbouring tiles. The texel phase inside
+    // the face is unchanged. Insets are in sprite pixels, not atlas UVs.
+    vec2 px = du * sprite.zw, py = dv * sprite.zw;
+    float footprint = max(length(px), length(py));
+    float limit = max(1.0, 0.25 * min(sprite.z, sprite.w));
+    float reduction = min(1.0, limit / max(footprint, 0.000001));
+    float mip = ceil(log2(max(1.0, min(limit, footprint))));
+    vec2 pad = min(vec2(0.5 * exp2(mip)), 0.5 * sprite.zw);
+    vec2 atlasUv = origin + clamp(uv * sprite.zw, pad, sprite.zw-pad) * pixel;
+    vec4 color = textureGrad(Sampler0, atlasUv, px * pixel * reduction, py * pixel * reduction) * light * ColorModulator;
     color.rgb *= n.y > 0.0 ? 1.0 : n.y < 0.0 ? 0.5 : n.x != 0.0 ? 0.6 : 0.8;
     fragColor = linear_fog(color, fog_distance(hit, FogShape), FogStart, FogEnd, FogColor);
 }

@@ -13,8 +13,12 @@ from toolchain import fetch
 LIBRARY = 'bettercubicchunks-neoforge-0.1.1+mc1.21.1.jar'
 URL = 'https://mediafilez.forgecdn.net/files/9091/779/' + LIBRARY.replace('+', '%2B')
 SHA = '75cfdea5ee7316c02eecbe803947a1f53254f4020115282f0c2c2f0fbe21e1ab'
+# BCC 0.1.1 fills in maxConcurrentCubeGeneration on the *player's* JVM
+# (half the available processors, at least one). An explicit 0 is clamped
+# to one worker. A template generated on a build host must leave it absent.
 CONFIG = dict(positionPacking='HUGE', verticalViewDistance=8, verticalLoadDistance=8,
-              maxConcurrentCubeGeneration=1, verticalGenerationLookahead=2)
+              verticalGenerationLookahead=2, farGenerationThreads=0,
+              generationBatchHeight=6, cubesSentPerTick=128)
 MODULES = {
     'cubicLocator': ('ungravity-cubic-locator.jar', 'Automatic-Module-Name: ungravity.cubic.locator'),
     'cubicForge': ('ungravity/ungravity-cubic-platform.jar', 'MixinConfigs: bettercubicchunks.mixins.json,ungravity.cubic.mixins.json')

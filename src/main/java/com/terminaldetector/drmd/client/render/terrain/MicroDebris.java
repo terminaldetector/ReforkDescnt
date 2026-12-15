@@ -13,6 +13,9 @@ import com.terminaldetector.drmd.world.micro.CarvedDebris;
 import net.minecraft.block.BlockState;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.Camera;
+import net.minecraft.client.render.model.BakedQuad;
+import net.minecraft.client.texture.Sprite;
+import net.minecraft.util.math.Direction;
 import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
@@ -140,6 +143,7 @@ public final class MicroDebris {
         long seed = 31L * (31L * pos.getX() + pos.getY()) + pos.getZ();
         var random = new SplittableRandom(seed ^ removed ^ revision);
         var kind=CarvedBlock.materialProfile(source).fracture();
+        Faces faces=null;
         for (int i = 0; i < count; ++i) {
             int bit = ChipBudget.sample(removed, i, count);
             boolean dust=!blast && switch(kind) {
@@ -148,7 +152,8 @@ public final class MicroDebris {
                 default -> (i&1)!=0;
             };
             boolean contact = BUDGET.allowContact(distanceSq, DescentConfig.microDebrisRange, contacts, dust);
-            var chip = new Chip(client.world, pos, origin, source, bit, remaining, acceleration, random, dust, contact, kind, blast);
+            if(!dust && faces==null)faces=new Faces(client,source,pos);
+            var chip = new Chip(client.world, pos, origin, source, bit, remaining, acceleration, random, dust, contact, kind, blast, faces);
             if (contact) ++contacts;
             LIVE[size++] = chip;
             client.particleManager.addParticle(chip);
@@ -163,6 +168,54 @@ public final class MicroDebris {
         return ambient > 0 ? new Vec3d(0, -step * ambient, 0) : MoonGravity.relativePull(world, point).multiply(step);
     }
 
+    /** Sample the live block model once per burst. Keep atlas animation and the
+     * particle's biome tint, without querying the model during every rotation. */
+    private static final class Faces {
+        private static final Direction[] DIRECTIONS=Direction.values();
+        private final BakedQuad[] templates=new BakedQuad[6];
+        private final Sprite particle,inner;
+
+        Faces(MinecraftClient client,BlockState state,BlockPos pos){
+            var model=client.getBlockRenderManager().getModel(state);
+            particle=model.getParticleSprite();
+            inner=CutSurface.inner(state);
+            long seed=state.getRenderingSeed(pos);
+            var random=net.minecraft.util.math.random.Random.create(seed);
+            for(int side=0;side<6;side++){
+                random.setSeed(seed);
+                var quads=model.getQuads(state,DIRECTIONS[side],random);
+                if(!quads.isEmpty()){
+                    var face=quads.getFirst();
+                    if(face.getSprite().getAtlasId().equals(particle.getAtlasId()))templates[side]=face;
+                }
+            }
+        }
+
+        float[] fragment(int bit){
+            float[] uv=new float[48];
+            for(int side=0;side<6;side++){
+                var face=templates[side];
+                Sprite outer=face==null ? particle : face.getSprite();
+                Sprite sprite=inner!=null && ChipUv.interior(bit,side) ? inner : outer;
+                float inset=sprite.getAnimationFrameDelta()*.5f;
+                for(int i=0;i<4;i++){
+                    int at=2*(side*4+i);
+                    int grid=ChipUv.grid(bit,side,CellView.EXIT[side*4+3-i]);
+                    if(face!=null && ChipUv.baked(face.getVertexData(),side,grid,uv,at)){
+                        if(sprite!=outer){
+                            uv[at]=sprite.getFrameU(outer.getFrameFromU(uv[at]));
+                            uv[at+1]=sprite.getFrameV(outer.getFrameFromV(uv[at+1]));
+                        }
+                    }else{
+                        uv[at]=sprite.getFrameU(inset+(grid&7)*.25f*(1-2*inset));
+                        uv[at+1]=sprite.getFrameV(inset+(grid>>>3)*.25f*(1-2*inset));
+                    }
+                }
+            }
+            return uv;
+        }
+    }
+
     private static final class Chip extends BlockDustParticle {
         private final Vec3d acceleration;
         private final boolean contact;
@@ -170,19 +223,21 @@ public final class MicroDebris {
         private int ttl;
 
         private final Matrix3f rotation;
+        private final float[] uv;
         private final float width, height, depth;
         private final int glow;
         private final boolean blast;
 
         Chip(ClientWorld world, BlockPos pos, Vec3d origin, BlockState source, int bit, long remaining,
              Vec3d acceleration, SplittableRandom random, boolean dust, boolean contact,
-             RigidMaterial.Fracture kind, boolean blast) {
+             RigidMaterial.Fracture kind, boolean blast, Faces faces) {
             super(world, origin.x + ((bit & 3) - 1.5) * .25,
                     origin.y + ((bit >> 4) - 1.5) * .25, origin.z + ((bit >> 2 & 3) - 1.5) * .25,
                     0, 0, 0, source, pos);
             this.blast = blast;
             glow = source.getLuminance();
             rotation = dust ? null : new Matrix3f();
+            uv = dust ? null : faces.fragment(bit);
             this.acceleration = dust ? acceleration.multiply(.1) : acceleration;
             gravityStrength = 0;
             boolean timber=kind==RigidMaterial.Fracture.SPLINTER;
@@ -249,7 +304,6 @@ public final class MicroDebris {
             if (r <= 0) return;
             var m = rotation.rotationXYZ(a, a*.67f, a*.41f);
             int light = getBrightness(delta);
-            float u0 = getMinU(), u1 = getMaxU(), v0 = getMinV(), v1 = getMaxV();
             for (int side = 0; side < 6; ++side) {
                 float nx = side < 2 ? m.m10() : side < 4 ? m.m20() : m.m00();
                 float ny = side < 2 ? m.m11() : side < 4 ? m.m21() : m.m01();
@@ -265,7 +319,7 @@ public final class MicroDebris {
                     out.vertex(dx+m.m00()*sx+m.m10()*sy+m.m20()*sz,
                                dy+m.m01()*sx+m.m11()*sy+m.m21()*sz,
                                dz+m.m02()*sx+m.m12()*sy+m.m22()*sz)
-                            .texture(i < 2 ? u0 : u1, i == 0 || i == 3 ? v0 : v1)
+                            .texture(uv[side*8+2*i],uv[side*8+2*i+1])
                             .color(red*shade, green*shade, blue*shade, alpha).light(light);
                 }
             }

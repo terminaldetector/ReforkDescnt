@@ -87,7 +87,9 @@ public final class SurfaceStore {
 		return loaded;
 	}
 
-	private SurfaceSection load(long key) {
+	// An isolated storage read also used by the stream worker. Never publish
+	// into live or evict dirty server sections from a background thread.
+	SurfaceSection load(long key) {
 		byte[] bytes = storage.read(key);
 		return bytes == null ? null : SurfaceSection.fromBytes(bytes);
 	}

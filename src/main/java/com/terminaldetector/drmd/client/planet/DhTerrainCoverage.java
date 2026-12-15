@@ -73,7 +73,7 @@ public final class DhTerrainCoverage {
         if (!excluded()) MAIN.clear(MinecraftClient.getInstance().world);
     }
 
-    public static void applied() {
+    public static void applied(Object params) {
         if (excluded()) return;
         var client = MinecraftClient.getInstance();
         MAIN.apply(client.world);
@@ -84,6 +84,7 @@ public final class DhTerrainCoverage {
         targetWidth = main.textureWidth;
         targetHeight = main.textureHeight;
         copied = DistantHorizonsCompat.currentDepth();
+        DhHorizonProbe.inspect(params,copied);
         if (copied != null && MAIN.entered) verifiedSession = PlanetClientState.INSTANCE.session();
     }
 

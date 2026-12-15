@@ -48,4 +48,33 @@ class PlanetCoastTest {
             assertFalse(PlanetCoast.crossesSea(scale,0,108,0,0,107,0));
         }
     }
+
+    @Test void cachedCellsMatchThePreCacheRawBitsAcrossCubeBoundaries() {
+        // Sol67 fixture. Coast, lattice origins, harbour, equator, oblique
+        // slopes and the southern pole, in the generator's descending Y order.
+        long seed = 0x827b37f051371ac1L, hash = 0;
+        for (var scale : PlanetScale.values()) {
+            int r = scale.earthRadius(), cy = scale.earthCenterY();
+            int[][] origins = {{0,32,-96}, {-16,32,-16}, {3840,32,-720}, {r-8,cy-32,8},
+                    {r*3/5,-r/5+32,-8}, {-r*3/5,-r*9/5+32,7}, {8,cy-r,-16}};
+            for (var origin : origins) {
+                for (int x=origin[0]; x<origin[0]+16; x++)
+                    for (int z=origin[2]; z<origin[2]+16; z++)
+                        for (int y=origin[1]+63; y>=origin[1]; y--) {
+                            double depth = scale.depth(x,y,z);
+                            double h = PlanetCoast.height(scale,x,y,z,depth,seed);
+                            hash = Long.rotateLeft(hash,7) ^ Double.doubleToRawLongBits(h);
+                        }
+            }
+        }
+        assertEquals(0xb64d6d1b0d09a78eL, hash);
+    }
+
+    @Test void changingSeedsInTheSameCellCannotLeakPreviousWorldCorners() {
+        var scale = PlanetScale.REALISM;
+        long a = Double.doubleToRawLongBits(height(scale,38,-100,1234));
+        long b = Double.doubleToRawLongBits(height(scale,38,-100,5678));
+        assertNotEquals(a,b);
+        assertEquals(a,Double.doubleToRawLongBits(height(scale,38,-100,1234)));
+    }
 }

@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.client.render.terrain;
 
 import com.terminaldetector.drmd.client.config.DescentConfig;
+import com.terminaldetector.drmd.client.config.DescentConfig.CutView;
 import com.terminaldetector.drmd.forge.client.model.ForgeModels;
 import net.minecraft.client.render.WorldRenderer;
 import com.terminaldetector.drmd.world.geometry.ForgeTerrainData;
@@ -42,6 +43,8 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
     private static final Direction[] DIRECTIONS = {Direction.DOWN, Direction.UP, Direction.NORTH,
             Direction.SOUTH, Direction.WEST, Direction.EAST};
     private static final int[] QUAD = {0,1,2,3}, TRIANGLE_A = {0,1,2}, TRIANGLE_B = {0,2,3};
+    private static final int[] BACK_QUAD = {0,3,2,1}, BACK_A = {0,2,1}, BACK_B = {0,3,2};
+    private enum Finish { MATERIAL, RELIEF, GLASS, LINING }
     private static final int STRIDE = VertexFormats.POSITION_COLOR_TEXTURE_LIGHT_NORMAL.getVertexSizeByte() / 4;
     private record Batch(ChunkRenderTypeSet layers, Map<RenderLayer, List<BakedQuad>> quads) {}
     private static final ModelProperty<Batch> GEOMETRY = new ModelProperty<>();
@@ -61,6 +64,7 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
     }
 
     public static void register() {
+        CutInspection.register();
         DirectCellRenderer.register();
         ForgeModels.onBake(event -> {
             TerrainPatches.clear();
@@ -105,8 +109,14 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         }
 
         if (data.mask() == 0) return BURIED;
-        var patch = TerrainPatches.lookup(HybridTerrain.snapshot(world, pos, data));
+        var snapshot = HybridTerrain.snapshot(world, pos, data);
+        var patch = TerrainPatches.lookup(snapshot);
         if (patch.faces().isEmpty()) return BURIED;
+        if (state.getBlock() instanceof CarvedBlock && data.mask() != MicroGrid.FULL
+                && !HybridOwnership.virtualAssembly(world)) {
+            CutView view = CutInspection.at(pos);
+            if (view != CutView.MATERIAL) return inspect(world, pos, incoming, data, snapshot, patch, view);
+        }
 
         var source = data.source() == state ? originalModel : client.getBlockRenderManager().getModel(data.source());
         if (source instanceof HybridTerrainModel wrapper) source = wrapper.originalModel;
@@ -136,6 +146,43 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
             batches = java.util.Collections.unmodifiableMap(all);
         }
         return incoming.derive().with(GEOMETRY, new Batch(layers, batches)).build();
+    }
+
+    private static ModelData inspect(BlockRenderView world, BlockPos pos, ModelData incoming,
+                                     HybridTerrain.Data data, HybridMesh.Neighbourhood snapshot,
+                                     TerrainPatches.Patch patch, CutView view) {
+        var white = MinecraftClient.getInstance().getBlockRenderManager().getModel(Blocks.WHITE_CONCRETE.getDefaultState());
+        var probe = new BlockPos.Mutable();
+        var lighting = new HybridLighting((x,y,z) -> WorldRenderer.getLightmapCoordinates(world,
+                probe.set(pos.getX()+x, pos.getY()+y, pos.getZ()+z)));
+        // Replace all original layers, including tinted overlays and inner substrates.
+        var solid = RenderLayer.getSolid();
+        if (view == CutView.RELIEF) {
+            var quads = inspectionFaces(patch.faces(), data, white, lighting, Finish.RELIEF);
+            return incoming.derive().with(GEOMETRY, new Batch(ChunkRenderTypeSet.of(solid), Map.of(solid, quads))).build();
+        }
+        var glass = RenderLayer.getTranslucent();
+        var front = inspectionFaces(patch.faces(), data, white, lighting, Finish.GLASS);
+        var lining = inspectionFaces(CutInspection.lining(snapshot), data, white, lighting, Finish.LINING);
+        return incoming.derive().with(GEOMETRY, new Batch(ChunkRenderTypeSet.of(solid, glass),
+                Map.of(solid, lining, glass, front))).build();
+    }
+
+    private static List<BakedQuad> inspectionFaces(List<HybridMesh.Face> faces, HybridTerrain.Data data,
+                                                   BakedModel white, HybridLighting light, Finish finish) {
+        boolean back = finish == Finish.LINING;
+        int colour = ThermalDrillCell.tint(back ? 0x527c9b : finish == Finish.GLASS ? 0x74f0ff : 0xd2dce4, data.heat());
+        int emission = data.heat() > 0 ? 0x00f000f0 : data.source().getLuminance() << 4;
+        var out = new ArrayList<BakedQuad>(faces.size() * (data.rigid() ? 1 : 2));
+        for (var face : faces) {
+            if (data.rigid()) {
+                emit(out, face, back ? BACK_QUAD : QUAD, null, colour, white, null, emission, light, null, null, finish);
+            } else {
+                emit(out, face, back ? BACK_A : TRIANGLE_A, null, colour, white, null, emission, light, null, null, finish);
+                emit(out, face, back ? BACK_B : TRIANGLE_B, null, colour, white, null, emission, light, null, null, finish);
+            }
+        }
+        return List.copyOf(out);
     }
 
     private static boolean buried(BlockRenderView world, BlockPos pos) {
@@ -266,10 +313,10 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
                 var template=templates.get(index);
                 int colour=colours[index];
                 if (split) {
-                    var first = emit(out, face, TRIANGLE_A, template, colour, source, substrate, emission, lighting, facet, null);
-                    emit(out, face, TRIANGLE_B, template, colour, source, substrate, emission, lighting, facet, first);
+                    var first = emit(out, face, TRIANGLE_A, template, colour, source, substrate, emission, lighting, facet, null, Finish.MATERIAL);
+                    emit(out, face, TRIANGLE_B, template, colour, source, substrate, emission, lighting, facet, first, Finish.MATERIAL);
                 } else {
-                    emit(out, face, QUAD, template, colour, source, substrate, emission, lighting, facet, null);
+                    emit(out, face, QUAD, template, colour, source, substrate, emission, lighting, facet, null, Finish.MATERIAL);
                 }
             }
         }
@@ -278,7 +325,7 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
 
     private static int[] emit(List<BakedQuad> out, HybridMesh.Face face, int[] order, BakedQuad template,
                               int colour, BakedModel source, net.minecraft.client.texture.Sprite substrate, int emission, HybridLighting lighting,
-                              HybridLighting.Facet facet, int[] firstTriangle) {
+                              HybridLighting.Facet facet, int[] firstTriangle, Finish finish) {
         double nx = 0, ny = 0, nz = 0, length = 0;
         if (facet == null) {
             var a = face.vertices().get(order[0]).position();
@@ -314,7 +361,7 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
                 rgb = lighting==null ? colour : HybridLighting.shade(colour,ax,ay,az);
                 packed[offset+7] = HybridLighting.packNormal(ax,ay,az);
             }
-            packed[offset+3] = Integer.reverseBytes((rgb << 8) | 255);
+            packed[offset+3] = Integer.reverseBytes((rgb << 8) | (finish == Finish.GLASS ? 120 : 255));
             if (firstTriangle != null && i < 2) {
                 // Triangle 0,2,3 reuses the position, atlas coordinates and lightmap
                 // of 0,1,2. Keep its own normal and directional shade across a bend.
@@ -323,12 +370,17 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
             }
             var p = vertex.position();
             var t = vertex.texturePosition();
-            packed[offset] = Float.floatToRawIntBits((float)p.x());
-            packed[offset+1] = Float.floatToRawIntBits((float)p.y());
-            packed[offset+2] = Float.floatToRawIntBits((float)p.z());
+            // Inset only the lining's contact edges to avoid fighting adjacent block faces.
+            boolean back = finish == Finish.LINING;
+            packed[offset] = Float.floatToRawIntBits((float)(p.x() + (back ? inset(t.x()) : 0)));
+            packed[offset+1] = Float.floatToRawIntBits((float)(p.y() + (back ? inset(t.y()) : 0)));
+            packed[offset+2] = Float.floatToRawIntBits((float)(p.z() + (back ? inset(t.z()) : 0)));
             double u = uv.u(t), v = uv.v(t);
             double texU = 0, texV = 0;
-            if (original != null) {
+            if (finish != Finish.MATERIAL) {
+                texU = sprite.getFrameU(.5f);
+                texV = sprite.getFrameV(.5f);
+            } else if (original != null) {
                 // Retain the source model's rotations and atlas bounds.
                 for (int j = 0; j < 4; j++) {
                     double ju = Float.intBitsToFloat(original[j*stride + uv.uAxis]);
@@ -343,8 +395,12 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
                     texV = sprite.getFrameV(outer.getFrameFromV((float)texV));
                 }
             } else {
-                texU = sprite.getFrameU((float)u);
-                texV = sprite.getFrameV((float)(face.direction() < 2 ? v : 1-v));
+                // No model template. Match the rigid shader's cube projection and atlas inset.
+                int side = face.direction();
+                float edge = sprite.getAnimationFrameDelta() * .5f;
+                float span = 1 - 2 * edge;
+                texU = sprite.getFrameU(edge + (float)(side == 2 || side == 5 ? 1-u : u) * span);
+                texV = sprite.getFrameV(edge + (float)(side == 1 ? v : 1-v) * span);
             }
             packed[offset+4] = Float.floatToRawIntBits((float)texU);
             packed[offset+5] = Float.floatToRawIntBits((float)texV);
@@ -354,7 +410,13 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
         }
         // BakedQuad stores a triangle with its final vertex repeated.
         if (count==3) System.arraycopy(packed,2*STRIDE,packed,3*STRIDE,STRIDE);
-        out.add(new BakedQuad(packed, -1, DIRECTIONS[face.direction()], sprite, emission==0 && lighting==null, emission==0 && lighting==null));
+        Direction side = DIRECTIONS[face.direction()];
+        if (finish == Finish.LINING) side = side.getOpposite();
+        out.add(new BakedQuad(packed, -1, side, sprite, emission==0 && lighting==null, emission==0 && lighting==null));
         return packed;
+    }
+
+    private static double inset(double lattice) {
+        return lattice == 0 ? .001 : lattice == 1 ? -.001 : 0;
     }
 }

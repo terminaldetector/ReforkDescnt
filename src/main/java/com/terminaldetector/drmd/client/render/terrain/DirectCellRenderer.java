@@ -54,20 +54,23 @@ final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity>
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(DirectCellRenderer::reset));
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> reset());
-        enabled = DescentConfig.voxelDirect;
+        enabled = DescentConfig.voxelDirect && CutInspection.directAllowed();
     }
 
     /** Ownership changes only on the client thread at a settings boundary.
      * Reload discards the old compiled sections (including their BER lists).
      * Range and atlas budgets never invalidate the chunk mesh. */
     static void applyPreference(MinecraftClient client) {
-        if (!registered || enabled == DescentConfig.voxelDirect) return;
-        enabled = DescentConfig.voxelDirect;
-        reset();
+        boolean changed = CutInspection.applyMode(client);
+        boolean active = registered && DescentConfig.voxelDirect && CutInspection.directAllowed();
+        if (!changed && enabled == active) return;
+        enabled = active;
+        if (registered) reset();
         if (client != null && client.world != null) client.worldRenderer.reload();
     }
 
     static net.minecraft.text.Text status() {
+        if (!CutInspection.directAllowed()) return net.minecraft.text.Text.translatable("options.drmd.voxel_direct.cuts");
         if (!registered) return net.minecraft.text.Text.translatable("options.drmd.voxel_direct.external");
         if (!enabled) return net.minecraft.text.Text.translatable("options.drmd.voxel_direct.mesh");
         return net.minecraft.text.Text.translatable("options.drmd.voxel_direct.stats",

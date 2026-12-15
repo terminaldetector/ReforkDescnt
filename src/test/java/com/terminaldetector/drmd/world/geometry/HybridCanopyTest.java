@@ -38,7 +38,9 @@ class HybridCanopyTest {
         assertEquals(0L,HybridCellRaster.ownerAt(crown,-1,.82,.82,.82));
         var soil = mesh(new Block(-1,true,false,false,List.of(),LogAxis.NONE,
                 HybridMaterialPolicy.Relief.SOFT),1,Block.AIR);
-        assertEquals(0L,HybridCellRaster.ownerAt(soil,-1,.5,.82,.5));
+        assertEquals(crown.collisionCells(),soil.collisionCells());
+        assertNotEquals(0L,HybridCellRaster.ownerAt(soil,-1,.5,.82,.5));
+        assertEquals(0L,HybridCellRaster.ownerAt(soil,-1,.82,.82,.82));
     }
 
     @Test void canopyBulgeFadesExactlyAtOtherOwnersIncludingBarkAndCarvedLeaves() {

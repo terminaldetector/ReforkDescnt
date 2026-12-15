@@ -13,7 +13,12 @@ import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderContext;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import com.terminaldetector.drmd.world.level.CoastStation;
 import com.terminaldetector.drmd.world.level.PlanetScale;
+import com.terminaldetector.drmd.entity.ModWorldBlocks;
+import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.util.math.BlockPos;
+import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.gl.ShaderProgram;
 import net.minecraft.client.gl.VertexBuffer;
 import net.minecraft.client.render.Tessellator;
@@ -26,7 +31,17 @@ import org.lwjgl.opengl.GL11;
 /** A single station LOD positioned by the current server. The native terrain depth stays authoritative. */
 final class CubismStationView {
     private static ShaderProgram program;
-    private static VertexBuffer mesh;
+    private static VertexBuffer mesh, blocks;
+    private static CompletableFuture<CubismStationVoxels> pending;
+    private static CubismStationCoverage coverage;
+    private static java.lang.ref.WeakReference<ClientWorld> lastWorld;
+    private static BlockPos lastAnchor;
+    private static long sampledAt;
+    private static int lastX,lastY,lastZ,lastRadius;
+    // Alpha 1 selects unlit lamps. All other materials take directional light.
+    private static final int[] PALETTE = {0,0xff888d91,0xffe9e4dc,0xff244544,0xff363742,
+            0xffbec4c9,0xffdf6c25,0xffa96544,0xffe2b43f,0xff398291,0x019dfbf5,
+            0x01ffb552,0xffc7c9c9,0xff979a95,0xff2b2c35};
     private static boolean failed;
     private CubismStationView() {}
 
@@ -36,16 +51,22 @@ final class CubismStationView {
                     program = shader;
                     failed = false;
                 }));
-        // DH and the measured horizon draw colour without writing the world depth buffer.
-        // Submit after those passes, before regional clouds, to keep the dishes over the coast.
-        WorldRenderEvents.AFTER_ENTITIES.register(CubismStationView::draw);
+        // DH's double-pass fade reads vanilla depth at the end of tripwire.
+        // Earlier station depth would be mistaken for far vanilla terrain and
+        // replaced by fog. Keep self-occlusion, then let lights and cockpit draw.
+        WorldRenderEvents.AFTER_TRANSLUCENT.registerFirst(CubismStationView::draw);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> release());
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(CubismStationView::release));
     }
 
     private static void release() {
         if (mesh != null) mesh.close();
-        mesh = null;
+        if (blocks != null) blocks.close();
+        mesh = blocks = null;
+        // No world reference escapes to the background build.
+        lastWorld = null;
+        lastAnchor = null;
+        coverage = null;
         failed = false;
     }
 
@@ -66,13 +87,30 @@ final class CubismStationView {
         if (basis.m02()*local.x + basis.m12()*local.y + basis.m22()*local.z < -190) return;
         var scale = PlanetScale.of(world);
         var moon = LunarCelestialRenderer.scaledMoon(world);
-        float transition = Math.clamp(client.options.getClampedViewDistance() * 12f, 24f, 96f);
+        int radius = Math.max(2,client.options.getClampedViewDistance());
+        // Build before the first native section could enter view. The far mesh remains
+        // opaque until the detailed mesh is ready, including first spawn at the pier.
+        double distance = local.length();
+        int cutoff = Math.max(448,radius*16+208);
         try (var state = new LunarCelestialRenderer.DrawState()) {
-            if (mesh == null) upload();
+            if (distance < cutoff+512 && blocks == null) prepare();
+            boolean detailed = blocks != null && distance < cutoff;
+            if (!detailed && mesh == null) upload();
+            if (detailed || distance < cutoff) {
+                updateCoverage(client, world, anchor, eye, radius);
+                program.getUniform("SectionBase").set((float)(coverage.x0*16-origin.x),
+                        (float)(coverage.y0*16-origin.y),(float)(coverage.z0*16-origin.z),detailed?1f:-1f);
+                program.getUniform("SectionRows").set(coverage.rows);
+            } else program.getUniform("SectionBase").set(0f,0f,0f,0f);
+            float transition=radius*15f;
+            float fog=RenderSystem.getShaderFogStart();
+            if (fog>8 && Float.isFinite(fog)) transition=Math.min(transition,fog);
             RenderSystem.enableDepthTest();
             RenderSystem.depthFunc(GL11.GL_LEQUAL);
-            RenderSystem.depthMask(false);
-            RenderSystem.disableCull();
+            // Real block depth rejects the proxy. Let the dish itself reject its
+            // own rear spars and the pier behind it, then restore the caller's mask.
+            RenderSystem.depthMask(true);
+            if(detailed)RenderSystem.enableCull();else RenderSystem.disableCull();
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
             RenderSystem.setShaderColor(1,1,1,Ps1SkyBackground.skyExposure());
@@ -88,13 +126,64 @@ final class CubismStationView {
                 program.getUniform("Moon").set((float)centre.x,(float)centre.y,(float)centre.z,
                         (float)((moon.maxX-moon.minX) * .5));
             }
-            mesh.bind();
-            mesh.draw(ctx.positionMatrix(), ctx.projectionMatrix(), program);
+            VertexBuffer display=detailed ? blocks : mesh;
+            display.bind();
+            display.draw(ctx.positionMatrix(), ctx.projectionMatrix(), program);
         } catch (RuntimeException | LinkageError error) {
             release();
             failed = true;
             DiagProblems.record("sky", "Coast station unavailable: " + error);
         }
+    }
+
+    private static void updateCoverage(MinecraftClient client,ClientWorld world,BlockPos anchor,Vec3d eye,int radius){
+        int ex=(int)Math.floor(eye.x/16),ey=(int)Math.floor(eye.y/16),ez=(int)Math.floor(eye.z/16);
+        long now=System.nanoTime();
+        if (lastWorld==null || world!=lastWorld.get() || !anchor.equals(lastAnchor)) {
+            lastWorld=new java.lang.ref.WeakReference<>(world);
+            lastAnchor=anchor.toImmutable();
+            coverage=new CubismStationCoverage(anchor.getX(),anchor.getY(),anchor.getZ());
+        } else if(ex==lastX && ey==lastY && ez==lastZ && radius==lastRadius && now-sampledAt<50_000_000L)return;
+        int dx=CoastStation.CENTER.getX()-anchor.getX(),dy=CoastStation.CENTER.getY()-anchor.getY();
+        int dz=CoastStation.CENTER.getZ()-anchor.getZ();
+        var probe=new BlockPos.Mutable();
+        coverage.sample(ex,ey,ez,radius,(x,y,z) -> CoastStation.intersects(x*16+dx,y*16+dy,z*16+dz)
+                && LunarCelestialRenderer.sectionReady(client,world,x,y,z,probe));
+        sampledAt=now;
+        lastX=ex;lastY=ey;lastZ=ez;lastRadius=radius;
+    }
+
+    private static void prepare() {
+        if(pending==null)pending=CompletableFuture.supplyAsync(() -> CubismStationVoxels.build(CubismStationView::material));
+        if(!pending.isDone())return;
+        var task=pending;
+        pending=null;
+        var surface=task.join();
+        var b=Tessellator.getInstance().begin(VertexFormat.DrawMode.QUADS,VertexFormats.POSITION_COLOR);
+        surface.emit((x,y,z,c) -> b.vertex(x,y,z).color(c),PALETTE);
+        blocks=new VertexBuffer(VertexBuffer.Usage.STATIC);
+        blocks.bind();
+        blocks.upload(b.end());
+    }
+
+    private static byte material(int x,int y,int z) {
+        var state=CoastStation.local(x,y,z);
+        if(state==null)return 0;
+        var b=state.getBlock();
+        if(b==Blocks.SMOOTH_QUARTZ || b==ModWorldBlocks.LOCATOR_PANEL)return 2;
+        if(b==Blocks.DARK_PRISMARINE)return 3;
+        if(b==Blocks.DEEPSLATE_BRICKS || b==Blocks.DEEPSLATE_TILES)return 4;
+        if(b==Blocks.IRON_BLOCK)return 5;
+        if(b==Blocks.ORANGE_CONCRETE)return 6;
+        if(b==Blocks.WAXED_CUT_COPPER)return 7;
+        if(b==Blocks.YELLOW_CONCRETE)return 8;
+        if(b==Blocks.CYAN_STAINED_GLASS)return 9;
+        if(b==Blocks.SEA_LANTERN || b==ModWorldBlocks.LOCATOR_RESONATOR)return 10;
+        if(b==Blocks.SHROOMLIGHT || b==ModWorldBlocks.LOCATOR_CORE)return 11;
+        if(b==Blocks.SMOOTH_STONE)return 12;
+        if(b==Blocks.LIGHT_GRAY_CONCRETE)return 13;
+        if(b==Blocks.POLISHED_BLACKSTONE_BRICKS)return 14;
+        return 1;
     }
 
     private static void upload() {

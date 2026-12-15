@@ -35,6 +35,16 @@ public final class DescentConfig {
     public static volatile int microDebrisRange = DEBRIS_RANGE.initial();
     /** Ownership changes on applying the preference in the settings screen. */
     public static volatile boolean voxelDirect = false;
+    public enum CutView {
+        MATERIAL, RELIEF, GHOST;
+
+        static CutView read(Properties props) {
+            String value = props.getProperty("cutView", "").trim();
+            for (CutView view : values()) if (view.name().equalsIgnoreCase(value)) return view;
+            return MATERIAL;
+        }
+    }
+    public static volatile CutView cutView = CutView.MATERIAL;
     public static volatile int voxelDirectRange = VOXEL_RANGE.initial();
     public static volatile int voxelPageBudget = VOXEL_UPLOADS.initial();
     public static volatile int voxelCachePages = VOXEL_CACHE.initial();
@@ -250,6 +260,7 @@ public final class DescentConfig {
 		props.setProperty("hybridRender",Boolean.toString(hybridRender));
         props.setProperty("dynamicLights",Boolean.toString(dynamicLights));
 		props.setProperty("voxelDirect", Boolean.toString(voxelDirect));
+		props.setProperty("cutView", cutView.name());
 		VOXEL_RANGE.write(props, voxelDirectRange);
 		VOXEL_UPLOADS.write(props, voxelPageBudget);
 		VOXEL_CACHE.write(props, voxelCachePages);
@@ -322,6 +333,7 @@ public final class DescentConfig {
 
 	private static void readVoxelOptions(Properties props) {
 		voxelDirect = bool(props, "voxelDirect", false);
+		cutView = CutView.read(props);
 		voxelDirectRange = VOXEL_RANGE.read(props);
 		voxelPageBudget = VOXEL_UPLOADS.read(props);
 		voxelCachePages = VOXEL_CACHE.read(props);

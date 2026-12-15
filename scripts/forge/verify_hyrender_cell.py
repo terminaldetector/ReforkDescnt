@@ -246,6 +246,38 @@ def verify():
     print(f"HyRender cell: {total} depth comparisons passed (tolerance 1e-5, unit and tight proxies)")
 
 
+def verify_material(program):
+    # A synthetic 64x16 atlas. The outer tile has four red bands, the cut
+    # substrate is green and the neighbouring tiles are bright blue poison.
+    gl.glActiveTexture(0x84C0)
+    atlas = bytes(v for _ in range(16) for x in range(64)
+                  for v in ((55+60*((x-16)//4),0,0,255) if 16<=x<32
+                            else (0,255,0,255) if 32<=x<48 else (0,0,255,255)))
+    gl.glTexImage2D(TEXTURE, 0, 0x8058, 64, 16, 0, 0x1908, 0x1401, atlas)
+    for parameter in (0x2801,0x2800):
+        gl.glTexParameteri(TEXTURE, parameter, 0x2601)
+    gl.glActiveTexture(0x84C1)
+    gl.glVertexAttrib4f(gl.glGetAttribLocation(program,b"Color"), *map(FLOAT,(5/255,9/255,15/255,15/255)))
+    gl.glVertexAttrib2f(gl.glGetAttribLocation(program,b"UV0"), FLOAT(.25),FLOAT(0))
+    gl.glVertexAttribI2i(gl.glGetAttribLocation(program,b"UV1"),32,0)
+    count=0
+    for tight in (True,False):
+        for i in range(4):
+            for k in (2,3):
+                for frac in (.002,.5,.998):
+                    u=(i+frac)*.25
+                    render((u,.375,1.5),1 << (16 + k*4 + i),tight=tight)
+                    pixel=(c.c_ubyte*4)()
+                    gl.glReadPixels(32,32,1,1,0x1908,0x1401,pixel)
+                    r,g,b,_=pixel
+                    require(b<3 and (g>=190 and r<3 if k==2 else r>30 and g<3),
+                            f"material bleed {tight=} {i=} {k=} {frac=} {tuple(pixel)}")
+                    if k==3 and frac==.5:
+                        require(abs(r-.8*(55+60*i))<3, f"lost texture phase {i=} {r=}")
+                    count += 1
+    print(f"HyRender cell: {count} quarter material and atlas-edge samples passed")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("client_jar", type=Path)
@@ -255,6 +287,8 @@ if __name__ == "__main__":
     os.environ.setdefault("MESA_GLSL_VERSION_OVERRIDE", "150")
     egl, gl = c.CDLL("libEGL.so.1"), c.CDLL("libGL.so.1")
     context()
-    setup(link(args.client_jar))
+    program = link(args.client_jar)
+    setup(program)
     verify()
     verify_boundaries()
+    verify_material(program)
