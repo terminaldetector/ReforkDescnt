@@ -133,6 +133,7 @@ public class DescentClient {
 		com.terminaldetector.drmd.client.portal.MirrorReflectionRenderer.register();
 		com.terminaldetector.drmd.client.portal.PortalShotRenderer.register();
 		com.terminaldetector.drmd.client.portal.PortalSeeThroughRenderer.register();
+        com.terminaldetector.drmd.client.render.GravityMobPose.register();
         com.terminaldetector.drmd.client.flight.GuidedMissileClient.register();
 		registerRenderLayers();
 		ClientPlayNetworking.registerGlobalReceiver(ModNetworking.WeaponLoadPayload.ID, (payload, context) ->

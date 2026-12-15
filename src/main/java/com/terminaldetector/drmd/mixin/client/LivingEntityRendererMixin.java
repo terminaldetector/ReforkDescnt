@@ -1,9 +1,14 @@
 package com.terminaldetector.drmd.mixin.client;
 
 import com.terminaldetector.drmd.client.DescentClientState;
+import com.terminaldetector.drmd.client.render.GravityMobPose;
+import net.minecraft.client.render.entity.model.BipedEntityModel;
 import com.terminaldetector.drmd.client.flight.ShipAttitudeClient;
 import com.terminaldetector.drmd.client.gravity.FootGravityCamera;
 import com.terminaldetector.drmd.client.render.ModelOrientation;
+import com.terminaldetector.drmd.client.render.CyberGolemRenderer;
+import net.minecraft.client.render.entity.model.IronGolemEntityModel;
+import net.minecraft.entity.passive.IronGolemEntity;
 import com.terminaldetector.drmd.world.gravity.ActorFrames;
 import com.terminaldetector.drmd.world.gravity.ActorFrameMath;
 import com.terminaldetector.drmd.world.gravity.ActorPhysicsProfile;
@@ -24,6 +29,25 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /** Use the physical hull or wearable Sol in world views and orient remaining living models normally. */
 @Mixin(LivingEntityRenderer.class)
 public class LivingEntityRendererMixin {
+
+    @Inject(method = "render(Lnet/minecraft/entity/LivingEntity;FFLnet/minecraft/client/util/math/MatrixStack;Lnet/minecraft/client/render/VertexConsumerProvider;I)V",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/entity/model/EntityModel;setAngles(Lnet/minecraft/entity/Entity;FFFFF)V", shift = At.Shift.AFTER))
+    private void drmd$poseBiped(LivingEntity entity, float yaw, float delta, MatrixStack matrices,
+                                VertexConsumerProvider buffers, int light, CallbackInfo ci) {
+        var pose = GravityMobPose.of(entity);
+        if (pose != null && ((LivingEntityRenderer<?,?>)(Object)this).getModel() instanceof BipedEntityModel<?> biped)
+            pose.biped(biped, entity.age + delta, delta, false);
+    }
+
+    @Inject(method = "render(Lnet/minecraft/entity/LivingEntity;FFLnet/minecraft/client/util/math/MatrixStack;Lnet/minecraft/client/render/VertexConsumerProvider;I)V",
+            at = @At("RETURN"))
+    private void drmd$restoreBiped(LivingEntity entity, float yaw, float delta, MatrixStack matrices,
+                                    VertexConsumerProvider buffers, int light, CallbackInfo ci) {
+        var pose = GravityMobPose.of(entity);
+        if (pose != null && ((LivingEntityRenderer<?,?>)(Object)this).getModel() instanceof BipedEntityModel<?> biped)
+            pose.biped(biped, entity.age + delta, delta, true);
+    }
+
 	@Inject(method = "setupTransforms(Lnet/minecraft/entity/LivingEntity;Lnet/minecraft/client/util/math/MatrixStack;FFFF)V",
 			at = @At("RETURN"))
 	private void drmd$alignLocalUp(LivingEntity entity, MatrixStack matrices,
@@ -40,8 +64,10 @@ public class LivingEntityRendererMixin {
 		if(ActorFrames.active(entity)) {
 			Vec3d up=ActorFrames.up(entity);
 			ModelOrientation.applyBasis(matrices,bodyYaw,ActorFrameMath.toWorld(Vec3d.fromPolar(0,bodyYaw),up),up);
+            GravityMobPose.body(entity, matrices, tickDelta, scale);
 			return;
 		}
+        GravityMobPose.body(entity, matrices, tickDelta, scale);
         if(entity instanceof net.minecraft.entity.player.PlayerEntity player&&com.terminaldetector.drmd.world.contraption.boarding.BoardingPose.active(player)) {
             var local=com.terminaldetector.drmd.world.contraption.boarding.PassengerFrame.up(com.terminaldetector.drmd.world.contraption.boarding.BoardingPose.renderFrame(player,tickDelta));
             Vec3d up=new Vec3d(local.x(),local.y(),local.z()),look=com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem.mc(com.terminaldetector.drmd.world.contraption.boarding.BoardingPose.renderLook(player,tickDelta));
@@ -85,7 +111,10 @@ public class LivingEntityRendererMixin {
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/util/math/MatrixStack;pop()V", ordinal = 0))
 	private void drmd$primePods(LivingEntity entity, float yaw, float delta, MatrixStack matrices,
 								VertexConsumerProvider buffers, int light, CallbackInfo ci) {
-		if (entity instanceof net.minecraft.entity.boss.WitherEntity wither)
+		if (entity instanceof IronGolemEntity golem
+                && ((LivingEntityRenderer<?,?>)(Object)this).getModel() instanceof IronGolemEntityModel<?> rig)
+            CyberGolemRenderer.draw(golem,rig,delta,matrices,buffers,light);
+        if (entity instanceof net.minecraft.entity.boss.WitherEntity wither)
 			com.terminaldetector.drmd.client.render.PrimeArmour.wither(wither, matrices.peek(), buffers, light);
 	}
 }

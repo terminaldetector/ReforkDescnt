@@ -249,6 +249,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         if (orbitalConstruction && actor.getWorld() == getWorld()) orbitalImpactActor = actor.getUuid();
     }
     public static boolean supports(BlockState state) {
+        if (state.getBlock() instanceof com.terminaldetector.drmd.world.physics.BlastBarrel) return true;
         var create = CreateAssembly.classify(state);
         if (create != CreateAssembly.Kind.OTHER) return create == CreateAssembly.Kind.MATERIAL;
         if (state.getBlock() instanceof OrganicBlock || state.getBlock() instanceof RigidTerrainBlock
@@ -1468,7 +1469,9 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         var impactActor = orbitalImpactActor == null ? null : world.getServer().getPlayerManager().getPlayer(orbitalImpactActor);
         OrbitalImpact terrainImpact = null;
         boolean expanded = com.terminaldetector.drmd.physics.PhysicsProfileState.expanded(world);
-        if (expanded) {
+        var thrownBy = com.terminaldetector.drmd.physics.GravityImpact.pilot(this);
+        if (thrownBy != null) terrainImpact = new OrbitalImpact(thrownBy);
+        else if (expanded) {
             if (impactActor != null && impactActor.getWorld() == world) terrainImpact = new OrbitalImpact(impactActor);
             else if (orbitalImpactActor == null && naturalOrbitalDebris
                     && world.getGameRules().getBoolean(net.minecraft.world.GameRules.DO_MOB_GRIEFING)) {
@@ -1548,6 +1551,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         }
         positionFromPhysics();
         if (terrainImpact != null && !collisionUnavailable) terrainImpact.apply(world, this);
+        if (isRemoved()) return;
         finishReentryFrame();
         if (isRemoved()) return;
         rubbleRest = BodyLanding.restTicks(this, rubbleRest, rubbleContact && !collisionUnavailable && !materialTransfer);

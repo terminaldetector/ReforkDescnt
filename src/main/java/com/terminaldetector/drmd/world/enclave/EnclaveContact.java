@@ -171,6 +171,8 @@ final class EnclaveContact {
             return;
         }
 
+        if(payment.isEmpty() && tool.isEmpty() && CyberGolemKind.forTech(site.techLevel)!=null)
+            say(player,npc,text("golem"));
         var b=BabelSystem.view(player);
         var e=SubspaceSystem.view(player);
         boolean survey=npc.role()==Role.CARTOGRAPHER || npc.role()==Role.LIBRARIAN || site.techLevel>=2;

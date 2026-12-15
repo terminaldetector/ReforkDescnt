@@ -15,6 +15,7 @@ import net.minecraft.entity.Entity;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.mob.MobEntity;
+import net.minecraft.entity.mob.CreeperEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -176,7 +177,9 @@ public final class GravyPhysics {
 
 	public static void clear() {
 		GRABS.clear();
-		HELD_MOBS.clear();
+        for (var grip : HELD_MOBS.values()) GravityMobMotion.released(grip.mob());
+        GravityMobMotion.clear();
+        HELD_MOBS.clear();
 	}
 
 	private static void clearGrab(UUID player) {
@@ -186,7 +189,8 @@ public final class GravyPhysics {
 
 	private static void releaseMob(UUID player, Held held) {
 		var grip = HELD_MOBS.get(held.targetId());
-		if (grip != null && grip.owner().equals(player)) HELD_MOBS.remove(held.targetId(), grip);
+		if (grip != null && grip.owner().equals(player) && HELD_MOBS.remove(held.targetId(), grip))
+            GravityMobMotion.released(grip.mob());
 	}
 
 	/** Server-only transient control. Never writes NoAI into an entity or its save. */
@@ -232,7 +236,7 @@ public final class GravyPhysics {
 			targets.set(i, new Held(target.getUuid(), mass));
 			var updated = new Grab(grab.mode(), targets);
 			GRABS.put(grip.owner(), updated);
-			if(source!=target)HELD_MOBS.remove(source.getUuid(), grip);
+			if(source!=target && HELD_MOBS.remove(source.getUuid(), grip)) GravityMobMotion.released(source);
 			var player = ((ServerWorld)source.getWorld()).getServer().getPlayerManager().getPlayer(grip.owner());
 			if (player != null) com.terminaldetector.drmd.network.ModNetworking.weaponLoad(player,
 					(float)(updated.totalMass() / grab.mode().maxMass()));
@@ -275,8 +279,10 @@ public final class GravyPhysics {
 		clearGrab(player.getUuid());
 		GRABS.put(player.getUuid(), new Grab(mode, accepted));
 		for (Held held : accepted) {
-			if (player.getServerWorld().getEntity(held.targetId()) instanceof MobEntity mob)
+			if (player.getServerWorld().getEntity(held.targetId()) instanceof MobEntity mob) {
 				HELD_MOBS.put(held.targetId(), new MobGrip(player.getUuid(), mob));
+                GravityMobMotion.grabbed(mob);
+            }
 		}
 		DescentPlayerData.get(player).setGravyGrabbing(true);
         com.terminaldetector.drmd.network.ModNetworking.weaponLoad(player,(float)Math.min(1,totalMass/mode.maxMass()));
@@ -363,8 +369,11 @@ public final class GravyPhysics {
 			if (target instanceof com.terminaldetector.drmd.world.contraption.BlockBodyEntity body)
 				body.attributeOrbitalImpact(player);
 			applyImpulse(target, centreOf(target), impulse, held.mass());
-			if (target instanceof MobEntity mob)
+			if (target instanceof MobEntity mob) {
+                GravityMobMotion.thrown(player,mob);
 				com.terminaldetector.drmd.world.gravity.EntityGravitySystem.releasedByThrow(mob);
+            }
+            if (!(target instanceof CreeperEntity)) GravityImpact.launched(player,target);
 			if (grab.mode() == Mode.SHIFT) {
 				if (target instanceof PhysicsTarget physics) physics.enablePhysicsGravity();
 				TransientGravityFields.attach(world, target, direction, grab.mode().fieldRadius,
@@ -386,7 +395,8 @@ public final class GravyPhysics {
 			else if (mob instanceof CyberMobEntity cyber) cyber.setFlightRoll(bank);
 		} else if (ActorFrames.supported(mob)) {
 			ActorFrames.trySetUp(mob, up);
-			FlightAttitude.steer(mob, aim, 8, .05f);
+            if (mob.getTarget()==null || mob instanceof CreeperEntity)
+                FlightAttitude.steer(mob, aim, 8, .05f);
 		}
 	}
 

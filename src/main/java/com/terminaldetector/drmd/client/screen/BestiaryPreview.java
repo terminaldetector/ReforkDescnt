@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.client.screen;
 
+import com.terminaldetector.drmd.client.render.CyberGolemRenderer;
 import com.terminaldetector.drmd.client.render.DronePanels;
 import com.terminaldetector.drmd.client.render.EndReactorBossRenderer;
 import com.terminaldetector.drmd.client.render.ReactorKeeperRenderer;
@@ -80,6 +81,10 @@ final class BestiaryPreview {
                 root.getChild("left_arm").yaw = .45f;
                 root.render(matrices, mesh, LIGHT, UV, -1);
                 yield Identifier.ofVanilla("textures/entity/enderman/enderman.png");
+            }
+            case GOLEM -> {
+                CyberGolemRenderer.drawPreview(entry.golem(), matrices, mesh, LIGHT);
+                yield CyberGolemRenderer.TEXTURE;
             }
             case KEEPER -> {
                 ReactorKeeperRenderer.drawModel(matrices, mesh, LIGHT);

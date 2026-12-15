@@ -6,6 +6,8 @@ import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.entity.ShipWeaponSlot;
 import com.terminaldetector.drmd.physics.PhysicsTarget;
 import com.terminaldetector.drmd.physics.GravyPhysics;
+import com.terminaldetector.drmd.physics.GravityImpact;
+import com.terminaldetector.drmd.world.contraption.GravityBlockPull;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
 import com.terminaldetector.drmd.weapon.core.DescentLaserFire;
 import com.terminaldetector.drmd.weapon.core.DescentMineFire;
@@ -123,6 +125,12 @@ public class DescentWeaponItem extends Item {
 			data.setGravyEnergy(data.getGravyEnergy()-cost);
 			cdTicks=Math.max(cdTicks,reload);
 		} else if (!fire(world, user, data, stack)) {
+            var mode = gravityMode();
+            if (!module && hand == Hand.MAIN_HAND && mode != null && user instanceof ServerPlayerEntity player
+                    && !user.isSneaking() && GravityBlockPull.begin(player, mode, gravityCaptureCost(mode, 1))) {
+                user.setCurrentHand(hand);
+                return TypedActionResult.consume(stack);
+            }
 			return TypedActionResult.fail(stack);
 		}
 
@@ -137,7 +145,8 @@ public class DescentWeaponItem extends Item {
 
 	@Override
 	public int getMaxUseTime(ItemStack stack, LivingEntity user) {
-		return "mega_laser".equals(def.behavior) ? 72000 : 0;
+		return "mega_laser".equals(def.behavior) || gravityMode() == GravyPhysics.Mode.SWARM
+                || gravityMode() == GravyPhysics.Mode.RAIL ? 72000 : 0;
 	}
 
 	@Override
@@ -147,6 +156,10 @@ public class DescentWeaponItem extends Item {
 
 	@Override
 	public void usageTick(World world, LivingEntity user, ItemStack stack, int remainingUseTicks) {
+        if (gravityMode() != null && user instanceof ServerPlayerEntity actor) {
+            GravityBlockPull.tick(actor, stack);
+            return;
+        }
 		if (!"mega_laser".equals(def.behavior)) return;
 		if (!(user instanceof PlayerEntity player)) return;
 		if (world.isClient) {
@@ -163,6 +176,7 @@ public class DescentWeaponItem extends Item {
 
 	@Override
 	public void onStoppedUsing(ItemStack stack, World world, LivingEntity user, int remainingUseTicks) {
+        if (gravityMode() != null && user instanceof ServerPlayerEntity actor) GravityBlockPull.cancel(actor);
 		if ("mega_laser".equals(def.behavior) && world.isClient) {
 			com.terminaldetector.drmd.client.DescentClientState.megaBeamActive = false;
 		}
@@ -706,6 +720,12 @@ public class DescentWeaponItem extends Item {
 			}
 		}
 
+        if (mode == GravyPhysics.Mode.RAIL && player.isSneaking()) {
+            float cost = gravityCaptureCost(mode, 1);
+            if (!(data.getGravyEnergy() >= cost) || !GravityImpact.sphere(player)) return false;
+            data.setGravyEnergy(data.getGravyEnergy() - cost);
+            return true;
+        }
 		double range = mode == GravyPhysics.Mode.RAIL ? 24 : mode == GravyPhysics.Mode.SWARM ? 18 : 20;
 		List<Entity> candidates = mode == GravyPhysics.Mode.SWARM
 				? findPhysicsTargets(user, range, 16, 18)
@@ -1014,6 +1034,9 @@ public class DescentWeaponItem extends Item {
 			tooltip.add(Text.translatable("tooltip.drmd.gravity_shift.1"));
 			tooltip.add(Text.translatable("tooltip.drmd.gravity_shift.2"));
 		}
+        if (gravityMode() == GravyPhysics.Mode.SWARM || gravityMode() == GravyPhysics.Mode.RAIL)
+            tooltip.add(Text.translatable("tooltip.drmd.gravity_pull"));
+        if (gravityMode() == GravyPhysics.Mode.RAIL) tooltip.add(Text.translatable("tooltip.drmd.gravity_core"));
 		if (gravityMode()!=null) tooltip.add(Text.translatable("tooltip.drmd.gravity_module"));
 	}
 

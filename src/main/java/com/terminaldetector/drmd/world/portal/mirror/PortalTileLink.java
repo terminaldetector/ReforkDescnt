@@ -16,7 +16,7 @@ import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.world.World;
 
-import java.lang.ref.WeakReference;
+import com.terminaldetector.drmd.world.portal.mirror.PortalNetwork.Node;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -30,8 +30,8 @@ import static com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock.*;
 final class PortalTileLink {
     private static final int MAX_TILES = PlacementTransaction.MAX_CELLS / 2;
     private static final Map<ServerPlayerEntity, Selection> SELECTIONS = new WeakHashMap<>();
-    private record Selection(RegistryKey<World> dimension, int tick, BlockPos start, BlockState state,
-                             Map<BlockPos, WeakReference<PortalPanelBlockEntity>> members) {}
+    private record Selection(RegistryKey<World> dimension, BlockPos start, BlockState state,
+                             Map<BlockPos, Node> members) {}
 
     private PortalTileLink() {}
     static void cancel(ServerPlayerEntity player) { SELECTIONS.remove(player); }
@@ -69,22 +69,33 @@ final class PortalTileLink {
         var error = scan(world, player, pos, state, target);
         if (error != null) return error;
         if (first == null && target.size() == 1) return null;
-        int now = world.getServer().getTicks();
         if (first == null) {
-            var snapshot = new HashMap<BlockPos, WeakReference<PortalPanelBlockEntity>>();
-            target.forEach((p, panel) -> snapshot.put(p, new WeakReference<>(panel)));
-            SELECTIONS.put(player, new Selection(world.getRegistryKey(), now, pos, state, snapshot));
+            var snapshot = new HashMap<BlockPos, Node>();
+            target.forEach((p, panel) -> snapshot.put(p, Node.capture(panel, state)));
+            SELECTIONS.put(player, new Selection(world.getRegistryKey(), pos, state, snapshot));
             return message("selected", snapshot.size());
         }
-        if (!first.dimension.equals(world.getRegistryKey()) || now - first.tick > 1200) return message("changed");
+        if (!first.dimension.equals(world.getRegistryKey())) return message("changed");
         if (first.members.containsKey(pos)) return manual("overlap");
 
+        // Remember immutable addresses, never references to a world or loaded chunk.
+        // If the player has travelled, the source can be completely outside simulation.
+        var access = WorldAccess.of(world);
+        if (first.members.keySet().stream().anyMatch(p -> access.readIfLoaded(p).isEmpty())) {
+            var pairs = PortalTileShape.match(first.members.keySet(), first.state.get(FACING),
+                    target.keySet(), state.get(FACING));
+            if (pairs.isEmpty()) return message("mismatch", first.members.size(), target.size());
+            var routes = new HashMap<Node,Node>();
+            pairs.forEach((a,b) -> routes.put(first.members.get(a), Node.capture(target.get(b), state)));
+            return PortalNetwork.get(world).reserveTiles(player, routes)
+                    ? message("activated", pairs.size()) : message("changed");
+        }
         var source = new HashMap<BlockPos, PortalPanelBlockEntity>();
         error = scan(world, player, first.start, first.state, source);
         if (error != null) return error;
         if (!first.members.keySet().equals(source.keySet())) return message("changed");
         for (var cell : source.entrySet())
-            if (cell.getValue() != first.members.get(cell.getKey()).get()) return message("changed");
+            if (!first.members.get(cell.getKey()).matches(first.state,cell.getValue())) return message("changed");
 
         var pairs = PortalTileShape.match(source.keySet(), first.state.get(FACING), target.keySet(), state.get(FACING));
         if (pairs.isEmpty()) return message("mismatch", source.size(), target.size());

@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [" A ", "CPC", " A "],
+  "key": {
+    "C": { "item": "drmd:shape_archon_core" },
+    "P": { "item": "minecraft:ender_pearl" },
+    "A": { "item": "drmd:alloy_plate" }
+  },
+  "result": { "id": "drmd:combat_warp_module" }
+}

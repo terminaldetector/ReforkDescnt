@@ -171,26 +171,33 @@ public final class PortalExitInterest {
      * Never promotes a requested column to "available" until the actual backend does. */
     public static final class BeamWindow {
         private final Lease lease=new Lease();
+        private Vec3d origin,tip;
+        private Map<Long,BodyVolumePlan.Column> wanted=Map.of();
+
         public boolean request(ServerWorld world,Vec3d from,Vec3d to,int budget) {
-            if(!world.getServer().isOnThread() || from.squaredDistanceTo(to)>13*13)return false;
+            if(!world.getServer().isOnThread())return false;
             var a=BlockPos.ofFloored(from);
-            var b=BlockPos.ofFloored(to);
             if(world.isOutOfHeightLimit(a) || !world.getWorldBorder().contains(a))return false;
-            int y0=Math.max(world.getBottomY()>>4,(Math.min(a.getY(),b.getY())>>4)-1);
-            int y1=Math.min((world.getTopY()-1)>>4,(Math.max(a.getY(),b.getY())>>4)+1);
-            if(y0>y1 || y1-y0>3)return false;
-            var wanted=new LinkedHashMap<Long,BodyVolumePlan.Column>();
-            for(int x=(Math.min(a.getX(),b.getX())>>4)-1;x<=(Math.max(a.getX(),b.getX())>>4)+1;x++)
-                for(int z=(Math.min(a.getZ(),b.getZ())>>4)-1;z<=(Math.max(a.getZ(),b.getZ())>>4)+1;z++) {
-                    var column=new BodyVolumePlan.Column(x,z,y0,y1);
-                    wanted.put(column.key(),column);
-                }
-            for(var column:List.copyOf(lease.held.values()))
-                if(!column.equals(wanted.get(column.key())))drop(world,lease,column);
+            if(!from.equals(origin) || !to.equals(tip)) {
+                origin=from;
+                tip=to;
+                wanted=PortalBeamPlan.columns(from,to,world.getBottomY()>>4,(world.getTopY()-1)>>4);
+                if(wanted.isEmpty())return false;
+                for(var column:List.copyOf(lease.held.values()))
+                    if(!wanted.containsKey(column.key()))drop(world,lease,column);
+            }
             for(var column:wanted.values()) {
-                if(lease.held.containsKey(column.key()))continue;
+                var current=lease.held.get(column.key());
+                if(column.equals(current))continue;
                 if(budget--<=0)break;
-                if(!hold(world,lease.owner,column))return false;
+                if(current==null) {
+                    if(!hold(world,lease.owner,column))return false;
+                } else if(CubicAvailability.backend(world)==CubicAvailability.Backend.NATIVE_CUBIC) {
+                    // Shift the native Y range without dropping and reacquiring the XZ ticket.
+                    int priority=Math.max(column.minY(),Math.min(column.maxY(),a.getY()>>4));
+                    var owner=new NativeOwner(lease.owner,column.key());
+                    if(!BodyVolumeLeases.requestNativeInterest(world,owner,column,priority))return false;
+                }
                 lease.held.put(column.key(),column);
             }
             return true;

@@ -29,7 +29,9 @@ public final class PlayerLookup {
         bus.addListener((PlayerEvent.StartTracking event) -> {
             var target = event.getTarget();
             if (event.getEntity() instanceof ServerPlayerEntity player && player.networkHandler != null
-                    && "drmd".equals(Registries.ENTITY_TYPE.getId(target.getType()).getNamespace()))
+                    // Vanilla mobs also receive a pose discontinuity after a portal crossing.
+                    && (target instanceof net.minecraft.entity.mob.MobEntity
+                    || "drmd".equals(Registries.ENTITY_TYPE.getId(target.getType()).getNamespace())))
                 TRACKERS.computeIfAbsent(target, key -> new LinkedHashSet<>()).add(player.networkHandler);
         });
         bus.addListener((PlayerEvent.StopTracking event) -> {

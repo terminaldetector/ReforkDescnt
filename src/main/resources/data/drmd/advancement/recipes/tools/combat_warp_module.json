@@ -1,0 +1,15 @@
+{
+  "parent": "minecraft:recipes/root",
+  "criteria": {
+    "has_core": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": { "items": [{ "items": "drmd:shape_archon_core" }] }
+    },
+    "has_recipe": {
+      "trigger": "minecraft:recipe_unlocked",
+      "conditions": { "recipe": "drmd:combat_warp_module" }
+    }
+  },
+  "requirements": [["has_core", "has_recipe"]],
+  "rewards": { "recipes": ["drmd:combat_warp_module"] }
+}

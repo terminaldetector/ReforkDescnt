@@ -789,6 +789,12 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
         int incomingEpoch=tag.getInt("portalPoseEpoch");
         Quat incomingFrame=tag.contains("portalRenderFrame",NbtElement.COMPOUND_TYPE)
                 ?readQuaternion(tag.getCompound("portalRenderFrame")):Quat.IDENTITY;
+        if (incomingEpoch != portalPoseEpoch) {
+            // The native position packet precedes this frame. Never lerp the centre across worlds.
+            prevX = lastRenderX = getX();
+            prevY = lastRenderY = getY();
+            prevZ = lastRenderZ = getZ();
+        }
         List<RenderPart> preceding=currentRenderParts;
         if(hasRenderPose&&!changed&&incomingEpoch!=portalPoseEpoch)
             preceding=rotateRenderParts(preceding,ImmPtlQuaternions.hamiltonProduct(incomingFrame,portalRenderFrame.inverse()).normalized());

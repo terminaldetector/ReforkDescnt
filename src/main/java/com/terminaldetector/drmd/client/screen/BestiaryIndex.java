@@ -4,6 +4,7 @@ import com.terminaldetector.drmd.ai.AiRole;
 import com.terminaldetector.drmd.entity.FlightEnemyKind;
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.entity.mob.TripodClass;
+import com.terminaldetector.drmd.world.enclave.CyberGolemKind;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.mob.MobEntity;
 
@@ -14,11 +15,12 @@ import java.util.Locale;
 /** Variant names match LunarHostileEncounters. Browsing needs only the registered types and game data. */
 final class BestiaryIndex {
     enum Category { ALL, AIR, DRONES, GROUND, TRIPODS, SPECIAL }
-    enum Model { FLIGHT, DRONE, TRIPOD, SCANNER, MINE, SEEKER, INFANTRY, SPIDER, KEEPER, REACTOR, FORM, BOSS_FORM }
+    enum Model { FLIGHT, DRONE, TRIPOD, SCANNER, MINE, SEEKER, INFANTRY, SPIDER, GOLEM, KEEPER, REACTOR, FORM, BOSS_FORM }
 
-    record Entry(String id, Category category, Model model, AiRole role, FlightEnemyKind flight, TripodClass walker) {
+    record Entry(String id, Category category, Model model, AiRole role, FlightEnemyKind flight,
+                 TripodClass walker, CyberGolemKind golem) {
         Entry(String id, Category category, Model model) {
-            this(id, category, model, null, null, null);
+            this(id, category, model, null, null, null, null);
         }
 
         EntityType<? extends MobEntity> type() {
@@ -31,6 +33,7 @@ final class BestiaryIndex {
                 case SEEKER -> ModEntities.OBLIVION_SEEKER;
                 case INFANTRY -> ModEntities.SHAPES_INFANTRY;
                 case SPIDER -> ModEntities.SPIDER_TURRET;
+                case GOLEM -> EntityType.IRON_GOLEM;
                 case KEEPER -> ModEntities.REACTOR_KEEPER;
                 case REACTOR -> ModEntities.END_REACTOR_BOSS;
                 case FORM, BOSS_FORM -> ModEntities.SUBSPACE_FORM;
@@ -41,18 +44,22 @@ final class BestiaryIndex {
     private static List<Entry> roster() {
         var entries = new ArrayList<Entry>();
         for (var kind : FlightEnemyKind.values())
-            entries.add(new Entry(kind.id, Category.AIR, Model.FLIGHT, kind.defaultRole, kind, null));
+            entries.add(new Entry(kind.id, Category.AIR, Model.FLIGHT, kind.defaultRole, kind, null, null));
         entries.add(new Entry("scanner", Category.AIR, Model.SCANNER));
         entries.add(new Entry("oblivion_seeker", Category.AIR, Model.SEEKER));
         entries.add(new Entry("air_mine", Category.AIR, Model.MINE));
         for (var role : AiRole.values())
-            entries.add(new Entry("drone_" + role.id, Category.DRONES, Model.DRONE, role, null, null));
+            entries.add(new Entry("drone_" + role.id, Category.DRONES, Model.DRONE, role, null, null, null));
         entries.add(new Entry("shapes_laser", Category.GROUND, Model.INFANTRY));
         entries.add(new Entry("shapes_rocket", Category.GROUND, Model.INFANTRY));
         entries.add(new Entry("spider_turret", Category.GROUND, Model.SPIDER));
+        for (var kind : CyberGolemKind.values()) {
+            var category = kind == CyberGolemKind.ARCHON ? Category.SPECIAL : Category.GROUND;
+            entries.add(new Entry("golem_" + kind.id, category, Model.GOLEM, null, null, null, kind));
+        }
         for (var walker : TripodClass.values()) {
             String key = walker == TripodClass.LIGHT ? "tripod" : "tripod_" + walker.id();
-            entries.add(new Entry(key, Category.TRIPODS, Model.TRIPOD, null, null, walker));
+            entries.add(new Entry(key, Category.TRIPODS, Model.TRIPOD, null, null, walker, null));
         }
         entries.add(new Entry("reactor_keeper", Category.SPECIAL, Model.KEEPER));
         entries.add(new Entry("end_reactor_boss", Category.SPECIAL, Model.REACTOR));

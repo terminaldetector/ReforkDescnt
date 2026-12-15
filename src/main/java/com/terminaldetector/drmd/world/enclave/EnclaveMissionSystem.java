@@ -223,7 +223,11 @@ public final class EnclaveMissionSystem {
                     if(!world.getBlockState(herald).isOf(ModWorldBlocks.ENCLAVE_HERALD))return ActionResult.CONSUME;
                     EnclaveContact.talk(world,player,herald,WorkshopContact.site(world,herald),memory);
                 } else {
-                    player.sendMessage(EnclaveDialogue.line(WorkshopContact.site(world,herald),world.getTime()),false);
+                    var contact=WorkshopContact.site(world,herald);
+                    if(player.getMainHandStack().isEmpty() && player.getOffHandStack().isEmpty()
+                            && CyberGolemKind.forTech(contact.techLevel)!=null)
+                        player.sendMessage(Text.translatable("dialogue.drmd.contact.golem"),false);
+                    player.sendMessage(EnclaveDialogue.line(contact,world.getTime()),false);
                 }
                 // Unbound contacts can share local news. Do not present a fictitious quest or an error.
                 if(memory.missions().site(world.getRegistryKey().getValue().toString(),point(herald)).isEmpty())

@@ -11,9 +11,9 @@ import static com.terminaldetector.drmd.world.portal.gun.PortalProjector.Result;
 
 /** Only shots crossing a missing cube need state. One flight per player and colour. */
 public final class PortalFlight {
-    private static final int CAP=4, TIMEOUT=1200;
+    private static final int CAP=4, MAX_IDLE=1200, MAX_LIFETIME=12000;
     private record Key(UUID player,int slot) {}
-    private record Shot(int start,PortalGunRay.Cursor ray,PortalExitInterest.BeamWindow window) {}
+    private record Shot(int start,int lastProgress,PortalGunRay.Cursor ray,PortalExitInterest.BeamWindow window) {}
     private static final Map<ServerWorld,Map<Key,Shot>> ACTIVE=new WeakHashMap<>();
     private PortalFlight() {}
 
@@ -36,7 +36,7 @@ public final class PortalFlight {
         if(!ray.unavailable())return Result.NO_SURFACE;
         pending=ACTIVE.computeIfAbsent(world,w->new LinkedHashMap<>());
         if(pending.size()>=CAP)return Result.UNAVAILABLE;
-        pending.put(key,new Shot(world.getServer().getTicks(),cursor,new PortalExitInterest.BeamWindow()));
+        pending.put(key,new Shot(world.getServer().getTicks(),world.getServer().getTicks(),cursor,new PortalExitInterest.BeamWindow()));
         return Result.IN_FLIGHT;
     }
 
@@ -55,9 +55,12 @@ public final class PortalFlight {
             }
             var cursor=shot.ray();
             Result result=Result.UNAVAILABLE;
-            if(now-shot.start()<TIMEOUT && shot.window().request(world,cursor.waitPoint(),cursor.lookAhead(),3)) {
+            if(now-shot.start()<MAX_LIFETIME && now-shot.lastProgress()<MAX_IDLE
+                    && shot.window().request(world,cursor.waitPoint(),cursor.lookAhead(),4)) {
+                int previous=cursor.travelled();
                 var ray=cursor.advance(player);
                 if(ray.unavailable()) {
+                    if(cursor.travelled()>previous)shots.put(key,new Shot(shot.start(),now,cursor,shot.window()));
                     if((now-shot.start())%40==39)
                         player.sendMessage(Text.translatable("message.drmd.projector.distance",cursor.travelled(),PortalProjector.RANGE),true);
                     continue;

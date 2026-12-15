@@ -318,7 +318,7 @@ final class PortalTransfer {
                 if(a.entity instanceof com.terminaldetector.drmd.entity.RagdollEntity ragdoll){if(!ragdolls.get(ragdoll).apply())throw new IllegalStateException("validated same-thread ragdoll portal state changed during commit");}
                 else applyActor(a);
             }
-            PortalEntitySync.publish(members);
+            PortalEntitySync.publish(members, transform.rotation());
             for(var a:actors)if(a.entity instanceof ServerPlayerEntity)applyActor(a);
             for(var a:actors)if(a.entity instanceof ServerPlayerEntity pilot)FragmentCarry.portalMoved(pilot,transform);
             return true;
@@ -359,6 +359,8 @@ final class PortalTransfer {
             if(a.foot==null&&movedUp.lengthSquared()>.5)((ActorFrameAccess)e).drmd$setActorUp(mc(movedUp));
             if(e instanceof LivingEntity living&&!(e instanceof net.minecraft.entity.player.PlayerEntity)){living.bodyYaw=yaw;living.prevBodyYaw=yaw;living.setHeadYaw((float)Math.toDegrees(Math.atan2(-head.x(),head.z())));living.prevHeadYaw=living.getHeadYaw();}
             e.setVelocity(mc(transform.transformVelocity(a.velocity)));e.velocityModified=true;e.fallDistance=0;
+            if (e instanceof net.minecraft.entity.mob.MobEntity mob)
+                com.terminaldetector.drmd.physics.GravityMobMotion.crossed(mob);
             if(e instanceof com.terminaldetector.drmd.entity.ProjectileEntity effect)effect.synchronizeVisualVelocity();
             if(e instanceof ItemEntity && e instanceof LooseItemBodyAccess drop){
                 // A deck moving with the group is still the drop's support. Other IDs belong to the old location.

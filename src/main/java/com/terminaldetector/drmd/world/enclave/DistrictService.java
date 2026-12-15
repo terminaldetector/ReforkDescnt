@@ -135,6 +135,7 @@ final class DistrictService {
             var memory=FactionMemory.of(world);
             settle(world,access,memory,site,0);
             if(mode==Mode.ONLINE && site.slot!=1)settle(world,access,memory,site,1);
+            CyberGolems.settle(world,site,memory);
         }
     }
 

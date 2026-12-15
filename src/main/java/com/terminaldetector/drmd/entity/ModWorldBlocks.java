@@ -130,6 +130,10 @@ public final class ModWorldBlocks {
 			new MirrorCubeBlock.Axial(AbstractBlock.Settings.copy(Blocks.IRON_BLOCK).strength(3f)
 					.sounds(net.minecraft.sound.BlockSoundGroup.GLASS)));
 
+	public static final Block BLAST_BARREL = registerBlock("blast_barrel",
+            new com.terminaldetector.drmd.world.physics.BlastBarrel(
+                    AbstractBlock.Settings.copy(Blocks.COPPER_BLOCK).strength(1f, 1f).luminance(s -> 5).nonOpaque()));
+
 	public static final Block PORTAL_ROUTER = registerBlock("portal_router",
 			new com.terminaldetector.drmd.world.portal.mirror.PortalRouterBlock(
 					AbstractBlock.Settings.copy(Blocks.LODESTONE).strength(3f).luminance(s -> 7)
@@ -187,6 +191,8 @@ public final class ModWorldBlocks {
 	public static Item MIRROR_LINKER_ROTATED_SCALED;
 	public static Item MIRROR_LINKER_CROSS_DIMENSION;
 	public static Item PORTAL_GUN;
+	public static Item SHAPE_ARCHON_CORE;
+	public static Item COMBAT_WARP_MODULE;
 	public static Item PORTAL_PROJECTOR;
     public static Item SHIP_TURRET_KIT;
     public static Item MECHANISM_WRENCH;
@@ -272,6 +278,10 @@ public final class ModWorldBlocks {
 		PORTAL_GUN = ForgeRegistries.register(Registries.ITEM,
 				Identifier.of(DescentMod.MOD_ID, "portal_gun"),
 				new com.terminaldetector.drmd.world.portal.mirror.PortalGunItem(new Item.Settings().maxCount(1)));
+		SHAPE_ARCHON_CORE = ForgeRegistries.register(Registries.ITEM, Identifier.of(DescentMod.MOD_ID, "shape_archon_core"),
+                new Item(new Item.Settings().rarity(net.minecraft.util.Rarity.RARE)));
+        COMBAT_WARP_MODULE = ForgeRegistries.register(Registries.ITEM, Identifier.of(DescentMod.MOD_ID, "combat_warp_module"),
+                new com.terminaldetector.drmd.world.warp.CombatWarpModuleItem(new Item.Settings().rarity(net.minecraft.util.Rarity.EPIC)));
 		PORTAL_PROJECTOR=ForgeRegistries.register(Registries.ITEM,Identifier.of(DescentMod.MOD_ID,"portal_projector"),
 			new com.terminaldetector.drmd.world.portal.gun.PortalProjectorItem(new Item.Settings()));
 
@@ -312,6 +322,9 @@ public final class ModWorldBlocks {
 			entries.add(MIRROR_PRISM);
 			entries.add(MIRROR_AXIS);
 			entries.add(CHARGED_MIRROR);
+			entries.add(BLAST_BARREL);
+			entries.add(SHAPE_ARCHON_CORE);
+			entries.add(COMBAT_WARP_MODULE);
 			entries.add(PORTAL_ROUTER);
 			entries.add(PORTAL_PANEL);
 			entries.add(PORTAL_TILE);

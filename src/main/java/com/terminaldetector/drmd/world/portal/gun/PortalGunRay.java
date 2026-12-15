@@ -4,6 +4,7 @@ import com.terminaldetector.drmd.client.portal.PortalTransform;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.terminaldetector.drmd.world.portal.PortalCrossing;
+import com.terminaldetector.drmd.world.portal.PortalBeamPlan;
 import com.terminaldetector.drmd.world.portal.mirror.*;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -42,7 +43,7 @@ public final class PortalGunRay {
             this.colour=colour;
         }
         Vec3d waitPoint(){return transit==null?from:Vec3d.ofCenter(transit.exit());}
-        Vec3d lookAhead(){return transit==null?from.add(dir.multiply(Math.min(remaining,12))):waitPoint();}
+        Vec3d lookAhead(){return transit==null?from.add(dir.multiply(Math.min(remaining,PortalBeamPlan.AHEAD))):waitPoint();}
         int travelled(){return (int)(PortalProjector.RANGE-remaining);}
 
         Result advance(ServerPlayerEntity player) {

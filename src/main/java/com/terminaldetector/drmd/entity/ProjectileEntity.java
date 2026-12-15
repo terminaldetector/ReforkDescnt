@@ -571,6 +571,9 @@ public class ProjectileEntity extends Entity {
 		}
 		boolean explosive = worldBlast || (splashRadius > 0 && dmgClass == DamageClass.EXPLOSIVE);
 		BlockState hitState = getWorld().getBlockState(hit.getBlockPos());
+        if (getWorld() instanceof ServerWorld server && hitState.getBlock() instanceof com.terminaldetector.drmd.world.physics.BlastBarrel barrel) {
+            barrel.strike(server, hit.getBlockPos(), getOwnerLiving());
+        }
 		Vec3d normal = !explosive && bounceCount < maxBounces && hitState.getBlock() instanceof ReflectiveBlock rb
 				? rb.getReflectionNormal(hitState, hit.getSide()) : null;
 		if (normal != null) {

@@ -103,6 +103,7 @@ public final class BestiaryScreen extends Screen {
         habitat = wrap(label("habitat." + e.id()));
         rules = label(switch (e.model()) {
             case FORM, BOSS_FORM -> "rules.form";
+            case GOLEM -> "rules.golem";
             case KEEPER, REACTOR -> "rules.special";
             default -> "rules.ambient";
         });
@@ -129,6 +130,7 @@ public final class BestiaryScreen extends Screen {
         }
         var attributes = DefaultAttributeRegistry.get(type);
         double hp = e.model() == BestiaryIndex.Model.BOSS_FORM ? 80 : attributes.getValue(EntityAttributes.GENERIC_MAX_HEALTH);
+        if (e.golem() != null) hp += e.golem().bonusHealth;
         return List.of(label("hp", number(hp)), size, label("follow", number(attributes.getValue(EntityAttributes.GENERIC_FOLLOW_RANGE))));
     }
 

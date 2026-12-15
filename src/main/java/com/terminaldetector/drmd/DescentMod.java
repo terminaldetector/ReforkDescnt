@@ -72,6 +72,8 @@ public class DescentMod {
         com.terminaldetector.drmd.world.portal.PortalTravel.register();
         com.terminaldetector.drmd.world.portal.PortalExitInterest.register();
         com.terminaldetector.drmd.world.portal.gun.PortalFlight.register();
+        com.terminaldetector.drmd.physics.GravityImpact.register();
+        ServerTickEvents.END_WORLD_TICK.register(com.terminaldetector.drmd.physics.GravityMobMotion::tick);
         com.terminaldetector.drmd.world.mega.SkyUfoCombat.register();
         com.terminaldetector.drmd.world.mega.TripodCargo.register();
 		ModEntities.register();
@@ -101,6 +103,8 @@ public class DescentMod {
 		WeaponRegistry.bootstrap();
 		DescentCommands.register();
 		com.terminaldetector.drmd.world.level.CoastStationCommand.register();
+        com.terminaldetector.drmd.world.enclave.CyberGolems.register();
+        com.terminaldetector.drmd.world.physics.BlastBarrel.register();
 		com.terminaldetector.drmd.world.enclave.EnclaveMissionSystem.register();
 		com.terminaldetector.drmd.world.fixture.city.CityAuthoringSystem.register();
 		com.terminaldetector.drmd.world.contraption.BlockBodyCommands.register();

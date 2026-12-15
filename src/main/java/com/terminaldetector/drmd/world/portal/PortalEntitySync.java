@@ -13,9 +13,13 @@ import java.util.*;
  * Never drains tracker dirty entries or changes tracker membership/chunk readiness. */
 final class PortalEntitySync {
     private PortalEntitySync() {}
-    static void publish(List<Entity> group){
+    static void publish(List<Entity> group, com.terminaldetector.drmd.client.portal.PortalTransform.Quat turn){
         var occupants=group.stream().filter(ServerPlayerEntity.class::isInstance).map(ServerPlayerEntity.class::cast).toList();
         for(var e:group){
+            if (e instanceof net.minecraft.entity.mob.MobEntity mob && !(e instanceof com.terminaldetector.drmd.entity.DroneEntity)) {
+                MobPortalPose.publish(mob, turn);
+                continue;
+            }
             boolean sol = e instanceof PyroShipEntity ship && ship.isSolGlider();
             if(!(e instanceof BlockBodyEntity)&&!(e instanceof RagdollEntity)&&!(e instanceof com.terminaldetector.drmd.entity.DroneEntity)&&!sol)continue;
             var tracking=new LinkedHashSet<>(PlayerLookup.tracking(e));var recipients=new LinkedHashSet<>(tracking);recipients.addAll(occupants);

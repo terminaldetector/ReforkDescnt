@@ -61,7 +61,14 @@ public class GravityTorchBlock extends Block {
 
 	@Override
 	protected VoxelShape getOutlineShape(BlockState state, BlockView world, BlockPos pos, ShapeContext context) {
-		return VoxelShapes.cuboid(0.35, 0.0, 0.35, 0.65, 0.7, 0.65);
+		return switch (state.get(FACING)) {
+			case UP -> createCuboidShape(5, 0, 5, 11, 15, 11);
+			case DOWN -> createCuboidShape(5, 1, 5, 11, 16, 11);
+			case NORTH -> createCuboidShape(5, 5, 1, 11, 11, 16);
+			case SOUTH -> createCuboidShape(5, 5, 0, 11, 11, 15);
+			case WEST -> createCuboidShape(1, 5, 5, 16, 11, 11);
+			case EAST -> createCuboidShape(0, 5, 5, 15, 11, 11);
+		};
 	}
 
 	@Override
@@ -90,21 +97,22 @@ public class GravityTorchBlock extends Block {
 	@Override
 	protected void scheduledTick(BlockState state, ServerWorld world, BlockPos pos, Random random) {
 		register(world, pos, state);
-		pulseParticles(world, pos);
+		pulseParticles(world, pos, state);
 		world.scheduleBlockTick(pos, this, 10);
 	}
 
 	@Override
 	protected void randomTick(BlockState state, ServerWorld world, BlockPos pos, Random random) {
 		register(world, pos, state);
-		pulseParticles(world, pos);
+		pulseParticles(world, pos, state);
 		world.scheduleBlockTick(pos, this, 10);
 	}
 
 	/** Visual source cue only; player feedback belongs to the actual transition, never a torch scan. */
-    private static void pulseParticles(ServerWorld world, BlockPos pos) {
-        world.spawnParticles(new DustParticleEffect(new Vector3f(0.2f, 1f, 0.45f), 1.0f),
-            pos.getX() + 0.5, pos.getY() + 0.7, pos.getZ() + 0.5, 3, 0.15, 0.15, 0.15, 0.01);
+    private static void pulseParticles(ServerWorld world, BlockPos pos, BlockState state) {
+        var tip = Vec3d.ofCenter(pos).add(Vec3d.of(state.get(FACING).getVector()).multiply(.25));
+        world.spawnParticles(new DustParticleEffect(new Vector3f(.12f, .58f, 1f), .85f),
+            tip.x, tip.y, tip.z, 3, .10, .10, .10, .01);
     }
 
 	@Override

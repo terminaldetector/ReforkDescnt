@@ -62,6 +62,8 @@ public final class EntityGravitySystem {
 	public static boolean suppressesVanillaGravity(Entity entity) {
 		if(entity.getWorld().isClient || !(entity instanceof LivingEntity living)
 				|| living instanceof PlayerEntity || !living.isAlive() || living.hasVehicle())return false;
+        if (living instanceof net.minecraft.entity.mob.MobEntity held
+                && com.terminaldetector.drmd.physics.GravyPhysics.controls(held)) return true;
 		MobState state=STATE.get(entity.getUuid());
 		if(state!=null && state.owns(entity))return true;
 		// A newly registered or restored walker can already have its checked
@@ -96,7 +98,7 @@ public final class EntityGravitySystem {
 
 	private static void tickEntity(LivingEntity entity) {
 		if (entity instanceof PlayerEntity) return; // FootGravitySystem
-		if (entity instanceof net.minecraft.entity.mob.MobEntity mob && ActorFrames.supported(mob)
+		if (entity instanceof net.minecraft.entity.mob.MobEntity mob
 				&& com.terminaldetector.drmd.physics.GravyPhysics.controls(mob)) {
 			// The grip owns this collision-checked pose until release. Resume field sampling afterwards.
 			THROWN_FRAMES.remove(entity);
@@ -116,7 +118,8 @@ public final class EntityGravitySystem {
 
 		GravityFields.Sample sample = GravityFields.sample(entity.getWorld(), entity.getPos());
 		if (sample == null || sample.strength() < 0.05f) {
-			if(!ActorFrames.tryRelease(entity)) {
+			if(!ActorFrames.tryRelease(entity) && (THROWN_FRAMES.contains(entity)
+                    || !ActorFrames.trySupportPivot(entity, Vec3d.ZERO))) {
 				if (THROWN_FRAMES.contains(entity)) {
 					STATE.remove(entity.getUuid());
 					return;
@@ -142,7 +145,7 @@ public final class EntityGravitySystem {
             // The medium still owns propulsion, so retry the release on the next pass.
             ActorFrames.tryRelease(entity);
         } else {
-			if(!ActorFrames.trySetUp(entity,up))return;
+			if(!ActorFrames.trySetUp(entity,up) && !ActorFrames.trySupportPivot(entity,up))return;
 			up=ActorFrames.up(entity);
 		}
 		if(prev==null)STATE.put(entity.getUuid(),new MobState(entity,up));

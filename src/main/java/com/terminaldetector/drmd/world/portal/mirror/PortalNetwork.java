@@ -141,6 +141,44 @@ final class PortalNetwork extends PersistentState {
         return true;
     }
 
+    /** Atomically publish all cold tile reservations. If a block is replaced while
+     * unloaded its UUID will not match and reconcile will revoke just that pair. */
+    boolean reserveTiles(ServerPlayerEntity player, Map<Node,Node> routes) {
+        var world = player.getServerWorld();
+        if (!world.getServer().isOnThread() || routes.isEmpty()
+                || endpoints.size() / 2 + routes.size() > MAX_PAIRS) return false;
+        var plan = new ArrayList<Pair>(routes.size());
+        var nodes = new LinkedHashSet<Node>();
+        var positions = new HashSet<BlockPos>();
+        for (var entry : routes.entrySet()) {
+            var a = entry.getKey();
+            var b = entry.getValue();
+            if (!a.tile || !b.tile || !a.compatible(b) || endpoints.containsKey(a.pos)
+                    || endpoints.containsKey(b.pos) || !positions.add(a.pos) || !positions.add(b.pos)) return false;
+            nodes.add(a);
+            nodes.add(b);
+            plan.add(new Pair(a,b,null));
+        }
+        if (!permitted(player, nodes)) return false;
+        boolean committed = false;
+        plan.forEach(this::put);
+        try {
+            for (var node : nodes) if (!sync(world,node,false)) return false;
+            if (player.getServerWorld() != world || !permitted(player,nodes)) return false;
+            for (var pair : plan)
+                if (endpoints.get(pair.a.pos) != pair || endpoints.get(pair.b.pos) != pair) return false;
+            markDirty();
+            committed = true;
+        } finally {
+            if (!committed) {
+                plan.forEach(this::remove);
+                for (var node : nodes) restore(world,node);
+            }
+        }
+        for (var node : nodes) publish(world,node.pos);
+        return true;
+    }
+
     private static boolean permitted(ServerPlayerEntity player, Set<Node> nodes) {
         for (var node : nodes)
             if (!StaticPortalActivation.allowed(player, node.bounds(), false)) return false;

@@ -67,7 +67,9 @@ final class OrbitalImpact {
     }
 
     void apply(ServerWorld world, BlockBodyEntity body) {
-        if (contact == null || actor.getWorld() != world || !PhysicsProfileState.expanded(world)) return;
+        if (contact == null || actor.getWorld() != world) return;
+        if (com.terminaldetector.drmd.physics.GravityImpact.terrain(body, contact.block(), contact.point(), contact.closingSpeed())) return;
+        if (!PhysicsProfileState.expanded(world)) return;
         var budget = BUDGETS.computeIfAbsent(world, ignored -> new Budget());
         long tick = world.getTime();
         if (budget.tick != tick) {

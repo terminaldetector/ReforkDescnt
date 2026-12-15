@@ -664,6 +664,7 @@ public final class ModNetworking {
         FlightBodyNetworking.register();
         TerrainImpactSync.register();
         BoardingNetworking.register();
+        com.terminaldetector.drmd.world.portal.MobPortalPose.register();
         com.terminaldetector.drmd.world.portal.gun.PortalShotFx.register();
         PayloadTypeRegistry.playC2S().register(PortalProjectorPayload.ID,PortalProjectorPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(PortalProjectorPayload.ID,(p,c)->c.server().execute(()->

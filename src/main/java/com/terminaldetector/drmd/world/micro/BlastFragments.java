@@ -37,6 +37,8 @@ public final class BlastFragments {
     public static boolean cut(ServerWorld world, BlockPos pos, Entity attacker, Vec3d centre) {
         var state = WorldAccess.of(world).readIfLoaded(pos).orElse(null);
         if (state == null || state.isAir() || !state.getFluidState().isEmpty()) return false;
+        if (state.getBlock() instanceof com.terminaldetector.drmd.world.physics.BlastBarrel barrel)
+            return barrel.strike(world, pos, attacker);
         var cell = state.getBlock() instanceof CarvedBlock && world.getBlockEntity(pos) instanceof CarvedBlockEntity c ? c : null;
         // A functional block owns its contents. Never turn an inventory or a hot carrier into chips.
         if (state.hasBlockEntity() && (cell == null || cell.thermalReadOnly() || cell.thermal() != null)) return false;

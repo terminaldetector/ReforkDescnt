@@ -25,6 +25,7 @@ public final class ActorFrames {
             || entity instanceof com.terminaldetector.drmd.entity.mob.ShapesInfantryEntity
             || entity instanceof net.minecraft.entity.mob.SpiderEntity
             || entity.getClass()==VillagerEntity.class
+            || type==EntityType.WANDERING_TRADER || type==EntityType.IRON_GOLEM || type==EntityType.SNOW_GOLEM
             || type==EntityType.COW || type==EntityType.PIG || type==EntityType.SHEEP
             || type==EntityType.ZOMBIE || type==EntityType.HUSK || type==EntityType.SKELETON
             || type==EntityType.STRAY || type==EntityType.CREEPER;
@@ -95,6 +96,35 @@ public final class ActorFrames {
         Box upright=body(entity,entity.getPos(),ActorFrameMath.WORLD_UP);
         if(!loaded(world,upright) || !world.isSpaceEmpty(entity,upright.contract(1e-6)))return false;
         ((ActorFrameAccess)entity).drmd$setActorUp(Vec3d.ZERO);
+        return true;
+    }
+
+    /**
+     * A walker already on a floor cannot turn sideways about its feet without
+     * lowering a shoulder into the floor. Only the field controller may retry
+     * about the occupied body's centre. Keep explicit pose requests strict.
+     */
+    static boolean trySupportPivot(LivingEntity entity, Vec3d requested) {
+        if (!(entity.getWorld() instanceof ServerWorld world) || !world.getServer().isOnThread()
+                || !supported(entity) || entity.getPose()!=EntityPose.STANDING || entity.hasVehicle()
+                || entity.hasPassengers() || entity.isTouchingWater() || entity.isInLava()) return false;
+        var old = active(entity) ? up(entity) : ActorFrameMath.WORLD_UP;
+        var next = ActorFrameMath.decode((float)requested.x, (float)requested.y, (float)requested.z);
+        boolean release = requested == Vec3d.ZERO;
+        if (release) next = ActorFrameMath.WORLD_UP;
+        if (next == Vec3d.ZERO || old.dotProduct(next) > .99999) return false;
+
+        var current = entity.getBoundingBox();
+        var feet = current.getCenter().subtract(next.multiply(entity.getHeight() * .5));
+        var swept = current.union(body(entity, feet, next));
+        var support = current.offset(old.multiply(-.08)).contract(1e-6);
+        if (!loaded(world, swept.union(support))
+                || !world.getBlockCollisions(entity, support).iterator().hasNext()
+                || !world.isSpaceEmpty(entity, swept.contract(1e-6))
+                || !com.terminaldetector.drmd.world.contraption.BodySpatialIndex.query(world, swept).isEmpty()) return false;
+        entity.setPosition(feet);
+        ((ActorFrameAccess)entity).drmd$setActorUp(release ? Vec3d.ZERO : next);
+        entity.fallDistance = 0;
         return true;
     }
 
