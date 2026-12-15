@@ -191,7 +191,7 @@ public class ScannerEntity extends CyberMobEntity implements PhysicsTarget {
 					fireTimer = 0.4f;
 					return;
 				}
-				WeaponCore.FireConfig cfg = shot(from, dir, 8000f, 16f, DamageClass.ENERGY, 1.4f);
+				WeaponCore.FireConfig cfg = shot(from, dir, 2600f, 16f, DamageClass.ENERGY, 1.6f);
 				cfg.colorR = 90; cfg.colorG = 255; cfg.colorB = 200;
 				cfg.pierceCount = 1;
 				fire(cfg);
@@ -200,11 +200,12 @@ public class ScannerEntity extends CyberMobEntity implements PhysicsTarget {
 				fireTimer = 0.7f;
 			}
 			case ROCKET_A, ROCKET_B, ROCKET_C -> {
-				if (!drawEnergy(ROCKET_COST)) {
+				if (energy < ROCKET_COST || !DroneSquadCoordinator.heavyAttack(
+						this, target, () -> launchRocket(from, dir, target, podOffset(fire)))) {
 					fireTimer = 0.5f;
 					return;
 				}
-				launchRocket(from, dir, target, podOffset(fire));
+				drawEnergy(ROCKET_COST);
 				fire = switch (fire) {
 					case ROCKET_A -> Fire.ROCKET_B;
 					case ROCKET_B -> Fire.ROCKET_C;
@@ -232,7 +233,8 @@ public class ScannerEntity extends CyberMobEntity implements PhysicsTarget {
 		return right.multiply(Math.cos(angle) * 0.55).add(up.multiply(Math.sin(angle) * 0.55));
 	}
 
-	private void launchRocket(Vec3d from, Vec3d dir, LivingEntity target, Vec3d offset) {
+	private boolean launchRocket(Vec3d from, Vec3d dir, LivingEntity target, Vec3d offset) {
+		if (!FlightRouteSpace.clearSight(this, from, from.add(offset), 1)) return false;
 		WeaponCore.FireConfig cfg = shot(from.add(offset), dir, 2000f, 22f, DamageClass.EXPLOSIVE, 5f);
 		cfg.splashDamage = 26f;
 		cfg.splashRadius = 110f;
@@ -242,8 +244,9 @@ public class ScannerEntity extends CyberMobEntity implements PhysicsTarget {
 		cfg.meshKind = ProjectileEntity.MESH_ROCKET;
 		cfg.visualScale = 0.9f;
 		cfg.colorR = 255; cfg.colorG = 120; cfg.colorB = 60;
-		fire(cfg);
+		if (WeaponCore.fireProjectile(cfg) == null) return false;
 		emitSound(SoundEvents.ENTITY_FIREWORK_ROCKET_LAUNCH, 0.7f, 1.3f);
+		return true;
 	}
 
 	private void emitSound(net.minecraft.sound.SoundEvent event, float volume, float pitch) {

@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.world.contraption;
 
+import com.terminaldetector.drmd.world.gravity.MoonGravity;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.d6.*;
@@ -236,7 +237,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         var create = CreateAssembly.classify(state);
         if (create != CreateAssembly.Kind.OTHER) return create == CreateAssembly.Kind.MATERIAL;
         if (state.getBlock() instanceof OrganicBlock || state.getBlock() instanceof RigidTerrainBlock) return true;
-        return state.isOf(Blocks.LEVER) || BodyLocalHatches.supports(state) || BodyLocalDoors.supports(state) || state.getBlock() instanceof com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingBlock || SUPPORTED.contains(state.getBlock()) || BlastStructuralCollapse.buildingMaterial(state) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.UNSTABLE_REACTOR) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_CONTROL_CORE) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_THRUSTER) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_LASER) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_ROCKET) || state.isIn(BlockTags.LOGS) || state.isIn(BlockTags.LEAVES) || state.isIn(BlockTags.PLANKS);
+        return state.isOf(Blocks.LEVER) || BodyLocalHatches.supports(state) || BodyLocalDoors.supports(state) || state.getBlock() instanceof com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingBlock || SUPPORTED.contains(state.getBlock()) || BlastStructuralCollapse.buildingMaterial(state) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.UNSTABLE_REACTOR) || state.isOf(ModWorldBlocks.SHIP_CAMERA) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_CONTROL_CORE) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_THRUSTER) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_LASER) || state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.SHIP_ROCKET) || state.isIn(BlockTags.LOGS) || state.isIn(BlockTags.LEAVES) || state.isIn(BlockTags.PLANKS);
     }
 
     public BlockBodyEntity(EntityType<? extends BlockBodyEntity> type, World world) {
@@ -716,7 +717,7 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     }
     /** Owner modules observe committed material edits, after the rollback boundary. */
     protected void onLocalMaterialChanged(List<BlockBodyEntity> fragments) {}
-    public boolean canUseLocalBlock(BlockPos local){return BodyControlCore.isCore(getLocalBlock(local))||getLocalBlock(local).isOf(Blocks.LEVER)||BodyLocalHatches.supports(getLocalBlock(local))||BodyLocalGates.supports(getLocalBlock(local))||BodyLocalDoors.supports(getLocalBlock(local))||com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingSystem.usable(getLocalBlock(local));}
+    public boolean canUseLocalBlock(BlockPos local){return getLocalBlock(local).isOf(ModWorldBlocks.SHIP_CAMERA)||BodyControlCore.isCore(getLocalBlock(local))||getLocalBlock(local).isOf(Blocks.LEVER)||BodyLocalHatches.supports(getLocalBlock(local))||BodyLocalGates.supports(getLocalBlock(local))||BodyLocalDoors.supports(getLocalBlock(local))||com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingSystem.usable(getLocalBlock(local));}
     /** Client routing hint only. Ordinary gun placement/empty-hand behavior is
      * unchanged; the server repeats the real wrench/ownership/material checks. */
     public boolean canUseLocalBlock(BlockPos local,net.minecraft.item.ItemStack held){return canUseLocalBlock(local)
@@ -725,7 +726,14 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
         if(BodyLocalHatches.supports(getLocalBlock(local)) || BodyLocalGates.supports(getLocalBlock(local)))return BodyLocalHatches.use(player,this,local);
         if(BodyLocalDoors.supports(getLocalBlock(local)))return BodyLocalDoors.use(player,this,local);
         if(getLocalBlock(local).isOf(ModWorldBlocks.SHIP_LASER))return mountedWeapons.defenseClaims().toggle(player,this,local);
-        if(BodyControlCore.isCore(getLocalBlock(local)))return com.terminaldetector.drmd.world.mega.UfoControlSystem.claimCore(player,this,local);
+        if (getLocalBlock(local).isOf(ModWorldBlocks.SHIP_CAMERA))
+            return com.terminaldetector.drmd.world.mega.BridgeCameraBlock.useLocal(player,this,local);
+        if (BodyControlCore.isCore(getLocalBlock(local))) {
+            if (!com.terminaldetector.drmd.world.mega.UfoControlSystem.claimCore(player,this,local)) return false;
+            if (player.isSneaking() && player.getMainHandStack().isEmpty())
+                com.terminaldetector.drmd.world.mega.UfoControlSystem.requestBridge(player);
+            return true;
+        }
         if(getLocalBlock(local).isOf(Blocks.LEVER)
                 && com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem.useTerminal(player,this,local))return true;
         return getLocalBlock(local).isOf(Blocks.LEVER)?com.terminaldetector.drmd.world.contraption.mechanism.BodyMountedWeapons.useLever(player,this,local):com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingSystem.use(player,this,local);
@@ -1601,11 +1609,15 @@ public class BlockBodyEntity extends Entity implements PhysicsTarget {
     private Vec3 gravityAcceleration(Vec3 position) {
         boolean orbital = continuumOrbitalBody();
         if (!orbital && !gravity) return NO_GRAVITY;
-        double scale = orbital ? FlightEnvironment.ambientGravity(getWorld(), position.y()) : 1;
+        double scale = orbital ? FlightEnvironment.ambientGravity(getWorld(), minecraft(position)) : 1;
         var field = GravityFields.sample(getWorld(), orbital ? minecraft(position) : getPos());
         if (field != null && field.strength() >= .05f && field.downDir().lengthSquared() >= 1e-10) {
             if (orbital) scale = Math.max(scale, Math.min(1, field.strength()));
             return pure(field.downDir().normalize()).scaled(GRAVITY_ACCELERATION * scale);
+        }
+        if (position.y() >= com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile.MOON_APPROACH_START
+                && MoonGravity.inFlightZone(getWorld(), minecraft(position))) {
+            return pure(MoonGravity.relativePull(getWorld(), minecraft(position))).scaled(GRAVITY_ACCELERATION);
         }
         return scale > 0 ? WORLD_DOWN.scaled(GRAVITY_ACCELERATION * scale) : NO_GRAVITY;
     }

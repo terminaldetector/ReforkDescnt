@@ -18,6 +18,22 @@ public final class BlastBlockDrops {
     private record Drop(BlockPos position, ItemStack stack) {}
 
     private static final ThreadLocal<BlastBlockDrops> ACTIVE = new ThreadLocal<>();
+    // No vanilla break-packet storm for a drill pulse or a fragment-only crater.
+    // Scope the suppression to this exact synchronous cut, including nested callback restoration.
+    private record Cut(ServerWorld world, BlockPos pos) {}
+    private static final ThreadLocal<Cut> QUIET = new ThreadLocal<>();
+
+    public static boolean breakQuietly(ServerWorld world, BlockPos pos, Entity breaker) {
+        var previous = QUIET.get();
+        QUIET.set(new Cut(world, pos.toImmutable()));
+        try {
+            return world.breakBlock(pos, false, breaker);
+        } finally {
+            if (previous == null) QUIET.remove();
+            else QUIET.set(previous);
+        }
+    }
+
     private final ServerWorld world;
     private final Map<BlockPos, List<Drop>> cells = new LinkedHashMap<>();
     private final Grid grid;
@@ -26,6 +42,8 @@ public final class BlastBlockDrops {
     private int effectsLeft;
 
     public static boolean skipExtraEffect(ServerWorld world, BlockPos pos) {
+        var cut = QUIET.get();
+        if (cut != null && cut.world == world && cut.pos.equals(pos)) return true;
         var batch = ACTIVE.get();
         if (batch == null || world != batch.world || !pos.equals(batch.cutting)) return false;
         if (batch.effectsLeft == 0) return true;

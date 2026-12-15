@@ -41,13 +41,17 @@ public final class WireMapSurvey {
     public int progress(){return scanned*100/LEVELS;}
 
     public void tick(MinecraftClient mc) {
-        if(mc.world==null||mc.player==null){
+        tick(mc,mc.player==null?null:mc.player.getBlockPos());
+    }
+
+    /** Bridge sensors use the hull's mass centre instead of the player's cabin position. */
+    public void tick(MinecraftClient mc,BlockPos p) {
+        if(mc.world==null||mc.player==null||p==null){
             world=null;
             edges=terrain=rotating=List.of();
             scanned=0;
             return;
         }
-        var p=mc.player.getBlockPos();
         if(world!=mc.world||Math.abs(p.getX()-x0)>5||Math.abs(p.getZ()-z0)>5||Math.abs(p.getY()-y0)>3){
             reset(p);
             world=mc.world;

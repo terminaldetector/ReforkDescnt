@@ -41,6 +41,8 @@ final class DroneLoadoutSync {
     static final class Snapshot {
         private final Session session;
         private final ItemStack[] slots;
+        private int cargoTier;
+        private boolean parked;
 
         Snapshot(Session session, Inventory inventory) {
             this.session = session;
@@ -69,12 +71,17 @@ final class DroneLoadoutSync {
         long tick = world.getTime();
         boolean menu = DroneLoadout.menuOpen(player);
         // The payload always represents the pilot's own slots, including when mounted.
-        var inventory = DescentPlayerData.get(player).droneLoadout();
+        var data = DescentPlayerData.get(player);
+        var inventory = data.droneLoadout();
         var last = SENT.get(connection);
-        if (last != null && last.session.current(player, world, tick, menu) && last.matches(inventory)) return;
+        int cargoTier = com.terminaldetector.drmd.inventory.FlightCargo.tier(player);
+        if (last != null && last.cargoTier == cargoTier && last.parked == data.isGliderParked()
+                && last.session.current(player, world, tick, menu) && last.matches(inventory)) return;
 
         // An empty inventory is still a full, authoritative replacement on the wire.
         var current = new Snapshot(new Session(player, world, tick, menu), inventory);
+        current.cargoTier = cargoTier;
+        current.parked = data.isGliderParked();
         ServerPlayNetworking.send(player, new ModNetworking.DroneLoadoutPayload(DroneLoadout.save(player)));
         SENT.put(connection, current);
     }

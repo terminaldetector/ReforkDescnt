@@ -120,6 +120,7 @@ final class DirectCellRenderer implements BlockEntityRenderer<CarvedBlockEntity>
         // share an upload while each instance keeps its own cube_all sprite in UV0/UV1.
         var sprite = MinecraftClient.getInstance().getBlockRenderManager().getModel(data.source()).getParticleSprite();
         var inner = CutSurface.inner(data.source());
+        light = (light & ~255) | Math.max(light & 255, data.source().getLuminance() << 4);
         var pose = matrices.peek().getPositionMatrix();
         boolean ordinary = ordinaryView(pose);
         int slot = ordinary && CutSurface.fits(sprite, inner) && view.perspectiveEye(RenderSystem.getProjectionMatrix(),

@@ -69,7 +69,7 @@ public final class AtomicCrater {
             double pressure = wave.power * 24 * (1 - pos.toCenterPos().distanceTo(wave.point) / (RADIUS + 1));
             if (BlastStructuralCollapse.canBreak(world, pos, state, pressure)) affected.add(pos);
         }
-        if (!affected.isEmpty()) WeaponFx.breakTerrain(world, affected, player, wave.point, wave.power);
+        if (!affected.isEmpty()) WeaponFx.breakTerrain(world, affected, player, wave.point, wave.power, true);
         if (wave.index < OUTER.length) queue.addLast(wave);
     }
 }

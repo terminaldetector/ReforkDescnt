@@ -59,7 +59,7 @@ public final class DroneSquadCoordinator {
         return heavyAttack(infantry, target, () -> infantry.tryFireAt(target));
     }
 
-    private static boolean heavyAttack(MobEntity actor, LivingEntity target, java.util.function.BooleanSupplier emit) {
+    public static boolean heavyAttack(MobEntity actor, LivingEntity target, java.util.function.BooleanSupplier emit) {
         if (!(actor.getWorld() instanceof ServerWorld world) || !world.getServer().isOnThread()
                 || actor.isAiDisabled() || !actor.isAlive() || actor.isRemoved() || !enemy(actor, target)) return false;
         return FRAMES.computeIfAbsent(world, ignored -> new Frame()).heavyAttacks

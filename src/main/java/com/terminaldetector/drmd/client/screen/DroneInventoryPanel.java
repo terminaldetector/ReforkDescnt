@@ -2,9 +2,11 @@ package com.terminaldetector.drmd.client.screen;
 
 import com.terminaldetector.drmd.client.input.DescentKeybinds;
 import com.terminaldetector.drmd.client.render.DroneLoadoutPreview;
+import com.terminaldetector.drmd.client.render.SolPilotRenderer;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
 import com.terminaldetector.drmd.inventory.DroneSlot;
+import com.terminaldetector.drmd.inventory.FlightCargo;
 import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.network.SubspaceSync;
 import net.minecraft.client.MinecraftClient;
@@ -26,13 +28,15 @@ public final class DroneInventoryPanel {
     private static final String[] ACTIONS={"summon","light","exit","hold","follow","dismiss","torch","flare","objective","cache"};
     private static final int[] DISPLAY_ORDER={0,2,4,3,7,6,1,5,8,9};
     private final CommandButton[] commands=new CommandButton[ACTIONS.length];
+    private final CargoTab[] cargo=new CargoTab[2];
+    private int lastCargoTick=Integer.MIN_VALUE, cargoTier;
     private final MinecraftClient client=MinecraftClient.getInstance();
     private final PlayerScreenHandler handler;
     private final TextRenderer textRenderer;
     private final int first;
     private DroneLoadoutPreview preview;
     private int previewBank,x,y,displayedFlags=-1;
-    private boolean solPreview,visible,expedition;
+    private boolean solPreview,freePreview,visible,expedition;
     private Text status,defense;
 
     public DroneInventoryPanel(PlayerScreenHandler handler,TextRenderer font){
@@ -40,9 +44,18 @@ public final class DroneInventoryPanel {
         textRenderer=font;
         first=DroneSlot.first(handler);
         for(int id:DISPLAY_ORDER)commands[id]=new CommandButton(0,0,63,id>=8?14:17,id);
+        cargo[0]=new CargoTab(1,"I","II");
+        cargo[1]=new CargoTab(2,"II","III");
     }
-    public ButtonWidget[] buttons(){return commands;}
+    public ButtonWidget[] buttons(){
+        ButtonWidget[] buttons=new ButtonWidget[commands.length+cargo.length];
+        System.arraycopy(commands,0,buttons,0,commands.length);
+        System.arraycopy(cargo,0,buttons,commands.length,cargo.length);
+        return buttons;
+    }
     public boolean contains(double mx,double my){
+        // The empty strip between cargo tabs must not count as an outside click with a held stack.
+        if(cargo[0].visible && mx>=x && mx<x+176 && my>=y+166 && my<y+192)return true;
         return visible && mx>=x+178 && mx<x+WIDTH && my>=y-26 && my<y+192;
     }
 
@@ -50,6 +63,12 @@ public final class DroneInventoryPanel {
         this.x=x;this.y=y;
         visible=show && first>=0;
         var player=client.player;
+        boolean showCargo=show && player!=null && !player.isSpectator() && player.currentScreenHandler==handler;
+        if(showCargo && lastCargoTick!=player.age){
+            cargoTier=FlightCargo.tier(player);
+            lastCargoTick=player.age;
+        }
+        for(var tab:cargo)tab.layout(showCargo);
         boolean inside=visible && player!=null && client.world!=null &&
                 SubspaceSync.inside(client.world.getRegistryKey().getValue(),
                         player.getX(),player.getY(),player.getZ());
@@ -113,6 +132,51 @@ public final class DroneInventoryPanel {
         return set(displayedFlags,GUIDING)?"guiding":set(displayedFlags,HOLDING)?"holding":"following";
     }
 
+    private void openCargo(int section){
+        var player=client.player;
+        if(player==null || player.isSpectator() || player.currentScreenHandler!=handler
+                || handler!=player.playerScreenHandler || !handler.getCursorStack().isEmpty()
+                || client.getNetworkHandler()==null || FlightCargo.tier(player)<=section)return;
+        // Close container zero and the drone controls before the server can assign a new sync ID.
+        // Do not install a client-only chest or send a second close after the open request.
+        player.closeHandledScreen();
+        ClientPlayNetworking.send(new ModNetworking.ActionPayload(section==1?"cargo_1":"cargo_2"));
+    }
+
+    private final class CargoTab extends ButtonWidget {
+        private final int section;
+        private final String number,required;
+        private int lastTier=-1;
+        CargoTab(int section,String number,String required){
+            super(0,0,87,20,Text.empty(),button->DroneInventoryPanel.this.openCargo(section),DEFAULT_NARRATION_SUPPLIER);
+            this.section=section;
+            this.number=number;
+            this.required=required;
+        }
+        void layout(boolean show){
+            visible=show;
+            boolean unlocked=cargoTier>section;
+            active=show && unlocked && handler.getCursorStack().isEmpty();
+            if(!show)return;
+            setPosition(DroneInventoryPanel.this.x+(section-1)*89,DroneInventoryPanel.this.y+169);
+            if(lastTier==cargoTier)return;
+            lastTier=cargoTier;
+            setMessage(unlocked?Text.translatable("drmd.cargo.open",number)
+                    :Text.translatable("drmd.cargo.locked",required));
+            setTooltip(Tooltip.of(unlocked?Text.translatable("drmd.cargo.open.hint",number)
+                    :Text.translatable("drmd.cargo.locked.hint",number,required)));
+        }
+        @Override protected void renderWidget(DrawContext context,int mouseX,int mouseY,float delta){
+            int left=getX(),top=getY(),right=left+getWidth(),bottom=top+getHeight();
+            boolean hot=active && isSelected();
+            int accent=active?0xff63d8dc:0xff80929c;
+            context.fill(left,top,right,bottom,hot?accent:0xff385664);
+            context.fill(left+1,top+1,right-1,bottom-1,hot?0xff2e4956:0xff101d26);
+            context.fill(left,top,left+2,bottom,accent);
+            fitted(context,getMessage(),left+getWidth()/2,top+6,getWidth()-8,active?0xe0ffff:0xa5becb);
+        }
+    }
+
     private final class CommandButton extends ButtonWidget {
         private boolean marked;
         private final int action;
@@ -146,9 +210,11 @@ public final class DroneInventoryPanel {
     public void draw(DrawContext ctx,int mx,int my){
         if(!visible)return;
         boolean sol=client.player!=null && client.player.getVehicle() instanceof PyroShipEntity ship && ship.isSolGlider();
-        if(preview==null||solPreview!=sol){
+        boolean free=SolPilotRenderer.freeHull(client.player);
+        if(preview==null||solPreview!=sol||freePreview!=free){
             solPreview=sol;
-            preview=sol?new DroneLoadoutPreview(handler):new DroneLoadoutPreview();
+            freePreview=free;
+            preview=sol||free?new DroneLoadoutPreview(handler,sol):new DroneLoadoutPreview();
         }
         int left=x+178, mid=left+69;
         ctx.fill(left,y-26,x+WIDTH,y+192,0xff18252e);
@@ -175,7 +241,7 @@ public final class DroneInventoryPanel {
     }
 
     public void hint(DrawContext ctx,int mx,int my){
-        if(!contains(mx,my)||!handler.getCursorStack().isEmpty())return;
+        if(!visible || mx<x+178 || !contains(mx,my)||!handler.getCursorStack().isEmpty())return;
         if(my>=y+172 && my<y+187)ctx.drawTooltip(textRenderer,label("defense.hint"),mx,my);
         for(int i=0;i<DroneSlot.COUNT;i++){
             var slot=handler.getSlot(first+i);

@@ -6,6 +6,7 @@ in float hullSlice;
 uniform int HullSlices;
 uniform vec3 MoonDelta;
 uniform float MoonGap;
+uniform int ClipLunarSphere;
 uniform vec3 LegacyMin;
 uniform vec3 LegacyMax;
 uniform float Exposure;
@@ -23,6 +24,14 @@ bool behindLegacyMoon(vec3 point) {
             leave = min(leave, max(a, b));
         }
     }
+    if (ClipLunarSphere != 0) {
+        float len = max(.001, length(point));
+        float b = dot(MoonDelta, point / len);
+        float disc = b*b - MoonGap;
+        if (disc < 0.0) return false;
+        enter = max(enter, (b - sqrt(disc))/len);
+        leave = min(leave, (b + sqrt(disc))/len);
+    }
     return enter < leave;
 }
 
@@ -34,7 +43,7 @@ void main() {
         if ((HullSlices & ((1 << lo) | (1 << hi))) == 0) discard;
     }
     // At clear depth the lunar envelope has no distance buffer. Clip individual covered fragments.
-    if (MoonGap >= 0.0) {
+    if (ClipLunarSphere == 0 && MoonGap >= 0.0) {
         float distance = length(eyeRay);
         float b = dot(MoonDelta, eyeRay / max(0.001, distance));
         float discriminant = b*b - MoonGap;

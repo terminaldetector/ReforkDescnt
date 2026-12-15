@@ -10,7 +10,13 @@ import com.terminaldetector.drmd.world.gravity.MoonGravity;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.micro.CarvedDebris;
+import net.minecraft.block.BlockState;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.render.Camera;
+import net.minecraft.client.render.VertexConsumer;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.MathHelper;
+import org.joml.Matrix3f;
 import net.minecraft.client.particle.BlockDustParticle;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.registry.tag.BlockTags;
@@ -88,7 +94,8 @@ public final class MicroDebris {
                 double distanceSq = camera.getPos().squaredDistanceTo(pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5);
                 long lost = BURSTS.lost(i, cell.mask());
                 int count = BUDGET.claim(lost, distanceSq, DescentConfig.microDebrisRange, limit, size);
-                if (count > 0) emit(client, cell, lost, distanceSq, count);
+                if (count > 0) emit(client, Vec3d.ofCenter(pos), cell.source(), cell.mask(), lost,
+                        distanceSq, count, cell.geometry().revision(), false);
             }
         } finally {
             BURSTS.clear();
@@ -106,29 +113,42 @@ public final class MicroDebris {
         int radius = DescentConfig.microDebrisRange;
         if (!(distanceSq < radius * radius)) return;
         var source = cell.source();
-        if (CarvedBlock.materialProfile(source)==RigidMaterial.DEFAULT && !source.isIn(BlockTags.BASE_STONE_OVERWORLD)
+        if (source.getLuminance()==0 && CarvedBlock.materialProfile(source)==RigidMaterial.DEFAULT && !source.isIn(BlockTags.BASE_STONE_OVERWORLD)
                 && !source.isIn(BlockTags.BASE_STONE_NETHER) && !source.isIn(BlockTags.DIRT)
                 && !source.isIn(BlockTags.SHOVEL_MINEABLE)) return;
         BURSTS.offer(cell, removed, distanceSq);
     }
 
-    private static void emit(MinecraftClient client, CarvedBlockEntity cell, long removed, double distanceSq, int count) {
-        var pos = cell.getPos();
+    /** One material sample for an entire crater. Shares the carved-cell particle and contact budgets. */
+    public static void blast(Vec3d origin, BlockState source) {
+        var client = MinecraftClient.getInstance();
+        if (!client.isOnThread() || client.world == null || client.player == null || client.isPaused()
+                || source == null || source.isAir() || source.getBlock() instanceof CarvedBlock
+                || !Double.isFinite(origin.lengthSquared())) return;
+        var camera = client.gameRenderer.getCamera();
+        if (!camera.isReady()) return;
+        double distanceSq = camera.getPos().squaredDistanceTo(origin);
+        int count = BUDGET.claim(-1L, distanceSq, DescentConfig.microDebrisRange, limit(client), size);
+        if (count > 0) emit(client, origin, source, 0, -1L, distanceSq, count, client.world.getTime(), true);
+    }
+
+    private static void emit(MinecraftClient client, Vec3d origin, BlockState source, long remaining,
+                             long removed, double distanceSq, int count, long revision, boolean blast) {
+        var pos = BlockPos.ofFloored(origin);
         // Sample the shared field once per burst. Mix full XYZ explicitly for high cubic worlds.
-        Vec3d acceleration = gravity(client.world, Vec3d.ofCenter(pos));
+        Vec3d acceleration = gravity(client.world, origin);
         long seed = 31L * (31L * pos.getX() + pos.getY()) + pos.getZ();
-        var random = new SplittableRandom(seed ^ removed ^ cell.geometry().revision());
-        long remaining = cell.mask();
-        var kind=CarvedBlock.materialProfile(cell.source()).fracture();
+        var random = new SplittableRandom(seed ^ removed ^ revision);
+        var kind=CarvedBlock.materialProfile(source).fracture();
         for (int i = 0; i < count; ++i) {
             int bit = ChipBudget.sample(removed, i, count);
-            boolean dust=switch(kind) {
+            boolean dust=!blast && switch(kind) {
                 case SHARD, CLEAVE, DENT -> false;
                 case CRUMBLE -> i%3!=0;
                 default -> (i&1)!=0;
             };
             boolean contact = BUDGET.allowContact(distanceSq, DescentConfig.microDebrisRange, contacts, dust);
-            var chip = new Chip(client.world, cell, bit, remaining, acceleration, random, dust, contact, kind);
+            var chip = new Chip(client.world, pos, origin, source, bit, remaining, acceleration, random, dust, contact, kind, blast);
             if (contact) ++contacts;
             LIVE[size++] = chip;
             client.particleManager.addParticle(chip);
@@ -149,11 +169,20 @@ public final class MicroDebris {
         private final float spin;
         private int ttl;
 
-        Chip(ClientWorld world, CarvedBlockEntity cell, int bit, long remaining, Vec3d acceleration,
-             SplittableRandom random, boolean dust, boolean contact, RigidMaterial.Fracture kind) {
-            super(world, cell.getPos().getX() + .125 + (bit & 3) * .25,
-                    cell.getPos().getY() + .125 + (bit >> 4) * .25, cell.getPos().getZ() + .125 + (bit >> 2 & 3) * .25,
-                    0, 0, 0, cell.source(), cell.getPos());
+        private final Matrix3f rotation;
+        private final float width, height, depth;
+        private final int glow;
+        private final boolean blast;
+
+        Chip(ClientWorld world, BlockPos pos, Vec3d origin, BlockState source, int bit, long remaining,
+             Vec3d acceleration, SplittableRandom random, boolean dust, boolean contact,
+             RigidMaterial.Fracture kind, boolean blast) {
+            super(world, origin.x + ((bit & 3) - 1.5) * .25,
+                    origin.y + ((bit >> 4) - 1.5) * .25, origin.z + ((bit >> 2 & 3) - 1.5) * .25,
+                    0, 0, 0, source, pos);
+            this.blast = blast;
+            glow = source.getLuminance();
+            rotation = dust ? null : new Matrix3f();
             this.acceleration = dust ? acceleration.multiply(.1) : acceleration;
             gravityStrength = 0;
             boolean timber=kind==RigidMaterial.Fracture.SPLINTER;
@@ -161,12 +190,21 @@ public final class MicroDebris {
             velocityMultiplier = dust ? .82f : timber ? .90f : .96f;
             spin = dust ? 0 : (float) random.nextDouble(-1, 1) * (timber ? .55f : brittle ? .43f : .22f);
             collidesWithWorld = this.contact = contact;
-            scale = dust ? .018f : brittle ? .024f : timber ? .043f : .038f;
+            scale = dust ? .018f : (float)random.nextDouble(.052, .084) * (blast ? 1.4f : 1);
+            width = timber ? .45f : 1;
+            height = timber ? 1.6f : brittle ? .19f : .72f;
+            depth = timber ? .45f : .85f;
+            if (!dust) prevAngle = angle = (float)random.nextDouble(Math.PI * 2);
             setBoundingBoxSpacing(.04f, .04f);
             setVelocity(ChipBudget.impulse(remaining, bit, 1, random.nextDouble(-.05, .05)),
                     ChipBudget.impulse(remaining, bit, 16, random.nextDouble(-.05, .05)),
                     ChipBudget.impulse(remaining, bit, 4, random.nextDouble(-.05, .05)));
-            maxAge = random.nextInt(7, 13);
+            if (blast) {
+                velocityX *= 3;
+                velocityY *= 3;
+                velocityZ *= 3;
+            }
+            maxAge = dust ? random.nextInt(7, 13) : random.nextInt(13, 21);
             ttl = maxAge + 2;
         }
 
@@ -187,6 +225,50 @@ public final class MicroDebris {
             velocityY += acceleration.y;
             velocityZ += acceleration.z;
             super.tick();
+        }
+
+        @Override public int getBrightness(float delta) {
+            int light = super.getBrightness(delta);
+            int heat = blast && DescentConfig.dynamicLights ? Math.max(0, 15 - age * 2) : 0;
+            return (light & ~255) | Math.max(light & 255, Math.max(heat, glow) << 4);
+        }
+
+        // Render solid chips as tumbling, textured fragments in the existing terrain batch.
+        // Camera coordinates are subtracted before conversion to float, including at orbital heights.
+        @Override public void buildGeometry(VertexConsumer out, Camera camera, float delta) {
+            if (rotation == null) {
+                super.buildGeometry(out, camera, delta);
+                return;
+            }
+            var eye = camera.getPos();
+            float dx = (float)(MathHelper.lerp(delta,prevPosX,x) - eye.x);
+            float dy = (float)(MathHelper.lerp(delta,prevPosY,y) - eye.y);
+            float dz = (float)(MathHelper.lerp(delta,prevPosZ,z) - eye.z);
+            float a = MathHelper.lerp(delta,prevAngle,angle);
+            float r = getSize(delta);
+            if (r <= 0) return;
+            var m = rotation.rotationXYZ(a, a*.67f, a*.41f);
+            int light = getBrightness(delta);
+            float u0 = getMinU(), u1 = getMaxU(), v0 = getMinV(), v1 = getMaxV();
+            for (int side = 0; side < 6; ++side) {
+                float nx = side < 2 ? m.m10() : side < 4 ? m.m20() : m.m00();
+                float ny = side < 2 ? m.m11() : side < 4 ? m.m21() : m.m01();
+                float nz = side < 2 ? m.m12() : side < 4 ? m.m22() : m.m02();
+                float sign = (side & 1) == 0 ? -1 : 1;
+                if ((nx*dx + ny*dy + nz*dz)*sign >= 0) continue;
+                float shade = .78f + .22f * ny * sign;
+                for (int i = 0; i < 4; ++i) {
+                    int corner = CellView.EXIT[side * 4 + 3 - i];
+                    float sx = ((corner & 1) == 0 ? -r : r) * width;
+                    float sy = ((corner & 2) == 0 ? -r : r) * height;
+                    float sz = ((corner & 4) == 0 ? -r : r) * depth;
+                    out.vertex(dx+m.m00()*sx+m.m10()*sy+m.m20()*sz,
+                               dy+m.m01()*sx+m.m11()*sy+m.m21()*sz,
+                               dz+m.m02()*sx+m.m12()*sy+m.m22()*sz)
+                            .texture(i < 2 ? u0 : u1, i == 0 || i == 3 ? v0 : v1)
+                            .color(red*shade, green*shade, blue*shade, alpha).light(light);
+                }
+            }
         }
 
         @Override public float getSize(float tickDelta) {

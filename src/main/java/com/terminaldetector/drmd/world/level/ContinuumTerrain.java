@@ -9,6 +9,7 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import com.terminaldetector.drmd.DescentMod;
+import com.terminaldetector.drmd.world.orbit.EarthHalo;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.Registry;
 import net.minecraft.util.Identifier;
@@ -69,6 +70,9 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 	public static void register() {
 		ArchonRouteMaterial.register();
 		PlanetMaterial.register();
+		CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) ->
+				dispatcher.register(CommandManager.literal("drmdhalo")
+						.executes(ctx -> EarthHalo.locate(ctx.getSource()))));
 		CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) ->
 				dispatcher.register(CommandManager.literal("drmdbabel").executes(ctx -> {
 					var source=ctx.getSource();
@@ -164,6 +168,7 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 
 	private double planetDensity(NoisePos pos, PlanetScale profile) {
 		int x = pos.blockX(), y = pos.blockY(), z = pos.blockZ();
+		if (CoastStation.reserve(x,y,z) || EarthHalo.reserve(profile,x,y,z)) return 1;
 		if (DistrictSettlement.near(profile,x,y,z)!=null) return 1;
 		double depth = profile.depth(x, y, z);
 		if (depth < -48) return -1;

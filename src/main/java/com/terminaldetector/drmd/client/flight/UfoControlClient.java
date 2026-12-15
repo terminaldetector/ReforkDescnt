@@ -1,4 +1,5 @@
 package com.terminaldetector.drmd.client.flight;
+import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.world.mega.UfoControlSystem;
 import com.terminaldetector.drmd.world.mega.ControlStateRules;
 import com.terminaldetector.drmd.client.input.DescentKeybinds;
@@ -13,6 +14,9 @@ public final class UfoControlClient {
     private static ControlStateRules.Update accepted;
     private UfoControlClient(){}
     public static boolean active(){return active;}
+    static boolean controls(java.util.UUID body){
+        return active && accepted!=null && accepted.body().equals(body);
+    }
     private static void clear(){active=false;epoch=-1;sequence=0;fireSequence=0;turretSequence=0;pitch=yaw=0;dimension=null;accepted=null;}
     private static void deactivate(){active=false;pitch=yaw=0;if(accepted!=null)accepted=accepted.released();}
     private static void apply(MinecraftClient c,ControlStateRules.Update next){
@@ -20,9 +24,14 @@ public final class UfoControlClient {
             ||next.active()&&(c.player==null||!c.player.isAlive()||c.player.isSpectator()))return;
         accepted=next;active=next.active();epoch=next.epoch();dimension=Identifier.of(next.dimension());
         sequence=0;fireSequence=0;turretSequence=0;pitch=yaw=0;
-        if(active&&c.player!=null)c.player.sendMessage(Text.literal(next.kind()==ControlStateRules.Kind.CORE
-            ?"Корабль: WASD, Space/Ctrl, Q/E, мышь · ЛКМ — лазеры · ПКМ — ракеты · Alt — обзор · H — выход"
-            :"UFO: WASD, Space/Ctrl, Q/E, мышь · ЛКМ — лазеры · ПКМ — ракеты · ←/→ — турель · B — залп · Alt — обзор · H — выход"),true);
+        if(active&&c.player!=null){
+            boolean core=next.kind()==ControlStateRules.Kind.CORE;
+            c.player.sendMessage(Text.literal((core?"Корабль":"UFO")+": WASD, Space/Ctrl, Q/E, мышь")
+                    .append(Text.translatable("drmd.bridge.hint",DescentKeybinds.bridge.getBoundKeyLocalizedText()))
+                    .append(" · ЛКМ — лазеры · ПКМ — ракеты")
+                    .append(core?"":" · ←/→ — турель · B — залп")
+                    .append(" · Alt — обзор · H — выход"),true);
+        }
     }
     public static void mouse(double x,double y){yaw=Math.max(-1,Math.min(1,yaw-x*.01));pitch=Math.max(-1,Math.min(1,pitch-y*.01));}
     public static void register(){
@@ -43,6 +52,11 @@ public final class UfoControlClient {
             // A dimension/death transition can replace the local world before the old
             // world's release packet arrives. Never retain mouse ownership across it.
             if(active&&(c.world==null||c.player==null||!c.player.isAlive()||c.player.isSpectator()||!c.world.getRegistryKey().getValue().equals(dimension))){deactivate();return;}
+            boolean request=false;
+            while(DescentKeybinds.bridge.wasPressed())request=true;
+            if(request && active && c.currentScreen==null && c.isWindowFocused()
+                    && ClientPlayNetworking.canSend(ModNetworking.BridgeRequestPayload.ID))
+                ClientPlayNetworking.send(new ModNetworking.BridgeRequestPayload());
             if(!active||c.player==null||c.isPaused()||!ClientPlayNetworking.canSend(UfoControlSystem.Input.ID))return;
             boolean open=c.currentScreen==null;DescentKeybinds.sampleThrust();float roll=open?(DescentKeybinds.rollRight.isPressed()?1:0)-(DescentKeybinds.rollLeft.isPressed()?1:0):0;
             ClientPlayNetworking.send(new UfoControlSystem.Input(epoch,sequence++,open?DescentKeybinds.inputForward():0,open?DescentKeybinds.inputStrafe():0,open?DescentKeybinds.inputVertical():0,open?(float)pitch:0,open?(float)yaw:0,roll));pitch=yaw=0;

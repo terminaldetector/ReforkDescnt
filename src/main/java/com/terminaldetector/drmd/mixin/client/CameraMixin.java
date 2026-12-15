@@ -25,6 +25,8 @@ public class CameraMixin {
         Camera self=(Camera)(Object)this;CameraAccessor access=(CameraAccessor)(Object)this;
         boolean outer=self==MinecraftClient.getInstance().gameRenderer.getCamera();
         if(!outer||com.terminaldetector.drmd.client.portal.OffscreenWorldView.busy())return;
+        if(focusedEntity==MinecraftClient.getInstance().player
+                && com.terminaldetector.drmd.client.flight.BridgeView.apply(self,access,tickDelta))return;
         boolean flight=DescentCamera.ownsView(self)&&focusedEntity==MinecraftClient.getInstance().player&&DescentClientState.enabled;
         if(!flight&&focusedEntity instanceof PlayerEntity player&&BoardingPose.active(player)) {
             BoardingCamera.apply(self,access,player,thirdPerson,inverseView,tickDelta);return;

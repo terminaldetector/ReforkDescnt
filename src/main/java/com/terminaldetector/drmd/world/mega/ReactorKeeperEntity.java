@@ -1,8 +1,8 @@
 package com.terminaldetector.drmd.world.mega;
 
 import com.terminaldetector.drmd.ai.HostileEnvironment;
+import com.terminaldetector.drmd.weapon.core.WeaponCore;
 import com.terminaldetector.drmd.world.WorldRules;
-import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import com.terminaldetector.drmd.world.gen2.MacroEntry;
 import com.terminaldetector.drmd.world.gen2.MacroWorld;
 import net.minecraft.entity.EntityType;
@@ -87,19 +87,13 @@ public class ReactorKeeperEntity extends HostileEntity {
 					getBlockPos(), 20, 24, 20, 0x44DDFF, "Reactor Keeper"));
 		}
 
-		PlayerEntity near = lunarEncounter ? getWorld().getClosestPlayer(getX(), getY(), getZ(), 64,
-				e -> e instanceof PlayerEntity player && HostileEnvironment.isHostileTarget(this, player))
-				: getWorld().getClosestPlayer(this, 32);
-		int range = lunarEncounter ? 32 : 20;
-		if (near != null && squaredDistanceTo(near) < range * range) {
-			setTarget(near);
-			if (age % (lunarEncounter ? 15 : 25) == 0 && getWorld() instanceof ServerWorld sw
-					&& (!lunarEncounter || (WorldEditSafety.loadedSegment(sw, getEyePos(), near.getEyePos()) && canSee(near)))) {
-				near.damage(sw.getDamageSources().mobAttack(this), 10f);
-				sw.spawnParticles(ParticleTypes.ELECTRIC_SPARK,
-						near.getX(), near.getY() + 1, near.getZ(), 8, 0.4, 0.4, 0.4, 0.05);
-			}
-		} else if (lunarEncounter) setTarget(null);
+		PlayerEntity near = getWorld().getClosestPlayer(getX(), getY(), getZ(), lunarEncounter ? 32 : 20,
+				e -> e instanceof PlayerEntity player && HostileEnvironment.isHostileTarget(this, player) && !isTeammate(player));
+		if (getTarget() != near) setTarget(near);
+		if (near != null && age % (lunarEncounter ? 15 : 25) == 0) {
+			var shot = HostileEnvironment.reactorBolt(this, near, 10f, 0x44ddff);
+			if (shot != null) WeaponCore.fireProjectile(shot);
+		}
 	}
 
 	@Override

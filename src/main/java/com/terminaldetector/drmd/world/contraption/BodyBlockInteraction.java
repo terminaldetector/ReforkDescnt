@@ -109,7 +109,7 @@ public final class BodyBlockInteraction {
     }
 
     public static boolean flightControl(BlockState state) {
-        return state.isOf(net.minecraft.block.Blocks.LEVER) || BodyLocalDoors.supports(state) || BodyLocalHatches.supports(state);
+        return state.isOf(ModWorldBlocks.SHIP_CAMERA) || state.isOf(net.minecraft.block.Blocks.LEVER) || BodyLocalDoors.supports(state) || BodyLocalHatches.supports(state);
     }
     public static Optional<Target> target(PlayerEntity p,Vec3d from,Vec3d direction,double reach,java.util.function.Function<BlockBodyEntity,BodyPose> pose) {
         return Optional.ofNullable(sight(p,from,direction,reach,pose,false).body());
@@ -355,7 +355,7 @@ public final class BodyBlockInteraction {
         // Orient existing vanilla pillar states in the local grid; world UP cannot orient a ship log.
         if(state.contains(net.minecraft.state.property.Properties.AXIS))state=state.with(net.minecraft.state.property.Properties.AXIS,t.hit().localFace().getAxis());
         state=OrganicMaterials.forConstruction(p.getServerWorld(),state);
-        if(state.getBlock() instanceof com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingBlock||state.getBlock() instanceof com.terminaldetector.drmd.world.contraption.mechanism.MountedWeaponBlock)state=state.with(net.minecraft.state.property.Properties.FACING,t.hit().localFace());
+        if(state.isOf(ModWorldBlocks.SHIP_CAMERA)||state.getBlock() instanceof com.terminaldetector.drmd.world.contraption.mechanism.MechanicalBearingBlock||state.getBlock() instanceof com.terminaldetector.drmd.world.contraption.mechanism.MountedWeaponBlock)state=state.with(net.minecraft.state.property.Properties.FACING,t.hit().localFace());
         if(state.isOf(net.minecraft.block.Blocks.LEVER)){
             var face=t.hit().localFace();
             state=state.with(net.minecraft.state.property.Properties.BLOCK_FACE,face==net.minecraft.util.math.Direction.UP?net.minecraft.block.enums.BlockFace.FLOOR:face==net.minecraft.util.math.Direction.DOWN?net.minecraft.block.enums.BlockFace.CEILING:net.minecraft.block.enums.BlockFace.WALL);

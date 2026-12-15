@@ -1,0 +1,7 @@
+{
+  "parent": "drmd:item/cargo_module",
+  "textures": {
+    "band": "minecraft:block/purple_concrete",
+    "middle": "minecraft:block/sea_lantern"
+  }
+}

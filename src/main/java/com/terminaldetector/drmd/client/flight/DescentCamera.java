@@ -42,7 +42,7 @@ public final class DescentCamera {
     /** Global flight mirrors belong to the actual local lens, not a spectator target or borrowed portal pass. */
     public static boolean ownsView() {
         var client=MinecraftClient.getInstance();
-        return client!=null&&client.player!=null&&client.getCameraEntity()==client.player&&!client.player.isSpectator()
+        return client!=null&&client.player!=null&&client.getCameraEntity()==client.player&&!client.player.isSpectator()&&!BridgeView.watching()
             &&!com.terminaldetector.drmd.client.portal.OffscreenWorldView.busy();
     }
     public static boolean ownsView(Camera camera) {

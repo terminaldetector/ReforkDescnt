@@ -139,6 +139,7 @@ public final class DiagnosticsExport {
 				.row("hud", DescentConfig.hud)
 				.row("cockpit", DescentConfig.cockpit)
 				.row("levelSky", DescentConfig.levelSky)
+                .row("moonShape", DescentConfig.moonShape.name())
 				.row("planetFloor (voxel horizon)", DescentConfig.planetFloor)
 				.row("mirrorReflection", DescentConfig.mirrorReflection)
 				.row("portalSeeThrough", DescentConfig.portalSeeThrough)

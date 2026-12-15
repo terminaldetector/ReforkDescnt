@@ -1,0 +1,15 @@
+{
+  "parent": "minecraft:recipes/root",
+  "criteria": {
+    "has_energy_cell": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {"items": [{"items": "drmd:energy_cell"}]}
+    },
+    "has_the_recipe": {
+      "trigger": "minecraft:recipe_unlocked",
+      "conditions": {"recipe": "drmd:cargo_module_3"}
+    }
+  },
+  "requirements": [["has_energy_cell", "has_the_recipe"]],
+  "rewards": {"recipes": ["drmd:cargo_module_3"]}
+}

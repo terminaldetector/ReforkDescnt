@@ -16,6 +16,10 @@ import net.minecraft.network.codec.PacketCodecs;
 import net.minecraft.network.packet.CustomPayload;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
+import java.util.List;
 
 public final class ModNetworking {
     public record PortalProjectorPayload(int slot,boolean reset,float x,float y,float z) implements CustomPayload {
@@ -145,6 +149,67 @@ public final class ModNetworking {
 						buf.readVarInt()
 				)
 		);
+		@Override public Id<? extends CustomPayload> getId() { return ID; }
+	}
+
+    /** Request only a view. The server derives the hull and its camera list from the live control lease. */
+    public record BridgeRequestPayload() implements CustomPayload {
+        public static final Id<BridgeRequestPayload> ID = new Id<>(Identifier.of(DescentMod.MOD_ID, "bridge_request"));
+        public static final PacketCodec<RegistryByteBuf, BridgeRequestPayload> CODEC =
+                PacketCodec.of((p,b) -> {}, b -> new BridgeRequestPayload());
+        @Override public Id<? extends CustomPayload> getId() { return ID; }
+    }
+
+    /** Local block coordinates for a hull, full-width world coordinates for a stationary lens. */
+    public record CameraMount(int x, int y, int z, Direction facing) {
+        public BlockPos pos() { return new BlockPos(x,y,z); }
+        public Vec3d eye() { return Vec3d.ofCenter(pos()).add(Vec3d.of(facing.getVector()).multiply(.61)); }
+    }
+
+    public record BridgeViewPayload(Identifier dimension, int bodyId, int selected,
+                                    List<CameraMount> cameras) implements CustomPayload {
+        public static final int MAX_MOUNTS = 24;
+        public BridgeViewPayload {
+            if (bodyId < -1 || cameras.size() > MAX_MOUNTS || selected < -1 || selected >= cameras.size()
+                    || (selected == -1 && bodyId == -1) || (selected >= 0 && cameras.size() != 1))
+                throw new IllegalArgumentException("Invalid bridge camera selection");
+            cameras = List.copyOf(cameras);
+        }
+        public static final Id<BridgeViewPayload> ID = new Id<>(Identifier.of(DescentMod.MOD_ID, "bridge_view"));
+        public static final PacketCodec<RegistryByteBuf, BridgeViewPayload> CODEC = PacketCodec.of((p,b) -> {
+            b.writeIdentifier(p.dimension);
+            b.writeInt(p.bodyId);
+            b.writeByte(p.selected);
+            b.writeByte(p.cameras.size());
+            for (var camera : p.cameras) {
+                b.writeInt(camera.x);
+                b.writeInt(camera.y);
+                b.writeInt(camera.z);
+                b.writeEnumConstant(camera.facing);
+            }
+        }, b -> {
+            var dimension = b.readIdentifier();
+            int body = b.readInt(), selected = b.readByte(), count = b.readUnsignedByte();
+            if (count > MAX_MOUNTS) throw new IllegalArgumentException("Too many bridge cameras");
+            var cameras = new java.util.ArrayList<CameraMount>(count);
+            for (int i=0; i<count; i++)
+                cameras.add(new CameraMount(b.readInt(),b.readInt(),b.readInt(),b.readEnumConstant(Direction.class)));
+            return new BridgeViewPayload(dimension,body,selected,cameras);
+        });
+        @Override public Id<? extends CustomPayload> getId() { return ID; }
+    }
+
+	public record CoastStationPayload(BlockPos center) implements CustomPayload {
+		public static final Id<CoastStationPayload> ID = new Id<>(Identifier.of(DescentMod.MOD_ID, "coast_station"));
+		public static final PacketCodec<RegistryByteBuf, CoastStationPayload> CODEC = PacketCodec.of(
+				(p, b) -> {
+					b.writeBoolean(p.center != null);
+					if (p.center != null) {
+						b.writeInt(p.center.getX());
+						b.writeInt(p.center.getY());
+						b.writeInt(p.center.getZ());
+					}
+				}, b -> new CoastStationPayload(b.readBoolean() ? new BlockPos(b.readInt(), b.readInt(), b.readInt()) : null));
 		@Override public Id<? extends CustomPayload> getId() { return ID; }
 	}
 
@@ -531,6 +596,22 @@ public final class ModNetworking {
             ServerPlayNetworking.send(watcher,event);
     }
 
+    public record BlastChipPayload(double x, double y, double z, int state) implements CustomPayload {
+        public static final Id<BlastChipPayload> ID = new Id<>(Identifier.of(DescentMod.MOD_ID, "blast_chips"));
+        public static final PacketCodec<RegistryByteBuf, BlastChipPayload> CODEC = PacketCodec.of(
+                (p, buf) -> {
+                    buf.writeDouble(p.x); buf.writeDouble(p.y); buf.writeDouble(p.z); buf.writeVarInt(p.state);
+                }, buf -> new BlastChipPayload(buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readVarInt()));
+        @Override public Id<? extends CustomPayload> getId() { return ID; }
+    }
+
+    public static void blastChips(net.minecraft.server.world.ServerWorld world, net.minecraft.util.math.Vec3d origin,
+                                  net.minecraft.block.BlockState source) {
+        var event = new BlastChipPayload(origin.x, origin.y, origin.z, net.minecraft.block.Block.getRawIdFromState(source));
+        for (var watcher : com.terminaldetector.drmd.forge.networking.v1.PlayerLookup.around(world, origin, 48))
+            ServerPlayNetworking.send(watcher, event);
+    }
+
     public record DragonBeamPayload(int dragon, double x, double y, double z, int elapsed) implements CustomPayload {
         public static final int LOCK = 20, FIRE = 30, END = 45;
         public static final Id<DragonBeamPayload> ID = new Id<>(Identifier.of(DescentMod.MOD_ID, "dragon_beam"));
@@ -589,6 +670,7 @@ public final class ModNetworking {
         PayloadTypeRegistry.playS2C().register(PhysicsProfilePayload.ID,PhysicsProfilePayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(DroneLoadoutPayload.ID,DroneLoadoutPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(WeaponLoadPayload.ID,WeaponLoadPayload.CODEC);
+        PayloadTypeRegistry.playS2C().register(BlastChipPayload.ID, BlastChipPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(DragonBeamPayload.ID, DragonBeamPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(ShotFxPayload.ID, ShotFxPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(PortalFramePayload.ID, PortalFramePayload.CODEC);
@@ -605,6 +687,11 @@ public final class ModNetworking {
 		PayloadTypeRegistry.playS2C().register(ReactorSyncPayload.ID, ReactorSyncPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(FatePayload.ID, FatePayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(PlanetPayload.ID, PlanetPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(CoastStationPayload.ID, CoastStationPayload.CODEC);
+        PayloadTypeRegistry.playS2C().register(BridgeViewPayload.ID, BridgeViewPayload.CODEC);
+        PayloadTypeRegistry.playC2S().register(BridgeRequestPayload.ID, BridgeRequestPayload.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(BridgeRequestPayload.ID, (p,c) ->
+                com.terminaldetector.drmd.world.mega.UfoControlSystem.requestBridge(c.player()));
 		PayloadTypeRegistry.playS2C().register(ReliefPayload.ID, ReliefPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(SurfacePayload.ID, SurfacePayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(UfoMotionPayload.ID, UfoMotionPayload.CODEC);
@@ -684,6 +771,8 @@ public final class ModNetworking {
                         if(player.isCreative())player.playerScreenHandler.syncState();
                     }
                 }
+                case "cargo_1", "cargo_2" -> com.terminaldetector.drmd.inventory.FlightCargo.open(player,
+                        payload.action().equals("cargo_1") ? 0 : 1);
                 case "drone_inventory_close" -> com.terminaldetector.drmd.inventory.DroneLoadout.setMenuOpen(player,false);
                 case "guide0","guide1","guide2","guide3","guide4","guide5","guide6","guide7","guide8","guide9","guide10" -> {
                     if(player.currentScreenHandler==player.playerScreenHandler && player.currentScreenHandler.getCursorStack().isEmpty())

@@ -88,7 +88,9 @@ public class Ps1SkyBackgroundMixin {
 
     @Unique
     private boolean ownsSky() {
-        return SkyContinuum.active(MinecraftClient.getInstance().world)
+        var client = MinecraftClient.getInstance();
+        return SkyContinuum.active(client.world)
+                && !SkyContinuum.stockSkyNearEarth(client.gameRenderer.getCamera())
                 && !SkyContinuum.shaderPackActive() && !OffscreenWorldView.busy();
     }
 }

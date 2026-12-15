@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.entity.mob;
 
 import com.terminaldetector.drmd.ai.FlightAttitude;
 import com.terminaldetector.drmd.ai.DroneNavigation;
+import com.terminaldetector.drmd.ai.DroneSquadCoordinator;
 import com.terminaldetector.drmd.ai.FlightRouteSpace;
 import com.terminaldetector.drmd.ai.HostileEnvironment;
 import com.terminaldetector.drmd.entity.ProjectileEntity;
@@ -49,6 +50,7 @@ public class OblivionSeekerEntity extends CyberMobEntity {
 	private int dashCooldown;
 	private int coopTick;
 	private int mgLeft;
+	private int rocketIndex;
 
 	public OblivionSeekerEntity(EntityType<? extends OblivionSeekerEntity> type, World world) {
 		super(type, world);
@@ -138,18 +140,21 @@ public class OblivionSeekerEntity extends CyberMobEntity {
 				fireTimer = 0.15f;
 			}
 			case MG_BURST -> {
-				if (!drawEnergy(MG_COST)) {
+				var barrel = from.add(gunOffset(mgLeft % 2 == 0));
+				if (!FlightRouteSpace.clearSight(this, from, barrel, 1) || !drawEnergy(MG_COST)) {
 					fireTimer = 0.3f;
 					return;
 				}
-				WeaponCore.FireConfig cfg = shot(from.add(gunOffset(mgLeft % 2 == 0)), dir,
-						9000f, 7f, DamageClass.KINETIC, 0.9f);
+				WeaponCore.FireConfig cfg = shot(barrel, dir,
+						2400f, 7f, DamageClass.KINETIC, 2f);
 				cfg.colorR = 255; cfg.colorG = 40; cfg.colorB = 40;
-				cfg.visualScale = 0.55f;
+				cfg.visualScale = 0.8f;
+				cfg.inherit = .2f;
 				fire(cfg);
 				emitSound(SoundEvents.ENTITY_FIREWORK_ROCKET_BLAST, 0.25f, 1.9f);
 				mgLeft--;
 				if (mgLeft <= 0) {
+					rocketIndex = 0;
 					fire = Fire.ROCKET_SALVO;
 					fireTimer = 0.35f;
 				} else {
@@ -157,17 +162,23 @@ public class OblivionSeekerEntity extends CyberMobEntity {
 				}
 			}
 			case ROCKET_SALVO -> {
-				if (!drawEnergy(ROCKET_COST * 4)) {
+				// One moving missile per admission. All nearby heavy shooters share the target window.
+				if (energy < ROCKET_COST) {
 					fire = Fire.RECHARGE;
 					fireTimer = 1.2f;
 					return;
 				}
-				for (int i = 0; i < 4; i++) {
-					launchRocket(from, dir, target, i);
+				if (!DroneSquadCoordinator.heavyAttack(this, target,
+						() -> launchRocket(from, dir, target, rocketIndex))) {
+					fireTimer = .25f;
+					return;
 				}
-				emitSound(SoundEvents.ENTITY_FIREWORK_ROCKET_LAUNCH, 0.85f, 0.85f);
-				fire = Fire.RECHARGE;
-				fireTimer = 2.8f;
+				drawEnergy(ROCKET_COST);
+				emitSound(SoundEvents.ENTITY_FIREWORK_ROCKET_LAUNCH, 0.55f, 0.85f);
+				if (++rocketIndex == 4) {
+					fire = Fire.RECHARGE;
+					fireTimer = 2.8f;
+				} else fireTimer = .3f;
 			}
 			case RECHARGE -> {
 				fire = dashCooldown <= 0 ? Fire.DASH : Fire.SCAN;
@@ -187,11 +198,12 @@ public class OblivionSeekerEntity extends CyberMobEntity {
 		return right.multiply(left ? -0.55 : 0.55).add(fwd.multiply(0.4));
 	}
 
-	private void launchRocket(Vec3d from, Vec3d dir, LivingEntity target, int index) {
+	private boolean launchRocket(Vec3d from, Vec3d dir, LivingEntity target, int index) {
 		double ang = index * (Math.PI * 0.5) + orbitPhase;
 		Vec3d right = com.terminaldetector.drmd.flight.ShipAttitude.levelRightOf(dir);
 		Vec3d up = com.terminaldetector.drmd.flight.ShipAttitude.levelUpOf(dir);
 		Vec3d offset = right.multiply(Math.cos(ang) * 0.7).add(up.multiply(Math.sin(ang) * 0.7));
+		if (!FlightRouteSpace.clearSight(this, from, from.add(offset), 1)) return false;
 		WeaponCore.FireConfig cfg = shot(from.add(offset), dir, 2200f, 26f, DamageClass.EXPLOSIVE, 5.5f);
 		cfg.splashDamage = 30f;
 		cfg.splashRadius = 120f;
@@ -201,7 +213,7 @@ public class OblivionSeekerEntity extends CyberMobEntity {
 		cfg.meshKind = ProjectileEntity.MESH_ROCKET;
 		cfg.visualScale = 1.0f;
 		cfg.colorR = 180; cfg.colorG = 40; cfg.colorB = 255;
-		fire(cfg);
+		return WeaponCore.fireProjectile(cfg) != null;
 	}
 
 	private void emitSound(net.minecraft.sound.SoundEvent event, float volume, float pitch) {
@@ -234,6 +246,7 @@ public class OblivionSeekerEntity extends CyberMobEntity {
 	public void writeCustomDataToNbt(NbtCompound nbt) {
 		super.writeCustomDataToNbt(nbt);
 		nbt.putString("firePhase", fire.name());
+		if (fire == Fire.ROCKET_SALVO) nbt.putInt("rocketIndex", rocketIndex);
 	}
 
 	@Override
@@ -242,6 +255,7 @@ public class OblivionSeekerEntity extends CyberMobEntity {
 		if (nbt.contains("firePhase")) {
 			try {
 				fire = Fire.valueOf(nbt.getString("firePhase"));
+				rocketIndex = Math.clamp(nbt.getInt("rocketIndex"), 0, 3);
 			} catch (IllegalArgumentException ignored) {
 				fire = Fire.SCAN;
 			}
@@ -261,7 +275,7 @@ public class OblivionSeekerEntity extends CyberMobEntity {
 		@Override
 		public boolean canStart() {
 			LivingEntity t = seeker.getTarget();
-			return t != null && t.isAlive();
+			return DroneSquadCoordinator.hostileContact(seeker, t);
 		}
 
 		@Override

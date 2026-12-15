@@ -2,10 +2,9 @@ package com.terminaldetector.drmd.client.render;
 
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.client.DescentClientState;
+import com.terminaldetector.drmd.client.flight.DescentCamera;
 import com.terminaldetector.drmd.client.flight.ShipAttitudeClient;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
-import com.terminaldetector.drmd.entity.ShipWeaponSlot;
-import com.terminaldetector.drmd.entity.SolHardpoints;
 import com.terminaldetector.drmd.physics.OrientationFrame;
 import com.terminaldetector.drmd.entity.model.PyroShipModel;
 import net.minecraft.client.MinecraftClient;
@@ -22,7 +21,6 @@ import net.minecraft.util.math.Vec3d;
 public class PyroShipRenderer extends EntityRenderer<PyroShipEntity> {
 	public static final EntityModelLayer LAYER = new EntityModelLayer(Identifier.of(DescentMod.MOD_ID, "pyro_ship"), "main");
 	public static final EntityModelLayer LOW_POLY_LAYER = new EntityModelLayer(Identifier.of(DescentMod.MOD_ID, "pyro_ship_low_poly"), "main");
-	private static final ShipWeaponSlot[] SLOTS = ShipWeaponSlot.values();
 	private static final Identifier TEXTURE = Identifier.of(DescentMod.MOD_ID, "textures/entity/pyro_ship.png");
 	private final PyroShipModel<PyroShipEntity> model;
 	private final PyroShipModel<PyroShipEntity> lowPolyModel;
@@ -34,44 +32,20 @@ public class PyroShipRenderer extends EntityRenderer<PyroShipEntity> {
 		this.shadowRadius = 0.8f;
 	}
 
-	/**
-	 * Whole orientation goes through {@link ModelOrientation#applyBasis} with a constant
-	 * {@code bodyYaw=180f} — same convention {@code ProjectileRenderer} uses for rocket/mine bodies,
-	 * not the {@code LivingEntityRenderer} one ({@code bodyYaw} = the entity's own live yaw). The two
-	 * differ because {@code LivingEntityRenderer.setupTransforms} has already rotated the stack by
-	 * {@code 180-bodyYaw} before that mixin's own {@code applyBasis} call runs, and passing the real
-	 * bodyYaw is what undoes that specific rotation; this renderer builds its whole transform from
-	 * scratch like {@code ProjectileRenderer} does, so passing a constant 180 makes that internal
-	 * undo-step a no-op and {@code applyBasis} rotates straight from the given world forward/up — the
-	 * same reasoning as {@code ProjectileRenderer}'s own {@code applyBasis(matrices, 180f, ...)} calls.
-	 *
-	 * <p>Roll is only known for the local pilot's own ship (nothing syncs a remote ship's attitude —
-	 * same limitation {@code LivingEntityRendererMixin} already has for the pilot's own body); every
-	 * other ship falls back to a plain yaw/pitch-derived forward with world-up, i.e. no visible roll,
-	 * which is the same thing this renderer did before this change.
-	 */
+    /** Local controls use the live frame. Parked and remote Sol hulls interpolate tracked server quaternions. */
 	@Override
 	public void render(PyroShipEntity entity, float yaw, float tickDelta, MatrixStack matrices,
 					   VertexConsumerProvider consumers, int light) {
 		MinecraftClient mc = MinecraftClient.getInstance();
 
-		// Your own hull is not drawn while you are sitting inside it in first person.
-		//
-		// The camera rides at the pilot's eye, which is inside the model, so what reached the screen was
-		// the hull seen from within — geometry wrapped around the view and rotating with it. That reads
-		// as the view being welded to the aircraft, and no amount of straightening the attitude fixes
-		// it, because the model is simply in the way. Vanilla does the same thing with your own body for
-		// the same reason.
-		//
-		// Only your own, and only in first person: another pilot's ship, and your own in third person,
-		// are things you are looking at rather than out of.
+        // Hide only our own cockpit in the primary first-person pass.
 		if (mc.player != null && entity.getFirstPassenger() == mc.player
-				&& mc.options.getPerspective().isFirstPerson()) {
+                && DescentCamera.ownsView()
+                && !mc.gameRenderer.getCamera().isThirdPerson()) {
 			super.render(entity, yaw, tickDelta, matrices, consumers, light);
 			return;
 		}
 
-		matrices.push();
 		Vec3d forward;
 		Vec3d up;
 		boolean localPiloted = entity.getFirstPassenger() == mc.player
@@ -88,19 +62,14 @@ public class PyroShipRenderer extends EntityRenderer<PyroShipEntity> {
 			forward = rotationVector(entity.getPitch(), yaw);
 			up = new Vec3d(0, 1, 0);
 		}
-		ModelOrientation.applyBasis(matrices, 180f, forward, up);
-		if (entity.isSolGlider()) {
-            matrices.translate(0, SolHardpoints.CENTRE_HEIGHT, 0);
-            matrices.scale(1, -1, 1);
+        if (entity.isSolGlider()) {
             boolean distant = entity.squaredDistanceTo(mc.gameRenderer.getCamera().getPos()) > 32 * 32;
-            SolGliderModel.draw(matrices, consumers, light, distant);
-            for (ShipWeaponSlot slot : SLOTS) {
-                SolGliderModel.drawModule(matrices, consumers, light, slot, entity.getWeaponSlot(slot));
-            }
-            matrices.pop();
+            SolPilotRenderer.drawVehicle(matrices, consumers, light, forward, up, distant, entity);
             super.render(entity, yaw, tickDelta, matrices, consumers, light);
             return;
         }
+        matrices.push();
+        ModelOrientation.applyBasis(matrices, 180f, forward, up);
         matrices.translate(0, -0.5, 0);
         // Both assets bake once. A world-only choice does not alter shared model geometry or physics.
         var selected=com.terminaldetector.drmd.client.config.DescentConfig.ps1Assets.eligible(

@@ -92,8 +92,8 @@ class MoonGravityTest {
             assertTrue(blended.x > 0);
             assertTrue(MoonGravity.facePull(edge.add(0.001, -0.001, 0), moon)
                     .distanceTo(MoonGravity.facePull(edge.add(-0.001, 0.001, 0), moon)) < 1e-5);
-            assertEquals(1.0 / 12, MoonGravity.facePull(west.add(-256, 0, 0), moon).length(), 1e-12);
-            assertEquals(Vec3d.ZERO, MoonGravity.facePull(west.add(-512, 0, 0), moon));
+            assertEquals(1.0 / 12, MoonGravity.facePull(west.add(-MoonGravity.APPROACH / 2, 0, 0), moon).length(), 1e-12);
+            assertEquals(Vec3d.ZERO, MoonGravity.facePull(west.add(-MoonGravity.APPROACH, 0, 0), moon));
             assertEquals(0, MoonGravity.facePull(new Vec3d(MID_X, scale.moonCenterY(), 0), moon).length(), 1e-12);
         }
     }

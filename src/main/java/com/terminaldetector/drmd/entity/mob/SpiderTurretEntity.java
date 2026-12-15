@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.entity.mob;
 
 import com.terminaldetector.drmd.ai.FlightAttitude;
+import com.terminaldetector.drmd.ai.FlightRouteSpace;
 import com.terminaldetector.drmd.weapon.core.DamageClass;
 import com.terminaldetector.drmd.weapon.core.WeaponCore;
 import net.minecraft.entity.EntityType;
@@ -93,7 +94,8 @@ public class SpiderTurretEntity extends CyberMobEntity {
 		if (laserCooldown > 0) laserCooldown -= dt;
 		if (burstLeft > 0 && mgCooldown <= 0) {
 			LivingEntity target = getTarget();
-			if (target != null && target.isAlive()) {
+			if (!isAiDisabled() && isAlive() && target != null && target.isAlive()
+					&& FlightRouteSpace.clearSight(this, muzzle(.75, .85), target.getBoundingBox().getCenter(), MG_RANGE + 1)) {
 				fireMachineGun(target);
 			} else {
 				burstLeft = 0;
@@ -133,7 +135,7 @@ public class SpiderTurretEntity extends CyberMobEntity {
 				(random.nextDouble() - 0.5) * 0.045,
 				(random.nextDouble() - 0.5) * 0.045,
 				(random.nextDouble() - 0.5) * 0.045).normalize();
-		WeaponCore.FireConfig cfg = shot(from, dir, 5200f, 7f, DamageClass.KINETIC, 2.5f);
+		WeaponCore.FireConfig cfg = shot(from, dir, 2200f, 7f, DamageClass.KINETIC, 1.0f);
 		cfg.colorR = 255; cfg.colorG = 214; cfg.colorB = 120;
 		cfg.visualScale = 0.7f;
 		fire(cfg);
@@ -149,7 +151,7 @@ public class SpiderTurretEntity extends CyberMobEntity {
 		laserCooldown = 1.9f;
 		Vec3d from = muzzle(0.7, 0.9);
 		Vec3d dir = aimAt(from, target);
-		WeaponCore.FireConfig cfg = shot(from, dir, 8000f, 20f, DamageClass.ENERGY, 1.6f);
+		WeaponCore.FireConfig cfg = shot(from, dir, 2600f, 20f, DamageClass.ENERGY, 1.6f);
 		cfg.colorR = 90; cfg.colorG = 255; cfg.colorB = 255;
 		cfg.pierceCount = 1;
 		fire(cfg);

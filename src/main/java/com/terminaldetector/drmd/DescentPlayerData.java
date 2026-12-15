@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * Per-player DRMD state — mirrors GMod NWVars / ply fields from d6_core, energy, shield.
  */
 public class DescentPlayerData {
+    public final com.terminaldetector.drmd.inventory.FlightCargo cargo = new com.terminaldetector.drmd.inventory.FlightCargo();
 	private net.minecraft.inventory.SimpleInventory droneLoadout;
     public net.minecraft.inventory.SimpleInventory droneLoadout(){if(droneLoadout==null)droneLoadout=new net.minecraft.inventory.SimpleInventory(5);return droneLoadout;}
 	private static final Map<UUID, DescentPlayerData> STORE = new ConcurrentHashMap<>();
@@ -159,6 +160,15 @@ public class DescentPlayerData {
 	 */
 	private BlockPos lastShipPos;
 
+    /** The personal Sol is independent of the last ordinary, transferable hull. */
+    public record GliderBerth(UUID hull, String dimension, BlockPos pos) {}
+    private GliderBerth berth;
+    private boolean parkedMirror;
+    public GliderBerth gliderBerth() { return berth; }
+    public boolean isGliderParked() { return berth != null || parkedMirror; }
+    public void setGliderParked(boolean value) { parkedMirror = value; } // client mirror only
+    public void setGliderBerth(GliderBerth value) { berth = value; }
+
 	public void ensureInit() {
 		if (energyMax <= 0) energyMax = 100f;
 		if (shieldMax <= 0) shieldMax = 100f;
@@ -206,6 +216,15 @@ public class DescentPlayerData {
         }
 		if (lastShipUuid != null) d.putUuid("lastShip", lastShipUuid);
 		if (lastShipPos != null) d.putLong("lastShipPos", lastShipPos.asLong());
+        if (berth != null) {
+            var parking = new NbtCompound();
+            parking.putUuid("id", berth.hull());
+            parking.putString("dimension", berth.dimension());
+            // Keep all three coordinates in cubic worlds, including high orbit.
+            var pos = berth.pos();
+            parking.putIntArray("pos", new int[]{pos.getX(), pos.getY(), pos.getZ()});
+            d.put("gliderBerth", parking);
+        }
 		nbt.put("DrmdData", d);
 	}
 
@@ -279,6 +298,11 @@ public class DescentPlayerData {
 		sessionWelcomed = d.getBoolean("sessionWelcomed");
 		lastShipUuid = d.containsUuid("lastShip") ? d.getUuid("lastShip") : null;
 		lastShipPos = d.contains("lastShipPos") ? BlockPos.fromLong(d.getLong("lastShipPos")) : null;
+        var parking = d.getCompound("gliderBerth");
+        var coords = parking.getIntArray("pos");
+        berth = parking.containsUuid("id") && coords.length == 3 && !parking.getString("dimension").isEmpty()
+                ? new GliderBerth(parking.getUuid("id"), parking.getString("dimension"),
+                    new BlockPos(coords[0],coords[1],coords[2])) : null;
 	}
 
 	// Getters / setters

@@ -2,6 +2,8 @@ package com.terminaldetector.drmd.client.render;
 
 import com.terminaldetector.drmd.entity.ShipWeaponSlot;
 import com.terminaldetector.drmd.entity.SolHardpoints;
+import com.terminaldetector.drmd.flight.AcceleratorModuleItem;
+import com.terminaldetector.drmd.flight.AfterburnerTiers;
 import com.terminaldetector.drmd.inventory.DroneArsenal;
 import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
 import com.terminaldetector.drmd.weapon.registry.ArsenalCatalog;
@@ -45,11 +47,12 @@ public final class SolGliderModel {
     }
 
     public static void draw(MatrixStack matrices, VertexConsumerProvider consumers, int light) {
-        draw(matrices, consumers, light, false);
+        draw(matrices, consumers, light, false, ItemStack.EMPTY);
     }
 
-    static void draw(MatrixStack matrices, VertexConsumerProvider consumers, int light, boolean distant) {
-        emit(matrices, consumers, light, distant ? DISTANT_HULL : HULL);
+    static void draw(MatrixStack matrices, VertexConsumerProvider consumers, int light, boolean distant, ItemStack engine) {
+        int ring = engine.getItem() instanceof AcceleratorModuleItem module ? AfterburnerTiers.colorArgb(module.tier()) : 0;
+        emit(matrices, consumers, light, distant ? DISTANT_HULL : HULL, ring);
     }
 
     public static void drawModule(MatrixStack matrices, VertexConsumerProvider consumers, int light,
@@ -68,21 +71,25 @@ public final class SolGliderModel {
         }
         var mount = SolHardpoints.mount(slot);
         matrices.push();
-        matrices.translate(mount.x, mount.y, mount.z);
-        emit(matrices, consumers, light, module);
-        matrices.pop();
+        try {
+            matrices.translate(mount.x, mount.y, mount.z);
+            emit(matrices, consumers, light, module, 0);
+        } finally {
+            matrices.pop();
+        }
     }
 
-    private static void emit(MatrixStack matrices, VertexConsumerProvider consumers, int light, Surface[] surfaces) {
+    private static void emit(MatrixStack matrices, VertexConsumerProvider consumers, int light, Surface[] surfaces, int ring) {
         var buffer = consumers.getBuffer(RenderLayer.getEntityCutoutNoCull(WHITE));
         var transform = matrices.peek();
         for (Surface surface : surfaces) {
             var face = surface.face;
+            int tint = ring != 0 && surface.emissive && face.group().endsWith("_exhaust_ring") ? ring : surface.tint;
             int illumination = surface.emissive ? LightmapTextureManager.MAX_LIGHT_COORDINATE : light;
             for (var vertex : face.vertices()) {
                 var point = vertex.position();
                 buffer.vertex(transform.getPositionMatrix(), point.x(), point.y(), point.z())
-                        .color(surface.tint).texture(.5f, .5f).overlay(OverlayTexture.DEFAULT_UV).light(illumination)
+                        .color(tint).texture(.5f, .5f).overlay(OverlayTexture.DEFAULT_UV).light(illumination)
                         .normal(transform, face.nx(), face.ny(), face.nz());
             }
         }

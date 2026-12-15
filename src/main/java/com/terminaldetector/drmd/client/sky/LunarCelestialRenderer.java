@@ -8,6 +8,7 @@ import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.diag.DiagProblems;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.level.ArchonMoon;
+import com.terminaldetector.drmd.world.level.LunarPhase;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.level.LunarTerrain;
@@ -106,6 +107,21 @@ public final class LunarCelestialRenderer {
         });
     }
 
+    /** Lightmap sky channel only. Preserve torchlight, night vision, and the Overworld day cycle on Earth. */
+    public static float skyBrightness(ClientWorld world, float vanilla) {
+        var scale = PlanetScale.of(world);
+        if (scale == null || OffscreenWorldView.busy()) return vanilla;
+        var client = MinecraftClient.getInstance();
+        if (client.world != world || client.gameRenderer == null) return vanilla;
+        var camera = client.gameRenderer.getCamera();
+        if (!camera.isReady()) return vanilla;
+        var eye = camera.getPos();
+        double altitude = -scale.moonDepth(eye.x, eye.y, eye.z);
+        if (altitude >= 1200) return vanilla;
+        float light = .035f + .965f * LunarPhase.illumination(world, eye);
+        return MathHelper.lerp((float)smoothstep(256,1200,altitude), light, vanilla);
+    }
+
     public static boolean replacesVanillaMoon(ClientWorld world) {
         return bounds(world) != null;
     }
@@ -193,8 +209,11 @@ public final class LunarCelestialRenderer {
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
             RenderSystem.setShaderColor(1, 1, 1, 1);
-            if (rounded) {
-                ArchonMoonRenderer.draw(client, world, view, projection, eye, distance, handoffDistance,
+            // Only the final approach needs CPU patches for resident-section handoff.
+            // A sky pass cannot draw the unscaled underside over the whole Earth sky.
+            if (rounded || (scaled && distance > 192)) {
+                if (!ArchonMoonRenderer.ready()) return;
+                ArchonMoonRenderer.draw(client, world, view, projection, eye, scaled ? bounds : null, distance, handoffDistance,
                         lighting, alpha, material.regolith(), material.stone(), material.underside());
                 return;
             }

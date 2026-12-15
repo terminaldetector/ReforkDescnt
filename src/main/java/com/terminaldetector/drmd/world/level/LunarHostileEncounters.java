@@ -180,6 +180,7 @@ public final class LunarHostileEncounters {
                 ||phase==com.terminaldetector.drmd.world.end.EndReactorState.Phase.DEFEATED)return;
         }
         var district=LunarPatrol.districtRoster(layer);
+        boolean darkApproach = district.isEmpty() && LunarPhase.illumination(world, playerPos) < .2f;
         var choice=district.isEmpty()?ROSTER.get(Math.floorMod(cursor.variant,ROSTER.size()))
             :variant(district.get(Math.floorMod(cursor.variant,district.size())));
         int rareLimit=choice.special==Special.BOSS?1:choice.special==Special.KEEPER?2:MAX_WORLD;
@@ -187,6 +188,7 @@ public final class LunarHostileEncounters {
         for(int n=0;n<2&&frame.sites<MAX_SITES&&frame.reads<MAX_BLOCK_READS;n++){
             frame.sites++;cursor=state.cursor(player.getUuid());int index=cursor.site;state.advance(player.getUuid(),false);
             var candidate=LunarPatrol.candidate(playerPos,index,player.getUuid().hashCode(),choice.flying);
+            if (darkApproach && choice.flying) candidate = playerPos.lerp(candidate, .82);
             if(!LunarPatrol.inRange(scale,candidate))continue;
             int x=MathHelper.floor(candidate.x),z=MathHelper.floor(candidate.z);
             double y=candidate.y;

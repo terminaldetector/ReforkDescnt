@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.world.micro;
 
 import com.terminaldetector.drmd.hyrender.core.BoreStroke;
 import com.terminaldetector.drmd.hyrender.core.EditRequest;
+import com.terminaldetector.drmd.world.engineer.HeavyDrillDrops;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
@@ -104,24 +105,26 @@ public final class TunnelCarving {
 	 * exactly what makes the swept-sphere shape a capsule and not an infinite cylinder).
 	 *
 	 * <p>Three outcomes per block, cheapest test first: outside the capsule even at its nearest
-	 * corner (skip), inside it even at its farthest corner (the existing fast path — a plain
-	 * {@code breakBlock}, so drops, XP and hardness feel exactly as they did before this), or neither
+	 * corner (skip), inside it even at its farthest corner (reserve and batch the entire block's
+	 * loot before clearing it), or neither
 	 * (quarter-cell mask via {@link CarvedBlock}, same as the shaft boundary).
 	 *
 	 * @return blocks removed or carved, matching what the caller's own "N blocks bored" count meant before
 	 */
 	public static int carveCapsule(ServerWorld world, Vec3d segStart, Vec3d segEnd, double radius,
 									LivingEntity breaker) {
-        return carveCapsule(world,segStart,segEnd,radius,breaker,false);
-    }
-    public static int carveCapsule(ServerWorld world, Vec3d segStart, Vec3d segEnd, double radius,
-            LivingEntity breaker,boolean compactDrops) {
         if(!com.terminaldetector.drmd.world.access.CubicAvailability.onWorldThread(world)
                 ||!Double.isFinite(segStart.lengthSquared()) || !Double.isFinite(segEnd.lengthSquared())
                 || Math.abs(segStart.x)>30_999_970 || Math.abs(segStart.y)>30_999_970 || Math.abs(segStart.z)>30_999_970
                 || !Double.isFinite(radius) || radius<=0 || radius>4 || segStart.squaredDistanceTo(segEnd)>144)return 0;
         var stroke = new BoreStroke(point(segStart),point(segEnd),radius,null);
-        return work(world,breaker,segStart,stroke,compactDrops,new Budget());
+        return work(world,breaker,segStart,stroke,new Budget());
+    }
+
+    /** Compatibility overload. All tiers and rigs now share the bounded outlet. */
+    public static int carveCapsule(ServerWorld world, Vec3d segStart, Vec3d segEnd, double radius,
+                                    LivingEntity breaker, boolean compactDrops) {
+        return carveCapsule(world,segStart,segEnd,radius,breaker);
     }
 
     private static BoreStroke.Point point(Vec3d p) { return new BoreStroke.Point(p.x,p.y,p.z); }
@@ -195,16 +198,16 @@ public final class TunnelCarving {
         var start=face.add(axis.multiply(.5));
         if (stroke==null) stroke=new BoreStroke(point(start),point(start.add(axis.multiply(depth))),radius,
                 prev==null ? null : prev.stroke);
-        int changes=work(world,user,start,stroke,true,active.budget);
+        int changes=work(world,user,start,stroke,active.budget);
         active.contacts.put(id,new Contact(now,epoch,face,axis,radius,depth,stroke));
         return new Pulse(changes,face,!stroke.complete());
     }
 
     private static int work(ServerWorld world,LivingEntity user,Vec3d start,BoreStroke stroke,
-                            boolean compactDrops,Budget budget) {
+                            Budget budget) {
         int initial=budget.writes;
         var pos=new BlockPos.Mutable();
-        try (var drops=compactDrops ? new com.terminaldetector.drmd.world.engineer.HeavyDrillDrops(world,user,start) : null) {
+        try (var drops = new HeavyDrillDrops(world,user,start)) {
             while (!stroke.complete() && budget.available()) {
                 pos.set(stroke.coordinate(0),stroke.coordinate(1),stroke.coordinate(2));
                 stroke.advance();
@@ -219,7 +222,7 @@ public final class TunnelCarving {
                 if (current==next) continue;
                 boolean changed;
                 if (next==MicroGrid.EMPTY) {
-                    changed=drops==null ? world.breakBlock(pos.toImmutable(),true,user) : drops.breakBlock(pos.toImmutable());
+                    changed=drops.breakBlock(pos.toImmutable());
                 } else if (existing!=null) {
                     var before=existing.geometry();
                     changed=existing.submit(existing.address(),before,new EditRequest(

@@ -8,7 +8,8 @@ import com.terminaldetector.drmd.world.gravity.ActorFrames;
 import com.terminaldetector.drmd.world.gravity.ActorFrameMath;
 import com.terminaldetector.drmd.world.gravity.ActorPhysicsProfile;
 import com.terminaldetector.drmd.ai.FlightAttitude;
-import com.terminaldetector.drmd.entity.PyroShipEntity;
+import com.terminaldetector.drmd.client.render.SolPilotRenderer;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.render.entity.LivingEntityRenderer;
@@ -20,17 +21,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Put the pilot's model in the same orientation the camera is in, and hide it entirely while piloting
- * the Pyro GX — Descent never shows its own ship's pilot from outside, only the hull.
- *
- * <p>Two orientation cases, one call: flying free, the model takes the ship's basis so it pitches and
- * rolls with the hull instead of staying upright through a barrel roll; on foot under a gravity torch
- * it takes the surface's, so legs point into the wall being walked on. Piloting the Pyro GX is a third
- * case handled by the second injection below — hidden outright rather than oriented, since
- * {@code PyroShipRenderer} draws the hull itself and there is nothing useful left for the pilot's own
- * body to show.
- */
+/** Use the physical hull or wearable Sol in world views and orient remaining living models normally. */
 @Mixin(LivingEntityRenderer.class)
 public class LivingEntityRendererMixin {
 	@Inject(method = "setupTransforms(Lnet/minecraft/entity/LivingEntity;Lnet/minecraft/client/util/math/MatrixStack;FFFF)V",
@@ -79,12 +70,13 @@ public class LivingEntityRendererMixin {
 		ModelOrientation.applyBasis(matrices, bodyYaw, forward, up);
 	}
 
-	/** Hide every Pyro pilot model on this client; the vehicle hull is the visible cockpit occupant. */
+	/** Cancel only if a real hull or a drawn wearable Sol replaces this player. */
 	@Inject(method = "render(Lnet/minecraft/entity/LivingEntity;FFLnet/minecraft/client/util/math/MatrixStack;Lnet/minecraft/client/render/VertexConsumerProvider;I)V",
 			at = @At("HEAD"), cancellable = true)
 	private void drmd$hidePilotInShip(LivingEntity entity, float yaw, float tickDelta, MatrixStack matrices,
 									  VertexConsumerProvider vertexConsumers, int light, CallbackInfo ci) {
-		if (entity.getVehicle() instanceof PyroShipEntity) {
+		if (entity instanceof PlayerEntity pilot
+                && SolPilotRenderer.replacePilot(pilot, tickDelta, matrices, vertexConsumers, light)) {
 			ci.cancel();
 		}
 	}

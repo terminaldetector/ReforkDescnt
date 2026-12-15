@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.mixin;
 
+import com.terminaldetector.drmd.world.gravity.MoonGravity;
 import com.terminaldetector.drmd.world.contraption.boarding.LooseItemBodyAccess;
 import com.terminaldetector.drmd.world.contraption.boarding.LooseItemBodySystem;
 import net.minecraft.entity.Entity;
@@ -48,15 +49,15 @@ public abstract class LooseItemBodyMixin extends Entity implements LooseItemBody
         if (item.getClass() != ItemEntity.class || !item.isAlive() || owner != null || throwerUuid != null
                 || !drmd$nativeCanMerge()) return 0;
         var stack = item.getStack();
-        return Math.max(0, Math.min(64, stack.getMaxCount()) - stack.getCount());
+        return Math.max(0, stack.getMaxCount() - stack.getCount());
     }
 
     @Override public void drmd$mergeFreshUnownedDrop(ItemStack incoming) {
         if (drmd$freshDropRoom() == 0) return;
         var item = (ItemEntity)(Object)this;
         ItemStack current = item.getStack();
-        if (!ItemStack.areItemsAndComponentsEqual(current, incoming) || current.getCount() >= 64) return;
-        item.setStack(ItemEntity.merge(current, incoming, 64));
+        if (!ItemStack.areItemsAndComponentsEqual(current, incoming) || current.getCount() >= current.getMaxCount()) return;
+        item.setStack(ItemEntity.merge(current, incoming, current.getMaxCount()));
         // Match normal merging with a fresh vanilla drop: the longer delay and younger age win.
         pickupDelay = Math.max(pickupDelay, 10);
         itemAge = Math.min(itemAge, 0);
@@ -68,7 +69,11 @@ public abstract class LooseItemBodyMixin extends Entity implements LooseItemBody
     @Redirect(method = "tick", at = @At(value = "INVOKE", target = "Lnet/minecraft/entity/ItemEntity;applyGravity()V"))
     private void drmd$deferDryForce(ItemEntity item) {
         drmd$itemPhase = LooseItemBodySystem.prepare(item);
-        if (drmd$itemPhase == LooseItemBodySystem.Phase.NATIVE) super.applyGravity();
+        if (drmd$itemPhase != LooseItemBodySystem.Phase.NATIVE) return;
+        if (!item.hasNoGravity() && MoonGravity.inFlightZone(item.getWorld(), item.getPos())) {
+            var pull = MoonGravity.relativePull(item.getWorld(), item.getPos());
+            item.setVelocity(item.getVelocity().add(pull.multiply(item.getFinalGravity())));
+        } else super.applyGravity();
     }
     @Redirect(method = "tick", at = @At(value = "INVOKE", target = "Lnet/minecraft/entity/ItemEntity;move(Lnet/minecraft/entity/MovementType;Lnet/minecraft/util/math/Vec3d;)V"))
     private void drmd$deferNativeMove(ItemEntity item, MovementType type, Vec3d delta) {

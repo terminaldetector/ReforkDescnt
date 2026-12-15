@@ -211,7 +211,12 @@ public class DescentSettingsScreen extends Screen {
 					DescentConfig.save();
 					refreshCubismButton();
 				}),
-				cubismButton);
+                cubismButton);
+        y = addRow(y, ButtonWidget.builder(Text.translatable(DescentConfig.moonShape.key()), button -> {
+            DescentConfig.moonShape = DescentConfig.moonShape.next();
+            DescentConfig.save();
+            button.setMessage(Text.translatable(DescentConfig.moonShape.key()));
+        }).dimensions(left, y, 310, 20).tooltip(Tooltip.of(Text.translatable("options.drmd.moon.tip"))).build(), null);
 		stockHorizonButton = toggle(right, y, STOCK_HORIZON_WITH_DH, DescentConfig.planetFloorWithDistantHorizons, v -> {
 			DescentConfig.planetFloorWithDistantHorizons = v;
 			DescentConfig.save();

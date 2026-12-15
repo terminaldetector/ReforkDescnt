@@ -7,7 +7,10 @@ import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import com.terminaldetector.drmd.world.portal.mirror.PortalPanelBlock;
+import com.terminaldetector.drmd.world.micro.CarvedBlock;
+import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import net.minecraft.block.BlockState;
+import net.minecraft.world.chunk.WorldChunk;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.registry.Registries;
 import net.minecraft.util.math.BlockPos;
@@ -70,7 +73,10 @@ public final class BlockLights {
     /** Listener updates invalidate only the affected four-block tile. No world
      * reads in the listener, even during mass placement or fluid propagation. */
     public static void changed(ClientWorld world, BlockPos pos, BlockState previous, BlockState state) {
-        if (world!=owner || previous==state || (previous.getLuminance()==0 && state.getLuminance()==0)) return;
+        if (world!=owner) return;
+        // A geometry packet can change a lamp's source/mask without replacing its carrier state.
+        if (!(state.getBlock() instanceof CarvedBlock || previous.getBlock() instanceof CarvedBlock)
+                && (previous==state || (previous.getLuminance()==0 && state.getLuminance()==0))) return;
         Page page=pages.get(D6ChunkPos.ofBlock(pos.getX(),pos.getY(),pos.getZ()));
         if (page==null) return;
         int i=((pos.getX()&15)>>2) | (pos.getZ()&12) | ((pos.getY()&12)<<2);
@@ -92,8 +98,8 @@ public final class BlockLights {
             var section=column.getSection(world.getSectionIndex(cube.minBlockY()));
             if (section==null || section.isEmpty()) continue;
             Page page=pages.get(cube);
-            if (page==null || page.section!=section) {
-                page=new Page(cube,section);
+            if (page==null || page.section!=section || page.column!=column) {
+                page=new Page(cube,section,column);
                 pages.put(cube,page);
             }
             page.seen=tick;
@@ -106,7 +112,7 @@ public final class BlockLights {
         for (Page page:work) {
             if (budget>0 && page.pending==0 && (tick>=page.due || page.due-tick>40) && palettes>0) {
                 palettes--;
-                if (page.section.hasAny(s->s.getLuminance()>0)) page.pending=-1L;
+                if (page.section.hasAny(s->s.getLuminance()>0 || s.getBlock() instanceof CarvedBlock)) page.pending=-1L;
                 else {
                     Arrays.fill(page.bins,null);
                     page.dirty=0;
@@ -128,10 +134,14 @@ public final class BlockLights {
     private static final class Page {
         final D6ChunkPos cube;
         final ChunkSection section;
+        final WorldChunk column;
+        final BlockPos.Mutable probe=new BlockPos.Mutable();
         final Lamp[] bins=new Lamp[128];
         long seen,due,dirty,pending;
         double distance;
-        Page(D6ChunkPos cube,ChunkSection section) { this.cube=cube; this.section=section; }
+        Page(D6ChunkPos cube,ChunkSection section,WorldChunk column) {
+            this.cube=cube; this.section=section; this.column=column;
+        }
         int priority() { return dirty!=0 ? 0 : pending!=0 ? 1 : due==0 ? 2 : 3; }
 
         // A lava lake contributes one representative per four-block tile.
@@ -140,22 +150,31 @@ public final class BlockLights {
             int bx=(slot&3)*4,bz=slot&12,by=(slot>>4)*4;
             BlockState best=null,other=null;
             int rank=0,second=0,primary=0,alternate=0;
+            long primaryMask=-1L, alternateMask=-1L;
             for(int y=by;y<by+4;y++) for(int z=bz;z<bz+4;z++) for(int x=bx;x<bx+4;x++) {
                 BlockState state=section.getBlockState(x,y,z);
+                long mask=-1L;
+                if (state.getBlock() instanceof CarvedBlock) {
+                    probe.set(cube.minBlockX()+x,cube.minBlockY()+y,cube.minBlockZ()+z);
+                    if (!(column.getBlockEntities().get(probe) instanceof CarvedBlockEntity cell)
+                            || cell.isRemoved() || cell.mask()==0) continue;
+                    state=cell.source();
+                    mask=cell.mask();
+                }
                 int level=state.getLuminance();
                 if (level==0) continue;
                 int score=level*16+y-by;
                 int local=(y<<8)|(z<<4)|x;
                 if (score>rank) {
                     if (best!=null && different(state,best)) {
-                        other=best; second=rank; alternate=primary;
+                        other=best; second=rank; alternate=primary; alternateMask=primaryMask;
                     }
-                    rank=score; best=state; primary=local;
+                    rank=score; best=state; primary=local; primaryMask=mask;
                 } else if (score>second && different(state,best)) {
-                    other=state; second=score; alternate=local;
+                    other=state; second=score; alternate=local; alternateMask=mask;
                 }
             }
-            Lamp a=lamp(best,primary),b=lamp(other,alternate);
+            Lamp a=lamp(best,primary,primaryMask),b=lamp(other,alternate,alternateMask);
             bins[slot]=a;
             bins[slot+64]=b!=null && a.rgb!=b.rgb ? b : null;
         }
@@ -165,9 +184,9 @@ public final class BlockLights {
                     && !a.get(PortalPanelBlock.CHANNEL).equals(b.get(PortalPanelBlock.CHANNEL));
         }
 
-        private Lamp lamp(BlockState state,int local) {
+        private Lamp lamp(BlockState state,int local,long mask) {
             return state==null ? null : new Lamp(state,new Vec3d(cube.minBlockX()+(local&15)+.5,
-                    cube.minBlockY()+(local>>8)+.5,cube.minBlockZ()+((local>>4)&15)+.5));
+                    cube.minBlockY()+(local>>8)+.5,cube.minBlockZ()+((local>>4)&15)+.5),mask);
         }
     }
 
@@ -218,7 +237,7 @@ public final class BlockLights {
                 Vec3d at=Vec3d.ofCenter(cell.pos());
                 var target=replacing ? rebuilding : sources;
                 if (at.squaredDistanceTo(search)<=28*28)
-                    target.offer(search,at,level,new Lamp(cell.state(),at));
+                    target.offer(search,at,level,new Lamp(cell.state(),at,cell.cut()==null ? -1L : cell.cut().mask()));
             }
             if (replacing && cursor==cells.size()) {
                 var previous=sources;
@@ -267,7 +286,19 @@ public final class BlockLights {
         final Vec3d position;
         final int rgb,level;
         boolean live=true;
-        Lamp(BlockState state,Vec3d position) {
+        final float strength;
+        Lamp(BlockState state,Vec3d position,long mask) {
+            // Centre of the surviving quarter-voxels. Evaluate only the two selected lamps per tile.
+            strength=(float)Math.sqrt(Long.bitCount(mask)/64.0);
+            if (mask!=-1L && mask!=0) {
+                int x=0,y=0,z=0;
+                for (long bits=mask;bits!=0;bits&=bits-1) {
+                    int i=Long.numberOfTrailingZeros(bits);
+                    x+=i&3; y+=i>>4; z+=(i>>2)&3;
+                }
+                double step=.25/Long.bitCount(mask);
+                position=position.add(x*step-.375,y*step-.375,z*step-.375);
+            }
             this.position=position;
             level=state.getLuminance();
             if (state.getBlock() instanceof PortalPanelBlock) {
@@ -279,7 +310,7 @@ public final class BlockLights {
             } else rgb=colour(Registries.BLOCK.getId(state.getBlock()).getPath());
         }
         void emit(LightCollector lights,Vec3d at) {
-            lights.point(at,rgb,4+level/3f,.4f+level/30f);
+            lights.point(at,rgb,(4+level/3f)*(.5f+.5f*strength),(.4f+level/30f)*strength);
         }
     }
 

@@ -66,7 +66,9 @@ final class StructuralMaterials {
         return block instanceof PlantBlock || block instanceof CarpetBlock
                 || block instanceof ButtonBlock || block instanceof LadderBlock
                 || block instanceof LanternBlock || block instanceof TorchBlock
-                || block instanceof AbstractPressurePlateBlock
+                || block instanceof AbstractPressurePlateBlock || block instanceof AbstractRailBlock
+                || block == Blocks.REPEATER || block == Blocks.TRIPWIRE_HOOK
+                || state.isIn(BlockTags.CANDLES)
                 || block == Blocks.WALL_TORCH || block == Blocks.SOUL_WALL_TORCH
                 || block == Blocks.REDSTONE_WALL_TORCH || block == Blocks.REDSTONE_WIRE
                 || block == Blocks.VINE || block == Blocks.COCOA || block == Blocks.SNOW
@@ -110,7 +112,8 @@ final class StructuralMaterials {
 
     private static boolean partial(BlockState state) {
         Block block = state.getBlock();
-        return stemFamily(state) != null || block instanceof PaneBlock || block instanceof SlabBlock || block instanceof StairsBlock
+        return stemFamily(state) != null || block == Blocks.CHAIN || block instanceof FlowerPotBlock
+                || block instanceof PaneBlock || block instanceof SlabBlock || block instanceof StairsBlock
                 || block instanceof WallBlock || block instanceof FenceBlock || block instanceof FenceGateBlock
                 || CreateAssembly.girder(state);
     }

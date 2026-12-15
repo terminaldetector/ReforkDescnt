@@ -70,12 +70,11 @@ public final class DrillRecovery extends PersistentState {
         int before = entry.stack.getCount();
         for (var item : nearby) {
             if (entry.stack.isEmpty()) break;
-            if (item.squaredDistanceTo(point) <= .25 && item instanceof LooseItemBodyAccess access)
+            if (HeavyDrillDrops.inRange(item, point) && item instanceof LooseItemBodyAccess access)
                 access.drmd$mergeFreshUnownedDrop(entry.stack);
         }
         if (!entry.stack.isEmpty() && nearby.size() < HeavyDrillDrops.MAX_NEARBY_ENTITIES) {
-            var item = new ItemEntity(world, point.x, point.y, point.z, entry.stack.copy());
-            item.setToDefaultPickupDelay();
+            var item = HeavyDrillDrops.looseStack(world, point, entry.stack.copy());
             if (world.spawnEntity(item)) entry.stack.setCount(0);
         }
         if (entry.stack.getCount() != before) markDirty();

@@ -4,6 +4,10 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "PlayerEntityMixin",
+    "BlockStackMixin",
+    "InventoryCapacityMixin",
+    "FlightCargoPickupMixin",
+    "GliderObserverMixin",
     "PlayerLoadoutMixin",
     "CubicChunkMixin",
     "CubicForcedColumnMixin",
@@ -111,6 +115,7 @@
     "client.LivingEntityRendererMixin",
     "client.DragonPoseMixin",
     "client.DragonArmourMixin",
+    "client.LooseStackRendererMixin",
     "client.MouseMixin",
     "client.PlayerFlightTravelMixin",
     "client.PortalProjectorInputMixin",

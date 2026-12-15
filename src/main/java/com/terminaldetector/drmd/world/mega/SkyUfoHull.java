@@ -8,6 +8,8 @@ import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
+import net.minecraft.state.property.Properties;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -102,8 +104,21 @@ public final class SkyUfoHull {
 					Blocks.SEA_LANTERN.getDefaultState());
 		}
 
+        // Replace existing hull material one for one. Keep the bay mouth, central
+        // bearing, mounts and suspension clear; old saves keep their actual grid.
+        camera(cells, 0,0,11, Direction.SOUTH);
+        camera(cells, 11,0,0, Direction.EAST);
+        camera(cells, 4,0,-10, Direction.NORTH);
+        camera(cells, -11,0,0, Direction.WEST);
+        camera(cells, 0,3,3, Direction.UP);
+        camera(cells, 0,-3,-3, Direction.DOWN);
+
 		return new StructureTemplate(cells, markers, -8.5, -1.5, -8.5, 8.5, 3.5, 8.5);
 	}
+
+    private static void camera(Map<StructureDelta.Cell, BlockState> cells, int x, int y, int z, Direction facing) {
+        cells.put(new StructureDelta.Cell(x,y,z), ModWorldBlocks.SHIP_CAMERA.getDefaultState().with(Properties.FACING,facing));
+    }
 
 	private static BlockState stateFor(SkyUfoShape.Cell cell) {
 		return switch (cell) {
@@ -148,7 +163,7 @@ public final class SkyUfoHull {
 	}
 
 	private static boolean isHullMaterial(BlockState st) {
-		return st.isOf(Blocks.OXIDIZED_COPPER)
+		return st.isOf(ModWorldBlocks.SHIP_CAMERA) || st.isOf(Blocks.OXIDIZED_COPPER)
 				|| st.isOf(Blocks.PRISMARINE_BRICKS)
 				|| st.isOf(Blocks.CYAN_STAINED_GLASS)
 				|| st.isOf(Blocks.COPPER_BLOCK)

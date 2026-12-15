@@ -99,6 +99,7 @@ public class DescentMod {
 		com.terminaldetector.drmd.aeris.AerisMirai.register();
 		WeaponRegistry.bootstrap();
 		DescentCommands.register();
+		com.terminaldetector.drmd.world.level.CoastStationCommand.register();
 		com.terminaldetector.drmd.world.enclave.EnclaveMissionSystem.register();
 		com.terminaldetector.drmd.world.fixture.city.CityAuthoringSystem.register();
 		com.terminaldetector.drmd.world.contraption.BlockBodyCommands.register();
@@ -118,6 +119,7 @@ public class DescentMod {
         com.terminaldetector.drmd.world.end.PrimeBosses.register();
         ServerTickEvents.END_WORLD_TICK.register(com.terminaldetector.drmd.world.end.PrimeBosses::tick);
         ServerTickEvents.END_WORLD_TICK.register(com.terminaldetector.drmd.weapon.fx.AtomicCrater::tick);
+        ServerTickEvents.END_WORLD_TICK.register(com.terminaldetector.drmd.world.orbit.HaloCitadel::tick);
         // Ability authority follows actual contacts, boarding and mounted damage in the same END phase.
         com.terminaldetector.drmd.ai.TeleportAbilityRelay.register();
         com.terminaldetector.drmd.world.compat.NativeDeferredFluids.register();
@@ -247,6 +249,7 @@ public class DescentMod {
 			long playerStart = com.terminaldetector.drmd.diag.DiagServerTick.begin();
 			server.getPlayerManager().getPlayerList().forEach(player -> {
 				DescentPlayerData data = DescentPlayerData.get(player);
+                if (!data.isEnabled()) FlightSystem.ensureLunarFlight(player, data);
 				if (!vanillaMode) com.terminaldetector.drmd.world.layer.LayerBridge.tick(player);
 				// Background Nether/End warm before ±10 of the parallelepiped faces.
 				if(!com.terminaldetector.drmd.world.LegacyGeneration.retired())com.terminaldetector.drmd.world.layer.SeamWarmup.tick(player);
@@ -262,6 +265,7 @@ public class DescentMod {
 				}
 				// Gravity tools are hand-held physical manipulators, not a 6DoF-flight subsystem.
 				// Keeping this outside the flight branch makes a landed pilot retain the captured body.
+                ((com.terminaldetector.drmd.flight.GliderObserver)player).drmd$publishGlider(data);
 				EnergySystem.regenGravityTick(data);
 				com.terminaldetector.drmd.physics.GravyPhysics.tick(player);
 				if (tick % 20 == player.getId() % 20) {

@@ -74,6 +74,7 @@ public final class WorldModeAuthority {
         var type = new PersistentState.Type<>(() -> new SavedProfile(snapshot, true),
                 (nbt, registries) -> new SavedProfile(nbt, false), null);
         var saved = overworld.getPersistentStateManager().getOrCreate(type, FILE);
+        CoastStationCommand.onProfile(overworld, saved.data.getInt("ContentVersion"));
         if (!snapshot.equals(saved.data)) {
             DescentMod.LOGGER.warn("Saved Ungravity profile differs from the active dimension settings; retaining the saved profile and using the selected generator");
         }

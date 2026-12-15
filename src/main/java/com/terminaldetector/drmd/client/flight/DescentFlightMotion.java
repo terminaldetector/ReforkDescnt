@@ -165,7 +165,7 @@ public final class DescentFlightMotion {
 		// Match server micro-g + idle gravity ramp so the predictor does not fight SyncPayload sink.
 		boolean subspace = com.terminaldetector.drmd.network.SubspaceSync.inside(mc.world.getRegistryKey().getValue(),
 				mc.player.getX(), mc.player.getY(), mc.player.getZ());
-		double ambientGravity = subspace ? 0 : FlightEnvironment.ambientGravity(mc.world, mc.player.getY());
+		double ambientGravity = subspace ? 0 : FlightEnvironment.ambientGravity(mc.world, mc.player.getPos());
 		if (ambientGravity > 0) {
 			// Only the idle factor is synced, so the predictor uses the default gravity tuning.
 			double g = DescentMod.su(FlightSystem.MICRO_GRAV)

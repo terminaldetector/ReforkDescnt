@@ -19,8 +19,17 @@ public final class StructureCollapse {
     public static void explosion(ServerWorld world,List<BlockPos> affected,Vec3d centre,float power,Predicate<BlockPos> allowed) {
         if(!Float.isFinite(power) || power<=0 || !com.terminaldetector.drmd.physics.PhysicsProfileState.expanded(world))return;
         var access=com.terminaldetector.drmd.world.access.WorldAccess.of(world);
-        var ordered=new ArrayList<>(affected.subList(0,Math.min(affected.size(),2048)));
-        ordered.sort(Comparator.comparingInt(BlockPos::getY).thenComparingDouble(p->p.toCenterPos().squaredDistanceTo(centre)));
+        // Most craters contain no trees. Sort only real candidates, retaining
+        // the lowest-root-first ordering without a distance vector per comparison.
+        var ordered=new ArrayList<BlockPos>();
+        for(int i=0, n=Math.min(affected.size(),2048);i<n;i++) {
+            var pos=affected.get(i);
+            var state=access.readIfLoaded(pos).orElse(null);
+            if(state!=null && state.isIn(BlockTags.LOGS))ordered.add(pos);
+        }
+        if(ordered.isEmpty())return;
+        ordered.sort(Comparator.comparingInt(BlockPos::getY)
+                .thenComparingDouble(p->centre.squaredDistanceTo(p.getX()+.5,p.getY()+.5,p.getZ()+.5)));
         int bodies=0;
         for(var p:ordered) {
             if(bodies>=4)break;
@@ -88,7 +97,7 @@ public final class StructureCollapse {
         if(selected.keySet().stream().anyMatch(p->!allowed.test(p)))return null;
         try {
             var body=BlockBodyEntity.assembleSelection(world,selected);
-            if(!world.breakBlock(root,true)){body.disassemble();return null;}
+            if(!com.terminaldetector.drmd.world.micro.BlastFragments.cut(world,root,null,root.toCenterPos())){body.disassemble();return null;}
             body.setPhysicsGravity(true);
             releaseFixtures(world,fixtures,allowed);
             // Blast loads the lowest surviving section; offset force creates the tipping torque.

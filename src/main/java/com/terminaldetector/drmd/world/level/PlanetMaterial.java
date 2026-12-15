@@ -4,6 +4,7 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.MapCodec;
 import com.terminaldetector.drmd.DescentMod;
+import com.terminaldetector.drmd.world.orbit.EarthHalo;
 import com.terminaldetector.drmd.entity.ModBlocks;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
 import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
@@ -44,6 +45,17 @@ final class PlanetMaterial extends MaterialRules implements MaterialRules.Materi
             return route.inFootprint(x,y,z) ? babelBlock(route.cell(x,y,z)) : null;
         }
         if (y >= ContinuumAltitudeProfile.MOON_BASE_Y) return lunar(x,y,z);
+        if (EarthHalo.candidate(scale,x,y,z)) return EarthHalo.sample(scale,x,y,z);
+        if (CoastStation.candidate(x,y,z)) {
+            var cell = CoastStation.sample(x,y,z);
+            if (cell != null) return cell;
+            // Restore the seeded waterline, seabed and open sky between
+            // piles and reflector ribs. The lattice reservation is temporary.
+            double depth = scale.depth(x,y,z);
+            if (depth < -48 || depth < PlanetCoast.SEA_DEPTH
+                    && depth + PlanetCoast.height(scale,x,y,z,depth,coastSeed) < 0)
+                return Blocks.AIR.getDefaultState();
+        }
         var settlement=DistrictSettlement.near(scale,x,y,z);
         if(settlement!=null) return babelBlock(settlement.cell(x,y,z));
         // Clear the interpolation halo where the terrace meets the open air.

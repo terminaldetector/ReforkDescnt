@@ -37,7 +37,8 @@ public final class DroneLoadoutPreview {
 
     private final List<Face> bareHull;
     private final PlayerScreenHandler solEquipment;
-    private final ItemStack[] capturedMounts = new ItemStack[DroneInventory.ORDER.length];
+    private final ItemStack[] capturedMounts = new ItemStack[DroneSlot.COUNT];
+    private final int mountCount;
     private ItemStack previous = ItemStack.EMPTY;
     private int previousBank = -1;
     private long previousLayout;
@@ -46,13 +47,14 @@ public final class DroneLoadoutPreview {
 
     public DroneLoadoutPreview() { this(null); }
 
-    /** Mounted Sol reads the synchronized slots. Free flight and the original Pyro keep their own model. */
-    public DroneLoadoutPreview(PlayerScreenHandler solEquipment) {
+    public DroneLoadoutPreview(PlayerScreenHandler solEquipment) { this(solEquipment, true); }
+
+    /** Both Sol modes read synchronized menu slots. Only a mounted Sol has a right weapon socket. */
+    public DroneLoadoutPreview(PlayerScreenHandler solEquipment, boolean rightWeapon) {
         this.solEquipment = solEquipment;
+        mountCount = rightWeapon ? DroneInventory.ORDER.length : 3;
         if (solEquipment != null) {
-            var collector = new Collector(false, true);
-            SolGliderModel.draw(new MatrixStack(), layer -> collector, LIGHT);
-            bareHull = collector.finish();
+            bareHull = List.of();
             return;
         }
         // This is private model data, never the renderer-owned parts or an actual world hull.
@@ -129,13 +131,14 @@ public final class DroneLoadoutPreview {
         if (solEquipment != null) {
             var collector = new Collector(false, true);
             var matrices = new MatrixStack();
-            for (int i = 0; i < capturedMounts.length; i++) {
-                ItemStack stack = solEquipment.getSlot(DroneSlot.first(solEquipment)+i).getStack();
-                capturedMounts[i] = stack.copy();
-                SolGliderModel.drawModule(matrices, layer -> collector, LIGHT, DroneInventory.ORDER[i], stack);
-            }
+            int first = DroneSlot.first(solEquipment);
+            for (int i = 0; i < capturedMounts.length; i++)
+                capturedMounts[i] = solEquipment.getSlot(first + i).getStack().copy();
+            SolGliderModel.draw(matrices, layer -> collector, LIGHT, false, capturedMounts[4]);
+            for (int i = 0; i < mountCount; i++)
+                SolGliderModel.drawModule(matrices, layer -> collector, LIGHT, DroneInventory.ORDER[i], capturedMounts[i]);
             faces.addAll(collector.finish());
-            itemInspection = !selected.isEmpty() && (bank >= capturedMounts.length || !DroneArsenal.supported(selected));
+            itemInspection = !selected.isEmpty() && (bank >= mountCount || !DroneArsenal.supported(selected));
         } else if (supported) {
             Collector collector = new Collector(false, false);
             MatrixStack matrices = new MatrixStack();

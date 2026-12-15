@@ -5,6 +5,7 @@ import com.terminaldetector.drmd.world.LocalOrientation;
 import com.terminaldetector.drmd.world.atmosphere.AtmosphereBand;
 import com.terminaldetector.drmd.world.atmosphere.AtmosphereRules;
 import com.terminaldetector.drmd.world.fire.FireSystem;
+import com.terminaldetector.drmd.weapon.fx.WeaponFx;
 import com.terminaldetector.drmd.world.smoke.SmokeSystem;
 import com.terminaldetector.drmd.world.trap.LaserBeams;
 import net.minecraft.block.Block;
@@ -65,7 +66,7 @@ public class AerialBombEntity extends Entity {
 	/** Child bomblet — will not re-cluster. */
 	private boolean submunition;
 	private boolean dispensed;
-    private boolean landed;
+    private boolean landed, pendingBlast;
     private Vec3d launchDown=new Vec3d(0,-1,0);
     private ClusterFlight programFlight;
     private net.minecraft.nbt.NbtElement opaqueProgram;
@@ -187,6 +188,7 @@ public class AerialBombEntity extends Entity {
 
         if(dispensed || ageTicks>(programFlight!=null?programFlight.program.lifetime():structured()?160:20*90) || getY()<getWorld().getBottomY()-16){discard();return;}
         if(programFlight!=null&&(programFlight.complete()||programFlight.disarmed())){discard();return;}
+        if (pendingBlast) { detonate(); return; }
         if(landed && laserHazardTicks<=0) {
             if(ageTicks>=4)impact((ServerWorld)getWorld());
             return;
@@ -336,13 +338,12 @@ public class AerialBombEntity extends Entity {
         if(dispensed || submunition || isRemoved())return;
         int count=type.heavyCluster?14:7;
         var budget=BURST_BUDGETS.computeIfAbsent(sw,key->new ClusterBurstBudget());
-        if(!budget.reserve(sw.getServer().getTicks(),net.minecraft.util.math.ChunkPos.toLong(getBlockPos().getX()>>4,getBlockPos().getZ()>>4),count,()->{
-            int live=0;
-            for(var entity:sw.iterateEntities())if(entity instanceof AerialBombEntity bomb && bomb.submunition && !bomb.isRemoved()) {
-                if(++live>=ClusterBurstBudget.MAX_LIVE)break;
-            }
-            return live;
-        })) {landed=true;return;}
+        if (!budget.reserve(sw.getServer().getTicks(),
+                net.minecraft.util.math.ChunkPos.toLong(getBlockPos().getX() >> 4, getBlockPos().getZ() >> 4),
+                count, () -> liveChildren(sw))) {
+            landed = true;
+            return;
+        }
         dispensed=true;
         Random rng=sw.getRandom();
 		float outward = type.heavyCluster ? 1.25f : 0.62f;
@@ -356,8 +357,9 @@ public class AerialBombEntity extends Entity {
 		Vec3d up = right.crossProduct(fallAxis).normalize();
 
 		float opener = AtmosphereRules.scaleBlast(getY(), 2.4f * type.blastPower);
-		sw.createExplosion(this, getX(), getY(), getZ(), opener * 0.55f, true, World.ExplosionSourceType.TNT);
-		SmokeSystem.emitExplosion(sw, getPos(), opener);
+        // Opening the casing is cosmetic. Children own the actual impacts.
+        com.terminaldetector.drmd.network.ModNetworking.shotFx(sw,getPos(),type.trailColor,.55f,true);
+        SmokeSystem.emitExplosion(sw, getPos(), Math.min(1.5f, opener));
 
 		for (int i = 0; i < count; i++) {
 			Vec3d dir;
@@ -407,7 +409,16 @@ public class AerialBombEntity extends Entity {
             float power=AtmosphereRules.scaleBlast(getY(),5.2f*type.blastPower*blastMul);
             if(!ClusterOrdnanceSafety.volumeLoaded(sw,getPos(),power*2+1))return;
             if(!WorldEditSafety.mayChange(sw,getBlockPos(),owner)){discard();return;}
-            var budget=BURST_BUDGETS.computeIfAbsent(sw,key->new ClusterBurstBudget());if(!budget.reserveBlast(sw.getServer().getTicks(),net.minecraft.util.math.ChunkPos.toLong(getBlockPos().getX()>>4,getBlockPos().getZ()>>4)))return;
+        }
+        // Legacy children use the same admission queue as programmed rounds. A denied impact
+        // stays landed and retries next tick, without moving or dispensing another set of children.
+        if (submunition || structured()) {
+            var budget = BURST_BUDGETS.computeIfAbsent(sw, key -> new ClusterBurstBudget());
+            long chunk = net.minecraft.util.math.ChunkPos.toLong(getBlockPos().getX() >> 4, getBlockPos().getZ() >> 4);
+            if (!budget.reserveBlast(sw.getServer().getTicks(),chunk)) {
+                pendingBlast = true;
+                return;
+            }
         }
 		switch (type.payload) {
 			case VIRUS_NETHER -> detonateVirusNether(sw);
@@ -417,22 +428,24 @@ public class AerialBombEntity extends Entity {
 		discard();
 	}
 
-	private void detonateStandard(ServerWorld sw) {
-		float power = AtmosphereRules.scaleBlast(getY(), 5.2f * type.blastPower * blastMul);
-		if (type.rocket) {
-			power = AtmosphereRules.scaleBlast(getY(), 6.4f * type.blastPower * blastMul);
-		}
-		if(structured()){var owner=principal(sw);if(owner==null)return;sw.createExplosion(this,sw.getDamageSources().explosion(this,owner),ClusterOrdnanceSafety.behavior(sw,owner),getPos(),power,false,World.ExplosionSourceType.TNT);}
-        else sw.createExplosion(this, getX(), getY(), getZ(), power, true, World.ExplosionSourceType.TNT);
-		SmokeSystem.emitExplosion(sw, getPos(), power);
-		BlockPos at = getBlockPos();
-		com.terminaldetector.drmd.world.mega.SkyUfoEntity.notifyBombDetonation(sw, at, power);
+    private boolean burst(ServerWorld sw, float power) {
+        var owner = principal(sw);
+        boolean programmed = structured();
+        boolean canEdit = (ownerId == null || owner != null) && WeaponFx.mayAlterTerrain(sw, owner);
+        // If the launcher disappeared, never inherit elevated terrain permissions.
+        WeaponFx.aerialBlast(owner != null ? owner : this, sw, getPos(), power, canEdit,
+                target -> !programmed || (owner != null && !ClusterOrdnanceSafety.friendly(owner, target)));
+        com.terminaldetector.drmd.network.ModNetworking.shotFx(sw, getPos(), type.trailColor,
+                Math.min(2, power * .3f), true);
+        return canEdit;
+    }
 
-		if (type.incendiary || type == OrdnanceType.TNT_BOMB || type.rocket) {
-			FireSystem.igniteBlast(sw, at,
-					type.incendiary ? 20 : (type.rocket ? 12 : 8),
-					type.incendiary ? 7 : (type.rocket ? 5 : 3));
-		}
+    private void detonateStandard(ServerWorld sw) {
+        float power = AtmosphereRules.scaleBlast(getY(), (type.rocket ? 6.4f : 5.2f) * type.blastPower * blastMul);
+        boolean edit = burst(sw, power);
+        BlockPos at = getBlockPos();
+        com.terminaldetector.drmd.world.mega.SkyUfoEntity.notifyBombDetonation(sw, at, power);
+        if (edit && type.incendiary) FireSystem.igniteBlast(sw, at, 6, 5);
 		if (AtmosphereBand.at(getY()).highPressure) {
 			SmokeSystem.emit(sw, getPos(), SmokeSystem.Source.TNT, 4f, 0.9f, 120);
 		}
@@ -441,18 +454,16 @@ public class AerialBombEntity extends Entity {
 	/** Smaller pop than a straight HE bomblet — the corruption spreading afterward is the payload. */
 	private void detonateVirusNether(ServerWorld sw) {
 		float power = AtmosphereRules.scaleBlast(getY(), 2.6f * type.blastPower * blastMul);
-		sw.createExplosion(this, getX(), getY(), getZ(), power, true, World.ExplosionSourceType.TNT);
-		SmokeSystem.emitExplosion(sw, getPos(), power);
+        if (!burst(sw, power)) return;
 		BlockPos ground = groundBelow(sw, getBlockPos());
 		corruptNether(sw, ground, 3 + (int) (power * 0.6f), sw.getRandom());
-		FireSystem.igniteBlast(sw, ground, 10, 5);
+		FireSystem.igniteBlast(sw, ground, 2, 3);
 		com.terminaldetector.drmd.world.mega.SkyUfoEntity.notifyBombDetonation(sw, ground, power);
 	}
 
 	private void detonateVirusSculk(ServerWorld sw) {
 		float power = AtmosphereRules.scaleBlast(getY(), 2.2f * type.blastPower * blastMul);
-		sw.createExplosion(this, getX(), getY(), getZ(), power, true, World.ExplosionSourceType.TNT);
-		SmokeSystem.emitExplosion(sw, getPos(), power);
+        if (!burst(sw, power)) return;
 		BlockPos ground = groundBelow(sw, getBlockPos());
 		corruptSculk(sw, ground, 3 + (int) (power * 0.6f), sw.getRandom());
 		darkenNearby(sw, ground, 5 + power);
@@ -599,6 +610,7 @@ public class AerialBombEntity extends Entity {
         blastMul=Float.isFinite(blastMul)?Math.clamp(blastMul,.05f,1f):1f;
 		laserHazardTicks = Math.clamp(nbt.getInt("laserHazard"),0,LASER_HAZARD_TICKS);
         landed=nbt.getBoolean("Landed");
+        pendingBlast = submunition && nbt.getBoolean("PendingBlast");
         Vec3d savedDown=new Vec3d(nbt.getDouble("DownX"),nbt.getDouble("DownY"),nbt.getDouble("DownZ"));
         launchDown=Double.isFinite(savedDown.lengthSquared()) && savedDown.lengthSquared()>1e-8?savedDown.normalize():new Vec3d(0,-1,0);
         var raw=nbt.get(ClusterFlight.KEY);if(raw!=null){if(!submunition&&(type==OrdnanceType.CLUSTER||type==OrdnanceType.HEAVY_CLUSTER))programFlight=ClusterFlight.read(raw).orElse(null);if(programFlight!=null&&(programFlight.armed()&&ageTicks<programFlight.program.armTicks()||programFlight.stage()>0&&ageTicks<programFlight.program.due(programFlight.stage()-1)))programFlight=null;if(programFlight==null)opaqueProgram=raw.copy();}
@@ -620,6 +632,7 @@ public class AerialBombEntity extends Entity {
 		nbt.putBoolean("dispensed", dispensed);
 		nbt.putFloat("blastMul", blastMul);
 		nbt.putInt("laserHazard", laserHazardTicks);
+        nbt.putBoolean("PendingBlast",pendingBlast);
         nbt.putBoolean("Landed",landed);nbt.putDouble("DownX",launchDown.x);nbt.putDouble("DownY",launchDown.y);nbt.putDouble("DownZ",launchDown.z);
         if(opaqueProgram!=null)nbt.put(ClusterFlight.KEY,opaqueProgram.copy());else if(programFlight!=null)nbt.put(ClusterFlight.KEY,programFlight.write());if(opaqueChildFuse!=null)nbt.put("ClusterChildFuse",opaqueChildFuse.copy());else if(childFuse>=4)nbt.putInt("ClusterChildFuse",childFuse);
 	}

@@ -7,10 +7,10 @@ import com.terminaldetector.drmd.weapon.core.WeaponCore;
 import com.terminaldetector.drmd.weapon.fx.WeaponFx;
 import com.terminaldetector.drmd.world.WorldRules;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
-import com.terminaldetector.drmd.world.fire.FireSystem;
+import net.minecraft.world.GameRules;
 import com.terminaldetector.drmd.world.gen2.MacroEntry;
 import com.terminaldetector.drmd.world.gen2.MacroWorld;
-import com.terminaldetector.drmd.world.smoke.SmokeSystem;
+import com.terminaldetector.drmd.network.ModNetworking;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
@@ -45,7 +45,7 @@ public class EndReactorBossEntity extends HostileEntity {
 	private UUID macroId;
 	private Vec3d anchor = Vec3d.ZERO;
 	private float orbit;
-	private int beamCd;
+	private int boltCd;
 	private int pulseCd;
 	private boolean lunarEncounter;
 
@@ -104,25 +104,20 @@ public class EndReactorBossEntity extends HostileEntity {
 		setVelocity(target.subtract(getPos()).multiply(0.08));
 		velocityModified = true;
 
-		if (beamCd > 0) beamCd--;
+		if (boltCd > 0) boltCd--;
 		if (pulseCd > 0) pulseCd--;
 
-		PlayerEntity near = lunarEncounter ? sw.getClosestPlayer(getX(), getY(), getZ(), 64,
-				e -> e instanceof PlayerEntity player && HostileEnvironment.isHostileTarget(this, player))
-				: sw.getClosestPlayer(this, 64);
-		if (lunarEncounter || near != null) setTarget(near);
-		if (near != null) {
+		PlayerEntity near = sw.getClosestPlayer(getX(), getY(), getZ(), 64,
+				e -> e instanceof PlayerEntity player && HostileEnvironment.isHostileTarget(this, player) && !isTeammate(player));
+		if (getTarget() != near) setTarget(near);
+		if (near != null && isAlive() && !isAiDisabled()) {
 			lookAt(near);
-			boolean beamReady = beamCd <= 0 && squaredDistanceTo(near) < 48 * 48;
-			boolean combatReady = !shielded && (beamReady || pulseCd <= 0);
-			if (combatReady && lunarEncounter) {
-				combatReady = WorldEditSafety.loadedSegment(sw, getEyePos(), near.getEyePos()) && canSee(near);
+			if (!shielded && boltCd <= 0 && squaredDistanceTo(near) < 48 * 48) {
+				// Brief backoff on blocked launch so a bunker doesn't trigger a ray query every tick.
+				boltCd = fireBolt(sw, near) ? (critical ? 18 : 32) : 5;
 			}
-			if (combatReady && beamReady) {
-				fireBeam(sw, near);
-				beamCd = critical ? 18 : 32;
-			}
-			if (combatReady && pulseCd <= 0) {
+			if (!shielded && pulseCd <= 0 && squaredDistanceTo(near) <= 6 * 6
+					&& WorldEditSafety.loadedSegment(sw, getEyePos(), near.getEyePos()) && canSee(near)) {
 				pulse(sw);
 				pulseCd = critical ? 60 : 100;
 			}
@@ -154,21 +149,24 @@ public class EndReactorBossEntity extends HostileEntity {
 		setPitch((float) (MathHelper.atan2(-look.y, Math.sqrt(look.x * look.x + look.z * look.z)) * (180.0 / Math.PI)));
 	}
 
-	private void fireBeam(ServerWorld sw, LivingEntity target) {
-		Vec3d from = getPos().add(0, 1.5, 0);
-		Vec3d to = target.getPos().add(0, target.getHeight() * 0.5, 0);
-		WeaponFx.beamExotic(sw, from, to);
-		WeaponCore.directDamage(this, target, 14f, DamageClass.ENERGY);
+	private boolean fireBolt(ServerWorld sw, PlayerEntity target) {
+		var shot = HostileEnvironment.reactorBolt(this, target, 14f, 0xcb62ff);
+		if (shot == null) return false;
+		if (!lunarEncounter) shot.onHit = hit -> {
+			if (hit.hitEntity() == target && sw.getGameRules().getBoolean(GameRules.DO_MOB_GRIEFING))
+				scarPlanetFromOrbit(sw, target, 1);
+		};
+		if (WeaponCore.fireProjectile(shot) == null) return false;
 		sw.playSound(null, getBlockPos(), SoundEvents.BLOCK_BEACON_DEACTIVATE, SoundCategory.HOSTILE, 1.2f, 0.6f);
-		if (!lunarEncounter) scarPlanetFromOrbit(sw, target, 1);
+		return true;
 	}
 
 	private void pulse(ServerWorld sw) {
-		WeaponFx.explode(this, sw, getPos(), 40f, 6f, DamageClass.EXPLOSIVE, false);
-		FireSystem.igniteBlast(sw, getBlockPos(), 6, 4);
-		SmokeSystem.emit(sw, getPos(), SmokeSystem.Source.REACTOR, 3f, 0.7f, 80);
+		WeaponCore.splashDamage(this, sw, getPos(), 40f, 6f, DamageClass.EXPLOSIVE);
+		ModNetworking.shotFx(sw, getPos(), 0xcb62ff, 1.5f, true);
 		sw.playSound(null, getX(), getY(), getZ(), SoundEvents.ENTITY_GENERIC_EXPLODE, SoundCategory.HOSTILE, 1.5f, 0.5f);
-		if (!lunarEncounter) scarPlanetFromOrbit(sw, getTarget() != null ? getTarget() : this, 2);
+		if (!lunarEncounter && sw.getGameRules().getBoolean(GameRules.DO_MOB_GRIEFING))
+			scarPlanetFromOrbit(sw, getTarget() != null ? getTarget() : this, 2);
 	}
 
 	/**
@@ -215,14 +213,12 @@ public class EndReactorBossEntity extends HostileEntity {
 		if (!(getWorld() instanceof ServerWorld sw)) return;
 		if (lunarEncounter) {
 			WeaponFx.explode(this, sw, getPos(), 60f, 6f, DamageClass.EXPLOSIVE, true);
-			SmokeSystem.emitExplosion(sw, getPos(), 3f);
 			bossBar.clearPlayers();
 			return;
 		}
 		EndReactorState state = EndReactorState.get(sw);
 		state.setPhase(EndReactorState.Phase.DEFEATED);
 		WeaponFx.explode(this, sw, getPos(), 120f, 10f, DamageClass.EXPLOSIVE, true);
-		SmokeSystem.emitExplosion(sw, getPos(), 6f);
 		Vec3d core = anchor.equals(Vec3d.ZERO) ? getPos() : anchor;
 		BlockPos pad = BlockPos.ofFloored(core.x, core.y - 12.0, core.z);
 		EndReactorSession.placeExitGateways(sw, pad);

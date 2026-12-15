@@ -205,7 +205,8 @@ public final class BodyEditClient {
   }
   if(carrying!=null&&owner==c.player&&eligible(c)&&emptyHand(c))return true;
   var target=target(c);if(target==null)return false;
-  if(emptyHand(c)&&!c.options.attackKey.isPressed()&&FragmentCarry.candidate(target.body())){
+  if(emptyHand(c)&&!c.options.attackKey.isPressed()&&FragmentCarry.candidate(target.body())
+       &&!target.body().getLocalBlock(target.hit().localBlock()).isOf(ModWorldBlocks.SHIP_CAMERA)){
    stop();
    lastCarry=c.player.age;lastTurn=lastCarry-3;
    carrying=new BodyBlockInteraction.Edit(target.body().getUuid(),target.hit().revision(),target.hit().localBlock(),BodyBlockInteraction.CARRY);

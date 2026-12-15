@@ -28,6 +28,15 @@ public final class SkyContinuum {
 
     private SkyContinuum() {}
 
+    public static boolean stockSkyNearEarth(Camera camera) {
+        if (DescentConfig.moonShape != DescentConfig.MoonShape.SKY || camera == null) return false;
+        var world = net.minecraft.client.MinecraftClient.getInstance().world;
+        var scale = com.terminaldetector.drmd.world.level.PlanetScale.of(world);
+        var eye = camera.getPos();
+        return scale == null ? eye.y < ContinuumAltitudeProfile.END_START_Y
+                : scale.depth(eye.x, eye.y, eye.z) > -ContinuumAltitudeProfile.END_START;
+    }
+
     public static boolean active(ClientWorld world) {
         return world != null && DescentConfig.hybridRender && DescentConfig.levelSky && AtmosphereColumn.applies(world);
     }

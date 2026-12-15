@@ -45,6 +45,7 @@
     "drmd:organic_light_gray_terracotta",
     "drmd:rigid_light_gray_terracotta",
     "drmd:ship_thruster",
+    "drmd:ship_camera",
     "drmd:ship_laser",
     "drmd:ship_rocket",
     "drmd:mechanical_bearing",

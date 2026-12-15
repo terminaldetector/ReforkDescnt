@@ -83,7 +83,7 @@ public final class BlastStructuralCollapse {
         // Log beams that belong to a building can fail the tree-specific cut.
         // They are still load-bearing material for the ordinary structural solver.
         if(state.isEmpty()||!inert(state.get())||!canBreak(world,pos,state.get(),damage))return;
-        if(world.breakBlock(pos,true,attacker))finish(world,List.of(pos),impact,damage/24,
+        if(com.terminaldetector.drmd.world.micro.BlastFragments.cut(world,pos,attacker,impact))finish(world,List.of(pos),impact,damage/24,
             p->WorldEditSafety.mayChange(world,p,attacker));
     }
     /** Snapshot only the blast's own admitted inert material, before vanilla or microdamage edits it. */
@@ -187,6 +187,9 @@ public final class BlastStructuralCollapse {
         private static final CellSnapshot[] WHOLE = { null };
         private record Cut(CellSnapshot shape, BlockState material, CellSnapshot[] parts, boolean movable) {
             static Cut of(CellSnapshot shape, BlockState material, boolean movable) {
+                // A fixed owner is one obstacle even if several disconnected
+                // islands occupy it. Only a transferable cut needs a split.
+                if (!movable) return new Cut(shape, material, new CellSnapshot[]{shape}, false);
                 var masks = MaskIslands.components(shape.mask());
                 var parts = new CellSnapshot[masks.length];
                 for (int i = 0; i < masks.length; i++)
@@ -218,8 +221,16 @@ public final class BlastStructuralCollapse {
                     && cell.mask() != 0 && cell.mask() != -1L;
         }
 
-        static boolean rigidSupport(ServerWorld world, BlockPos pos) {
-            return rigidSupport(loaded(world,pos));
+        /** Even an immovable natural carrier cannot prop up a wall through a
+         * missing face. Use its occupancy only for contact. The owning block
+         * entity, fluid, thermal data and smooth surface stay in the world. */
+        private static boolean supportMask(CarvedBlockEntity cell) {
+            return cell != null && !cell.thermalReadOnly() && cell.thermal() == null
+                    && cell.mask() != 0 && cell.mask() != -1L;
+        }
+
+        static boolean supportMask(ServerWorld world, BlockPos pos) {
+            return supportMask(loaded(world,pos));
         }
 
         /** A missing block entity is unknown even when the block palette is available.
@@ -228,7 +239,7 @@ public final class BlastStructuralCollapse {
             if (!(state.getBlock() instanceof CarvedBlock)) return true;
             var cell = loaded(world, pos);
             if (cell == null || cell.getCachedState() != state) return false;
-            if (rigidSupport(cell))
+            if (supportMask(cell))
                 cuts.put(pos.toImmutable(), Cut.of(cell.geometry(), cell.source(), BlockBodyEntity.supportsCarved(cell)));
             return true;
         }
@@ -258,7 +269,7 @@ public final class BlastStructuralCollapse {
             for (var e : cuts.entrySet()) {
                 var cell = loaded(world, e.getKey());
                 var cut = e.getValue();
-                if (!rigidSupport(cell) || cell.geometry() != cut.shape() || cell.source() != cut.material()
+                if (!supportMask(cell) || cell.geometry() != cut.shape() || cell.source() != cut.material()
                         || BlockBodyEntity.supportsCarved(cell) != cut.movable()) return false;
             }
             return true;

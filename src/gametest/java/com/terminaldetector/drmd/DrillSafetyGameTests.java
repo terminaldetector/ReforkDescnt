@@ -2,6 +2,7 @@ package com.terminaldetector.drmd;
 
 import com.mojang.authlib.GameProfile;
 import com.terminaldetector.drmd.entity.ModWorldBlocks;
+import com.terminaldetector.drmd.inventory.FlightCargo;
 import com.terminaldetector.drmd.physics.PhysicsProfile;
 import com.terminaldetector.drmd.physics.PhysicsProfileState;
 import com.terminaldetector.drmd.pickup.LootField;
@@ -48,14 +49,15 @@ public final class DrillSafetyGameTests {
             world.setBlockState(rig, ModWorldBlocks.DRILL_RIG.getDefaultState());
             world.setBlockState(outlet, Blocks.BARREL.getDefaultState());
             var barrel = (net.minecraft.block.entity.BarrelBlockEntity)world.getBlockEntity(outlet);
+            int limit = barrel.getMaxCount(new ItemStack(Items.DIRT));
             var active = world.getBlockState(rig);
             context.assertTrue(active.get(com.terminaldetector.drmd.world.engineer.DrillRigBlock.ACTIVE), "redstone powers the rig");
             for (int pass = 0; pass < 3; pass++) {
                 rule.set(pass != 2, world.getServer());
                 barrel.clear();
                 if (pass == 1) {
-                    for (int i = 1; i < barrel.size(); i++) barrel.setStack(i, new ItemStack(Items.STONE, 64));
-                    barrel.setStack(0, new ItemStack(Items.DIRT, 63));
+                    for (int i = 1; i < barrel.size(); i++) barrel.setStack(i, new ItemStack(Items.STONE, limit));
+                    barrel.setStack(0, new ItemStack(Items.DIRT, limit-1));
                 }
                 BlockPos.iterate(target.add(-1, 0, -1), target.add(1, 0, 1))
                         .forEach(p -> world.setBlockState(p, Blocks.DIRT.getDefaultState()));
@@ -63,8 +65,9 @@ public final class DrillSafetyGameTests {
                 var drops = world.getEntitiesByClass(ItemEntity.class, area, e -> e.getStack().isOf(Items.DIRT));
                 int loose = drops.stream().mapToInt(e -> e.getStack().getCount()).sum();
                 int stored = barrel.count(Items.DIRT);
+                context.assertTrue(drops.size() <= 1, "a 3x3 pulse publishes a single stack of matching overflow");
                 context.assertTrue(world.getBlockState(target).isAir(), "only a successful cut supplies the output");
-                int expectedStored = pass == 0 ? 9 : pass == 1 ? 64 : 0;
+                int expectedStored = pass == 0 ? 9 : pass == 1 ? limit : 0;
                 context.assertTrue(stored == expectedStored && loose == (pass == 1 ? 8 : 0),
                         "inventory + overflow for pass " + pass + ": " + stored + " stored / " + loose + " loose");
                 var reload = new net.minecraft.block.entity.BarrelBlockEntity(outlet, world.getBlockState(outlet));
@@ -134,13 +137,14 @@ public final class DrillSafetyGameTests {
         var output = Vec3d.ofCenter(at);
         var reserved = new ItemEntity(world, output.x, output.y, output.z, new ItemStack(Items.COBBLESTONE));
         reserved.setOwner(UUID.randomUUID());
-        var area = new net.minecraft.util.math.Box(at).expand(1);
+        var area = new net.minecraft.util.math.Box(at).expand(3);
         context.assertTrue(world.spawnEntity(reserved), "reserved vanilla item admitted");
         try {
             for (int pulse = 0; pulse < 12; pulse++) {
-                world.setBlockState(at, Blocks.STONE.getDefaultState(), 2);
-                try (var drops = new HeavyDrillDrops(world, null, output)) {
-                    context.assertTrue(drops.breakBlock(at), "normal heavy cut");
+                var cut = pulse < 6 ? at : at.east(2);
+                world.setBlockState(cut, Blocks.STONE.getDefaultState(), 2);
+                try (var drops = new HeavyDrillDrops(world, null, Vec3d.ofCenter(cut))) {
+                    context.assertTrue(drops.breakBlock(cut), "normal heavy cut");
                 }
             }
             var items = world.getEntitiesByClass(ItemEntity.class, area, ItemEntity::isAlive);
@@ -267,14 +271,14 @@ public final class DrillSafetyGameTests {
         for(var p:BlockPos.iterate(at.add(-3,-3,-3),at.add(3,3,3)))world.setBlockState(p,Blocks.STONE.getDefaultState(),2);
         int changed=TunnelCarving.carveCapsule(world,Vec3d.ofCenter(at),Vec3d.ofCenter(at).add(0,0,2),3,null,true);
         var items=world.getEntitiesByClass(net.minecraft.entity.ItemEntity.class,area,e->true);
-        context.assertTrue(changed>20 && !items.isEmpty() && items.size()<=8,"large bore emits at most eight stack entities");
+        context.assertTrue(changed>20 && !items.isEmpty() && items.size()<=HeavyDrillDrops.MAX_NEW_ENTITIES,"large bore honors the pulse budget");
         context.assertTrue(items.stream().mapToInt(e->e.getStack().getCount()).sum()>items.size(),"resources are aggregated into stacks");
         items.forEach(net.minecraft.entity.Entity::discard);
-        for(int i=0;i<32;i++)world.spawnEntity(new net.minecraft.entity.ItemEntity(world,at.getX()+.5,at.getY()+.5,at.getZ()+.5,
+        for(int i=0;i<HeavyDrillDrops.MAX_NEARBY_ENTITIES;i++)world.spawnEntity(new net.minecraft.entity.ItemEntity(world,at.getX()+.5,at.getY()+.5,at.getZ()+.5,
             new net.minecraft.item.ItemStack(net.minecraft.item.Items.COBBLESTONE)));
         for(var p:BlockPos.iterate(at.add(-3,-3,-3),at.add(3,3,3)))world.setBlockState(p,Blocks.STONE.getDefaultState(),2);
         context.assertTrue(TunnelCarving.carveCapsule(world,Vec3d.ofCenter(at),Vec3d.ofCenter(at).add(0,0,2),3,null,true)>0,"bore still advances at the item cap");
-        context.assertTrue(world.getEntitiesByClass(net.minecraft.entity.ItemEntity.class,area,e->true).size()==32,"repeated heavy bore cannot grow local item population");
+        context.assertTrue(world.getEntitiesByClass(net.minecraft.entity.ItemEntity.class,area,e->true).size()==HeavyDrillDrops.MAX_NEARBY_ENTITIES,"repeated heavy bore cannot grow local item population");
         world.getEntitiesByClass(net.minecraft.entity.ItemEntity.class,area,e->true).forEach(net.minecraft.entity.Entity::discard);
         context.complete();
     }
@@ -290,8 +294,8 @@ public final class DrillSafetyGameTests {
         var inventory=pilot.getInventory();
         var nearby=new Box(at).expand(1);
         try {
-            DescentPlayerData.get(pilot).setEnabled(true);
             for(int i=0;i<4;i++)world.setBlockState(at.up(i),Blocks.STONE.getDefaultState(),2);
+            DescentPlayerData.get(pilot).setEnabled(false);
             var first=new HeavyDrillDrops(world,pilot,output);
             try(first) {
                 c.assertTrue(first.breakBlock(at) && first.breakBlock(at.up()),"two successful cuts");
@@ -299,38 +303,59 @@ public final class DrillSafetyGameTests {
             first.close();
             c.assertTrue(inventory.count(Items.COBBLESTONE)==2
                     && world.getEntitiesByClass(ItemEntity.class,nearby,ItemEntity::isAlive).isEmpty(),
-                    "direct delivery once, no loose item");
-            for(int i=1;i<36;i++)inventory.setStack(i,new ItemStack(Items.DIRT,64));
-            inventory.setStack(0,new ItemStack(Items.COBBLESTONE,63));
+                    "survival drill delivers once without loose items");
+            DescentPlayerData.get(pilot).setEnabled(true);
+            int limit = inventory.getMaxCount(new ItemStack(Items.COBBLESTONE));
+            for(int i=1;i<36;i++)inventory.setStack(i,new ItemStack(Items.DIRT,limit));
+            inventory.setStack(0,new ItemStack(Items.COBBLESTONE,limit-1));
             var prior=new ItemEntity(world,output.x,output.y,output.z,new ItemStack(Items.COBBLESTONE,5));
             c.assertTrue(world.spawnEntity(prior),"existing public drop");
+            c.assertTrue(FlightCargo.pages(pilot)==0, "base flight hold has no expansion");
             try(var second=new HeavyDrillDrops(world,pilot,output)) {
                 c.assertTrue(second.breakBlock(at.up(2)) && second.breakBlock(at.up(3)),"partial cargo");
+                c.assertTrue(inventory.count(Items.COBBLESTONE)==limit-1,"no premature delivery");
             }
-            c.assertTrue(inventory.count(Items.COBBLESTONE)==64 && prior.getStack().getCount()==6
+            c.assertTrue(inventory.count(Items.COBBLESTONE)==limit && prior.getStack().getCount()==5
                     && world.getEntitiesByClass(ItemEntity.class,nearby,ItemEntity::isAlive).size()==1,
-                    "only the remaining item merges with the public drop");
+                    "only fresh overflow discarded, public drops untouched");
             prior.setOwner(UUID.randomUUID());
             for (int i=1;i<HeavyDrillDrops.MAX_NEARBY_ENTITIES;i++) {
-                var item=new ItemEntity(world,output.x,output.y,output.z,new ItemStack(Items.DIRT,64));
+                var item=new ItemEntity(world,output.x,output.y,output.z,new ItemStack(Items.DIRT,limit));
                 c.assertTrue(world.spawnEntity(item),"saturate nearby item limit");
             }
-            inventory.setStack(0,new ItemStack(Items.COBBLESTONE,63));
+            inventory.setStack(0,new ItemStack(Items.COBBLESTONE,limit-1));
             inventory.setStack(1,ItemStack.EMPTY);
             world.setBlockState(at,Blocks.STONE.getDefaultState(),2);
             world.setBlockState(at.up(),Blocks.DIRT.getDefaultState(),2);
             world.setBlockState(at.up(2),Blocks.STONE.getDefaultState(),2);
             try (var capped=new HeavyDrillDrops(world,pilot,output)) {
-                c.assertTrue(capped.breakBlock(at) && capped.breakBlock(at.up()),"pilot has two independent destinations");
-                c.assertTrue(!capped.breakBlock(at.up(2)),"no double booking of the final empty slot");
-                c.assertTrue(inventory.count(Items.COBBLESTONE)==63,"no premature delivery");
+                c.assertTrue(capped.breakBlock(at) && capped.breakBlock(at.up())
+                        && capped.breakBlock(at.up(2)),"6DoF keeps cutting at the local entity cap");
             }
-            c.assertTrue(inventory.count(Items.COBBLESTONE)==64 && inventory.getStack(1).isOf(Items.DIRT)
-                    && inventory.getStack(1).getCount()==1 && prior.getStack().getCount()==6
-                    && world.getBlockState(at.up(2)).isOf(Blocks.STONE)
-                    && world.getEntitiesByClass(ItemEntity.class,nearby,ItemEntity::isAlive).size()==32,
-                    "cargo works at cap, excess block remains and private drops stay intact");
-            System.out.println("DRILL_CARGO_PASS direct=2 overflow=1 capped=2 protected=true newEntities=0");
+            c.assertTrue(inventory.count(Items.COBBLESTONE)==limit+1 && inventory.getStack(1).isOf(Items.COBBLESTONE)
+                    && inventory.getStack(1).getCount()==1 && prior.getStack().getCount()==5
+                    && world.getBlockState(at.up(2)).isAir()
+                    && world.getEntitiesByClass(ItemEntity.class,nearby,ItemEntity::isAlive).size()==HeavyDrillDrops.MAX_NEARBY_ENTITIES,
+                    "fresh material grouped per stroke, public and private drops stay intact");
+            inventory.setStack(1,new ItemStack(Items.COBBLESTONE,limit));
+            for (int tier=2; tier<=3; tier++) {
+                c.assertTrue(FlightCargo.upgrade(pilot,tier),"unlock next hold");
+                var page=FlightCargo.page(pilot,tier-2);
+                int cargoLimit=page.getMaxCount(new ItemStack(Items.COBBLESTONE));
+                for (int i=0; i<page.size()-1; i++) page.setStack(i,new ItemStack(Items.DIRT,cargoLimit));
+                page.setStack(page.size()-1,new ItemStack(Items.COBBLESTONE,cargoLimit-1));
+                world.setBlockState(at,Blocks.STONE.getDefaultState(),2);
+                world.setBlockState(at.up(),Blocks.STONE.getDefaultState(),2);
+                try (var expanded=new HeavyDrillDrops(world,pilot,output)) {
+                    c.assertTrue(expanded.breakBlock(at) && expanded.breakBlock(at.up()),"cut past hold capacity");
+                }
+                c.assertTrue(page.count(Items.COBBLESTONE)==cargoLimit
+                                && inventory.count(Items.COBBLESTONE)==2*limit
+                                && prior.getStack().getCount()==5
+                                && world.getEntitiesByClass(ItemEntity.class,nearby,ItemEntity::isAlive).size()==HeavyDrillDrops.MAX_NEARBY_ENTITIES,
+                        "only excess beyond unlocked cargo is discarded, tier " + tier);
+            }
+            System.out.println("DRILL_CARGO_PASS direct=2 pages=2 capped=3 protected=true newEntities=0");
         } finally {
             world.getEntitiesByClass(ItemEntity.class,nearby,ItemEntity::isAlive).forEach(ItemEntity::discard);
             DescentPlayerData.remove(pilot.getUuid());
@@ -345,10 +370,11 @@ public final class DrillSafetyGameTests {
         var at = c.getAbsolutePos(new BlockPos(12,8,12));
         var output = Vec3d.ofCenter(at);
         var items = new ArrayList<ItemEntity>();
+        int limit = new ItemStack(Items.COBBLESTONE).getMaxCount();
         try {
             for (int i=0; i<HeavyDrillDrops.MAX_NEARBY_ENTITIES; i++) {
                 var item = new ItemEntity(world,output.x,output.y,output.z,
-                        new ItemStack(Items.COBBLESTONE,i==0?1:i==1?63:64));
+                        new ItemStack(Items.COBBLESTONE,i==0?1:i==1?limit-1:limit));
                 if (i==0) item.setOwner(UUID.randomUUID());
                 c.assertTrue(world.spawnEntity(item),"test pile admitted");
                 items.add(item);
@@ -362,14 +388,15 @@ public final class DrillSafetyGameTests {
             }
             drops.close();
             c.assertTrue(world.getBlockState(at.up()).isOf(Blocks.STONE)
-                    && items.get(0).getStack().getCount()==1 && items.get(1).getStack().getCount()==64,
+                    && items.get(0).getStack().getCount()==1 && items.get(1).getStack().getCount()==limit,
                     "protected stack unchanged and excess material intact");
             items.get(2).discard();
             try (var retry = new HeavyDrillDrops(world,null,output)) {
                 c.assertTrue(retry.breakBlock(at.up()),"new pulse resumes after making room");
             }
             var pile = world.getEntitiesByClass(ItemEntity.class,new Box(at).expand(1),ItemEntity::isAlive);
-            c.assertTrue(pile.size()==32 && pile.stream().mapToInt(e->e.getStack().getCount()).sum()==30*64+2,
+            c.assertTrue(pile.size()==HeavyDrillDrops.MAX_NEARBY_ENTITIES
+                    && pile.stream().mapToInt(e->e.getStack().getCount()).sum()==(HeavyDrillDrops.MAX_NEARBY_ENTITIES-2)*limit+2,
                     "retry creates exactly one additional item within the local limit");
         } finally {
             world.getEntitiesByClass(ItemEntity.class,new Box(at).expand(1),ItemEntity::isAlive)

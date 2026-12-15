@@ -587,7 +587,9 @@ public class ProjectileEntity extends Entity {
 		Entity own = owner == null ? this : owner;
 		if (getWorld() instanceof ServerWorld sw) {
 			impactVisual(hit.getPos().add(Vec3d.of(hit.getSide().getVector()).multiply(.03)));
-			detonate(own, hit.getPos(), explosive ? ()->structuralImpact(sw,hit,own) : null);
+            boolean terrain = WeaponFx.mayAlterTerrain(sw, own);
+            detonate(own, hit.getPos(), terrain && explosive ? ()->structuralImpact(sw,hit,own) : null);
+            if (terrain) {
 			if (drillCarve) {
 				WeaponFx.drillCarve(sw, hit.getBlockPos(), own);
 			} else if (dmgClass == DamageClass.ENERGY || dmgClass == DamageClass.EXOTIC) {
@@ -597,6 +599,7 @@ public class ProjectileEntity extends Entity {
 				// Seed the shared fire sim on the struck face; it handles spread and smoke.
 				BlockPos face = hit.getBlockPos().offset(hit.getSide());
 				com.terminaldetector.drmd.world.fire.FireSystem.ignite(sw, face, 3);
+            }
 			}
 		}
 		if (onHit != null) onHit.accept(new WeaponCore.HitContext(this, null, hit.getPos(), Vec3d.of(hit.getSide().getVector()), true));

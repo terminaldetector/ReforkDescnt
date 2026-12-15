@@ -89,6 +89,22 @@ final class OrbitalStationLaser {
                 source = Source.pristine(dockId, pristine.get());
             }
         }
+        return advance(world, now, source, active, window, elapsed);
+    }
+
+    /** A fixed station uses the same charge, target lock, cover and loaded-cube trace as the moving docks. */
+    boolean tickFixed(ServerWorld world, UUID id, long now, Vec3d muzzle, Vec3d axis,
+                      java.util.function.BooleanSupplier connected) {
+        long window = Math.floorDiv(now, CYCLE);
+        int elapsed = Math.floorMod(now, CYCLE);
+        boolean active = phase == Phase.AIM || phase == Phase.CHARGING;
+        if (!active && (cycle == window || elapsed >= 5)) return false;
+        Source source = world.getDifficulty()!=Difficulty.PEACEFUL && connected.getAsBoolean()
+                ? new Source(id, null, muzzle, axis) : null;
+        return advance(world, now, source, active, window, elapsed);
+    }
+
+    private boolean advance(ServerWorld world, long now, Source source, boolean active, long window, int elapsed) {
         if (!active) {
             if (source == null) return false;
             var muzzle = source.muzzle();

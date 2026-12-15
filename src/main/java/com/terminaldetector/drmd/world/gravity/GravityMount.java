@@ -73,7 +73,7 @@ public final class GravityMount {
             && loadedSpace(world, box, access, loaded) && world.isSpaceEmpty(player, box.contract(EPS));
     }
 
-    static boolean loadedSpace(World world, Box box) {
+    public static boolean loadedSpace(World world, Box box) {
         return loadedSpace(world, box, WorldAccess.of(world), new HashMap<>());
     }
 

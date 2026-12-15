@@ -50,6 +50,7 @@ public final class UfoControlSystem {
     }
     private static final class Lease {
         final WeakReference<ServerPlayerEntity> pilot;final WeakReference<BlockBodyEntity> body;final BodyControlTarget target;final boolean previousAuto;final int epoch;
+        long lastBridgeOpen=Long.MIN_VALUE;
         int turretSequence=-1,turretCount;long turretTick=Long.MIN_VALUE,turretBudget=Long.MIN_VALUE;float turretYaw;
         int sequence=-1,count,fireSequence=-1,fireMask,fireCount;long fireTick=Long.MIN_VALUE,fireBudget=Long.MIN_VALUE,firedTick=Long.MIN_VALUE;long received,budgetTick=Long.MIN_VALUE,drivenTick=Long.MIN_VALUE;Input input;
         Lease(ServerPlayerEntity p,BlockBodyEntity b,BodyControlTarget t,int e){pilot=new WeakReference<>(p);body=new WeakReference<>(b);target=t;previousAuto=t.autopilot(b);epoch=e;received=p.getServer().getTicks();}
@@ -116,6 +117,19 @@ public final class UfoControlSystem {
         var l=new Lease(p,b,target,next);PILOTS.put(p.getUuid(),l);com.terminaldetector.drmd.inventory.DroneArsenal.clear(p.getUuid());target.autopilot(b,false);sync(p,b,l,true);return true;
     }
     public static boolean controls(ServerPlayerEntity p){var l=PILOTS.get(p.getUuid());return l!=null&&l.pilot.get()==p&&current(l,p,l.body.get());}
+    /** Authority and hull come exclusively from the same live lease as piloting. */
+    public static void requestBridge(ServerPlayerEntity player) {
+        var server = player.getServerWorld().getServer();
+        if (!server.isOnThread()) return;
+        var lease = PILOTS.get(player.getUuid());
+        if (lease == null || lease.pilot.get() != player) return;
+        long tick = server.getTicks();
+        if (lease.lastBridgeOpen != Long.MIN_VALUE && tick - lease.lastBridgeOpen < 5) return;
+        var body = lease.body.get();
+        if (!current(lease,player,body)) return;
+        lease.lastBridgeOpen = tick;
+        BridgeCameraBlock.openBridge(player,body);
+    }
     public static boolean hasPilot(SkyUfoEntity b){for(var l:PILOTS.values())if(l.body.get()==b&&current(l,l.pilot.get(),b))return true;return false;}
     public static int epoch(ServerPlayerEntity p){var l=PILOTS.get(p.getUuid());return l==null?-1:l.epoch;}
     public static boolean release(ServerPlayerEntity p){var l=PILOTS.get(p.getUuid());if(l==null||l.pilot.get()!=p)return false;drop(p.getUuid(),l);return true;}

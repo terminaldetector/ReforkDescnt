@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd.world.contraption.boarding;
 
+import com.terminaldetector.drmd.world.gravity.MoonGravity;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
@@ -150,7 +151,10 @@ public final class LooseItemBodySystem {
             var access=(LooseItemBodyAccess)item;
             var field=DynamicBodyAttachment.gravityAt(near,BoardingSystem.pure(item.getBoundingBox().getCenter()),
                     1,access.drmd$dropField(),access.drmd$dropSupport());
-            var acceleration=field==null ? new Vec3(0,-p.gravity*400,0) : field.acceleration(1);
+            var acceleration = field != null ? field.acceleration(1)
+                    : MoonGravity.inFlightZone(item.getWorld(), item.getPos())
+                    ? BoardingSystem.pure(MoonGravity.relativePull(item.getWorld(), item.getPos())).scaled(p.gravity * 400)
+                    : new Vec3(0, -p.gravity*400, 0);
             var velocity=BoardingSystem.pure(moving).scaled(20).plus(acceleration.scaled(.05));
             var state=new DynamicBodyAttachment.State(BoardingSystem.pure(item.getPos()),velocity,false,
                     access.drmd$dropSupport(),Quat.IDENTITY,field==null?-1:field.id);

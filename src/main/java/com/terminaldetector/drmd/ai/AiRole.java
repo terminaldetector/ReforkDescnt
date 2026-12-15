@@ -7,9 +7,9 @@ import com.terminaldetector.drmd.weapon.core.DamageClass;
  */
 public enum AiRole {
 	ASSAULT("assault", "pressure", 200, 540, 50, 0, 0f, 0.1f, 0f,
-			2f, 0.15f, 10f, 0f, 0f, 5000f, DamageClass.ENERGY, false, false),
+			2f, 0.20f, 10f, 0f, 0f, 2600f, DamageClass.ENERGY, false, false),
 	INTERCEPTOR("interceptor", "flank", 150, 860, 30, 0, 0f, 0f, 0f,
-			1f, 0.06f, 8f, 0f, 0f, 6000f, DamageClass.ENERGY, false, false),
+			1f, 0.15f, 8f, 0f, 0f, 3000f, DamageClass.ENERGY, false, false),
 	ARTILLERY("artillery", "standoff", 180, 240, 0, 60, 0.2f, 0f, 0.1f,
 			20f, 2.5f, 40f, 30f, 120f, 2200f, DamageClass.EXPLOSIVE, true, true),
 	SUPPORT("support", "support", 220, 600, 40, 20, 0f, 0.15f, 0f,
@@ -18,9 +18,9 @@ public enum AiRole {
 			30f, 3.5f, 90f, 60f, 180f, 1100f, DamageClass.EXPLOSIVE, false, false),
 	// Legacy variants
 	MG("mg", "pressure", 120, 480, 0, 0, 0f, 0f, 0f,
-			1f, 0.08f, 9f, 0f, 0f, 5000f, DamageClass.KINETIC, false, false),
+			1f, 0.15f, 9f, 0f, 0f, 2200f, DamageClass.KINETIC, false, false),
 	LASER("laser", "flank", 150, 520, 20, 0, 0f, 0.1f, 0f,
-			1f, 0.10f, 9f, 0f, 0f, 6000f, DamageClass.ENERGY, false, false),
+			1f, 0.20f, 9f, 0f, 0f, 2600f, DamageClass.ENERGY, false, false),
 	RPG("rpg", "standoff", 150, 400, 0, 20, 0.1f, 0f, 0f,
 			15f, 1.8f, 50f, 40f, 140f, 2800f, DamageClass.EXPLOSIVE, false, true),
 	HEAVY("heavy", "anchor", 450, 200, 40, 40, 0.15f, 0.1f, 0.2f,
@@ -36,7 +36,7 @@ public enum AiRole {
 	public final float weaponCost, weaponCooldown, weaponDamage, weaponSplash, weaponSplashRadius, weaponSpeed;
 	public final DamageClass weaponClass;
 	public final boolean weaponHoming;
-	/** True → drone will climb over villages and drop aerial bombs. */
+	/** True → drone can launch overhead settlement attacks. */
 	public final boolean villageBomber;
 
 	AiRole(String id, String ai, float hullHp, float speed, float shield, float armor,

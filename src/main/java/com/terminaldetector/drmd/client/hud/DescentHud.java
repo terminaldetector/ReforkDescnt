@@ -374,7 +374,13 @@ public final class DescentHud {
 		}
 		line(ctx, mc, tx, y + 3, clip(mc, environment, w - 8), GREEN);
 		line(ctx, mc, tx, y + 13, String.format(Locale.ROOT, "TIME: %02d:%02d", hours, minutes), GREEN);
-		line(ctx, mc, tx, y + 23, "LIGHT: " + (day ? "DAY" : dusk ? "DUSK" : "NIGHT"), day ? GREEN : AMBER);
+        if (com.terminaldetector.drmd.world.gravity.MoonGravity.inFlightZone(mc.world, mc.player.getPos())) {
+            int sunlight = Math.round(100 * com.terminaldetector.drmd.world.level.LunarPhase.illumination(mc.world, mc.player.getPos()));
+            String phase = Text.translatable("hud.drmd.moon.phase." + mc.world.getMoonPhase()).getString();
+            line(ctx, mc, tx, y + 23, clip(mc, phase + " " + sunlight + "%", w - 8), sunlight < 20 ? AMBER : GREEN);
+        } else {
+            line(ctx, mc, tx, y + 23, "LIGHT: " + (day ? "DAY" : dusk ? "DUSK" : "NIGHT"), day ? GREEN : AMBER);
+        }
 		return y;
 	}
 

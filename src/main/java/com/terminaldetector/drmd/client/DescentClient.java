@@ -134,6 +134,10 @@ public class DescentClient {
 		registerRenderLayers();
 		ClientPlayNetworking.registerGlobalReceiver(ModNetworking.WeaponLoadPayload.ID, (payload, context) ->
                 context.client().execute(() -> com.terminaldetector.drmd.client.render.WeaponLoadState.accept(payload.ownerId(),payload.load())));
+        ClientPlayNetworking.registerGlobalReceiver(ModNetworking.BlastChipPayload.ID, (payload, context) ->
+                context.client().execute(() -> com.terminaldetector.drmd.client.render.terrain.MicroDebris.blast(
+                        new net.minecraft.util.math.Vec3d(payload.x(), payload.y(), payload.z()),
+                        net.minecraft.block.Block.getStateFromRawId(payload.state()))));
         ClientPlayNetworking.registerGlobalReceiver(ModNetworking.DragonBeamPayload.ID, (payload, context) ->
                 context.client().execute(() -> {
                     var world = context.client().world;
@@ -178,6 +182,29 @@ public class DescentClient {
 								payload.seed(), payload.scarCells(), horizonLandmarks(payload), payload.pendingColumns());
 					});
 				});
+
+		ClientPlayNetworking.registerGlobalReceiver(ModNetworking.BridgeViewPayload.ID, (payload, context) -> {
+			var client = context.client();
+			var connection = client.getNetworkHandler();
+			var world = client.world;
+			var player = client.player;
+			client.execute(() -> {
+				if (connection == null || connection != client.getNetworkHandler() || player == null
+						|| player != client.player || !player.isAlive() || player.isSpectator()
+						|| world == null || world != client.world || !payload.dimension().equals(world.getRegistryKey().getValue())) return;
+				com.terminaldetector.drmd.client.flight.BridgeView.open(payload.bodyId(), payload.selected(), payload.cameras());
+			});
+		});
+
+		ClientPlayNetworking.registerGlobalReceiver(ModNetworking.CoastStationPayload.ID, (payload, context) -> {
+			var client = context.client();
+			var connection = client.getNetworkHandler();
+			var world = client.world;
+			client.execute(() -> {
+				if (connection != null && connection == client.getNetworkHandler() && world == client.world)
+					com.terminaldetector.drmd.client.planet.PlanetClientState.INSTANCE.acceptCoast(world, payload.center());
+			});
+		});
 
 		ClientPlayNetworking.registerGlobalReceiver(ModNetworking.ReliefPayload.ID, (payload, context) -> {
 			var connection = context.client().getNetworkHandler();

@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.client.render;
 
 import com.terminaldetector.drmd.network.ModNetworking;
+import com.terminaldetector.drmd.client.light.LightCollector;
 import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
@@ -50,6 +51,18 @@ public final class ShotFxRenderer {
             if(age>=0 && age<8) result=Math.max(result,(float)Math.sin(Math.PI*age/8));
         }
         return result;
+    }
+
+    /** Sample the same flash records as the billboard pass. No particle or server-side lamp per hit. */
+    public static void lights(ClientWorld current, float delta, LightCollector lights) {
+        if (world != current || FLASHES.isEmpty()) return;
+        for (var flash : FLASHES) {
+            float age = ticks - flash.born() + delta;
+            float fade = 1 - age / (flash.impact() ? 6f : 3f);
+            if (fade <= 0) continue;
+            float radius = (flash.impact() ? 5f : 2.5f) + (flash.impact() ? 2f : 1f) * flash.scale();
+            lights.point(flash.position(), flash.rgb(), radius, fade * fade * (flash.impact() ? 1.55f : .7f));
+        }
     }
 
     public static void register() {

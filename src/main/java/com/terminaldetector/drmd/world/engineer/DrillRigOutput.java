@@ -5,23 +5,24 @@ import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
 import net.minecraftforge.common.capabilities.ForgeCapabilities;
 import net.minecraftforge.items.IItemHandler;
-import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.item.ItemStack;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
-import net.minecraft.world.GameRules;
+import net.minecraft.util.math.Vec3d;
 
 /** The vertical rig discharges into the receiver above it through that receiver's bottom face. */
-final class DrillRigOutput {
+final class DrillRigOutput implements AutoCloseable {
     private static boolean reportedProviderFailure;
     private final ServerWorld world;
     private final BlockPos outlet;
+    private final HeavyDrillDrops drops;
 
-    DrillRigOutput(ServerWorld world, BlockPos rig) {
+    DrillRigOutput(ServerWorld world, BlockPos rig, Vec3d cut) {
         this.world = world;
         this.outlet = rig.up();
+        this.drops = new HeavyDrillDrops(world, null, cut, this);
     }
 
     private IItemHandler receiver() {
@@ -38,19 +39,24 @@ final class DrillRigOutput {
 
     boolean cut(BlockPos target, BlockState state) {
         // Container blocks own their separate replacement/inventory callbacks.
-        if (state.hasBlockEntity() || !world.getGameRules().getBoolean(GameRules.DO_TILE_DROPS)
-                || receiver() == null) return world.breakBlock(target, true);
-        var loot = Block.getDroppedStacks(state, world, target, null, null, ItemStack.EMPTY);
-        if (!world.breakBlock(target, false)) return false;
+        if (state.hasBlockEntity() && !(state.getBlock() instanceof com.terminaldetector.drmd.world.micro.CarvedBlock))
+            return world.breakBlock(target, true);
+        return drops.breakBlock(target);
+    }
 
-        // A neighbour callback during the cut may remove or reconfigure the receiver.
+    @Override public void close() { drops.close(); }
+
+    boolean accepts(ItemStack sample) {
         var storage = receiver();
-        for (var stack : loot) {
-            if (storage != null && !stack.isEmpty()) insert(storage, stack);
-            if (!stack.isEmpty()) Block.dropStack(world, target, stack);
-        }
-        state.onStacksDropped(world, target, ItemStack.EMPTY, true);
-        return true;
+        if (storage == null) return false;
+        insert(storage, sample, true);
+        return sample.isEmpty();
+    }
+
+    void deliver(ItemStack stack) {
+        // Re-read the capability after all neighbour updates have completed.
+        var storage = receiver();
+        if (storage != null) insert(storage, stack, false);
     }
 
     private static void report(RuntimeException failure) {
@@ -59,11 +65,11 @@ final class DrillRigOutput {
         DescentMod.LOGGER.warn("A drill output provider failed; returning unaccepted loot at the cut", failure);
     }
 
-    private static void insert(IItemHandler storage, ItemStack stack) {
+    private static void insert(IItemHandler storage, ItemStack stack, boolean simulate) {
         // Forge commits per slot. Keep only the unaccepted quantity even if a later slot fails.
         try {
             for (int slot = 0; !stack.isEmpty() && slot < storage.getSlots(); slot++) {
-                var left = storage.insertItem(slot, stack.copy(), false);
+                var left = storage.insertItem(slot, stack.copy(), simulate);
                 if (left.isEmpty()) stack.setCount(0);
                 else if (left.getCount() <= stack.getCount() && ItemStack.areItemsAndComponentsEqual(left, stack)) {
                     stack.setCount(left.getCount());

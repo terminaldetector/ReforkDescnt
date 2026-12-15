@@ -4,7 +4,9 @@ import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.DescentPlayerData;
 import com.terminaldetector.drmd.flight.CrashDamage;
 import com.terminaldetector.drmd.flight.FlightSystem;
+import com.terminaldetector.drmd.flight.GliderParking;
 import com.terminaldetector.drmd.flight.ShipAttitude;
+import com.terminaldetector.drmd.inventory.DroneInventory;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
 import com.terminaldetector.drmd.physics.OrientationFrame;
 import com.terminaldetector.drmd.vendor.immptl.ImmPtlQuaternions;
@@ -58,6 +60,7 @@ public class PyroShipEntity extends VehicleEntity {
  private static final TrackedData<NbtCompound> LOADOUT=DataTracker.registerData(PyroShipEntity.class,TrackedDataHandlerRegistry.NBT_COMPOUND);
  private static final TrackedData<Boolean> SOL = DataTracker.registerData(PyroShipEntity.class, TrackedDataHandlerRegistry.BOOLEAN);
  private static final TrackedData<Long> SOL_FRAME = DataTracker.registerData(PyroShipEntity.class, TrackedDataHandlerRegistry.LONG);
+ private static final TrackedData<Boolean> PERSONAL = DataTracker.registerData(PyroShipEntity.class, TrackedDataHandlerRegistry.BOOLEAN);
  private Quat previousSolFrame, currentSolFrame;
  private int solFrameAge;
  @Override protected void initDataTracker(DataTracker.Builder builder){
@@ -65,6 +68,7 @@ public class PyroShipEntity extends VehicleEntity {
      builder.add(LOADOUT,new NbtCompound());
      builder.add(SOL, false);
      builder.add(SOL_FRAME, 0L);
+     builder.add(PERSONAL, false);
  }
  public void syncLoadout(){if(!getWorld().isClient){var n=new NbtCompound();writeLoadout(n);dataTracker.set(LOADOUT,n);}}
  private void writeLoadout(NbtCompound n){Inventories.writeNbt(n,weaponSlots,getWorld().getRegistryManager());if(!propulsionModule.isEmpty())n.put("Propulsion",propulsionModule.encode(getWorld().getRegistryManager()));}
@@ -148,6 +152,30 @@ public class PyroShipEntity extends VehicleEntity {
 
     public void setSolGlider(boolean sol) { dataTracker.set(SOL, sol); }
 
+    public boolean isPersonalGlider() { return dataTracker.get(PERSONAL); }
+
+    /** A parked personal hull has no inventory of its own. Only the client's module
+     * renderer needs item silhouettes, never item counts, contents or components. */
+    public void parkPersonalGlider(ServerPlayerEntity owner) {
+        var data = DescentPlayerData.get(owner);
+        setOwnerUuid(owner.getUuid());
+        setSolGlider(true);
+        setInvulnerable(true);
+        dataTracker.set(PERSONAL, true);
+        var frame = OrientationFrame.decode(data.shipForward(owner), data.shipUp(owner)).orElse(Quat.IDENTITY);
+        dataTracker.set(SOL_FRAME, packFrame(frame));
+        var modules = DefaultedList.ofSize(weaponSlots.size(), ItemStack.EMPTY);
+        for (int i = 0; i < 3; i++) {
+            var stack = data.droneLoadout().getStack(i);
+            if (!stack.isEmpty()) modules.set(DroneInventory.ORDER[i].ordinal(), new ItemStack(stack.getItem()));
+        }
+        var silhouette = new NbtCompound();
+        Inventories.writeNbt(silhouette, modules, getWorld().getRegistryManager());
+        var engine = data.droneLoadout().getStack(4);
+        if (!engine.isEmpty()) silhouette.put("Propulsion", new ItemStack(engine.getItem()).encode(getWorld().getRegistryManager()));
+        dataTracker.set(LOADOUT, silhouette);
+    }
+
     public Quat solOrientation(float tickDelta) {
         if (getWorld().isClient && currentSolFrame != null) {
             double elapsed = (age - solFrameAge + tickDelta) / 2.0;
@@ -178,7 +206,7 @@ public class PyroShipEntity extends VehicleEntity {
     }
 
     // Both signs encode the same rotation. Choose one so equivalent frames stay clean in the tracker.
-    private static long packFrame(Quat frame) {
+    public static long packFrame(Quat frame) {
         double scale = frame.w() < 0 ? -32767.0 : 32767.0;
         return (Math.round(frame.x() * scale) & 0xffffL) << 48
                 | (Math.round(frame.y() * scale) & 0xffffL) << 32
@@ -186,7 +214,7 @@ public class PyroShipEntity extends VehicleEntity {
                 | (Math.round(frame.w() * scale) & 0xffffL);
     }
 
-    private static Quat unpackFrame(long packed) {
+    public static Quat unpackFrame(long packed) {
         return new Quat((short)(packed >>> 48), (short)(packed >>> 32),
                 (short)(packed >>> 16), (short)packed).normalized();
     }
@@ -199,10 +227,11 @@ public class PyroShipEntity extends VehicleEntity {
 		return isSolGlider() ? ModItems.SOL_GLIDER : ModItems.PYRO_GX;
 	}
 
-    @Override public ItemStack getPickBlockStack() { return new ItemStack(asItem()); }
+    @Override public ItemStack getPickBlockStack() { return isPersonalGlider() ? ItemStack.EMPTY : new ItemStack(asItem()); }
     @Override protected Text getDefaultName() { return isSolGlider() ? ModItems.SOL_GLIDER.getName() : super.getDefaultName(); }
 
     @Override protected void killAndDropSelf(DamageSource source) {
+        if (isPersonalGlider()) return;
         if (!isSolGlider()) {
             super.killAndDropSelf(source);
             return;
@@ -240,6 +269,11 @@ public class PyroShipEntity extends VehicleEntity {
 		super.tick();
 		this.setNoGravity(true);
 		if (!(getWorld() instanceof ServerWorld world)) return;
+        if (isPersonalGlider()) {
+            if (getVelocity().lengthSquared() != 0) { setVelocity(Vec3d.ZERO); velocityModified = true; }
+            if (age == 1 || age % 40 == 0) GliderParking.validate(world, this);
+            return;
+        }
 
 		// VehicleEntity (unlike the old PathAwareEntity/LivingEntity ancestry) has no built-in
 		// velocity-to-position step of its own — super.tick() above does NOT sweep the hull.
@@ -387,8 +421,13 @@ public class PyroShipEntity extends VehicleEntity {
 
 	@Override
 	public ActionResult interact(PlayerEntity player, Hand hand) {
+        if (isPersonalGlider()) {
+            if (player instanceof ServerPlayerEntity owner) GliderParking.board(owner, this);
+            return ActionResult.SUCCESS;
+        }
 		if (!getWorld().isClient && !hasPassengers()) {
-			player.startRiding(this);
+            if (!player.isAlive() || player.isSpectator() || player.hasVehicle() || !player.startRiding(this))
+                return ActionResult.FAIL;
 			if (player instanceof ServerPlayerEntity sp) {
 				this.ownerUuid = sp.getUuid();
 				DescentPlayerData data = DescentPlayerData.get(sp);
@@ -405,7 +444,7 @@ public class PyroShipEntity extends VehicleEntity {
 
 	@Override
 	protected boolean canAddPassenger(Entity passenger) {
-		return getPassengerList().isEmpty();
+		return !isPersonalGlider() && getPassengerList().isEmpty();
 	}
 
 	@Override
@@ -437,6 +476,10 @@ public class PyroShipEntity extends VehicleEntity {
         long frame = dataTracker.get(SOL_FRAME);
         if (isSolGlider() && frame != 0) nbt.putLong("solFrame", frame);
 		if (ownerUuid != null) nbt.putUuid("owner", ownerUuid);
+        if (isPersonalGlider()) {
+            nbt.put("parkedSol", dataTracker.get(LOADOUT).copy());
+            return;
+        }
 		nbt.putFloat("accel", accel);
 		nbt.putFloat("drag", drag);
 		nbt.putFloat("maxSpeed", maxSpeed);
@@ -456,6 +499,12 @@ public class PyroShipEntity extends VehicleEntity {
         setSolGlider("sol".equals(nbt.getString("hull")));
         dataTracker.set(SOL_FRAME, isSolGlider() ? nbt.getLong("solFrame") : 0L);
 		ownerUuid = nbt.containsUuid("owner") ? nbt.getUuid("owner") : null;
+        if (isSolGlider() && nbt.contains("parkedSol") && ownerUuid != null) {
+            dataTracker.set(PERSONAL, true);
+            dataTracker.set(LOADOUT, nbt.getCompound("parkedSol").copy());
+            setInvulnerable(true);
+            return;
+        }
 		if (nbt.contains("accel")) accel = nbt.getFloat("accel");
 		if (nbt.contains("drag")) drag = nbt.getFloat("drag");
 		if (nbt.contains("maxSpeed")) maxSpeed = nbt.getFloat("maxSpeed");

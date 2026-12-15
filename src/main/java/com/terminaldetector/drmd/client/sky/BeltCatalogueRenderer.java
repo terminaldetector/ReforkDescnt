@@ -232,8 +232,22 @@ public final class BeltCatalogueRenderer {
             RenderSystem.disableBlend();
             RenderSystem.enableDepthTest();
             RenderSystem.depthFunc(GL11.GL_LEQUAL);
+            boolean square = scaled && LunarLighting.square();
+            if (square && eye.y < 8064) {
+                double half = LunarLighting.squareHalf(lunarBox, eye.y);
+                var centre = lunarBox.getCenter();
+                lunarBox = new Box(centre.x-half, centre.y-half, centre.z-half,
+                        centre.x+half, centre.y+half, centre.z+half);
+            }
+            boolean clipped = scaled && !square && eye.y < 9364;
+            shader.getUniform("ClipLunarSphere").set(clipped ? 1 : 0);
             if (lunarBox != null) {
-                shader.getUniform("MoonGap").set(-1f);
+                if (clipped) {
+                    var centre = lunarBox.getCenter().subtract(eye);
+                    double radius = LunarLighting.projectedRadius(lunarBox, eye.y);
+                    shader.getUniform("MoonDelta").set((float)centre.x, (float)centre.y, (float)centre.z);
+                    shader.getUniform("MoonGap").set((float)(centre.lengthSquared() - radius*radius));
+                } else shader.getUniform("MoonGap").set(-1f);
                 shader.getUniform("LegacyMin").set((float)(lunarBox.minX-eye.x), (float)(lunarBox.minY-eye.y), (float)(lunarBox.minZ-eye.z));
                 shader.getUniform("LegacyMax").set((float)(lunarBox.maxX-eye.x), (float)(lunarBox.maxY-eye.y), (float)(lunarBox.maxZ-eye.z));
             } else {

@@ -1,0 +1,22 @@
+{
+  "parent": "drmd:block/ship_camera",
+  "display": {
+    "gui": {
+      "rotation": [
+        28,
+        -36,
+        0
+      ],
+      "translation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.62,
+        0.62,
+        0.62
+      ]
+    }
+  }
+}

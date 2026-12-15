@@ -39,6 +39,7 @@ public final class ProjectileLights {
 
     public static void collect(ClientWorld world, Vec3d eye, float tickDelta, LightCollector lights) {
         if (world == null || !CubicAvailability.onWorldThread(world)) return;
+        com.terminaldetector.drmd.client.render.ShotFxRenderer.lights(world, tickDelta, lights);
         com.terminaldetector.drmd.client.render.DragonBeamRenderer.lights(world, tickDelta, lights);
         var beam = MegaBeamViewRenderer.visibleBeam(world, eye);
         if (beam != null) lights.segment(beam.from(), beam.to(), 0x33d9ff, 7f, 1.15f);

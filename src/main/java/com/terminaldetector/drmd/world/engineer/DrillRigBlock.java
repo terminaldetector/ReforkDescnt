@@ -93,27 +93,28 @@ public class DrillRigBlock extends Block {
 
 		// Wide shaft: clear the cut layer in a 3×3 disc.
 		int carved = 0;
-		var output = new DrillRigOutput(world, pos);
-		BlockPos.Mutable probe = new BlockPos.Mutable();
-		for (int dx = -SHAFT_RADIUS; dx <= SHAFT_RADIUS; dx++) {
-			for (int dz = -SHAFT_RADIUS; dz <= SHAFT_RADIUS; dz++) {
-				if (dx * dx + dz * dz > SHAFT_RADIUS * SHAFT_RADIUS + 1) continue;
-				probe.set(target.getX() + dx, target.getY(), target.getZ() + dz);
-				if (!WorldEditSafety.mayChange(world, probe, null)) continue;
-				BlockState st = WorldAccess.of(world).readIfLoaded(probe).orElse(null);
-				if (st == null || !st.getFluidState().isEmpty()) continue;
-				float h = st.getHardness(world, probe);
-				if (st.isAir() || h < 0) continue;
-				if (output.cut(probe.toImmutable(), st)) carved++;
+		try (var output = new DrillRigOutput(world, pos, to)) {
+			BlockPos.Mutable probe = new BlockPos.Mutable();
+			for (int dx = -SHAFT_RADIUS; dx <= SHAFT_RADIUS; dx++) {
+				for (int dz = -SHAFT_RADIUS; dz <= SHAFT_RADIUS; dz++) {
+					if (dx * dx + dz * dz > SHAFT_RADIUS * SHAFT_RADIUS + 1) continue;
+					probe.set(target.getX() + dx, target.getY(), target.getZ() + dz);
+					if (!WorldEditSafety.mayChange(world, probe, null)) continue;
+					BlockState st = WorldAccess.of(world).readIfLoaded(probe).orElse(null);
+					if (st == null || !st.getFluidState().isEmpty()) continue;
+					float h = st.getHardness(world, probe);
+					if (st.isAir() || h < 0) continue;
+					if (output.cut(probe.toImmutable(), st)) carved++;
+				}
 			}
-		}
-		// Heat wash on the outer ring.
-		for (int dx = -SHAFT_RADIUS - 1; dx <= SHAFT_RADIUS + 1; dx++) {
-			for (int dz = -SHAFT_RADIUS - 1; dz <= SHAFT_RADIUS + 1; dz++) {
-				int d2 = dx * dx + dz * dz;
-				if (d2 <= SHAFT_RADIUS * SHAFT_RADIUS || d2 > (SHAFT_RADIUS + 1) * (SHAFT_RADIUS + 1) + 1) continue;
-				if (random.nextInt(2) == 0) {
-					WeaponFx.melt(world, target.add(dx, 0, dz), 2, null, output::cut);
+			// Heat wash on the outer ring.
+			for (int dx = -SHAFT_RADIUS - 1; dx <= SHAFT_RADIUS + 1; dx++) {
+				for (int dz = -SHAFT_RADIUS - 1; dz <= SHAFT_RADIUS + 1; dz++) {
+					int d2 = dx * dx + dz * dz;
+					if (d2 <= SHAFT_RADIUS * SHAFT_RADIUS || d2 > (SHAFT_RADIUS + 1) * (SHAFT_RADIUS + 1) + 1) continue;
+					if (random.nextInt(2) == 0) {
+						WeaponFx.melt(world, target.add(dx, 0, dz), 2, null, output::cut);
+					}
 				}
 			}
 		}

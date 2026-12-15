@@ -8,6 +8,12 @@ import com.terminaldetector.drmd.world.store.EarthSurfaceWindow;
 import com.terminaldetector.drmd.world.store.SectionKey;
 import com.terminaldetector.drmd.world.store.SurfaceSection;
 
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.World;
+
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalLong;
@@ -21,6 +27,22 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** Seed, scars, catalogued landmarks and the built field for the voxel horizon. */
 public final class PlanetClientState {
 	public static final PlanetClientState INSTANCE = new PlanetClientState();
+
+	// A dimension key or seed alone can match an earlier connection or a discarded client world.
+	private record Coast(WeakReference<ClientWorld> world, BlockPos center) {}
+	private volatile Coast coast;
+
+	public BlockPos coastStation() {
+		Coast current = coast;
+		if (current == null) return null;
+		var active = MinecraftClient.getInstance().world;
+		return active != null && active == current.world.get() ? current.center : null;
+	}
+
+	public void acceptCoast(ClientWorld world, BlockPos center) {
+		coast = world != null && World.OVERWORLD.equals(world.getRegistryKey()) && center != null
+				? new Coast(new WeakReference<>(world), center.toImmutable()) : null;
+	}
 
 	private volatile long seed;
 	private volatile com.terminaldetector.drmd.world.store.EarthRelief relief;
@@ -273,6 +295,7 @@ public final class PlanetClientState {
 	public synchronized void clear() {
         worldEpoch.incrementAndGet();
 		hasSeed = false;
+		coast = null;
 		relief = null;
 		earthRevision++;
 		seed = 0L;

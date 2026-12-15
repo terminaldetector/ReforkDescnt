@@ -83,6 +83,7 @@ public class SkyUfoEntity extends BlockBodyEntity {
     @Override public boolean useLocalBlock(net.minecraft.server.network.ServerPlayerEntity player,BlockPos local){
         if(!local.equals(UfoControlSystem.CONSOLE))return super.useLocalBlock(player,local);
         if(!canUseLocalBlock(local)||!UfoControlSystem.claim(player,this))return false;
+        if (player.isSneaking() && player.getMainHandStack().isEmpty()) UfoControlSystem.requestBridge(player);
         if(player.getMainHandStack().isOf(ModWorldBlocks.SHIP_TURRET_KIT)){
             var installed=SkyUfoTurret.install(this,player);if(installed==null){player.sendMessage(net.minecraft.text.Text.translatable("message.drmd.turret.blocked"),true);return false;}turret=installed;
             if(player.interactionManager.getGameMode()!=net.minecraft.world.GameMode.CREATIVE)player.getMainHandStack().decrement(1);return true;

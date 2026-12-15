@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.mixin.client;
 import com.terminaldetector.drmd.client.compat.OptiFineBridge;
 
 import com.terminaldetector.drmd.client.sky.LevelSky;
+import com.terminaldetector.drmd.client.sky.LunarCelestialRenderer;
 import com.terminaldetector.drmd.client.sky.SkyContinuum;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.util.math.Vec3d;
@@ -15,6 +16,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /** The Overworld sky colour also supplies the native horizon fog colour. */
 @Mixin(ClientWorld.class)
 public class ClientWorldMixin {
+    @Inject(method = "getSkyBrightness(F)F", at = @At("RETURN"), cancellable = true)
+    private void drmd$lunarSky(float tickDelta, CallbackInfoReturnable<Float> cir) {
+        float vanilla = cir.getReturnValueF();
+        float light = LunarCelestialRenderer.skyBrightness((ClientWorld)(Object)this, vanilla);
+        if (light != vanilla) cir.setReturnValue(light);
+    }
+
     @Inject(method = "updateListeners", at = @At("TAIL"))
     private void drmd$refreshExitTerrain(net.minecraft.util.math.BlockPos pos, net.minecraft.block.BlockState previous,
             net.minecraft.block.BlockState state, int flags, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {

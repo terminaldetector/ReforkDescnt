@@ -39,7 +39,22 @@ public final class DescentConfig {
     public static volatile int voxelPageBudget = VOXEL_UPLOADS.initial();
     public static volatile int voxelCachePages = VOXEL_CACHE.initial();
     /** Optional Cubism planet view. World and shader compatibility never overwrite this preference. */
-    public static volatile boolean cubismFarView = false;
+    public static volatile boolean cubismFarView = true;
+
+    public enum MoonShape {
+        ROUND, SQUARE, SKY;
+        public MoonShape next() { return switch (this) {
+            case ROUND -> SQUARE;
+            case SQUARE -> SKY;
+            case SKY -> ROUND;
+        }; }
+        public String key() { return "options.drmd.moon." + name().toLowerCase(java.util.Locale.ROOT); }
+        static MoonShape read(Properties props) {
+            try { return valueOf(props.getProperty("moonShape","ROUND").trim().toUpperCase(java.util.Locale.ROOT)); }
+            catch (IllegalArgumentException ignored) { return ROUND; }
+        }
+    }
+    public static volatile MoonShape moonShape = MoonShape.ROUND;
     /** Use the existing line raster only within a committed expedition. */
     public static volatile boolean subspaceWireframe=false;
     public static volatile boolean subspaceCalm=false;
@@ -160,7 +175,8 @@ public final class DescentConfig {
 			hybridRender = true;
             dynamicLights = true;
 			readVoxelOptions(new Properties());
-			cubismFarView = false;
+			cubismFarView = true;
+            moonShape = MoonShape.ROUND;
             subspaceWireframe=false;
             subspaceCalm=false;
 			cloudPolicy = com.terminaldetector.drmd.client.cloud.AltitudeCloudPolicy.read(new Properties());
@@ -172,7 +188,8 @@ public final class DescentConfig {
 		hybridRender=com.terminaldetector.drmd.config.ProfileDefaults.hybrid(props);
         dynamicLights=bool(props,"dynamicLights",true);
 		readVoxelOptions(props);
-		cubismFarView = bool(props, "cubismFarView", false);
+		cubismFarView = bool(props, "cubismFarView", true);
+        moonShape = MoonShape.read(props);
         subspaceWireframe=bool(props,"subspaceWireframe",false);
         subspaceCalm=bool(props,"subspaceCalm",false);
         var presentation = com.terminaldetector.drmd.client.presentation.PresentationOptions.read(props);
@@ -228,6 +245,7 @@ public final class DescentConfig {
         DEBRIS_BUDGET.write(props, microDebrisBudget);
         DEBRIS_RANGE.write(props, microDebrisRange);
 		props.setProperty("cubismFarView", Boolean.toString(cubismFarView));
+        props.setProperty("moonShape", moonShape.name());
         props.setProperty("subspaceWireframe",Boolean.toString(subspaceWireframe));
         props.setProperty("subspaceCalm",Boolean.toString(subspaceCalm));
         new com.terminaldetector.drmd.client.presentation.PresentationOptions(presentationProfile, ps1SceneHeight).write(props);

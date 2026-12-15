@@ -18,14 +18,7 @@ public final class BoardingCamera {
     public static void apply(Camera camera,CameraAccessor access,PlayerEntity player,boolean thirdPerson,boolean front,float delta) {
         Quat frame=BoardingPose.renderFrame(player,delta);
         Vec3 up=PassengerFrame.up(frame),look=BoardingPose.renderLook(player,delta),forward=front?look.scaled(-1):look;
-        var angles=PortalTransform.vectorToYawPitch(forward);
-        access.drmd$invokeSetRotation((float)angles.yawDegrees(),(float)angles.pitchDegrees());
-        var base=camera.getVerticalPlane();Vec3 baseUp=new Vec3(base.x,base.y,base.z);
-        Vec3 desiredUp=up.minus(forward.scaled(up.dot(forward))).normalized();
-        double roll=Math.atan2(forward.dot(baseUp.cross(desiredUp)),Math.max(-1,Math.min(1,baseUp.dot(desiredUp))));
-        var bank=new Quaternionf().rotationAxis((float)roll,(float)forward.x(),(float)forward.y(),(float)forward.z());
-        camera.getRotation().premul(bank).normalize();
-        camera.getHorizontalPlane().rotate(bank);camera.getVerticalPlane().rotate(bank);camera.getDiagonalPlane().rotate(bank);
+        orient(camera,access,forward,up);
         Vec3d eye=player.getLerpedPos(delta).add(BoardingSystem.mc(up).multiply(player.getEyeHeight(player.getPose())));
         Vec3d position=eye;
         if(thirdPerson) {
@@ -36,6 +29,16 @@ public final class BoardingCamera {
             position=eye.add(offset.multiply(Math.max(0,fraction-.02)));
         }
         access.drmd$invokeSetPos(position);
+    }
+    static void orient(Camera camera,CameraAccessor access,Vec3 forward,Vec3 up) {
+        var angles=PortalTransform.vectorToYawPitch(forward);
+        access.drmd$invokeSetRotation((float)angles.yawDegrees(),(float)angles.pitchDegrees());
+        var base=camera.getVerticalPlane();Vec3 baseUp=new Vec3(base.x,base.y,base.z);
+        Vec3 desiredUp=up.minus(forward.scaled(up.dot(forward))).normalized();
+        double roll=Math.atan2(forward.dot(baseUp.cross(desiredUp)),Math.max(-1,Math.min(1,baseUp.dot(desiredUp))));
+        var bank=new Quaternionf().rotationAxis((float)roll,(float)forward.x(),(float)forward.y(),(float)forward.z());
+        camera.getRotation().premul(bank).normalize();
+        camera.getHorizontalPlane().rotate(bank);camera.getVerticalPlane().rotate(bank);camera.getDiagonalPlane().rotate(bank);
     }
     /** Also clip ordinary/6DoF F5 views after boarding releases its movement lease. */
     public static void clipHulls(Camera camera,CameraAccessor access,PlayerEntity player,float delta) {

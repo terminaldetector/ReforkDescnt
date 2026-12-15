@@ -120,11 +120,19 @@ public final class WireMapRenderer {
     public void draw(DrawContext ctx,MinecraftClient mc,WireMapSurvey survey,int left,int top,int width,int height,
                      float yaw,float pitch,float zoom,int slice,int mode,Waypoint waypoint,SubspaceSync.Chart chart,
                      BlockPos intel,float delta) {
+        if(mc.player==null)return;
+        Vec3d aim=DescentClientState.attitudeValid ? ShipAttitudeClient.get().forward() : mc.player.getRotationVec(delta);
+        draw(ctx,mc,survey,left,top,width,height,yaw,pitch,zoom,slice,mode,waypoint,chart,intel,delta,
+                mc.player.getLerpedPos(delta),aim);
+    }
+
+    public void draw(DrawContext ctx,MinecraftClient mc,WireMapSurvey survey,int left,int top,int width,int height,
+                     float yaw,float pitch,float zoom,int slice,int mode,Waypoint waypoint,SubspaceSync.Chart chart,
+                     BlockPos intel,float delta,Vec3d eye,Vec3d aim) {
         pins.clear();
         hits=0;
         if(width<8 || height<8 || mc.player==null || mc.world==null || survey.origin()==null
                 || !Float.isFinite(yaw) || !Float.isFinite(pitch) || !(zoom>0) || !Float.isFinite(zoom))return;
-        Vec3d eye=mc.player.getLerpedPos(delta);
         Vec3d origin=survey.progress()==0 ? eye : survey.origin();
         Vec3d pilot=eye.subtract(origin);
         if(mode==2)collect(mc,origin);
@@ -152,7 +160,6 @@ public final class WireMapRenderer {
                     view.contact(px,py,x,y,z,actor);
                 }
             }
-            Vec3d aim=DescentClientState.attitudeValid ? ShipAttitudeClient.get().forward() : mc.player.getRotationVec(delta);
             if(waypoint!=null)view.waypoint(pilot,waypoint.target().subtract(origin),waypoint);
             if(chart!=null && chart.alcove()!=null)
                 view.mirrorWalls(chart,Vec3d.ofCenter(chart.alcove()).subtract(origin));

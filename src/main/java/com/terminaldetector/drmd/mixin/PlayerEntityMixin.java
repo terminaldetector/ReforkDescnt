@@ -16,6 +16,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public class PlayerEntityMixin {
  @Inject(method="dropInventory",at=@At("RETURN"))private void dropLoadout(CallbackInfo ci){
   var p=(PlayerEntity)(Object)this;if(p.getWorld().isClient||p.getWorld().getGameRules().getBoolean(net.minecraft.world.GameRules.KEEP_INVENTORY))return;
+  DescentPlayerData.get(p).cargo.dropContents(p);
   var inv=DescentPlayerData.get(p).droneLoadout();for(int i=0;i<inv.size();i++){var stack=inv.removeStack(i);if(!stack.isEmpty())p.dropItem(stack,true,false);}
  }
 
@@ -24,6 +25,7 @@ public class PlayerEntityMixin {
 		PlayerEntity self = (PlayerEntity) (Object) this;
 		if(!self.isAlive()||self.isSpectator())DescentPlayerData.get(self).clearBoardingResume();
 		DescentPlayerData.get(self).writeNbt(nbt);
+        if (!self.getWorld().isClient) nbt.put("DrmdCargo", DescentPlayerData.get(self).cargo.save(self));
         nbt.put("DrmdLoadout",com.terminaldetector.drmd.inventory.DroneLoadout.save(self));
 	}
 
@@ -31,6 +33,7 @@ public class PlayerEntityMixin {
 	private void drmd$read(NbtCompound nbt, CallbackInfo ci) {
 		PlayerEntity self = (PlayerEntity) (Object) this;
 		DescentPlayerData.get(self).readNbt(nbt);
+        if (!self.getWorld().isClient) DescentPlayerData.get(self).cargo.load(self, nbt.getCompound("DrmdCargo"));
         if(nbt.contains("DrmdLoadout"))com.terminaldetector.drmd.inventory.DroneLoadout.load(self,nbt.getCompound("DrmdLoadout"));
 	}
 

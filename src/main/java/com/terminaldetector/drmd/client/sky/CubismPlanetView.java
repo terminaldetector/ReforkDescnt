@@ -42,11 +42,14 @@ final class CubismPlanetView {
     private CubismPlanetView() {}
 
     static void register() {
+        CubismRingView.register();
+        CubismStationView.register();
         CoreShaderRegistrationCallback.EVENT.register(ctx -> ctx.register(
                 Identifier.of("drmd", "cubism_planet"), VertexFormats.POSITION_COLOR, shader -> program = shader));
     }
 
     static void release() {
+        CubismRingView.release();
         SURVEY.release();
         if (pending != null) pending.cancel(true);
         pending = null;
@@ -64,8 +67,16 @@ final class CubismPlanetView {
         PlanetScale current = PlanetScale.of(world);
         if (!DescentConfig.cubismFarView || current == null || program == null) {
             if (scale != null) release();
+            else CubismRingView.release();
             return;
         }
+        drawEarth(view, projection, delta, eye, exposure, current, world);
+        // The equatorial orbit has its own horizon and can be visible from the ground.
+        CubismRingView.draw(world, current, view, projection, delta, eye, exposure);
+    }
+
+    private static void drawEarth(Matrix4f view, Matrix4f projection, float delta, Vec3d eye,
+                                  float exposure, PlanetScale current, ClientWorld world) {
         var key = PlanetClientState.INSTANCE.coastSalt(current);
         if (scale != null && (scale != current || key.isEmpty() || salt != key.getAsLong())) release();
         if (failed || key.isEmpty()) return;

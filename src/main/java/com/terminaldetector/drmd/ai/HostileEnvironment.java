@@ -3,6 +3,9 @@ package com.terminaldetector.drmd.ai;
 import com.terminaldetector.drmd.entity.AirMineEntity;
 import com.terminaldetector.drmd.entity.DroneEntity;
 import com.terminaldetector.drmd.entity.mob.CyberMobEntity;
+import com.terminaldetector.drmd.weapon.core.DamageClass;
+import com.terminaldetector.drmd.weapon.core.WeaponCore;
+import com.terminaldetector.drmd.world.smoke.SmokeSystem;
 import com.terminaldetector.drmd.world.end.EndReactorBossEntity;
 import com.terminaldetector.drmd.world.mega.ReactorKeeperEntity;
 import net.minecraft.entity.LivingEntity;
@@ -41,6 +44,30 @@ public final class HostileEnvironment {
 		if (isAlly(other)) return false;
 		if (other instanceof PlayerEntity p && (p.isCreative() || p.isSpectator())) return false;
 		return true;
+	}
+
+	/** Shared non-homing shot. Cover can intercept the bolt after the attack starts. */
+	public static WeaponCore.FireConfig reactorBolt(HostileEntity actor, PlayerEntity target, float damage, int colour) {
+		if (!(actor.getWorld() instanceof net.minecraft.server.world.ServerWorld world)
+				|| !actor.isAlive() || actor.isAiDisabled() || !DroneSquadCoordinator.hostileContact(actor, target)) return null;
+		var from = actor.getBoundingBox().getCenter();
+		var to = target.getBoundingBox().getCenter();
+		if (!FlightRouteSpace.clearSight(actor, from, to, 52) || SmokeSystem.obscures(world, from, to)) return null;
+		var shot = new WeaponCore.FireConfig();
+		shot.owner = actor;
+		shot.pos = from;
+		shot.dir = to.subtract(from).normalize();
+		shot.speedIsSourceUnits = false;
+		shot.speed = 1.35f;
+		shot.inherit = 0;
+		shot.life = 2.25f;
+		shot.directDamage = damage;
+		shot.dmgClass = DamageClass.ENERGY;
+		shot.visualScale = 1.45f;
+		shot.colorR = colour >> 16 & 255;
+		shot.colorG = colour >> 8 & 255;
+		shot.colorB = colour & 255;
+		return shot;
 	}
 
 	/**

@@ -31,6 +31,7 @@ public final class DescentCommands {
 
 	public static void register() {
 		CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
+            com.terminaldetector.drmd.flight.GliderParking.register(dispatcher);
 			dispatcher.register(CommandManager.literal("6dof")
 					.then(CommandManager.literal("toggle").executes(ctx -> {
 						FlightSystem.toggle(ctx.getSource().getPlayer());

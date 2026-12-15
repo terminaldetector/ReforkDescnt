@@ -7,6 +7,7 @@ import com.terminaldetector.drmd.energy.EnergySystem;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.world.gravity.GravityFields;
+import com.terminaldetector.drmd.world.gravity.MoonGravity;
 import com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -185,7 +186,7 @@ public final class FlightSystem {
 		float speedMult = afterburner ? AfterburnerTiers.speedMult(abTier, engAlloc) : 1f;
 
 		// Atmospheric bands: thin air / near-space / End vacuum → less drag, more thrust
-		double ambientGravity = subspace ? 0 : FlightEnvironment.ambientGravity(player.getWorld(), player.getY());
+		double ambientGravity = subspace ? 0 : FlightEnvironment.ambientGravity(player.getWorld(), player.getPos());
 		boolean endVacuum = ambientGravity == 0;
 		var environment=FlightEnvironment.resolve(player.getWorld(),player.getPos(),accelMult,speedMult,effDrag);
 		accelMult=environment.accelerationMultiplier();
@@ -382,6 +383,21 @@ public final class FlightSystem {
 	public static void enableWithoutMount(ServerPlayerEntity player, DescentPlayerData data) {
 		enableFreeFlight(player, data);
 	}
+
+    public static void ensureLunarFlight(ServerPlayerEntity player, DescentPlayerData data) {
+        if (data.isEnabled() || !player.isAlive() || player.isSpectator() || player.hasVehicle()
+                || !MoonGravity.inFlightZone(player.getWorld(), player.getPos())
+                || BoardingSystem.drives(player) || com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(player)
+                || com.terminaldetector.drmd.world.gravity.FootGravitySystem.isActive(player)
+                || GravityFields.sample(player.getWorld(), player.getPos()) != null) return;
+        // Transfer free momentum once. A vanilla fall inherited below the Moon is not a flight command.
+        Vec3d v = player.getVelocity().multiply(DescentMod.TICKS_PER_SECOND);
+        if (v.y < 0 && player.getY() < com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile.MOON_BASE_Y)
+            v = new Vec3d(v.x, 0, v.z);
+        data.setFlightVelocity(v);
+        player.fallDistance = 0;
+        enableWithoutMount(player, data);
+    }
 
     private static void enableFreeFlight(ServerPlayerEntity player, DescentPlayerData data) {
         if(!player.isAlive() || player.isSpectator()) return;

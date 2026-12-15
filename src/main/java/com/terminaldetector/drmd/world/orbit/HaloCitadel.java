@@ -1,0 +1,265 @@
+package com.terminaldetector.drmd.world.orbit;
+
+import com.terminaldetector.drmd.entity.ModBlocks;
+import com.terminaldetector.drmd.entity.ModWorldBlocks;
+import com.terminaldetector.drmd.weapon.core.DamageClass;
+import com.terminaldetector.drmd.weapon.fx.WeaponFx;
+import com.terminaldetector.drmd.world.access.WorldAccess;
+import com.terminaldetector.drmd.world.edit.WorldEditSafety;
+import com.terminaldetector.drmd.world.level.PlanetScale;
+import net.minecraft.block.Block;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.registry.RegistryWrapper;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.state.property.Properties;
+import net.minecraft.text.Text;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.PersistentState;
+
+import java.util.UUID;
+
+/** One fixed, destructible equatorial harbour. Sampling is local, independent of cube order. */
+public final class HaloCitadel {
+    private HaloCitadel() {}
+    private static final int CORE = 102, LENS = -62;
+    private static final UUID STATION = UUID.fromString("6c26c036-e946-4da2-8710-8629f78dca11");
+    private static final Vec3d WEST = new Vec3d(-1,0,0);
+    private static final Block SHELL = Blocks.DEEPSLATE_TILES, FRAME = Blocks.POLISHED_ANDESITE,
+            PANEL = Blocks.SMOOTH_QUARTZ, GLASS = Blocks.CYAN_STAINED_GLASS,
+            LIGHT = Blocks.SEA_LANTERN, STRIPE = Blocks.WAXED_CUT_COPPER;
+
+    /** Octagonal transverse sections. No floating-point noise at the seam between cubes. */
+    private static int span(int a, int b) {
+        return Math.max(Math.max(a,b), (5*(a+b)+6)/7);
+    }
+
+    public static BlockState sample(int x, int y, int z) {
+        if (x < -176 || x > 176 || z < -176 || z > 176 || y < -76 || y > 244) return null;
+        int ax = Math.abs(x), az = Math.abs(z);
+        int u = Math.max(ax,az), v = Math.min(ax,az), r = span(ax,az);
+        if (x == LENS && y == CORE && z == 0)
+            return ModWorldBlocks.SHIP_LASER.getDefaultState().with(Properties.FACING, Direction.WEST);
+        var block = material(x,y,z,u,v,r);
+        if (block == Blocks.LADDER) return block.getDefaultState().with(Properties.HORIZONTAL_FACING, Direction.WEST);
+        return block == null ? null : block.getDefaultState();
+    }
+
+    private static Block material(int x, int y, int z, int u, int v, int r) {
+        // One continuous lift well with a ladder on the east wall, open landings on every deck.
+        if (y >= -62 && y <= 193 && x >= 6 && x <= 12 && Math.abs(z) <= 3) {
+            if (x == 12) return (y & 15) == 0 ? LIGHT : FRAME;
+            if (x == 11 && z == 0) return Blocks.LADDER;
+            return Blocks.AIR;
+        }
+
+        if (y < 0) {
+            // Keel, engine room and four luminous cooling vanes below the deck.
+            if (y >= -64 && r <= 23) return tower(y,u,v,r,23);
+            if (y >= -12) return null;
+            if (u <= 64 && v <= 3 && y >= -52 && (u-24)*2 <= y+80)
+                return v == 3 || u % 8 == 0 ? FRAME : (y&7)==0 ? LIGHT : GLASS;
+            if (r <= 17 && y < -64) return r >= 15 ? SHELL : r == 10 || r == 6 ? LIGHT : GLASS;
+            return null;
+        }
+
+        // The reactor bus crosses the hull and forms a physical, interruptible link to the lens.
+        if (x <= 0 && x >= LENS && Math.abs(y-CORE)<=7 && Math.abs(z)<=7) {
+            int tube = span(Math.abs(y-CORE),Math.abs(z));
+            if (tube == 0) return x == 0 ? ModWorldBlocks.UNSTABLE_REACTOR : bus(x);
+            if (x < -14 && x > LENS && tube <= 4) {
+                if (tube == 4) return x%6==0 ? LIGHT : SHELL;
+                if (x%8 == 0 && (y==CORE || z==0)) return FRAME;
+                return tube == 1 ? GLASS : Blocks.AIR;
+            }
+            if (x < -32 && x > LENS && (-x)%8 <= 1 && tube <= 7) return tube==7 ? STRIPE : FRAME;
+        }
+        if (y <= 192 && r <= 28) return tower(y,u,v,r,28);
+
+        // Crown with a four-way observation deck and split antenna.
+        if (y > 192) {
+            if (y <= 204 && r <= 42) {
+                if (y==193 || y==204) return r>=39 ? STRIPE : FRAME;
+                if (r>=41) return (u+v)%9==0 ? PANEL : GLASS;
+                if (r<=3) return y==197 ? LIGHT : SHELL;
+                return Blocks.AIR;
+            }
+            if (Math.abs(Math.abs(z)-13)<=2 && Math.abs(x)<=2 && y>204)
+                return y%10==4 ? LIGHT : FRAME;
+            return null;
+        }
+
+        // Four docking towers. The lower west dock leaves the main beam clear.
+        int dock = span(Math.abs(u-124),v);
+        int roof = x < -90 ? 80 : 112;
+        if (dock <= 22 && y<=roof) {
+            if (y < roof && Math.abs(u-124)<=2 && Math.abs(v-10)<=2 && y>0) return Blocks.AIR;
+            if ((y&15)==0) {
+                if (v<=2 && u>=116 && u<=131) return ModBlocks.DOCK;
+                return v==4 ? LIGHT : dock>=20 ? STRIPE : FRAME;
+            }
+            if (dock>=21) {
+                if ((y&31)<=9 && v<=7) return Blocks.AIR;
+                return (y&15)<3 || (y&15)>=13 ? SHELL : v%7==0 ? PANEL : GLASS;
+            }
+            if (dock==16 && v>=9 && (u+v)%4==0) return STRIPE;
+            return Blocks.AIR;
+        }
+
+        // Spoke galleries pass through both orbital concourses and open onto landing aprons.
+        if (u<=176 && v<=7 && (y>=32 && y<=43 || y>=64 && y<=75)) {
+            int h=y&31;
+            if (h==0) return v==5 ? LIGHT : v==6 ? STRIPE : SHELL;
+            if (v==7 && u<146 && (u%12==0 || h==1)) return FRAME;
+            if (h==11 && u<146) return u%12==0 ? LIGHT : GLASS;
+            return Blocks.AIR;
+        }
+        if (y >= 32 && y <= 44 && r>=68 && r<=86) return gallery(y-32,r-68,u,v,false);
+        if (y >= 64 && y <= 76 && r>=138 && r<=156) return gallery(y-64,r-138,u,v,true);
+        // Structural feet and diagonal braces carry the overhanging gallery edges.
+        if (Math.abs(u-v)<=2 && ((r>=74 && r<=79 && y<=32) || (r>=144 && r<=149 && y<=64)))
+            return y%12==8 ? LIGHT : FRAME;
+        if (y==0 && r<=176 && v<=7) return v==6 ? LIGHT : v==5 ? STRIPE : FRAME;
+        return null;
+    }
+
+    private static Block tower(int y,int u,int v,int r,int width) {
+        int h = y&15;
+        if (h==0) return v==4 || r==width-4 ? LIGHT : v==5 ? STRIPE : r>=width-2 ? SHELL : FRAME;
+        if (r>=width-1) {
+            if (v<=4 && h<=8 && (y&31)<=8) return Blocks.AIR;
+            if (h==1 || h>=14) return PANEL;
+            if (h==2) return STRIPE;
+            return v%8==0 ? SHELL : GLASS;
+        }
+        if (y>=97 && y<112) {
+            if (r==0 && y<CORE) return LIGHT;
+            if (r<=3 && (y<=99 || y>=106)) return r==3 ? STRIPE : LIGHT;
+            if (r==4 && v>=2) return h==6 ? LIGHT : SHELL;
+            if (r==5 && h==6 && v>0) return GLASS;
+        }
+        if (r==width-9 && v>4 && h<=10) return h==9 ? LIGHT : (y&32)==0 ? FRAME : GLASS;
+        if (v==8 && u==width-5) return h==10 ? LIGHT : PANEL;
+        if (u==13 && v>=8 && v<=12 && h<=3) {
+            return switch (Math.floorMod(y>>4,4)) {
+                case 0 -> h==3 ? LIGHT : Blocks.WAXED_OXIDIZED_COPPER;
+                case 1 -> Blocks.BOOKSHELF;
+                case 2 -> h==1 ? Blocks.MOSS_BLOCK : v%3==0 ? Blocks.MELON : Blocks.AIR;
+                default -> h==3 ? Blocks.AMETHYST_BLOCK : SHELL;
+            };
+        }
+        return Blocks.AIR;
+    }
+
+    private static Block gallery(int h,int radial,int u,int v,boolean outer) {
+        if (h==0 || h==12) return radial==4 || radial==14 ? LIGHT : h==0 ? FRAME : SHELL;
+        if (radial==0 || radial==18) return h==1 || h==11 ? outer ? STRIPE : PANEL
+                : (u+v)%11==0 ? SHELL : outer ? GLASS : Blocks.LIGHT_BLUE_STAINED_GLASS;
+        if (radial==9 && v%16<=2 && h<8) return h==7 ? LIGHT : PANEL;
+        return Blocks.AIR;
+    }
+
+    private static Block bus(int x) {
+        return x==-15 ? ModWorldBlocks.SHIP_CONTROL_CORE : x%8==0 ? LIGHT : STRIPE;
+    }
+
+    private static final PersistentState.Type<Systems> SYSTEMS =
+            new PersistentState.Type<>(Systems::new, Systems::read, null);
+
+    private static final class Systems extends PersistentState {
+        final OrbitalStationLaser laser = new OrbitalStationLaser();
+        long breach = -1;
+
+        static Systems read(NbtCompound tag, RegistryWrapper.WrapperLookup lookup) {
+            var s = new Systems();
+            if (tag.contains("breach")) s.breach = tag.getLong("breach");
+            s.laser.read(tag.getCompound("laser"));
+            return s;
+        }
+
+        @Override public NbtCompound writeNbt(NbtCompound tag, RegistryWrapper.WrapperLookup lookup) {
+            tag.putLong("breach",breach);
+            tag.put("laser",laser.write());
+            return tag;
+        }
+    }
+
+    private static Systems systems(ServerWorld world) {
+        return world.getPersistentStateManager().getOrCreate(SYSTEMS, "drmd_halo_citadel");
+    }
+
+    public static BlockPos core(PlanetScale scale) {
+        return new BlockPos(EarthHalo.radius(scale), EarthHalo.deckY(scale)+CORE, 0);
+    }
+
+    public static boolean isNode(ServerWorld world, BlockPos pos) {
+        var scale = PlanetScale.of(world);
+        return scale != null && core(scale).equals(pos);
+    }
+
+    public static boolean onRemoved(ServerWorld world, BlockPos pos) {
+        if (!isNode(world,pos)) return false;
+        var s = systems(world);
+        if (s.breach < 0) {
+            s.breach = world.getTime() + 900;
+            s.markDirty();
+            announce(world,pos,"breach",45);
+        }
+        return true;
+    }
+
+    private static void announce(ServerWorld world, BlockPos pos, String key, int seconds) {
+        for (var player : world.getPlayers())
+            if (player.squaredDistanceTo(Vec3d.ofCenter(pos)) < 224*224)
+                player.sendMessage(Text.translatable("citadel.drmd.halo."+key,seconds),false);
+    }
+
+    private static boolean powered(WorldAccess access, BlockPos core) {
+        for (int x=LENS; x<0; x++) {
+            var actual=access.readIfLoaded(core.add(x,0,0)).orElse(null);
+            if (actual==null || !actual.equals(sample(x,CORE,0))) return false;
+        }
+        return true;
+    }
+
+    /** The saved countdown advances on world time. No chunk tickets, catch-up barrages or respawns. */
+    public static void tick(ServerWorld world) {
+        long now = world.getTime();
+        if (now%5 != 0 || world.getPlayers().isEmpty()) return;
+        var scale = PlanetScale.of(world);
+        if (scale==null) return;
+        var core=core(scale);
+        var center=Vec3d.ofCenter(core);
+        boolean near=false;
+        for (var player:world.getPlayers()) if (player.squaredDistanceTo(center)<320*320) {
+            near=true;
+            break;
+        }
+        if (!near) return;
+        var access=WorldAccess.of(world);
+        var block=access.readIfLoaded(core).orElse(null);
+        var s=systems(world);
+        boolean online=block!=null && block.isOf(ModWorldBlocks.UNSTABLE_REACTOR);
+        if (s.breach>=0 && block!=null) {
+            long left=s.breach-now;
+            if (online) {
+                s.breach=-1;
+                s.markDirty();
+                announce(world,core,"restored",0);
+            } else if (left<=0 && WorldEditSafety.neighbourhoodLoaded(world,core)) {
+                s.breach=-1;
+                s.markDirty();
+                WeaponFx.explode(null,world,center,48f,24f,DamageClass.EXPLOSIVE,
+                        WorldEditSafety.permitsNaturalDebris(world,core));
+                announce(world,core,"offline",0);
+            } else if (left>0 && (left%200==0 || left<=100 && left%20==0)) {
+                announce(world,core,"breach",(int)((left+19)/20));
+            }
+        }
+        if (s.laser.tickFixed(world, STATION, now, center.add(LENS-.65,0,0), WEST,
+                () -> online && powered(access, core))) s.markDirty();
+    }
+}

@@ -211,7 +211,8 @@ public final class WeaponCore {
 			amount = ShieldSystem.absorb(data, amount, dmgClass);
 			if (amount <= 0) return;
 		}
-		DamageSource src = attacker instanceof LivingEntity living ? attacker.getDamageSources().mobAttack(living)
+		DamageSource src = attacker == null ? target.getDamageSources().magic()
+                : attacker instanceof LivingEntity living ? attacker.getDamageSources().mobAttack(living)
             : new DamageSource(attacker.getWorld().getRegistryManager().get(net.minecraft.registry.RegistryKeys.DAMAGE_TYPE).entryOf(net.minecraft.entity.damage.DamageTypes.MOB_PROJECTILE),attacker);
 		if (attacker instanceof PlayerEntity p) {
 			src = attacker.getDamageSources().playerAttack(p);
@@ -220,9 +221,14 @@ public final class WeaponCore {
 	}
 
 	public static void splashDamage(Entity attacker, ServerWorld world, Vec3d pos, float amount, float radius, DamageClass dmgClass) {
-		if (amount <= 0 || radius <= 0) return;
+        splashDamage(attacker, world, pos, amount, radius, dmgClass, entity -> true);
+    }
+
+    public static void splashDamage(Entity attacker, ServerWorld world, Vec3d pos, float amount, float radius,
+                                    DamageClass dmgClass, java.util.function.Predicate<Entity> allowed) {
+        if (!(amount > 0 && radius > 0) || !Float.isFinite(radius) || !Float.isFinite(amount)) return;
 		Box box = new Box(pos, pos).expand(radius);
-		List<LivingEntity> list = world.getEntitiesByClass(LivingEntity.class, box, e -> e.isAlive() && e != attacker && !(e instanceof EnderDragonEntity));
+		List<LivingEntity> list = world.getEntitiesByClass(LivingEntity.class, box, e -> e.isAlive() && e != attacker && !(e instanceof EnderDragonEntity) && allowed.test(e));
 		for (LivingEntity e : list) {
 			double dist = e.getPos().distanceTo(pos);
 			if (dist > radius) continue;
@@ -237,7 +243,7 @@ public final class WeaponCore {
 		Entity shooter = attacker instanceof LivingEntity ? attacker : null;
 		for (Entity e : com.terminaldetector.drmd.world.contraption.BodySpatialIndex.otherEntities(world, shooter, box,
 				entity -> (entity instanceof PhysicsTarget || entity instanceof EndCrystalEntity || entity instanceof EnderDragonPart)
-						&& CombatContacts.accepts(entity, shooter))) {
+						&& CombatContacts.accepts(entity, shooter) && allowed.test(entity))) {
 			if (e instanceof PhysicsTarget target) {
 				target.weaponBlast(pos, amount, radius);
 				continue;

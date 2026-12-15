@@ -117,18 +117,18 @@ class DescentConfigSaveTest {
 	}
 
 	@Test
-	void cubismViewRequiresOptInAndSurvivesReloadWithPrerequisitesDisabled() throws Exception {
+	void cubismViewDefaultsOnAndSurvivesReloadWithPrerequisitesDisabled() throws Exception {
 		Path config = folder.resolve("drmd.properties");
 		Path previous = folder.resolve("previous.properties");
 		DescentConfig.save(previous);
 		try {
-			DescentConfig.cubismFarView = true;
+			DescentConfig.cubismFarView = false;
 			DescentConfig.reload(config);
-			assertFalse(DescentConfig.cubismFarView);
+			assertEquals(true, DescentConfig.cubismFarView);
 			Files.writeString(config, "hybridRender=false\nlevelSky=false\n");
-			DescentConfig.cubismFarView = true;
+			DescentConfig.cubismFarView = false;
 			DescentConfig.reload(config);
-			assertFalse(DescentConfig.cubismFarView);
+			assertEquals(true, DescentConfig.cubismFarView);
 			for (boolean enabled : new boolean[]{true, false}) {
 				DescentConfig.cubismFarView = enabled;
 				DescentConfig.save(config);

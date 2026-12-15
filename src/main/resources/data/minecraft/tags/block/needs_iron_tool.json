@@ -2,6 +2,7 @@
   "replace": false,
   "values": [
     "drmd:ship_thruster",
+    "drmd:ship_camera",
     "drmd:ship_laser",
     "drmd:ship_rocket",
     "drmd:mechanical_bearing",

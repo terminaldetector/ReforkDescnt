@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.weapon.items;
 import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
 
 import com.terminaldetector.drmd.DescentMod;
+import com.terminaldetector.drmd.inventory.CargoModuleItem;
 import com.terminaldetector.drmd.entity.TripodSpawnEggItem;
 import com.terminaldetector.drmd.entity.mob.TripodClass;
 import com.terminaldetector.drmd.world.mega.SkyUfoBeaconItem;
@@ -125,6 +126,7 @@ public final class ModItems {
 	public static Item END_GATE_CATALYST;
 	public static Item DARK_ENERGY_BOMB;
 
+	public static Item CARGO_MODULE_2, CARGO_MODULE_3;
 	public static Item ACCELERATOR_MODULE_GREEN;
 	public static Item ACCELERATOR_MODULE_YELLOW;
 	public static Item ACCELERATOR_MODULE_ORANGE;
@@ -287,6 +289,8 @@ public final class ModItems {
 		DARK_ENERGY_BOMB = register("dark_energy_bomb",
 				new com.terminaldetector.drmd.world.fate.DarkEnergyBombItem(new Item.Settings().maxCount(1)));
 
+		CARGO_MODULE_2 = register("cargo_module_2", new CargoModuleItem(2));
+		CARGO_MODULE_3 = register("cargo_module_3", new CargoModuleItem(3));
 		ACCELERATOR_MODULE_GREEN = register("accelerator_module_green",
 				new com.terminaldetector.drmd.flight.AcceleratorModuleItem(new Item.Settings(), 1));
 		ACCELERATOR_MODULE_YELLOW = register("accelerator_module_yellow",
@@ -339,6 +343,8 @@ public final class ModItems {
 					entries.add(ACCELERATOR_MODULE_YELLOW);
 					entries.add(ACCELERATOR_MODULE_ORANGE);
 					entries.add(ACCELERATOR_MODULE_RED);
+					entries.add(CARGO_MODULE_2);
+					entries.add(CARGO_MODULE_3);
 					entries.add(SHIELD_ORB);
 					entries.add(ENERGY_ORB_PICKUP);
 					entries.add(SKY_UFO_BEACON);
@@ -358,6 +364,8 @@ public final class ModItems {
 			for (Item egg : creativeSpawnEggs()) entries.add(egg);
 		});
 		ForgeRegistries.contents(ItemGroups.TOOLS, entries -> {
+			entries.add(CARGO_MODULE_2);
+			entries.add(CARGO_MODULE_3);
 			entries.add(SURVEY_MAP_MODULE);
 			entries.add(TACTICAL_MAP_MODULE);
 			entries.add(SUBSPACE_CALIBRATOR);

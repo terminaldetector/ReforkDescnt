@@ -206,6 +206,8 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
                                         TerrainPatches.Patch patch, BakedModel source, ModelData extra,
                                         RenderLayer layer, Random random, boolean baseLayer, HybridLighting lighting) {
         var faces = patch.faces();
+        // The carrier state itself is dark. Retain the source material's block light on exposed cut faces.
+        int emission = data.heat() > 0 ? 0x00f000f0 : data.source().getLuminance() << 4;
         long seed = data.source().getRenderingSeed(pos);
         random.setSeed(seed);
         var unculled = source.getQuads(data.source(), null, random, extra, layer);
@@ -264,10 +266,10 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
                 var template=templates.get(index);
                 int colour=colours[index];
                 if (split) {
-                    var first = emit(out, face, TRIANGLE_A, template, colour, source, substrate, data.heat() > 0, lighting, facet, null);
-                    emit(out, face, TRIANGLE_B, template, colour, source, substrate, data.heat() > 0, lighting, facet, first);
+                    var first = emit(out, face, TRIANGLE_A, template, colour, source, substrate, emission, lighting, facet, null);
+                    emit(out, face, TRIANGLE_B, template, colour, source, substrate, emission, lighting, facet, first);
                 } else {
-                    emit(out, face, QUAD, template, colour, source, substrate, data.heat() > 0, lighting, facet, null);
+                    emit(out, face, QUAD, template, colour, source, substrate, emission, lighting, facet, null);
                 }
             }
         }
@@ -275,7 +277,7 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
     }
 
     private static int[] emit(List<BakedQuad> out, HybridMesh.Face face, int[] order, BakedQuad template,
-                              int colour, BakedModel source, net.minecraft.client.texture.Sprite substrate, boolean emissive, HybridLighting lighting,
+                              int colour, BakedModel source, net.minecraft.client.texture.Sprite substrate, int emission, HybridLighting lighting,
                               HybridLighting.Facet facet, int[] firstTriangle) {
         double nx = 0, ny = 0, nz = 0, length = 0;
         if (facet == null) {
@@ -346,11 +348,13 @@ public final class HybridTerrainModel extends BakedModelWrapper<BakedModel> {
             }
             packed[offset+4] = Float.floatToRawIntBits((float)texU);
             packed[offset+5] = Float.floatToRawIntBits((float)texV);
-            packed[offset+6] = emissive ? 0x00f000f0 : lighting==null ? 0 : lighting.light(t);
+            int ambient = lighting==null ? 0 : lighting.light(t);
+            packed[offset+6] = (ambient & 0xffff0000) | (emission & 0xffff0000)
+                    | Math.max(ambient & 255, emission & 255);
         }
         // BakedQuad stores a triangle with its final vertex repeated.
         if (count==3) System.arraycopy(packed,2*STRIDE,packed,3*STRIDE,STRIDE);
-        out.add(new BakedQuad(packed, -1, DIRECTIONS[face.direction()], sprite, !emissive && lighting==null, !emissive && lighting==null));
+        out.add(new BakedQuad(packed, -1, DIRECTIONS[face.direction()], sprite, emission==0 && lighting==null, emission==0 && lighting==null));
         return packed;
     }
 }

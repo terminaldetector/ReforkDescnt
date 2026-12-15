@@ -10,6 +10,7 @@ import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.GameRules;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -50,17 +51,20 @@ public final class FireSystem {
 		if (!world.getServer().isOnThread() || !WorldEditSafety.mayChange(world, pos, null)) return;
 		var state = WorldAccess.of(world).readIfLoaded(pos).orElse(null);
 		if (state == null || !state.getFluidState().isEmpty()) return;
-		var focus = new Focus(world.getRegistryKey(), pos, intensity, 100 + intensity * 20);
-		FOCI.put(new Key(focus.worldKey, focus.pos), focus);
-		if (state.isAir() || state.isReplaceable()) {
-			world.setBlockState(pos, Blocks.FIRE.getDefaultState(), Block.NOTIFY_ALL);
-		}
+        var key = new Key(world.getRegistryKey(), pos.toImmutable());
+        if (FOCI.containsKey(key) || FOCI.size() >= 96) return;
+        if (state.isAir() || state.isReplaceable()) {
+            var flame = Blocks.FIRE.getDefaultState();
+            if (!flame.canPlaceAt(world, pos) || !world.setBlockState(pos, flame, Block.NOTIFY_ALL)) return;
+        } else if (!isFlammable(state)) return;
+        FOCI.put(key, new Focus(world.getRegistryKey(), pos, intensity, 100 + intensity * 20));
 		SmokeSystem.emit(world, Vec3d.ofCenter(pos), SmokeSystem.Source.FIRE, 1.2f, 0.7f, 80);
 	}
 
 	/** Bombardment / explosion aftermath — multiple foci. */
 	public static void igniteBlast(ServerWorld world, BlockPos center, int count, int radius) {
-		for (int i = 0; i < count; i++) {
+        if (!world.getGameRules().getBoolean(GameRules.DO_FIRE_TICK)) return;
+        for (int i = 0; i < Math.min(count,8); i++) {
 			int dx = world.getRandom().nextInt(radius * 2 + 1) - radius;
 			int dy = world.getRandom().nextInt(Math.max(1, radius)) - radius / 2;
 			int dz = world.getRandom().nextInt(radius * 2 + 1) - radius;
@@ -84,13 +88,18 @@ public final class FireSystem {
 				continue;
 			}
 			var access = WorldAccess.of(world);
-			if (access.readIfLoaded(f.pos).isEmpty()) continue;
+            var current = access.readIfLoaded(f.pos).orElse(null);
+            if (current == null) continue;
+            if (!(current.getBlock() instanceof net.minecraft.block.AbstractFireBlock) && !isFlammable(current)) {
+                dead.add(new Key(f.worldKey, f.pos));
+                continue;
+            }
 			if ((world.getTime() + f.pos.hashCode()) % 10 == 0) {
 				SmokeSystem.emit(world, Vec3d.ofCenter(f.pos).add(0, 0.5, 0),
 						SmokeSystem.Source.FIRE, 0.8f + f.intensity * 0.3f, 0.5f, 40);
 			}
 			// 3D spread: all 6 directions including ceilings
-			if (world.getRandom().nextInt(12) == 0) {
+			if (spread.size() < 4 && world.getGameRules().getBoolean(GameRules.DO_FIRE_TICK) && world.getRandom().nextInt(12) == 0) {
 				Direction dir = Direction.random(world.getRandom());
 				BlockPos next = f.pos.offset(dir);
 				var state = access.readIfLoaded(next).orElse(null);
@@ -103,7 +112,7 @@ public final class FireSystem {
 		}
 		dead.forEach(FOCI::remove);
 		for (Focus f : spread) {
-			if (FOCI.size() < 200) ignite(world, f.pos, f.intensity);
+			ignite(world, f.pos, f.intensity);
 		}
 	}
 

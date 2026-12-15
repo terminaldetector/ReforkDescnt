@@ -1,7 +1,9 @@
 package com.terminaldetector.drmd.world.engineer;
 
-import com.terminaldetector.drmd.world.contraption.boarding.LooseItemBodyAccess;
 import com.terminaldetector.drmd.DescentPlayerData;
+import com.terminaldetector.drmd.inventory.FlightCargo;
+import com.terminaldetector.drmd.world.contraption.boarding.LooseItemBodyAccess;
+import com.terminaldetector.drmd.pickup.BlastBlockDrops;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.block.Block;
 import net.minecraft.entity.LivingEntity;
@@ -14,17 +16,19 @@ import net.minecraft.world.GameRules;
 import java.util.ArrayList;
 import java.util.List;
 
-/** One heavy hand-drill pulse: bounded loot stacks instead of one item entity per block. */
+/** Shared output budget for one handheld or stationary drilling stroke. */
 public final class HeavyDrillDrops implements AutoCloseable {
     private final ServerWorld world;
     private final LivingEntity breaker;
     private final Vec3d output;
+    private final DrillRigOutput rig;
+    private static final String DRILL_STACK = "drmd.drill.stack";
     private final List<Slot> slots = new ArrayList<>();
-    private boolean initialized, closed;
+    private boolean initialized, scanned, closed, flight;
     private int newSlots;
     private DrillRecovery recovery;
 
-    // The pilot's 36 main slots and the world's 32 destinations have separate limits.
+    // Inventory reservations and loose item destinations have independent limits.
     private ServerPlayerEntity pilot;
     private long bookedCargo;
     // Keep reservations separate from committed counts until the block is gone.
@@ -33,6 +37,7 @@ public final class HeavyDrillDrops implements AutoCloseable {
         final ItemStack template;
         final int capacity;
         int cargoIndex = -1;
+        boolean receiverOnly;
         int committed, reserved;
 
         Slot(ItemEntity target, ItemStack template, int capacity) {
@@ -41,9 +46,12 @@ public final class HeavyDrillDrops implements AutoCloseable {
             this.capacity = capacity;
         }
     }
-    public static final int MAX_NEW_ENTITIES=8,MAX_NEARBY_ENTITIES=32;
+    public static final int MAX_NEW_ENTITIES=3,MAX_NEARBY_ENTITIES=12;
     public HeavyDrillDrops(ServerWorld world,LivingEntity breaker,Vec3d output) {
-        this.world=world;this.breaker=breaker;this.output=output;
+        this(world, breaker, output, null);
+    }
+    HeavyDrillDrops(ServerWorld world, LivingEntity breaker, Vec3d output, DrillRigOutput rig) {
+        this.world=world;this.breaker=breaker;this.output=output;this.rig=rig;
     }
     public boolean breakBlock(BlockPos pos) {
         if(closed||!com.terminaldetector.drmd.world.access.CubicAvailability.onWorldThread(world)
@@ -56,17 +64,19 @@ public final class HeavyDrillDrops implements AutoCloseable {
         int checkpoint = -1;
         if (!loot.isEmpty()) {
             if (!initialized && !initialize()) return false;
-            checkpoint = slots.size();
-            for (var stack : loot) {
-                if (!stack.isEmpty() && !reserve(stack)) {
-                    rollback(checkpoint);
-                    return false;
+            if (!flight) {
+                checkpoint = slots.size();
+                for (var stack : loot) {
+                    if (!stack.isEmpty() && !reserve(stack)) {
+                        rollback(checkpoint);
+                        return false;
+                    }
                 }
             }
         }
         boolean broken = false;
         try {
-            broken = world.breakBlock(pos, false, breaker);
+            broken = BlastBlockDrops.breakQuietly(world, pos, breaker);
         } finally {
             if (checkpoint >= 0) {
                 if (!broken) rollback(checkpoint);
@@ -77,6 +87,7 @@ public final class HeavyDrillDrops implements AutoCloseable {
             }
         }
         if (!broken) return false;
+        if (flight) for (var stack : loot) collectFlight(stack);
         if(!creative)state.onStacksDropped(world,pos,ItemStack.EMPTY,true);
         com.terminaldetector.drmd.world.store.SurfaceIngest.onGroundChanged(world,pos);
         return true;
@@ -86,24 +97,71 @@ public final class HeavyDrillDrops implements AutoCloseable {
         if (!Double.isFinite(output.lengthSquared()) ||
                 com.terminaldetector.drmd.world.access.WorldAccess.of(world)
                         .readIfLoaded(BlockPos.ofFloored(output)).isEmpty()) return false;
+        if (breaker instanceof ServerPlayerEntity player && canReceive(player)) pilot = player;
+        flight = pilot != null && rig == null && DescentPlayerData.get(pilot).isEnabled();
+        if (!flight) recovery = DrillRecovery.get(world);
+        initialized = true;
+        return true;
+    }
+
+    // Only the material from successful cuts belongs to this stroke. Flight never
+    // queries ground drops, books a receiver, or queues overflow for later spawning.
+    private void collectFlight(ItemStack stack) {
+        if (stack.isEmpty()) return;
+        for (var slot : slots) {
+            if (!ItemStack.areItemsAndComponentsEqual(slot.template, stack)) continue;
+            slot.committed += stack.getCount();
+            return;
+        }
+        var slot = new Slot(null, stack, stack.getMaxCount());
+        slot.committed = stack.getCount();
+        slots.add(slot);
+    }
+
+    private void publishFlight() {
+        if (!canReceive(pilot)) return;
+        for (var slot : slots) {
+            // Split only at insertion, and stop scanning the same full hold for
+            // identical material. A different kind of loot may still fit.
+            for (int left = slot.committed; left > 0; left -= slot.capacity) {
+                var stack = slot.template.copyWithCount(Math.min(slot.capacity, left));
+                pilot.getInventory().insertStack(stack);
+                if (!stack.isEmpty()) FlightCargo.insert(pilot, stack);
+                if (!stack.isEmpty()) break;
+            }
+        }
+    }
+
+    // An advancing bore can leave its previous output a few blocks behind.
+    // Keep the vanilla merge distance for drops from unrelated sources.
+    static boolean inRange(ItemEntity item, Vec3d point) {
+        return item.squaredDistanceTo(point) <= (item.getCommandTags().contains(DRILL_STACK) ? 6.25 : .25);
+    }
+
+    static ItemEntity looseStack(ServerWorld world, Vec3d point, ItemStack stack) {
+        var item = new ItemEntity(world, point.x, point.y, point.z, stack, 0, 0, 0);
+        item.setToDefaultPickupDelay();
+        item.addCommandTag(DRILL_STACK);
+        return item;
+    }
+
+    // Most hand drills fill cargo without ever querying nearby entities.
+    private void scan() {
+        scanned = true;
         var nearby = new ArrayList<ItemEntity>();
         world.collectEntitiesByType(net.minecraft.util.TypeFilter.instanceOf(ItemEntity.class),
                 new Box(BlockPos.ofFloored(output)).expand(12), ItemEntity::isAlive, nearby, MAX_NEARBY_ENTITIES);
         newSlots = Math.min(MAX_NEW_ENTITIES, MAX_NEARBY_ENTITIES - nearby.size());
         for (var item : nearby) {
-            if (item.squaredDistanceTo(output) > .25 || !(item instanceof LooseItemBodyAccess access)) continue;
+            if (!inRange(item, output) || !(item instanceof LooseItemBodyAccess access)) continue;
             int room = access.drmd$freshDropRoom();
             if (room > 0) slots.add(new Slot(item, item.getStack(), room));
         }
-        if (breaker instanceof ServerPlayerEntity player && flying(player)) pilot = player;
-        recovery = DrillRecovery.get(world);
-        initialized = true;
-        return true;
     }
 
-    private boolean flying(ServerPlayerEntity player) {
+    private boolean canReceive(ServerPlayerEntity player) {
         return player.isAlive() && player.getServerWorld() == world && !player.isSpectator()
-                && !player.isCreative() && DescentPlayerData.get(player).isEnabled();
+                && !player.isCreative();
     }
 
     // Reserve a matching partial stack before an empty slot. No inventory
@@ -133,7 +191,7 @@ public final class HeavyDrillDrops implements AutoCloseable {
 
     private boolean reserve(ItemStack incoming) {
         int left = incoming.getCount();
-        if (pilot != null && flying(pilot)) {
+        if (pilot != null && canReceive(pilot)) {
             for (var slot : slots) {
                 if (slot.cargoIndex < 0 || !ItemStack.areItemsAndComponentsEqual(slot.template, incoming)) continue;
                 int move = Math.min(left, slot.capacity - slot.committed - slot.reserved);
@@ -144,6 +202,7 @@ public final class HeavyDrillDrops implements AutoCloseable {
             left = reserveCargo(incoming, left);
             if (left == 0) return true;
         }
+        if (!scanned) scan();
         for (var slot : slots) {
             if (slot.cargoIndex >= 0) continue;
             int room = slot.capacity - slot.committed - slot.reserved;
@@ -162,15 +221,27 @@ public final class HeavyDrillDrops implements AutoCloseable {
             newSlots--;
             left -= slot.reserved;
         }
+        // A working receiver may still accept loot while loose output is capped.
+        // Reserve recovery space in case a block callback changes the receiver.
+        if (left > 0 && rig != null && left <= incoming.getMaxCount()
+                && rig.accepts(incoming.copyWithCount(left)) && recovery.reserve()) {
+            var slot = new Slot(null, incoming, left);
+            slot.receiverOnly = true;
+            slot.reserved = left;
+            slots.add(slot);
+            return true;
+        }
         return left == 0;
     }
 
     private void rollback(int checkpoint) {
         for (var slot : slots) if (slot.reserved > 0 && slot.committed == 0) recovery.release();
-        while (slots.size() > checkpoint) {
-            var slot = slots.removeLast();
+        for (int i = slots.size() - 1; i >= checkpoint; i--) {
+            var slot = slots.get(i);
+            if (slot.target != null) continue; // Preserve any lazily discovered merge candidates.
+            slots.remove(i);
             if (slot.cargoIndex >= 0) bookedCargo &= ~(1L << slot.cargoIndex);
-            else newSlots++;
+            else if (!slot.receiverOnly) newSlots++;
         }
         for (var slot : slots) slot.reserved = 0;
     }
@@ -178,6 +249,10 @@ public final class HeavyDrillDrops implements AutoCloseable {
     @Override public void close() {
         if (closed) return;
         closed = true;
+        if (flight) {
+            publishFlight();
+            return;
+        }
         for (var slot : slots) {
             if (slot.committed == 0) continue;
             try {
@@ -193,18 +268,25 @@ public final class HeavyDrillDrops implements AutoCloseable {
         if (slot.cargoIndex >= 0) {
             // Callbacks can fill the planned slot or disconnect the pilot.
             // Recheck through vanilla insertion and never spend a world slot twice.
-            if (flying(pilot)) pilot.getInventory().insertStack(stack);
+            if (canReceive(pilot)) pilot.getInventory().insertStack(stack);
             if (!stack.isEmpty()) recovery.defer(output,stack);
             return;
         }
-        if (slot.target instanceof LooseItemBodyAccess access && slot.target.squaredDistanceTo(output) <= .25)
+        if (rig != null) {
+            rig.deliver(stack);
+            if (stack.isEmpty()) return;
+            if (slot.receiverOnly) {
+                recovery.defer(output, stack);
+                return;
+            }
+        }
+        if (slot.target instanceof LooseItemBodyAccess access && inRange(slot.target, output))
             access.drmd$mergeFreshUnownedDrop(stack);
         if (stack.isEmpty()) return;
         // A mod callback may reserve a previous merge target during the cut.
         if (slot.target == null || newSlots > 0) {
             if (slot.target != null) newSlots--;
-            var entity = new ItemEntity(world, output.x, output.y, output.z, stack);
-            entity.setToDefaultPickupDelay();
+            var entity = looseStack(world, output, stack);
             if (world.spawnEntity(entity)) return;
         }
         if (breaker instanceof PlayerEntity player && player.isAlive() && player.getWorld()==world

@@ -33,6 +33,10 @@ public final class SupportLossQueue extends PersistentState {
     private final LinkedHashSet<BlockPos> seeds = new LinkedHashSet<>();
     private final LinkedHashMap<BlockPos,Long> later = new LinkedHashMap<>();
     private final SupportOverflow overflow = new SupportOverflow();
+    // A blast deletes many adjacent blocks in one tick. Keep only boundary
+    // candidates, without reading a single neighbour from a chunk or ticket.
+    private final SupportOverflow cleared = new SupportOverflow();
+    private long clearedAt = Long.MIN_VALUE;
     private Search active, parked;
     private Detached detached;
     private long retryDetachedAt;
@@ -100,6 +104,7 @@ public final class SupportLossQueue extends PersistentState {
 
     public static void changed(ServerWorld world, BlockPos pos) {
         var queue = STATES.get(world);
+        if (queue != null && queue.clearedAt == world.getTime()) queue.cleared.remove(pos);
         if (queue != null && queue.detached != null && queue.detached.touches(pos)) queue.invalidateDetached();
         if (queue != null && queue.parked != null && queue.parked.watches(pos)) {
             queue.enqueue(queue.parked.seed);
@@ -124,6 +129,16 @@ public final class SupportLossQueue extends PersistentState {
                     && !StructuralMaterials.wet(after)) carved(world,pos);
             return;
         }
+        // A non-replaceable attachment can replace a support directly
+        // (for example via a structure edit), without an intermediate air cell.
+        if (before.getBlock() != after.getBlock() && StructuralMaterials.fixture(after)) {
+            if (!empty(before) && PhysicsProfileState.expanded(world)) {
+                var queue = get(world);
+                if (!queue.transferring.contains(pos))
+                    for (var face : FACES) queue.fresh(pos.offset(face));
+            }
+            return;
+        }
         if (!StructuralMaterials.shapedSupport(after)) return;
         boolean released = StructuralMaterials.wet(before) && !StructuralMaterials.wet(after) && inert(after);
         if (!released) {
@@ -146,7 +161,7 @@ public final class SupportLossQueue extends PersistentState {
         if (!world.getServer().isOnThread()) return;
         changed(world, pos);
         if (world.restoringBlockSnapshots || !PhysicsProfileState.expanded(world)
-                || !Contacts.rigidSupport(world, pos)) return;
+                || !Contacts.supportMask(world, pos)) return;
         var queue = get(world);
         if (queue.transferring.contains(pos)) return;
         queue.fresh(pos.toImmutable());
@@ -181,7 +196,20 @@ public final class SupportLossQueue extends PersistentState {
         changed(world, pos);
         if (empty(previous) || !PhysicsProfileState.expanded(world)) return;
         var queue = get(world);
-        for (var face : FACES) queue.fresh(pos.offset(face));
+        long now = world.getTime();
+        if (queue.clearedAt != now) {
+            queue.cleared.clear();
+            queue.clearedAt = now;
+        }
+        queue.cleared.add(pos);
+        queue.recent.remove(pos);
+        queue.seeds.remove(pos);
+        queue.later.remove(pos);
+        queue.overflow.remove(pos);
+        for (var face : FACES) {
+            var neighbour = pos.offset(face);
+            if (!queue.cleared.contains(neighbour)) queue.fresh(neighbour);
+        }
     }
 
     public static void tick(ServerWorld world) {
