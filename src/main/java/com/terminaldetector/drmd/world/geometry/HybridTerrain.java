@@ -2,6 +2,9 @@ package com.terminaldetector.drmd.world.geometry;
 
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
+import com.terminaldetector.drmd.d6.D6ChunkPos;
+import com.terminaldetector.drmd.world.access.CubicAvailability;
+import net.minecraft.server.world.ServerWorld;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.LeavesBlock;
 import net.minecraft.util.math.BlockPos;
@@ -120,6 +123,17 @@ public final class HybridTerrain {
     private static HybridMesh.Neighbourhood snapshot(BlockView world, BlockPos origin, Data self, boolean collision, BlockView profile) {
         var blocks = new HybridMesh.Block[27];
         var halo = ForgeTerrainData.halo(world, origin);
+        // Resolve only the resident centre cube, once per synchronous capture.
+        // Keep the original owner for dynamic shapes and block entity reads.
+        BlockView centre = world;
+        if (collision && world instanceof ServerWorld server && !(world instanceof LocalCuts)
+                && CubicAvailability.onWorldThread(server) && !HybridOwnership.virtualAssembly(server)) {
+            var cube = D6ChunkPos.ofBlock(origin.getX(), origin.getY(), origin.getZ());
+            var loaded = CubicAvailability.fullColumnAt(server, cube);
+            if (loaded != null) centre = loaded;
+        }
+        BlockState previous = null;
+        HybridMesh.Block descriptor = null;
         int index = 0;
         var p = new BlockPos.Mutable();
         for (int y=-1;y<=1;y++) for (int z=-1;z<=1;z++) for (int x=-1;x<=1;x++) {
@@ -130,8 +144,26 @@ public final class HybridTerrain {
             p.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z);
             var owner = halo == null ? world : halo.at(p.getX(), p.getY(), p.getZ());
             // Unknown boundaries pin their shared vertices only for this capture.
-            blocks[index++] = owner == null ? DYNAMIC_ANCHOR
-                    : neighbour(owner, p, owner.getBlockState(p), self.source, collision);
+            if (owner == null) {
+                blocks[index++] = DYNAMIC_ANCHOR;
+                continue;
+            }
+            var state = (owner == world ? centre : owner).getBlockState(p);
+            // Only naturalBlock and AIR are pure functions of the palette
+            // state here. Local cuts, carved cells and mechanisms remain live.
+            if (collision && !(owner instanceof LocalCuts)) {
+                if (state == previous) {
+                    blocks[index++] = descriptor;
+                    continue;
+                }
+                if (state.isAir() || NaturalGeometry.applies(state)) {
+                    previous = state;
+                    descriptor = state.isAir() ? HybridMesh.Block.AIR : naturalBlock(state, true);
+                    blocks[index++] = descriptor;
+                    continue;
+                }
+            }
+            blocks[index++] = neighbour(owner, p, state, self.source, collision);
         }
         return neighbourhood(profile, origin, blocks);
     }

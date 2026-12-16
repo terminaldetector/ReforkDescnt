@@ -1,5 +1,6 @@
 {
   "required": true,
+  "plugin": "com.terminaldetector.drmd.mixin.CubicSnapshotPlugin",
   "package": "com.terminaldetector.drmd.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [

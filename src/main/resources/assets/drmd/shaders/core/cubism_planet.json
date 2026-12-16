@@ -5,8 +5,13 @@
     "Position",
     "Color"
   ],
-  "samplers": [{"name": "EarthSurvey"}],
+  "samplers": [{"name": "EarthSurvey"}, {"name": "SurfaceAtlas"}],
   "uniforms": [
+    {"name": "GrassDetail", "type": "float", "count": 4, "values": [0, 0, 0, 0]},
+    {"name": "SandDetail", "type": "float", "count": 4, "values": [0, 0, 0, 0]},
+    {"name": "RockDetail", "type": "float", "count": 4, "values": [0, 0, 0, 0]},
+    {"name": "IceDetail", "type": "float", "count": 4, "values": [0, 0, 0, 0]},
+    {"name": "WaterDetail", "type": "float", "count": 4, "values": [0, 0, 0, 0]},
     {
       "name": "ModelViewMat",
       "type": "matrix4x4",

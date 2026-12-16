@@ -132,6 +132,8 @@ public final class DhTerrainCoverage {
             if (!matched && depth != null) return false;
             saved.plainSampler(0);
             saved.plainSampler(1);
+            saved.plainSampler(2);
+            HorizonMaterials.bind(shader);
             int surface = surveyed && matched ? HorizonSurfaceDepth.capture(view, saved, w, h) : 0;
             if (surface != 0) {
                 shader.addSampler("HorizonDepth", surface);
@@ -164,6 +166,7 @@ public final class DhTerrainCoverage {
             // A resize can retire either texture immediately after this pass.
             shader.addSampler("DhTerrainDepth", -1);
             shader.addSampler("HorizonDepth", -1);
+            shader.addSampler("SurfaceAtlas", -1);
             target.set(0f, 0f, -1f);
             pass.set(0);
         }

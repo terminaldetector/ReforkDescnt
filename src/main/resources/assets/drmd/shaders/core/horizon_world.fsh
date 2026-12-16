@@ -26,6 +26,37 @@ uniform vec3 Ps1SkyFogColor;
 uniform float Ps1FogStart;
 uniform float Ps1FogEnd;
 out vec4 fragColor;
+
+uniform sampler2D SurfaceAtlas;
+uniform vec4 GrassDetail;
+uniform vec4 SandDetail;
+uniform vec4 RockDetail;
+uniform vec4 IceDetail;
+uniform vec4 WaterDetail;
+
+// Preserve the survey albedo. Differences inside the live sprite remove the
+// pack's base tint. Use integer addresses so neighbours never bleed in.
+vec3 grain(vec3 rgb, vec2 p, float pixel) {
+    if (pixel >= 3.5 || GrassDetail.z < 1.0) return rgb;
+    bool water = rgb.b > 1.18*rgb.r && rgb.b > rgb.g;
+    bool grass = rgb.g > rgb.r*1.12 && rgb.g > rgb.b*1.2;
+    vec4 sprite = grass ? GrassDetail : water ? WaterDetail :
+        rgb.r > rgb.b*1.22 && rgb.g > rgb.b*1.17 ? SandDetail :
+        rgb.b > .68 ? IceDetail : RockDetail;
+    vec2 q = p/8.0;
+    vec2 coord = fract(q+fract(floor(q.yx)*vec2(.4375,.3125)));
+    ivec2 a = ivec2(sprite.xy+floor(coord*sprite.zw));
+    ivec2 b = ivec2(sprite.xy+floor(fract(p/32.0)*sprite.zw));
+    vec3 sampleA = texelFetch(SurfaceAtlas,a,0).rgb;
+    if (pixel < .18) {
+        ivec2 fine = ivec2(sprite.xy+floor(fract(p)*sprite.zw));
+        sampleA = mix(sampleA,texelFetch(SurfaceAtlas,fine,0).rgb,.7*(1.0-smoothstep(.035,.18,pixel)));
+    }
+    vec3 contrast = sampleA-texelFetch(SurfaceAtlas,b,0).rgb;
+    float detail = clamp(dot(contrast,vec3(.30,.55,.15)), -.24,.24);
+    return rgb*(1.0+detail*(1.0-smoothstep(.8,3.5,pixel))*(water ? .35 : 1.0));
+}
+
 // Search the real, often incomplete, DH frontier. Clamp to the attachment so
 // moving a ridge to the viewport edge never turns it into a coverage boundary.
 bool gap(ivec2 p, ivec2 last, int stride) {
@@ -107,7 +138,9 @@ void main() {
         fragColor = vec4(0.0);
         return;
     }
-    vec3 area = cross(dFdx(sourceEyeVector), dFdy(sourceEyeVector));
+    vec3 dx = dFdx(sourceEyeVector), dy = dFdy(sourceEyeVector);
+    vec3 area = cross(dx,dy);
+    float pixel = sqrt(dot(dx,dx)+dot(dy,dy));
     vec3 normal = area * inversesqrt(max(dot(area,area),1e-15));
     if (normal.y < 0.0) normal = -normal;
     if (authoredOrbital == 1 && !gl_FrontFacing) discard;
@@ -125,7 +158,10 @@ void main() {
     vec4 colour = (vertexColor / max(sourceScale, 0.0000001)) * ColorModulator;
     if (clearPixel && terrain != 0 && sourceEyeVector.y < 0.0 && DhGapOpacity > 0.0) {
         float start = max(24.0, InnerRadius * .5);
-        float fill = smoothstep(start, start + 16.0, horizontal) * DhGapOpacity;
+        // A clear DH depth sample and a surviving native depth test already
+        // prove there is no foreground. A second near hole leaves sky below
+        // the pilot on a fresh cubic column. Keep the altitude guard.
+        float fill = (ChartEye.w != 0.0 ? 1.0 : smoothstep(start, start + 16.0, horizontal)) * DhGapOpacity;
         colour.a = max(colour.a, vertexColor.a / max(sourceScale, 0.0000001) * fill);
     }
     colour.a *= nearFade;
@@ -142,6 +178,7 @@ void main() {
     float incident=dot(sun,up);
     if (authoredOrbital == 0) {
         if (ChartEye.w != 0.0) {
+            if (terrain != 0) colour.rgb=grain(colour.rgb,ChartEye.xz+sourceEyeVector.xz,pixel);
             float day = smoothstep(-.16,.22,incident);
             colour.rgb *= .12 + .88*day*(.5+.5*max(0.0,dot(normal,sun)));
         } else {

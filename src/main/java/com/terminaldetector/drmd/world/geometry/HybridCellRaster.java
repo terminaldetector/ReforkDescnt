@@ -244,10 +244,12 @@ public final class HybridCellRaster {
             axis(0,abz,-aby); axis(0,acz,-acy); axis(0,adz,-ady);
             axis(0,bcz,-bcy); axis(0,bdz,-bdy); axis(0,cdz,-cdy);
             rowEnd=used;
+            // The triangle opposite the centre is the exterior surface.
+            // Reject boxes behind it before testing the interior diagonals.
+            face(bcx,bcy,bcz,bdx,bdy,bdz);
             face(abx,aby,abz,acx,acy,acz);
             face(abx,aby,abz,adx,ady,adz);
             axis(nx,ny,nz);
-            face(bcx,bcy,bcz,bdx,bdy,bdz);
             edgeAxes(abx,aby,abz); edgeAxes(acx,acy,acz); edgeAxes(adx,ady,adz);
             edgeAxes(bcx,bcy,bcz); edgeAxes(bdx,bdy,bdz); edgeAxes(cdx,cdy,cdz);
             return true;
@@ -302,11 +304,11 @@ public final class HybridCellRaster {
             double scale=Math.max(Math.abs(x),Math.max(Math.abs(y),Math.abs(z)));
             if(scale<1e-15)return;
             double inverse=1/scale;
+            if ((x==0 && y==0 || x==0 && z==0 || y==0 && z==0) && scale*inverse==1) return;
             x*=inverse;y*=inverse;z*=inverse;
             // Only remove exact duplicates of a box axis. An almost
             // axis-aligned normal can still exclude a thin diagonal sliver.
             double extent=Math.abs(x)+Math.abs(y)+Math.abs(z);
-            if (extent==1 && (x==0 && y==0 || x==0 && z==0 || y==0 && z==0)) return;
             double a=x*p[0].x()+y*p[0].y()+z*p[0].z();
             double b=x*p[1].x()+y*p[1].y()+z*p[1].z();
             double c=x*p[2].x()+y*p[2].y()+z*p[2].z();

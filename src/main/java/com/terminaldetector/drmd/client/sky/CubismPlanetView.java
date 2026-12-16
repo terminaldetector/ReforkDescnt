@@ -171,6 +171,8 @@ final class CubismPlanetView {
             program.getUniform("EarthChart").set((float)scale.earthRadius(), (float)(1 + 6*scale.ordinal()));
             GlStateManager._activeTexture(GL13.GL_TEXTURE0);
             state.plainSampler(0);
+            state.plainSampler(1);
+            com.terminaldetector.drmd.client.planet.HorizonMaterials.bind(program);
             program.addSampler("EarthSurvey", SURVEY.update(PlanetClientState.INSTANCE.surveyAt(scale,eye.x,eye.y,eye.z)));
             program.initializeUniforms(detailed ? VertexFormat.DrawMode.TRIANGLES : VertexFormat.DrawMode.QUADS,
                     view, projection,
@@ -187,6 +189,7 @@ final class CubismPlanetView {
             } finally {
                 program.unbind();
                 program.addSampler("EarthSurvey", -1);
+                program.addSampler("SurfaceAtlas", -1);
             }
         } catch (RuntimeException | LinkageError ex) {
             release();

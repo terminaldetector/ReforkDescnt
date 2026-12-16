@@ -10,6 +10,37 @@ uniform vec3 EarthSun;
 uniform vec4 ColorModulator;
 out vec4 fragColor;
 
+uniform sampler2D SurfaceAtlas;
+uniform vec4 GrassDetail;
+uniform vec4 SandDetail;
+uniform vec4 RockDetail;
+uniform vec4 IceDetail;
+uniform vec4 WaterDetail;
+
+// Preserve the survey albedo. Differences inside the live sprite remove the
+// pack's base tint. Use integer addresses so neighbours never bleed in.
+vec3 grain(vec3 rgb, vec2 p, float pixel) {
+    if (pixel >= 3.5 || GrassDetail.z < 1.0) return rgb;
+    bool water = rgb.b > 1.18*rgb.r && rgb.b > rgb.g;
+    bool grass = rgb.g > rgb.r*1.12 && rgb.g > rgb.b*1.2;
+    vec4 sprite = grass ? GrassDetail : water ? WaterDetail :
+        rgb.r > rgb.b*1.22 && rgb.g > rgb.b*1.17 ? SandDetail :
+        rgb.b > .68 ? IceDetail : RockDetail;
+    vec2 q = p/8.0;
+    vec2 coord = fract(q+fract(floor(q.yx)*vec2(.4375,.3125)));
+    ivec2 a = ivec2(sprite.xy+floor(coord*sprite.zw));
+    ivec2 b = ivec2(sprite.xy+floor(fract(p/32.0)*sprite.zw));
+    vec3 sampleA = texelFetch(SurfaceAtlas,a,0).rgb;
+    if (pixel < .18) {
+        ivec2 fine = ivec2(sprite.xy+floor(fract(p)*sprite.zw));
+        sampleA = mix(sampleA,texelFetch(SurfaceAtlas,fine,0).rgb,.7*(1.0-smoothstep(.035,.18,pixel)));
+    }
+    vec3 contrast = sampleA-texelFetch(SurfaceAtlas,b,0).rgb;
+    float detail = clamp(dot(contrast,vec3(.30,.55,.15)), -.24,.24);
+    return rgb*(1.0+detail*(1.0-smoothstep(.8,3.5,pixel))*(water ? .35 : 1.0));
+}
+
+
 // PlanetSurveyTiles packs a 32x32 observed tile, 8x8 and 16x16 mips and one key row.
 vec3 observation(ivec2 address) {
     vec4 sampleData = texelFetch(EarthSurvey, address, 0);
@@ -65,7 +96,12 @@ void main() {
     float cosine = dot(n, EarthSun);
     float day = smoothstep(-0.16, 0.22, cosine);
     float limb = pow(1.0 - clamp(dot(n, normalize(toEye)), 0.0, 1.0), 3.0);
-    vec3 surface = measuredSurface(n) * (0.12 + 0.88 * day * (0.5 + 0.5 * max(0.0, dot(slope, EarthSun))));
+    vec3 d = abs(n);
+    vec2 uv = d.x >= d.y && d.x >= d.z ? surfacePoint.yz :
+            (d.y >= d.z ? surfacePoint.xz : surfacePoint.xy);
+    vec3 dx = dFdx(surfacePoint), dy = dFdy(surfacePoint);
+    float pixel = sqrt(dot(dx,dx)+dot(dy,dy));
+    vec3 surface = grain(measuredSurface(n),uv,pixel) * (0.12 + 0.88 * day * (0.5 + 0.5 * max(0.0, dot(slope, EarthSun))));
     vec3 air = vec3(0.22, 0.51, 0.93) * limb * (0.12 + 0.65 * day);
     fragColor = vec4(surface + air, 1.0) * ColorModulator;
 }

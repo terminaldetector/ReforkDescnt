@@ -3,6 +3,8 @@ package com.terminaldetector.drmd.mixin;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import com.terminaldetector.drmd.world.compat.CubicSendWindow;
+import com.terminaldetector.drmd.world.compat.CubicMissingMask;
+import java.util.BitSet;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Mutable;
@@ -22,7 +24,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Pseudo
 @Mixin(targets="dev.fallingcloud.bettercubicchunks.chunk.CubicColumnState", remap=false)
-public abstract class NativeCubicColumnMemoryMixin {
+public abstract class NativeCubicColumnMemoryMixin implements CubicMissingMask {
     @Shadow @Final private int sectionCount;
     @Shadow @Final @Mutable private byte[] status;
     @Unique private static volatile byte[] drmd$zeroStatus;
@@ -54,6 +56,16 @@ public abstract class NativeCubicColumnMemoryMixin {
         if (zeros == null || zeros.length != sectionCount)
             drmd$zeroStatus = zeros = new byte[sectionCount];
         return zeros;
+    }
+
+    @Override
+    public boolean drmd$copyMissing(BitSet result, int count) {
+        if (!Boolean.TRUE.equals(drmd$compact) || count != sectionCount
+                || status.length != 0 && status.length != count || !result.isEmpty()) return false;
+        var zeros = drmd$zeroStatus;
+        if (zeros == null || zeros.length != count) drmd$zeroStatus = zeros = new byte[count];
+        CubicMissingMask.fill(result,count,status,zeros);
+        return true;
     }
 
     @Inject(method={"setStatus","raiseStatus","load"},at=@At("HEAD"),require=0,remap=false)

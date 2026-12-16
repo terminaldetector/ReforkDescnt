@@ -6,6 +6,24 @@ import java.util.*;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 class HybridCellRasterTest {
+    @Test void neighbourEditShiftsCollisionsWithoutChangingCentralOccupancy() {
+        var ground = new HybridMesh.Block(-1, true, false, true);
+        var around = new ArrayList<>(Collections.nCopies(27, ground));
+        for (int i=18; i<27; i++) around.set(i, HybridMesh.Block.AIR);
+        var original = new HybridMesh(new HybridMesh.Neighbourhood(around));
+        var expected = HybridCellRaster.raster(original.collisionCells());
+        HybridCellRaster.raster(original).clear();
+        assertEquals(expected, HybridCellRaster.raster(original));
+        // The central occupancy is unchanged. Removing a neighbour still
+        // shifts the shared vertices and changes the collision silhouette.
+        around.set(12, HybridMesh.Block.AIR);
+        var edited = new HybridMesh(new HybridMesh.Neighbourhood(around));
+        var changed = HybridCellRaster.raster(edited.collisionCells());
+        assertNotEquals(expected, changed);
+        assertEquals(changed, HybridCellRaster.raster(edited));
+        assertEquals(expected, HybridCellRaster.raster(original));
+    }
+
     @Test void streamedCellsMatchMaterializedCellsIncludingTopBitAndQuarterCuts() {
         for (long mask : new long[]{0, Long.MIN_VALUE, -1L, 0x81ffddee5533ff91L}) {
             var blocks = new ArrayList<>(Collections.nCopies(27,HybridMesh.Block.AIR));
