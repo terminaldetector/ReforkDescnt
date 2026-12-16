@@ -20,6 +20,17 @@ class VanillaBodyClipTest {
     private static Vec3 move(BodyBounds actor,Vec3 step,BodyCollisionQuery... bodies) {
         return VanillaBodyClip.resolve(actor,step,List.of(bodies),v->v);
     }
+    @Test void fallingCellAndWideVehicleSweepARotatedDeckAtSpeed() {
+        var deck=hull(new Quat(0,0,Math.sin(Math.PI/8),Math.cos(Math.PI/8)),
+                new BodyBounds(new Vec3(-4,-.05,-2),new Vec3(4,.05,2)));
+        for (double radius : new double[]{.125,.49,.85}) {
+            var box=new BodyBounds(new Vec3(-radius,2,-radius),new Vec3(radius,3,radius));
+            var clipped=move(box,new Vec3(0,-8,0),deck);
+            // Lowest corner of the moving box cannot cross this 45 degree face.
+            assertTrue(2+clipped.y()-clipped.x()-radius >= .05*Math.sqrt(2)-1e-6);
+            assertTrue(clipped.x()<0);
+        }
+    }
     @Test void thinWallStopsFastMovementAndPermitsTangentialAndEscapingMotion() {
         var wall=hull(Quat.IDENTITY,new BodyBounds(new Vec3(1,0,-2),new Vec3(1.0625,3,2)));
         var d=move(actor(0,0,0),new Vec3(7,0,1),wall);

@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.client.render.terrain;
 
 import io.netty.buffer.Unpooled;
 import java.util.Arrays;
+import java.util.BitSet;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -55,5 +56,32 @@ class CubicColumnHeaderTest {
         }
         assertThrows(IndexOutOfBoundsException.class, () -> copy.get(-1));
         assertThrows(IndexOutOfBoundsException.class, () -> copy.get(COUNT));
+    }
+
+    @Test void indexedSnapshotSkipsUnloadedPagesWithoutShiftingSectionIndices() {
+        int[] empty = {};
+        int[][] column = new int[COUNT][];
+        Arrays.fill(column, empty);
+        var resident = new BitSet();
+        for (int i : new int[]{16383, 16384, 16396, 16451}) {
+            resident.set(i);
+            column[i] = new int[]{i};
+        }
+        var indexed = SparseSectionSnapshot.copy(column,empty,resident,int[]::clone);
+        resident.clear();
+        var cleared = SparseSectionSnapshot.copy(column,empty,resident,int[]::clone);
+        assertEquals(COUNT, cleared.size());
+        assertEquals(COUNT, indexed.size());
+        for (int i=0; i<COUNT; i++) {
+            assertNull(cleared.get(i));
+            if (column[i]==empty) assertNull(indexed.get(i));
+            else {
+                column[i][0]=-1;
+                assertEquals(i,indexed.get(i)[0]);
+            }
+        }
+        resident.set(COUNT);
+        assertNotNull(SparseSectionSnapshot.copy(column,empty,resident,int[]::clone).get(16383),
+                "invalid provider index falls back to the original scan");
     }
 }

@@ -309,7 +309,7 @@ public final class PlanetSurfaceMesh {
 					double y01 = terrainHeight(x0, z1, bounds, cell, outsidePitch);
 					if (observedOnly && !Double.isFinite(y00 + y10 + y11 + y01)) continue;
                     if (observedOnly && observations.coast() && rgb == untinted
-                            && observations.surveyed(x0,z0,level) == null) {
+                            && !observations.measured((int)centreX,(int)centreZ,level)) {
                         // These cells have no observed cuts. Sample colour on the
                         // same world lattice as the relief, including coarse joins.
                         quad(x0,y00,z0, x1,y10,z0, x1,y11,z1, x0,y01,z1, 0xff000000 | rgb);

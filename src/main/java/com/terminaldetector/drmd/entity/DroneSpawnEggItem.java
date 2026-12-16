@@ -11,7 +11,7 @@ import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 
 /**
- * Creative/quick spawn egg for a specific drone role (10 combat loadouts).
+ * Creative/quick spawn egg for a specific drone role.
  */
 public class DroneSpawnEggItem extends Item {
 	private final AiRole role;
@@ -41,7 +41,7 @@ public class DroneSpawnEggItem extends Item {
 		Vec3d pos = user.getPos().add(look.multiply(4)).add(0, 1, 0);
 		drone.refreshPositionAndAngles(pos.x, pos.y, pos.z, user.getYaw(), 0);
 		drone.applyRole(role);
-		sw.spawnEntity(drone);
+		if (!sw.spawnEntity(drone)) return TypedActionResult.fail(stack);
 		if (!user.getAbilities().creativeMode) stack.decrement(1);
 		return TypedActionResult.success(stack);
 	}

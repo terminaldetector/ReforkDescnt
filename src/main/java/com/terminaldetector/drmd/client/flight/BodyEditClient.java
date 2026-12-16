@@ -19,11 +19,18 @@ import org.lwjgl.glfw.GLFW;
 public final class BodyEditClient {
  private static BodyBlockInteraction.Edit mining,carrying;
  private static int lastCarry,lastTurn;
- private static boolean precisionHeld, gripping;
+ private static boolean precisionHeld, miningHeld, gripping;
  private static int gripPulse;
  private static net.minecraft.client.network.ClientPlayerEntity owner;
  private static int lastMine=-100,lastPlace=-100;
  private BodyEditClient(){}
+ private static void bindOwner(MinecraftClient c){
+  if(owner==c.player)return;
+  owner=c.player;
+  lastMine=lastPlace=-100;
+  mining=carrying=null;
+  precisionHeld=miningHeld=gripping=false;
+ }
  public static void register(){
   ClientPlayNetworking.registerGlobalReceiver(BodyBlockInteraction.Edit.ID,(edit,ctx)->{
    var c=ctx.client();
@@ -42,8 +49,8 @@ public final class BodyEditClient {
    lastCarry=lastTurn=owner.age-3;
   });
   ClientTickEvents.END_CLIENT_TICK.register(c->{
-  if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;precisionHeld=gripping=false;}
-  if(!c.options.attackKey.isPressed())precisionHeld=false;
+  bindOwner(c);
+  if(!c.options.attackKey.isPressed())precisionHeld=miningHeld=false;
   if(gripping){
    if(!gripTool(c) || !c.options.useKey.isPressed() || c.options.attackKey.isPressed()){
     if(c.player!=null && c.world!=null && ClientPlayNetworking.canSend(PartGrip.Input.ID))
@@ -54,7 +61,8 @@ public final class BodyEditClient {
     gripInput(c,turn==0?PartGrip.PULSE:turn);
    }
   }
-  if(mining!=null&&(!eligible(c)||!c.options.attackKey.isPressed()))stop();
+  if(mining!=null&&(!freeHandInput(c)||!c.options.attackKey.isPressed()
+      || DescentClientState.enabled && !canEditFlight(c)))stop();
   if(carrying!=null){
    if(!eligible(c)||c.options.attackKey.isPressed()||!emptyHand(c))release(c);
    else if(!c.options.useKey.isPressed())release(c,c.isWindowFocused()&&c.player.isSneaking());
@@ -99,7 +107,7 @@ public final class BodyEditClient {
   carrying=null;
  }
  /** A broken tool can leave an empty hand, which otherwise activates the drone on the same press. */
- public static boolean cutting(MinecraftClient c){return precisionHeld && c.player!=null && owner==c.player;}
+ public static boolean cutting(MinecraftClient c){return (precisionHeld || miningHeld) && c.player!=null && owner==c.player;}
 
  private static boolean freeHandInput(MinecraftClient c){
   return c.player!=null && c.world!=null && c.currentScreen==null && !c.player.isSpectator()
@@ -108,6 +116,12 @@ public final class BodyEditClient {
       && ClientPlayNetworking.canSend(BodyBlockInteraction.Edit.ID);
  }
  private static boolean eligible(MinecraftClient c){return !DescentClientState.enabled && freeHandInput(c);}
+ private static boolean canEditFlight(MinecraftClient c){
+  return DescentClientState.enabled && c.player!=null && c.player.isAlive() && c.world!=null
+      && c.currentScreen==null && c.isWindowFocused() && !c.player.hasVehicle() && !c.player.isUsingItem()
+      && !c.player.isSpectator() && !UfoControlClient.active() && ShipAttitudeClient.isPrimed()
+      && ClientPlayNetworking.canSend(BodyBlockInteraction.FlightEdit.ID);
+ }
 
  private static BodyBlockInteraction.BodyPose pose(BlockBodyEntity b){
   var predicted=BoardingClient.bodyView(b,1);
@@ -115,13 +129,13 @@ public final class BodyEditClient {
       : new BodyBlockInteraction.BodyPose(predicted.position(),predicted.rotation());
  }
  private static BodyBlockInteraction.Target target(MinecraftClient c){
-  if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;precisionHeld=gripping=false;}
+  bindOwner(c);
   return eligible(c)?BodyBlockInteraction.target(c.player,c.player.getEyePos(),BodyBlockInteraction.viewDirection(c.player),
       Math.min(16,c.player.getBlockInteractionRange()),BodyEditClient::pose).orElse(null):null;
  }
  public static boolean mine(MinecraftClient c,boolean held){
   if(!held){stop();return false;}
-  if(owner!=c.player){owner=c.player;lastMine=lastPlace=-100;mining=carrying=null;precisionHeld=gripping=false;}
+  bindOwner(c);
   release(c);
   if(!freeHandInput(c)){stop();return cutting(c);}
   var player=c.player;
@@ -135,8 +149,8 @@ public final class BodyEditClient {
   // Releasing the modifier, wearing out the tool or crossing a hole while still holding
   // attack must not convert the next frame into a full creative break.
   if(precisionHeld && (!precision || player.age-lastMine<4))return true;
-  if(flight && !precision){stop();return false;}
-  if(flight && !ShipAttitudeClient.isPrimed()){stop();return true;}
+  if(flight && !precision && !BodyBlockInteraction.flightMiningTool(player.getMainHandStack())){stop();return false;}
+  if(flight && !canEditFlight(c)){stop();return true;}
 
   var ray=flight ? ShipAttitudeClient.get().forward() : BodyBlockInteraction.viewDirection(player);
   var sight=BodyBlockInteraction.sight(player,player.getEyePos(),ray,Math.min(16,player.getBlockInteractionRange()),
@@ -174,13 +188,27 @@ public final class BodyEditClient {
     return true;
    }
   }
-  if(precisionHeld || flight || target==null){stop();return precisionHeld || flight;}
+  // Keep precision separate from whole-cell editing even over unsupported material.
+  if(precisionHeld || flight && precision || target==null){stop();return cutting(c) || flight && precision;}
   if(player.age-lastMine<2)return true;
   lastMine=player.age;
+  miningHeld=true;
   var hit=target.hit();
   mining=new BodyBlockInteraction.Edit(target.body().getUuid(),hit.revision(),hit.localBlock(),BodyBlockInteraction.MINE);
-  ClientPlayNetworking.send(mining);
+  sendIntent(c,mining);
   player.swingHand(Hand.MAIN_HAND);return true;
+ }
+ /** Called by the empty-hand router, before it decides whether to trigger a module. */
+ public static boolean useFlightControl(MinecraftClient c){
+  if(!canEditFlight(c) || !c.player.getMainHandStack().isEmpty())return false;
+  return flightPlaceOrUse(c,false);
+ }
+ private static boolean flightPlaceOrUse(MinecraftClient c,boolean placing){
+  var target=BodyBlockInteraction.target(c.player,c.player.getEyePos(),ShipAttitudeClient.get().forward(),
+      Math.min(16,c.player.getBlockInteractionRange()),BodyEditClient::pose).orElse(null);
+  if(target==null)return false;
+  if(!placing && !target.body().canUseLocalBlock(target.hit().localBlock(),c.player.getMainHandStack()))return false;
+  return sendEdit(c,target,placing ? BodyBlockInteraction.PLACE : BodyBlockInteraction.USE);
  }
  public static boolean place(MinecraftClient c){
   if(c.player!=null && c.player.getMainHandStack().getItem() instanceof com.terminaldetector.drmd.world.contraption.mech.MechHangarItem)return false;
@@ -194,15 +222,14 @@ public final class BodyEditClient {
    }
    return true;
   }
-  // In flight the empty hand belongs to the drone. Only the wrench can operate
-  // a nearby moving door, hatch or lever. Never enter the placement/carry path.
+  // In personal flight a held block always builds. The empty hand and wrench
+  // operate controls. Only walking can start the separate debris-carry gesture.
   if(DescentClientState.enabled){
-   if(!freeHandInput(c) || !c.player.getMainHandStack().isOf(ModWorldBlocks.MECHANISM_WRENCH)
-       || c.player.hasVehicle() || c.player.isUsingItem() || !ShipAttitudeClient.isPrimed())return false;
-   var target=BodyBlockInteraction.target(c.player,c.player.getEyePos(),ShipAttitudeClient.get().forward(),
-       Math.min(16,c.player.getBlockInteractionRange()),BodyEditClient::pose).orElse(null);
-   if(target==null || !BodyBlockInteraction.flightControl(target.body().getLocalBlock(target.hit().localBlock())))return false;
-   return sendEdit(c,target,BodyBlockInteraction.USE);
+   if(!freeHandInput(c) || !canEditFlight(c))return false;
+   var held=c.player.getMainHandStack();
+   boolean placing=held.getItem() instanceof net.minecraft.item.BlockItem;
+   if(!placing && !held.isOf(ModWorldBlocks.MECHANISM_WRENCH))return false;
+   return flightPlaceOrUse(c,placing);
   }
   if(carrying!=null&&owner==c.player&&eligible(c)&&emptyHand(c))return true;
   var target=target(c);if(target==null)return false;
@@ -220,12 +247,20 @@ public final class BodyEditClient {
   return sendEdit(c,target,use?BodyBlockInteraction.USE:BodyBlockInteraction.PLACE);
  }
  private static boolean sendEdit(MinecraftClient c,BodyBlockInteraction.Target target,int action){
+  bindOwner(c);
   if(c.player.age-lastPlace<4)return true;
   lastPlace=c.player.age;
   var hit=target.hit();
-  ClientPlayNetworking.send(new BodyBlockInteraction.Edit(target.body().getUuid(),hit.revision(),hit.localBlock(),action));
+  sendIntent(c,new BodyBlockInteraction.Edit(target.body().getUuid(),hit.revision(),hit.localBlock(),action));
   c.player.swingHand(Hand.MAIN_HAND);
   return true;
+ }
+ private static void sendIntent(MinecraftClient c,BodyBlockInteraction.Edit edit){
+  if(DescentClientState.enabled){
+   DescentKeybinds.sendInput(c);
+   ClientPlayNetworking.send(new BodyBlockInteraction.FlightEdit(c.world.getRegistryKey().getValue(),
+       ShipAttitudeClient.portalEpoch,edit));
+  }else ClientPlayNetworking.send(edit);
  }
  private static void stop(){if(mining!=null){var c=MinecraftClient.getInstance();if(c.player!=null&&ClientPlayNetworking.canSend(BodyBlockInteraction.Edit.ID))ClientPlayNetworking.send(new BodyBlockInteraction.Edit(mining.body(),mining.revision(),mining.local(),BodyBlockInteraction.STOP));mining=null;}}
 }

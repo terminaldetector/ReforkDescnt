@@ -1,0 +1,31 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "#case",
+    "case": "drmd:block/reactor_casing",
+    "edge": "minecraft:block/polished_deepslate",
+    "signal": "minecraft:block/sea_lantern",
+    "badge": "drmd:block/locator_core"
+  },
+  "display": {
+    "gui": {"rotation": [18, -25, 0], "scale": [0.9, 0.9, 0.9]}
+  },
+  "elements": [
+    {"from": [5, 1, 5], "to": [11, 2, 11],
+     "faces": {"up": {"texture": "#edge"}, "down": {"texture": "#edge"}, "north": {"texture": "#edge"}, "south": {"texture": "#edge"}, "east": {"texture": "#edge"}, "west": {"texture": "#edge"}}},
+    {"from": [3, 2, 3], "to": [13, 5, 13],
+     "faces": {"up": {"texture": "#case"}, "down": {"texture": "#case"}, "north": {"texture": "#case"}, "south": {"texture": "#case"}, "east": {"texture": "#case"}, "west": {"texture": "#case"}}},
+    {"from": [2, 5, 2], "to": [14, 6, 14],
+     "faces": {"up": {"texture": "#edge"}, "down": {"texture": "#edge"}, "north": {"texture": "#edge"}, "south": {"texture": "#edge"}, "east": {"texture": "#edge"}, "west": {"texture": "#edge"}}},
+    {"from": [2, 6, 2], "to": [14, 9, 14],
+     "faces": {"up": {"texture": "#signal"}, "down": {"texture": "#signal"}, "north": {"texture": "#signal"}, "south": {"texture": "#signal"}, "east": {"texture": "#signal"}, "west": {"texture": "#signal"}}},
+    {"from": [2, 9, 2], "to": [14, 10, 14],
+     "faces": {"up": {"texture": "#edge"}, "down": {"texture": "#edge"}, "north": {"texture": "#edge"}, "south": {"texture": "#edge"}, "east": {"texture": "#edge"}, "west": {"texture": "#edge"}}},
+    {"from": [3, 10, 3], "to": [13, 13, 13],
+     "faces": {"up": {"texture": "#case"}, "down": {"texture": "#case"}, "north": {"texture": "#case"}, "south": {"texture": "#case"}, "east": {"texture": "#case"}, "west": {"texture": "#case"}}},
+    {"from": [5, 13, 5], "to": [11, 15, 11],
+     "faces": {"up": {"texture": "#signal"}, "down": {"texture": "#signal"}, "north": {"texture": "#signal"}, "south": {"texture": "#signal"}, "east": {"texture": "#signal"}, "west": {"texture": "#signal"}}},
+    {"from": [5, 5, 1.5], "to": [11, 10, 2],
+     "faces": {"up": {"texture": "#badge"}, "down": {"texture": "#badge"}, "north": {"texture": "#badge"}, "south": {"texture": "#badge"}, "east": {"texture": "#badge"}, "west": {"texture": "#badge"}}}
+  ]
+}

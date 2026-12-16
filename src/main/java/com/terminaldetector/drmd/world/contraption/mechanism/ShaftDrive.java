@@ -51,11 +51,37 @@ public final class ShaftDrive {
         var source = reader;
         if (source == null || !(body.getWorld() instanceof ServerWorld world) || !world.getServer().isOnThread())
             return Double.NaN;
-        var center = body.localToWorld(Vec3d.ofCenter(drive));
-        var axis = center.subtract(body.localToWorld(Vec3d.ofCenter(drive.offset(facing.getOpposite()))));
+        // A shaft belongs to the moving local grid until the workpiece lands.
+        // Follow only coaxial plain shafts. A broken train loses power immediately.
+        var back = facing.getOpposite();
+        var end = drive;
+        for (int i = 0; i <= 128; i++) {
+            var next = end.offset(back);
+            var state = body.getLocalBlock(next);
+            if (state.isAir()) break;
+            if (com.terminaldetector.drmd.world.contraption.CreateAssembly.shaft(state)
+                    && state.get(net.minecraft.state.property.Properties.AXIS) == facing.getAxis()) {
+                end = next;
+                continue;
+            }
+            // A local manual motor is a source only, never a second network reader.
+            if (!end.equals(drive) && state.isOf(com.terminaldetector.drmd.entity.ModWorldBlocks.ROTARY_DRIVE)
+                    && state.get(MechanicalBearingBlock.FACING)==facing && !state.get(INPUT))
+                return localRpm(state.get(net.minecraft.state.property.Properties.POWER),
+                        state.get(net.minecraft.state.property.Properties.INVERTED));
+            return Double.NaN;
+        }
+        var center = body.localToWorld(Vec3d.ofCenter(end));
+        var axis = center.subtract(body.localToWorld(Vec3d.ofCenter(end.offset(back))));
         var rear = center.subtract(axis.multiply(.5));
         var socket = socket(rear, axis, body.surfaceVelocityAt(rear));
         return socket == null ? Double.NaN : source.rpm(world, socket.shaft(), socket.towardsDrive());
+    }
+
+    static double localRpm(int power, boolean reversed) {
+        // Same 24:1 reduction as targetSpeed. Never amplify the manual motor.
+        return Math.clamp(power, 0, 15) * (reversed ? -1 : 1)
+                * MechanicalBearingSystem.MAX_SPEED / 15 * 60 * 24 / (2 * Math.PI);
     }
 
     record Socket(BlockPos shaft, Direction towardsDrive) {}

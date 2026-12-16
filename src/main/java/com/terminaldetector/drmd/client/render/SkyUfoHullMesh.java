@@ -12,30 +12,10 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * The Sky UFO hull, baked once into a flat colored-quad buffer and cached forever — same 12-floats-
- * per-quad layout {@link com.terminaldetector.drmd.client.planet.PlanetSurfaceMesh} already uses, but
- * baked a single time rather than rebuilt on camera drift: {@link SkyUfoHull#TEMPLATE} is one immutable
- * static shape (hull damage is all-or-nothing at destruction, not incremental while flying — see
- * {@code SkyUfoEntity.finishDestruction}), so unlike terrain under a moving viewpoint, this geometry
- * never actually changes. Only the transform applied at render time does.
- *
- * <p>Flat per-material colour, not textured — a real block-texture UV lookup needs at least one
- * rendering API call this sandbox cannot pin down exactly without decompiled Minecraft source (see
- * this feature's plan file), so it is left as an explicitly separate, optional follow-up. Exact shades
- * below are a reasonable guess at each material's real color, not sampled from the real texture — a
- * live-client-only tuning question, same honesty this project's other unverified visual constants
- * already carry.
- *
- * <p>Classifies by exact {@code Block} identity against {@link SkyUfoHull}'s own known, small,
- * fully-enumerable material palette ({@link SkyUfoHull#stateFor} plus its pedestal/core/lantern
- * additions) rather than calling {@code BlockState.isOpaque()} — this project's test suite has never
- * exercised anything touching {@code Block}/{@code BlockState} (confirmed from {@code build.gradle}'s
- * own comment on why its tests are pure-geometry only), so this file deliberately needs nothing more
- * from that API than {@code BlockState.isOf(Block)}, one of this codebase's own most common calls.
- */
+/** Intact saucer and carrier blueprints for previews. Bake each palette once.
+ * The live BlockBody renderer remains responsible for damage and local edits. */
 public final class SkyUfoHullMesh {
-	private static SkyUfoHullMesh instance;
+	private static SkyUfoHullMesh instance, carrier;
 
 	public final float[] positions;
 	public final int[] colours;
@@ -49,8 +29,14 @@ public final class SkyUfoHullMesh {
 
 	/** Baked once, lazily, on first use — never rebuilt afterward. */
 	public static SkyUfoHullMesh get() {
-		if (instance == null) instance = bake();
+		if (instance == null) instance = bake(false);
 		return instance;
+	}
+
+	public static SkyUfoHullMesh get(boolean mothership) {
+		if (!mothership) return get();
+		if (carrier == null) carrier = bake(true);
+		return carrier;
 	}
 
 	private enum Material {
@@ -66,6 +52,7 @@ public final class SkyUfoHullMesh {
 		REACTOR(0xFFCC5522, 1f),
 		/** Sea-lantern ring lights. */
 		LANTERN(0xFFE8FBF2, 1f),
+		ARM(0xFF373949, 1f), STEEL(0xFFABBED0, 1f), TRIM(0xFFFF903A, 1f), DOCK(0xFF26CC9E, 1f),
 		/** Cyan stained glass — translucent, always drawn full (see {@link #bake}). */
 		GLASS(0xFF4CD2D8, 0.55f);
 
@@ -86,11 +73,18 @@ public final class SkyUfoHullMesh {
 		if (state.isOf(ModWorldBlocks.UNSTABLE_REACTOR)) return Material.REACTOR;
 		if (state.isOf(Blocks.SEA_LANTERN)) return Material.LANTERN;
 		if (state.isOf(Blocks.CYAN_STAINED_GLASS)) return Material.GLASS;
+		if (state.isOf(Blocks.POLISHED_DEEPSLATE) || state.isOf(Blocks.BLACK_CONCRETE)) return Material.ARM;
+		if (state.isOf(Blocks.IRON_BLOCK)) return Material.STEEL;
+		if (state.isOf(Blocks.ORANGE_CONCRETE) || state.isOf(Blocks.GOLD_BLOCK)) return Material.TRIM;
+		if (state.isOf(Blocks.EMERALD_BLOCK)) return Material.DOCK;
+		if (state.isOf(ModWorldBlocks.SHIP_CAMERA)) return Material.LANTERN;
+		if (state.isOf(ModWorldBlocks.SHIP_THRUSTER)) return Material.TRIM;
+		if (state.isOf(ModWorldBlocks.SHIP_LASER) || state.isOf(ModWorldBlocks.SHIP_ROCKET)) return Material.ARM;
 		return null; // air (carved interior/openings) or anything outside the template's known palette
 	}
 
-	private static SkyUfoHullMesh bake() {
-		Map<Cell, BlockState> cells = SkyUfoHull.TEMPLATE.cells();
+	private static SkyUfoHullMesh bake(boolean mothership) {
+		Map<Cell, BlockState> cells = SkyUfoHull.template(mothership).cells();
 
 		// Opaque-for-culling excludes glass on purpose: a neighbour sitting against a glass cell would
 		// still be visible through it in the real world, so it must keep the face that borders glass —

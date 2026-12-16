@@ -135,7 +135,7 @@ record FlightEnvironment(String location, String conditions, String clearance, S
         if (air != null) return I18n.translate(KEY + (air.vacuum() >= 1 ? "vacuum" : air.thinning() >= .5 ? "thin" : "air"));
         if (world.getRegistryKey().equals(World.END)) return I18n.translate(KEY+"vacuum");
         if (!world.getRegistryKey().equals(World.OVERWORLD)) return "";
-        return I18n.translate(KEY + switch (AtmosphereBand.at(world, pos.y)) {
+        return I18n.translate(KEY + switch (AtmosphereBand.at(world, pos.x, pos.y, pos.z)) {
             case NEAR_SPACE -> "vacuum";
             case THIN -> "thin";
             default -> "air";

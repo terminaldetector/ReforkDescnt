@@ -4,7 +4,6 @@ import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
-import com.terminaldetector.drmd.world.level.WorldLevels;
 import com.terminaldetector.drmd.world.smoke.SmokeSystem;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
@@ -33,21 +32,25 @@ public final class AtmosphereRules {
 
 	private AtmosphereRules() {}
 
-	/** True End vacuum, orbital belt, or practical near-space — no preferred down for fluids. */
-	public static boolean isWeightlessFluid(World world, double y) {
-		if (world != null && world.getRegistryKey() == World.END) return true;
-		WorldLevels.Level level = WorldLevels.at(y);
-		if (level == WorldLevels.Level.END || level == WorldLevels.Level.ORBITAL) return true;
-		AtmosphereBand band = world != null ? AtmosphereBand.at(world, y) : AtmosphereBand.at(y);
-		return band == AtmosphereBand.NEAR_SPACE;
-	}
+    static boolean active(ServerWorld world) {
+        return world.getRegistryKey().equals(World.OVERWORLD) && AtmosphereColumn.applies(world);
+    }
+
+    public static boolean isWeightlessFluid(World world, double x, double y, double z) {
+        if (world == null) return false;
+        if (world.getRegistryKey().equals(World.END)) return true;
+        if (!AtmosphereColumn.applies(world) || AtmosphereBand.at(world, x, y, z) != AtmosphereBand.NEAR_SPACE)
+            return false;
+        return y < com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile.MOON_APPROACH_START
+                || !com.terminaldetector.drmd.world.gravity.MoonGravity.inFlightZone(world, new Vec3d(x,y,z));
+    }
 
 	/** Thin air still vaporizes free water. Weightless fluid gets a small visual cue. */
 	public static void tickWaterSuppression(ServerWorld world, BlockPos center, int radius) {
-		AtmosphereBand band = AtmosphereBand.at(world, center.getY());
-		boolean weightless = isWeightlessFluid(world, center.getY());
+		if (!world.getServer().isOnThread() || !active(world)) return;
+		AtmosphereBand band = AtmosphereBand.at(world, center.getX(), center.getY(), center.getZ());
+		boolean weightless = isWeightlessFluid(world, center.getX(), center.getY(), center.getZ());
 		if (!band.suppressFreeWater && !weightless) return;
-		if (!world.getServer().isOnThread() || !WorldLevels.isAdvancedColumn(world)) return;
 
 		var effects = fluidEffects(world);
 		int budget = weightless ? Math.min(AMBIENT_PER_SCAN, AMBIENT_PER_WORLD_TICK - effects.puffs.size())
@@ -75,7 +78,8 @@ public final class AtmosphereRules {
 						if ((!state.isOf(Blocks.WATER) && !state.isOf(Blocks.LAVA)) || !markPuff(effects, pos)) continue;
 						world.spawnParticles(ParticleTypes.CLOUD, x + .5, y + .5, z + .5, 1, .1, .1, .1, .005);
 					} else {
-						if (!state.isOf(Blocks.WATER) || !WorldEditSafety.mayChange(world, pos, null)
+						if (!state.isOf(Blocks.WATER) || !AtmosphereBand.at(world, x, y, z).suppressFreeWater
+								|| isWeightlessFluid(world, x, y, z) || !WorldEditSafety.mayChange(world, pos, null)
 								|| !world.setBlockState(pos, Blocks.AIR.getDefaultState(), Block.NOTIFY_ALL)) continue;
 						effects.evaporated++;
 						if (markPuff(effects, pos)) steam(world, pos);
@@ -88,8 +92,8 @@ public final class AtmosphereRules {
 
 	/** Deep pressure: one bounded steam puff from an exposed, loaded magma vent. */
 	public static void tickDeepPressure(ServerWorld world, BlockPos center) {
-		if (AtmosphereBand.at(center.getY()) != AtmosphereBand.DEEP_PRESSURE) return;
-		if (!world.getServer().isOnThread() || !WorldLevels.isAdvancedColumn(world)) return;
+		if (!world.getServer().isOnThread() || !active(world)) return;
+		if (!AtmosphereBand.at(world, center.getX(), center.getY(), center.getZ()).highPressure) return;
 		if (world.getRandom().nextInt(40) != 0) return;
 		var effects = fluidEffects(world);
 		if (effects.puffs.size() >= AMBIENT_PER_WORLD_TICK) return;

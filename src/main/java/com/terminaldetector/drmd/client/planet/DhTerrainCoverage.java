@@ -51,8 +51,9 @@ public final class DhTerrainCoverage {
 
     private static boolean excluded() {
         return OffscreenWorldView.busy() || OptiFineBridge.shadowPass() || OptiFineBridge.mode().ownsTargets()
-                || SkyContinuum.shaderPackActive() || !DescentConfig.hybridRender
-                || !(DescentConfig.planetFloor || DescentConfig.levelSky);
+                || SkyContinuum.shaderPackActive()
+                || !(SkyContinuum.active(MinecraftClient.getInstance().world)
+                || DescentConfig.hybridRender && (DescentConfig.planetFloor || DescentConfig.levelSky));
     }
 
     public static void enteredTerrain() {

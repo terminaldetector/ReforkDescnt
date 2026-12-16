@@ -9,6 +9,7 @@ import com.terminaldetector.drmd.world.store.EarthRelief;
 import com.terminaldetector.drmd.world.store.EarthSurfaceWindow;
 import com.terminaldetector.drmd.world.store.SectionKey;
 import com.terminaldetector.drmd.world.store.SurfaceSection;
+import com.terminaldetector.drmd.world.store.SurfaceChart;
 
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.world.ClientWorld;
@@ -71,6 +72,7 @@ public final class PlanetClientState {
     private volatile Set<HorizonLandmark> landmarkMembership=Set.of();
 	/** The field currently drawable. May be one rebuild out of date — see the accessor below. */
 	private volatile PlanetSurfaceMesh mesh;
+    private volatile HorizonChart chart;
 	/** The data under the field changed, so rebuild even if the geometry still fits the eye. */
 	private volatile boolean dirty;
     // Guarded by this. Pin the pre-edit sections until a complete field is published.
@@ -103,6 +105,10 @@ public final class PlanetClientState {
 	/** Sections the server has sent — the world as actually seen, where it has been seen. */
 	private final PlanetSurveyTiles survey = new PlanetSurveyTiles();
     public PlanetSurveyTiles survey() { return survey; }
+    public synchronized PlanetSurveyTiles surveyAt(PlanetScale scale, double x, double y, double z) {
+        survey.focus(SurfaceChart.under(scale,x,y,z), observed::peek);
+        return survey;
+    }
     private final RecentSurfaceTiles recent = new RecentSurfaceTiles();
 	private volatile StreamedObservations observed = new StreamedObservations();
 
@@ -176,7 +182,7 @@ public final class PlanetClientState {
 
 	/** A section arrived. Anything already built is stale, because the ground under it changed. */
 	public synchronized void acceptSection(long key, byte[] data) {
-		if (!SectionKey.isColumn(key) || SectionKey.level(key) > SectionKey.MAX_LEVEL) return;
+		if ((!SectionKey.isColumn(key) && SurfaceChart.tag(key)==0) || SectionKey.level(key) > SectionKey.MAX_LEVEL) return;
 		SurfaceSection section = SurfaceSection.fromBytes(data);
 		if (section == null) return;
 		var previous = observed.peek(key);
@@ -192,7 +198,7 @@ public final class PlanetClientState {
 		// An unchanged packet can still restore an atlas slot evicted by distant flight.
 		survey.receive(key, section, unchanged);
 		if (unchanged) return;
-		long evicted = recent.received(key, section);
+		long evicted = SectionKey.isColumn(key) ? recent.received(key, section) : Long.MIN_VALUE;
         if (EarthSurfaceWindow.contains(key)) earthRevision++;
         if (!fullRefresh) {
             // External consumers (maps, Earth) still see this revision. If no build
@@ -260,6 +266,12 @@ public final class PlanetClientState {
                 (sx,sz) -> groundEstimate((int)sx,(int)sz,seed,nativeWorld,landscape,scale));
     }
 
+    double chartGround(double u,double v,HorizonChart frame) {
+        var store=observed;
+        return SurfaceInterpolation.height(u,v,SectionKey.BASE_CELL,(x,z) ->
+                frame.height(store.peek(frame.key((int)x,(int)z)),(int)x,(int)z));
+    }
+
     /** Height for a readiness query. An unknown native column gives no evidence of residency. */
     double surfaceForCoverage(int x, int z, long seed, boolean nativeWorld) {
         float measured = reliefY(x,z);
@@ -319,7 +331,7 @@ public final class PlanetClientState {
     MeshSurfaceReader readForMesh(boolean includeRelief) { return readForMesh(includeRelief,null); }
     private synchronized MeshSurfaceReader readForMesh(boolean includeRelief, PlanetScale scale) {
         return new MeshSurfaceReader(observed::peek, (includeRelief || relief != null && relief.flat()) ? relief : null,
-                recent.snapshot(), scale);
+                recent.snapshot(), scale, scale == null ? null : chart);
     }
 
 	/** Ignore unrelated edits, orbital catalogue packets and coarser tiles when sampling Earth. */
@@ -340,6 +352,7 @@ public final class PlanetClientState {
 	}
 
 	public synchronized void clear() {
+        chart = null;
         worldEpoch.incrementAndGet();
 		hasSeed = false;
 		coast = null;
@@ -393,6 +406,12 @@ public final class PlanetClientState {
 
     PlanetSurfaceMesh mesh(double camX, double eyeY, double camZ, double inner, double reach,
                            boolean observedOnly, PlanetScale scale) {
+        return mesh(camX,eyeY,camZ,inner,reach,observedOnly,scale,null);
+    }
+
+    PlanetSurfaceMesh mesh(double camX, double eyeY, double camZ, double inner, double reach,
+                           boolean observedOnly, PlanetScale scale, HorizonChart frame) {
+        if (!java.util.Objects.equals(chart,frame)) switchChart(frame);
 		PlanetSurfaceMesh current = mesh;
 		if (current != null && current.observedOnly != observedOnly) current = null;
 		// Apply backpressure until the frame finishes accepting this field. Otherwise
@@ -403,6 +422,15 @@ public final class PlanetClientState {
 		}
 		return current;
 	}
+
+    private synchronized void switchChart(HorizonChart frame) {
+        // Vertices are in the previous basis. Retire in-flight jobs as well as
+        // the visible VBO before a camera close to a seam crosses into a new face.
+        chart = frame;
+        mesh = null;
+        worldEpoch.incrementAndGet();
+        invalidate();
+    }
 
 	/**
 	 * Start a build unless one is already running.
@@ -434,8 +462,9 @@ public final class PlanetClientState {
 		// Snapshot rather than share: both are read on the worker while the network thread may be
 		// writing them. scars is a concurrent set, so copyOf sees a consistent-enough view; landmarks
 		// is already immutable and only ever replaced wholesale.
-		Set<Long> scarsNow = Set.copyOf(scars);
-		List<HorizonLandmark> marksNow = nearestLandmarks(bx, by, bz);
+        boolean north = chart == null || chart.face() == SurfaceChart.NORTH;
+		Set<Long> scarsNow = north ? Set.copyOf(scars) : Set.of();
+		List<HorizonLandmark> marksNow = north ? nearestLandmarks(bx, by, bz) : List.of();
 
 		BUILDER.execute(() -> {
 			try {

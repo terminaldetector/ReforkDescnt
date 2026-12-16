@@ -9,6 +9,7 @@ import com.terminaldetector.drmd.flight.FlightMotionStep;
 import com.terminaldetector.drmd.world.micro.TerrainClassifier;
 import com.terminaldetector.drmd.flight.ShaftTransit;
 import com.terminaldetector.drmd.flight.FlightEnvironment;
+import com.terminaldetector.drmd.world.gravity.GravityFields;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.entity.MovementType;
 import net.minecraft.entity.player.PlayerEntity;
@@ -177,16 +178,15 @@ public final class DescentFlightMotion {
 		// Match server micro-g + idle gravity ramp so the predictor does not fight SyncPayload sink.
 		boolean subspace = com.terminaldetector.drmd.network.SubspaceSync.inside(mc.world.getRegistryKey().getValue(),
 				mc.player.getX(), mc.player.getY(), mc.player.getZ());
-		double ambientGravity = subspace ? 0 : FlightEnvironment.ambientGravity(mc.world, mc.player.getPos());
-		if (ambientGravity > 0) {
-			// Only the idle factor is synced, so the predictor uses the default gravity tuning.
-			double g = DescentMod.su(FlightSystem.MICRO_GRAV)
-					+ DescentMod.su(DescentPlayerData.DEFAULT_GRAVITY) * MathHelper.clamp(DescentClientState.gravityFactor, 0f, 1f);
-			if (g > 0) {
-				vel = vel.add(0, -g * dt * ambientGravity, 0);
-			}
-		}
 		if (!subspace) {
+			Vec3d ambient = FlightEnvironment.ambientPull(mc.world, mc.player.getPos());
+			if (ambient.lengthSquared() > 0) {
+				// Passengers are excluded by drives(). Only the idle factor is synced.
+				var field = GravityFields.sample(mc.world, mc.player.getPos());
+				vel = vel.add(FlightEnvironment.pilotImpulse(ambient, field, false,
+						DescentMod.su(FlightSystem.MICRO_GRAV), DescentMod.su(DescentPlayerData.DEFAULT_GRAVITY),
+						MathHelper.clamp(DescentClientState.gravityFactor, 0f, 1f), dt));
+			}
 			Vec3d lunarImpulse = FlightEnvironment.lunarImpulse(mc.world, mc.player.getPos(), dt);
 			if (lunarImpulse != Vec3d.ZERO) vel = vel.add(lunarImpulse);
 			Vec3d wind = FlightEnvironment.windImpulse(mc.world, mc.player.getPos(), vel, dt);

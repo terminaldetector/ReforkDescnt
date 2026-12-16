@@ -90,6 +90,52 @@ public final class BodyWorldAccessGameTests {
   }finally{body.discard();p.discard();}c.complete();
  }
  @GameTest(templateName=EMPTY_STRUCTURE,batchId="body-edit-auth")
+ public void rolledSuitBuildsAndMinesWithScopedAuthority(TestContext c) {
+  var body=fixture(c,iron());
+  var builder=c.createMockCreativeServerPlayerInWorld();
+  var miner=c.createMockCreativeServerPlayerInWorld();
+  try {
+   var dimension=c.getWorld().getRegistryKey().getValue();
+   var cell=BlockPos.ORIGIN;
+   var added=cell.north();
+   var eye=body.localToWorld(new Vec3d(.5,.5,-3));
+   builder.changeGameMode(GameMode.SURVIVAL);
+   miner.changeGameMode(GameMode.CREATIVE);
+   for(var player:List.of(builder,miner)){
+    var state=DescentPlayerData.get(player);
+    state.setEnabled(true);
+    state.setShipAttitude(0,0,1,1,0,0);
+    player.setYaw(180); // Vanilla looks away from the wall.
+    player.setPitch(0);
+   }
+   miner.setPosition(eye.add(5,0,0));
+   builder.setPosition(eye.add(0,builder.getY()-builder.getEyeY(),0));
+   var data=DescentPlayerData.get(builder);
+   var stack=new ItemStack(Blocks.GOLD_BLOCK,3);
+   builder.setStackInHand(Hand.MAIN_HAND,stack);
+   var place=new BodyBlockInteraction.Edit(body.getUuid(),body.shapeRevision(),cell,BodyBlockInteraction.PLACE);
+   var stale=new BodyBlockInteraction.FlightEdit(dimension,data.portalEpoch(),place);
+   var current=new BodyBlockInteraction.FlightEdit(dimension,data.nextPortalEpoch(),place);
+   var buffer=new net.minecraft.network.RegistryByteBuf(io.netty.buffer.Unpooled.buffer(),c.getWorld().getRegistryManager());
+   try {
+    BodyBlockInteraction.FlightEdit.CODEC.encode(buffer,current);
+    c.assertTrue(current.equals(BodyBlockInteraction.FlightEdit.CODEC.decode(buffer)) && !buffer.isReadable(),"edit context roundtrip");
+   } finally {buffer.release();}
+   c.assertTrue(!BodyBlockInteraction.receiveFlight(builder,stale) && !BodyBlockInteraction.receive(builder,place)
+        && stack.getCount()==3,"stale epoch and unscoped clicks cannot spend a block in flight");
+   c.assertTrue(BodyBlockInteraction.receiveFlight(builder,current) && stack.getCount()==2
+        && body.getLocalBlock(added).isOf(Blocks.GOLD_BLOCK),"rolled pilot places on the real visible face");
+   builder.setPosition(eye.add(5,0,0));
+   miner.setPosition(eye.add(0,miner.getY()-miner.getEyeY(),0));
+   miner.setStackInHand(Hand.MAIN_HAND,Items.IRON_PICKAXE.getDefaultStack());
+   var mine=new BodyBlockInteraction.Edit(body.getUuid(),body.shapeRevision(),added,BodyBlockInteraction.MINE);
+   var currentMine=new BodyBlockInteraction.FlightEdit(dimension,DescentPlayerData.get(miner).portalEpoch(),mine);
+   c.assertTrue(BodyBlockInteraction.receiveFlight(miner,currentMine) && body.getLocalBlock(added).isAir()
+        && body.getLocalBlock(cell).isOf(Blocks.IRON_BLOCK),"whole-cell flight mining removes just the selected local cell");
+  }finally{body.discard();builder.discard();miner.discard();}
+  c.complete();
+ }
+ @GameTest(templateName=EMPTY_STRUCTURE,batchId="body-edit-auth")
  public void serverEditRecastsAimRejectsStaleRevisionAndChargesTheActualHeldStack(TestContext c) {
   var body=fixture(c,iron());var p=c.createMockCreativeServerPlayerInWorld();try {
    DescentPlayerData.get(p).setEnabled(false);p.changeGameMode(GameMode.SURVIVAL);p.setPosition(body.localToWorld(new Vec3d(.5,1.4,-2)));p.setYaw(0);p.setPitch(60);

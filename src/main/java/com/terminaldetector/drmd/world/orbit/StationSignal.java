@@ -10,6 +10,16 @@ import net.minecraft.nbt.NbtCompound;
 public enum StationSignal {
     UNKNOWN, ACTIVE, OFFLINE, CAPTURED, DESTROYED;
 
+    public net.minecraft.text.Text label() {
+        return net.minecraft.text.Text.translatable(switch (this) {
+            case UNKNOWN -> "citadel.drmd.state.unknown";
+            case ACTIVE -> "citadel.drmd.state.online";
+            case OFFLINE -> "citadel.drmd.state.isolated";
+            case CAPTURED -> "citadel.drmd.state.captured";
+            case DESTROYED -> "citadel.drmd.state.destroyed";
+        });
+    }
+
     static StationSignal dock(BlockBodyEntity body) {
         if (body == null) return UNKNOWN;
         if (body.controlCore().bound()) return CAPTURED;

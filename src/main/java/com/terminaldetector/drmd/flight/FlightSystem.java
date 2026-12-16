@@ -211,8 +211,8 @@ public final class FlightSystem {
 		float speedMult = afterburner ? AfterburnerTiers.speedMult(abTier, engAlloc) : 1f;
 
 		// Atmospheric bands: thin air / near-space / End vacuum → less drag, more thrust
-		double ambientGravity = subspace ? 0 : FlightEnvironment.ambientGravity(player.getWorld(), player.getPos());
-		boolean endVacuum = ambientGravity == 0;
+		Vec3d ambient = subspace ? Vec3d.ZERO : FlightEnvironment.ambientPull(player.getWorld(), player.getPos());
+		boolean endVacuum = ambient.lengthSquared() == 0;
 		var environment=FlightEnvironment.resolve(player.getWorld(),player.getPos(),accelMult,speedMult,effDrag);
 		accelMult=environment.accelerationMultiplier();
 		speedMult=environment.speedMultiplier();
@@ -228,30 +228,16 @@ public final class FlightSystem {
 		Vec3d vel = data.getFlightVelocity().add(wish);
 
 		// Micro gravity + idle gravity — NEVER from station torches while piloting Pyro GX
-		boolean onPyro = player.getVehicle() instanceof com.terminaldetector.drmd.entity.PyroShipEntity;
-		GravityFields.Sample field = null;
-		Vec3d gravDir;
-		double g = ambientGravity
-				* (DescentMod.su(MICRO_GRAV) + DescentMod.su(data.getGravity()) * data.getGravityFactor());
-		if (!onPyro && !endVacuum) {
-			field = GravityFields.sample(player.getWorld(), player.getPos());
-		}
-		if (field != null) {
-			gravDir = field.downDir();
-			g += DescentMod.su(data.getGravity()) * field.strength() * 0.55;
-			com.terminaldetector.drmd.world.LocalOrientation.setUp(player.getUuid(), field.upDir());
-		} else {
-			gravDir = new Vec3d(0,-1,0);
-            // A field's last up is not permanent gravity after leaving its influence.
-            com.terminaldetector.drmd.world.LocalOrientation.setUp(player.getUuid(),new Vec3d(0,1,0));
-			if (onPyro) {
-				// Keep micro-g along world down only; no torch reorientation
-				g = ambientGravity * DescentMod.su(MICRO_GRAV) * 0.25;
-			}
-		}
-		if (g > 0) vel = vel.add(gravDir.multiply(g * dt));
+		boolean onPyro = ship != null;
+		var field = onPyro || endVacuum ? null : GravityFields.sample(player.getWorld(), player.getPos());
+		Vec3d impulse = FlightEnvironment.pilotImpulse(ambient, field, onPyro, DescentMod.su(MICRO_GRAV),
+				DescentMod.su(data.getGravity()), data.getGravityFactor(), dt);
+		Vec3d lunarImpulse = subspace ? Vec3d.ZERO : FlightEnvironment.lunarImpulse(player.getWorld(), player.getPos(), dt);
+		// The navigation frame follows the field, without steering or rolling the ship.
+		Vec3d down = field != null ? field.downDir() : endVacuum ? lunarImpulse : ambient;
+		com.terminaldetector.drmd.world.LocalOrientation.setUp(player.getUuid(), down.normalize().negate());
+		if (impulse != Vec3d.ZERO) vel = vel.add(impulse);
 		if (!subspace) {
-			Vec3d lunarImpulse = FlightEnvironment.lunarImpulse(player.getWorld(), player.getPos(), dt);
 			if (lunarImpulse != Vec3d.ZERO) vel = vel.add(lunarImpulse);
 			Vec3d wind = FlightEnvironment.windImpulse(player.getWorld(), player.getPos(), vel, dt);
 			if (wind != Vec3d.ZERO) vel = vel.add(wind);

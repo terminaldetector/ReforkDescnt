@@ -707,10 +707,10 @@ public final class DescentCommands {
 							.executes(ctx -> {
 								var server = ctx.getSource().getServer();
 								var ow = server.getOverworld();
-								boolean cfg = com.terminaldetector.drmd.world.DrmdServerConfig.psychedelicEnabled();
+								boolean cfg = ow != null && ow.getDimensionEntry().matchesKey(com.terminaldetector.drmd.world.level.WorldGenerationProfile.Preset.INFINITY_PSYCHEDELIC.dimensionType());
 								if (ow == null) {
 									ctx.getSource().sendFeedback(() -> Text.literal(
-											"Psychedelic config=" + cfg + " (no overworld)"), false);
+											"Psychedelic profile=" + cfg + " (no overworld)"), false);
 									return 1;
 								}
 								var st = com.terminaldetector.drmd.world.DescentWorldState.get(ow);
@@ -814,7 +814,7 @@ public final class DescentCommands {
 					.then(CommandManager.literal("atmosphere")
 							.executes(ctx -> {
 								ServerPlayerEntity p = ctx.getSource().getPlayer();
-								var band = com.terminaldetector.drmd.world.atmosphere.AtmosphereBand.at(p.getWorld(), p.getY());
+								var band = com.terminaldetector.drmd.world.atmosphere.AtmosphereBand.at(p.getWorld(), p.getX(), p.getY(), p.getZ());
 								ctx.getSource().sendFeedback(() -> Text.literal(
 										"Atmosphere: " + band.label
 												+ (p.getWorld().getRegistryKey() == net.minecraft.world.World.END ? " [END vacuum]" : "")

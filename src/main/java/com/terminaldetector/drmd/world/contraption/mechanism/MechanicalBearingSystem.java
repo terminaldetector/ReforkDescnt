@@ -48,8 +48,8 @@ public final class MechanicalBearingSystem {
     public static boolean usable(BlockState state){return state.getBlock() instanceof MechanicalBearingBlock;}
     private static boolean isDrive(BlockState state){return state.isOf(ModWorldBlocks.ROTARY_DRIVE)||state.isOf(ModWorldBlocks.LINEAR_DRIVE);}
     private static boolean bearing(BlockState state,BodyJointConstraint.Kind kind){
-        return kind==BodyJointConstraint.Kind.MOTOR?state.isOf(ModWorldBlocks.MECHANICAL_BEARING)
-            :kind==BodyJointConstraint.Kind.SLIDER&&state.isOf(ModWorldBlocks.SLIDING_BEARING);
+        return state.isOf(kind==BodyJointConstraint.Kind.SLIDER
+                ? ModWorldBlocks.SLIDING_BEARING : ModWorldBlocks.MECHANICAL_BEARING);
     }
     private static Vec3 direction(BlockState state){var d=state.get(MechanicalBearingBlock.FACING);return new Vec3(d.getOffsetX(),d.getOffsetY(),d.getOffsetZ());}
     private static Vec3 point(BlockPos cell,BlockState state){return new Vec3(cell.getX()+.5,cell.getY()+.5,cell.getZ()+.5).plus(direction(state).scaled(.5));}
@@ -118,8 +118,15 @@ public final class MechanicalBearingSystem {
         }
         var first=BodySpatialIndex.loaded(player.getWorld()).stream().filter(b->b.getUuid().equals(previous.body())).findFirst().orElse(null);
         if(first==null||first.shapeRevision()!=previous.revision()||!editable(player,first,previous.cell())){message(player,"stale");return false;}
-        if(!connect(player.getServerWorld(),first,previous.cell(),body,cell)){message(player,"alignment");return false;}
-        message(player,"linked");return true;
+        var held = player.getOffHandStack();
+        var kind = jointKind(state.isOf(ModWorldBlocks.SLIDING_BEARING), held.isOf(Items.CHAIN), held.isOf(Items.IRON_NUGGET));
+        if(!connect(player.getServerWorld(),first,previous.cell(),body,cell,kind)){message(player,"alignment");return false;}
+        message(player,switch (kind) {
+            case FIXED -> "fixed";
+            case HINGE -> "hinge";
+            default -> "linked";
+        });
+        return true;
     }
     private static boolean owns(BodyJointLink link,BlockBodyEntity body,BlockPos cell){return link.a().body().equals(body.getUuid())&&link.a().cell().equals(cell)||link.b().body().equals(body.getUuid())&&link.b().cell().equals(cell);}
     /** In-world two-corner assembly is bounded and validates every cell before the first mutation. */
@@ -141,10 +148,10 @@ public final class MechanicalBearingSystem {
             if(snapshot.isEmpty()){message(player,"selection_blocked");return false;}
             var state=snapshot.get();if(state.isAir())continue;
             if (!world.canPlayerModifyAt(player,cursor)) {message(player,"selection_blocked");return false;}
-            if (CreateAssembly.protectedComponent(state)) {message(player,"create_component");return false;}
+            if (CreateAssembly.protectedComponent(state) && !CreateAssembly.shaft(state)) {message(player,"create_component");return false;}
             boolean carved = CreateAssembly.ownsGeometry(state);
             hasCuts |= carved;
-            if((!carved&&(state.hasBlockEntity()||!BlockBodyEntity.supports(state)))||state.getHardness(world,cursor)<0){message(player,"selection_blocked");return false;}
+            if((!carved&&(!BlockBodyEntity.supports(state) || state.hasBlockEntity() && !CreateAssembly.shaft(state)))||state.getHardness(world,cursor)<0){message(player,"selection_blocked");return false;}
             cells.put(cursor.toImmutable(),state);
         }
         boolean mounting = workpieceSelected(player) && (hasCuts
@@ -209,10 +216,17 @@ public final class MechanicalBearingSystem {
         return ShaftDrive.selected(player.getOffHandStack()) && WorldBearing.mount(player,body,bearing);
     }
     /** Public assembly primitive: material anchors must already meet; never move either body. */
+    static BodyJointConstraint.Kind jointKind(boolean linear, boolean chain, boolean lock) {
+        if (linear) return BodyJointConstraint.Kind.SLIDER;
+        if (chain) return BodyJointConstraint.Kind.HINGE;
+        return lock ? BodyJointConstraint.Kind.FIXED : BodyJointConstraint.Kind.MOTOR;
+    }
     public static boolean connect(ServerWorld world,BlockBodyEntity a,BlockPos ca,BlockBodyEntity b,BlockPos cb){
+        return connect(world,a,ca,b,cb,jointKind(a.getLocalBlock(ca).isOf(ModWorldBlocks.SLIDING_BEARING),false,false));
+    }
+    private static boolean connect(ServerWorld world,BlockBodyEntity a,BlockPos ca,BlockBodyEntity b,BlockPos cb,BodyJointConstraint.Kind kind){
         if(!world.getServer().isOnThread()||a==b||a.getWorld()!=world||b.getWorld()!=world||a.isRemoved()||b.isRemoved())return false;
         var sa=a.getLocalBlock(ca);var sb=b.getLocalBlock(cb);
-        var kind=sa.isOf(ModWorldBlocks.SLIDING_BEARING)?BodyJointConstraint.Kind.SLIDER:BodyJointConstraint.Kind.MOTOR;
         if(!bearing(sa,kind)||!bearing(sb,kind))return false;
         var pa=point(ca,sa);var pb=point(cb,sb);var na=a.rotation().rotate(direction(sa));var nb=b.rotation().rotate(direction(sb));
         if(a.localToWorld(vanilla(pa)).distanceTo(b.localToWorld(vanilla(pb)))>.04||na.dot(nb)>-.999)return false;
@@ -239,6 +253,7 @@ public final class MechanicalBearingSystem {
         var registry=BodyJointRegistry.get(world);var sa=a.getLocalBlock(link.a().cell());var sb=b.getLocalBlock(link.b().cell());
         if(!bearing(sa,link.kind())||!bearing(sb,link.kind())
             ||direction(sa).dot(link.a().frame().rotate(X))<.999||direction(sb).dot(link.b().frame().rotate(X))>-.999){registry.remove(link.id());return null;}
+        if (link.kind()==BodyJointConstraint.Kind.HINGE || link.kind()==BodyJointConstraint.Kind.FIXED) return link;
         var da=drive(a,link.a(),link.kind());var db=drive(b,link.b(),link.kind());
         // Two sources on one axle are ambiguous: coast rather than grant extra torque.
         var source=da==null?db:db==null?da:null;

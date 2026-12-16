@@ -58,7 +58,9 @@ final class SurfaceInterest {
         int tries = Math.min(8, revisions.size());
         for (int i = 0; i < tries; i++) {
             long key = revisions.removeFirst();
-            if (!observes(key)) continue;
+            // A delivered radial chart can remain visible from orbit while the
+            // pilot is far outside the XZ apron of the original survey.
+            if (SurfaceChart.tag(key) == 0 && !observes(key)) continue;
             if (send.test(key)) return true;
             revisions.add(key);
         }

@@ -6,7 +6,6 @@ import com.terminaldetector.drmd.flight.FlightEnvironment;
 import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientTickEvents;
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayConnectionEvents;
 import com.terminaldetector.drmd.world.gravity.GravityFields;
-import com.terminaldetector.drmd.world.gravity.MoonGravity;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.CarvedBlockEntity;
 import com.terminaldetector.drmd.world.micro.CarvedDebris;
@@ -164,8 +163,7 @@ public final class MicroDebris {
         var field = GravityFields.sample(world, point);
         double step = 9.81 / 400;
         if (field != null) return field.downDir().multiply(step * field.strength());
-        double ambient = FlightEnvironment.ambientGravity(world, point.y);
-        return ambient > 0 ? new Vec3d(0, -step * ambient, 0) : MoonGravity.relativePull(world, point).multiply(step);
+        return FlightEnvironment.celestialPull(world, point).multiply(step);
     }
 
     /** Sample the live block model once per burst. Keep atlas animation and the

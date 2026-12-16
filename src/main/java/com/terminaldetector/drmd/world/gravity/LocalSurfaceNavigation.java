@@ -95,7 +95,8 @@ public final class LocalSurfaceNavigation {
     private static boolean active(MobEntity actor) {
         if(!framed(actor)||!EntityGravitySystem.suppressesVanillaGravity(actor))return false;
         var field=GravityFields.sample(actor.getWorld(),actor.getPos());
-        return field!=null&&field.strength()>=.05f&&field.upDir().normalize().distanceTo(ActorFrames.up(actor))<1e-6;
+        return field == null ? EntityGravitySystem.planetFrame(actor)
+                : field.strength()>=.05f&&field.upDir().normalize().distanceTo(ActorFrames.up(actor))<1e-6;
     }
     private static boolean nativeWalker(Entity entity) {
         // Native C1 and the explicit tall Shapes chassis share these exact controllers.

@@ -105,10 +105,19 @@ public final class BestiaryScreen extends Screen {
             case FORM, BOSS_FORM -> "rules.form";
             case GOLEM -> "rules.golem";
             case KEEPER, REACTOR -> "rules.special";
+            case SUPPORTER -> "rules.supporter";
+            case PRIME_DRAGON, PRIME_WITHER -> "rules.prime";
+            case UFO, CARRIER -> "rules.ufo";
+            case SWIFT, STRIDER, ATLAS -> "rules.hangar";
             default -> "rules.ambient";
         });
-        stats = facts(e);
+        var item = e.creativeItem();
+        if (item != null) {
+            rules = Text.translatable("itemGroup.spawnEggs").append(" · ")
+                    .append(Text.translatable("item.drmd." + item)).append("\n").append(rules);
+        }
         preview = new BestiaryPreview(e, client.getEntityModelLoader());
+        stats = e.category() == Category.HULLS ? preview.hullStats() : facts(e);
     }
 
     private static String number(double n) {

@@ -88,6 +88,13 @@ final class CubismRingView {
             float transition = Math.clamp(MinecraftClient.getInstance().options.getClampedViewDistance()*12f, 24f, 90f);
             program.getUniform("EarthEye").set((float)eye.x,(float)y,(float)eye.z);
             program.getUniform("EarthSun").set((float)-Math.sin(sun),(float)Math.cos(sun),0f);
+            var power=program.getUniform("CitadelPower");
+            if(power!=null) power.set(switch(BeltCatalogueRenderer.status(world)) {
+                case OFFLINE -> 1;
+                case CAPTURED -> 2;
+                case DESTROYED -> 3;
+                default -> 0;
+            });
             program.getUniform("Dimensions").set((float)earth,(float)radius,EarthHalo.WIDTH * .5f,transition);
             // Far sky stays at clear depth. Resolve only where individual ribs,
             // bridges and deck openings can overlap at more than a few pixels.

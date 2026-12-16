@@ -1,0 +1,8 @@
+{
+  "parent": "drmd:item/variant_capsule",
+  "textures": {
+    "case": "minecraft:block/crying_obsidian",
+    "signal": "minecraft:block/orange_concrete",
+    "badge": "drmd:block/end_reactor_panel"
+  }
+}

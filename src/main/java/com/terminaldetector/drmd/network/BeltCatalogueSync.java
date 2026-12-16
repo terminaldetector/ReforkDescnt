@@ -8,6 +8,7 @@ import com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem.BeltStationFram
 import com.terminaldetector.drmd.world.orbit.AsteroidOrbitSystem.BeltStrike;
 import com.terminaldetector.drmd.world.orbit.OrbitalBeltSector;
 import com.terminaldetector.drmd.world.orbit.StationTrace;
+import com.terminaldetector.drmd.world.orbit.StationSignal;
 import com.terminaldetector.drmd.forge.entity.event.v1.ServerEntityWorldChangeEvents;
 import com.terminaldetector.drmd.forge.event.lifecycle.v1.ServerTickEvents;
 import com.terminaldetector.drmd.forge.networking.v1.PayloadTypeRegistry;
@@ -187,7 +188,10 @@ public final class BeltCatalogueSync {
 
     /** Motion of the physical reference section is independent of changes to catalogue membership. */
     public record StationPose(Identifier world, Optional<BeltStationFrame> frame,
-                              List<StationTrace> physical,int unpowered) implements CustomPayload {
+                              List<StationTrace> physical,int unpowered,StationSignal signal) implements CustomPayload {
+        public StationPose(Identifier world,Optional<BeltStationFrame> frame,List<StationTrace> physical,int mask) {
+            this(world,frame,physical,mask,StationSignal.UNKNOWN);
+        }
         public StationPose(Identifier world,Optional<BeltStationFrame> frame){this(world,frame,List.of(),0);}
         public StationPose {
             physical=List.copyOf(physical);
@@ -201,12 +205,13 @@ public final class BeltCatalogueSync {
                 mask|=bit;
             }
         }
-        public static final Id<StationPose> ID = new Id<>(Identifier.of("drmd", "orbital_station_pose_v2"));
+        public static final Id<StationPose> ID = new Id<>(Identifier.of("drmd", "orbital_station_pose_v3"));
         public static final PacketCodec<RegistryByteBuf, StationPose> CODEC = PacketCodec.of((packet, buf) -> {
             buf.writeIdentifier(packet.world);
             buf.writeBoolean(packet.frame.isPresent());
             packet.frame.ifPresent(frame -> writeFrame(buf,frame));
             buf.writeByte(packet.unpowered);
+            buf.writeEnumConstant(packet.signal);
             buf.writeByte(packet.physical.size());
             for(var part:packet.physical){
                 buf.writeUuid(part.id());
@@ -217,11 +222,13 @@ public final class BeltCatalogueSync {
         }, buf -> {
             var dimension = buf.readIdentifier();
             Optional<BeltStationFrame> frame=buf.readBoolean()?Optional.of(readFrame(buf)):Optional.empty();
-            int unpowered=buf.readUnsignedByte(), count=buf.readUnsignedByte();
+            int unpowered=buf.readUnsignedByte();
+            var signal=buf.readEnumConstant(StationSignal.class);
+            int count=buf.readUnsignedByte();
             if(count>StationTrace.LIMIT)throw new IllegalArgumentException("Excess station sections");
             var sections=new ArrayList<StationTrace>(count);
             for(int i=0;i<count;i++)sections.add(new StationTrace(buf.readUuid(),buf.readByte(),readFrame(buf),buf.readInt()));
-            return new StationPose(dimension,frame,sections,unpowered);
+            return new StationPose(dimension,frame,sections,unpowered,signal);
         });
         private static void writeFrame(RegistryByteBuf buf,BeltStationFrame frame){
             buf.writeVarLong(frame.worldTick());
@@ -271,7 +278,8 @@ public final class BeltCatalogueSync {
             if (world.getTime() % 5 != 0 || world.getPlayers().isEmpty()) return;
             var payload = new Snapshot(world.getRegistryKey().getValue(), AsteroidOrbitSystem.distantBelt(world));
             var station = new StationPose(payload.world(), AsteroidOrbitSystem.distantStationFrame(world),
-                    AsteroidOrbitSystem.physicalStation(world),AsteroidOrbitSystem.disconnectedWings(world));
+                    AsteroidOrbitSystem.physicalStation(world),AsteroidOrbitSystem.disconnectedWings(world),
+                    AsteroidOrbitSystem.stationSignal(world));
             var strike = AsteroidOrbitSystem.distantStrike(world).map(hit -> new StationStrike(payload.world(), hit));
             long strikeAt = strike.map(event -> event.event().firedAt()).orElse(Long.MIN_VALUE);
             var state = new Sent(payload, station, strikeAt);

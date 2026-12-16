@@ -62,7 +62,7 @@ public final class FlightHullContact {
         }
         // World clips still go through Entity.move with loaded-only shape checks.
         // The moving deck is queried in its local rotated compound collider.
-        var terrain=new LooseItemWorldMotion(ship);
+        var terrain=new LooseItemWorldMotion(ship,true);
         var result=DynamicBodyAttachment.freeFlight(state,bodies,box.getLengthX(),box.getLengthY(),.05,terrain);
         BoardingSystem.publishReactions(pilot.getServerWorld(),bodies);
         return terrain.blockedUnknown()?Vec3d.ZERO:BoardingSystem.mc(result.velocity().minus(state.velocity()));

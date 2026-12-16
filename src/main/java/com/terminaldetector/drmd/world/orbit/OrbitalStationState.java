@@ -28,6 +28,45 @@ import java.util.UUID;
 final class OrbitalStationState {
     final OrbitalStationLaser laser = new OrbitalStationLaser();
     boolean started;
+    long breach=-1;
+    boolean reactorLost, pendingRupture, feedCut, capturedDock;
+
+    /** Keep the campaign clock independent of chunk tickets. The physical
+     * rupture still waits for the actual loaded neighbourhood. */
+    boolean advanceBreach(long now,boolean restored) {
+        if(reactorLost || breach<0 || !restored && now<breach) return false;
+        breach=-1;
+        if(!restored) reactorLost=pendingRupture=true;
+        return true;
+    }
+
+    boolean consumeRupture() {
+        if(!reactorLost || !pendingRupture) return false;
+        pendingRupture=false;
+        return true;
+    }
+
+    StationSignal signal() {
+        if (reactorLost) return StationSignal.DESTROYED;
+        if (breach>=0 || feedCut || !online(0) || circuits(0)==0) return StationSignal.OFFLINE;
+        if (capturedDock || owners[3]!=null) return StationSignal.CAPTURED;
+        return gridOnline()?StationSignal.ACTIVE:StationSignal.OFFLINE;
+    }
+
+    /** Import the old moving station exactly once. Its physical grids and
+     * weld receipts stay in their saves. Never replay a shot from the old orbit. */
+    void adoptHalo(NbtCompound fixed, StationSignal prior) {
+        started=true;
+        frame=null;
+        laser.read(fixed.getCompound("laser"));
+        if (fixed.contains("breach")) breach=fixed.getLong("breach");
+        reactorLost=prior==StationSignal.DESTROYED;
+        capturedDock=prior==StationSignal.CAPTURED;
+        // The first page now docks to the real keel. The retired engineering weld
+        // is no longer a grid connection and must not trip the entire power bus.
+        welded &= ~1;
+        broken &= ~1;
+    }
     AsteroidOrbitSystem.BeltStationFrame frame;
     private int welded, broken;
     private int offline, deployed;
@@ -47,11 +86,11 @@ final class OrbitalStationState {
 
     // House power and deck gravity are independent of autonomous operation.
     boolean gridOnline(){
-        return online(0) && online(3) && owners[3]==null && circuits(0)!=0 && circuits(3)!=0;
+        return !capturedDock && online(0) && online(3) && owners[3]==null && circuits(0)!=0 && circuits(3)!=0;
     }
     private boolean online(int wing){
         int severed=1<<(FIRST_WING+wing-1);
-        return (broken&(severed|((1<<CitadelMount.PAGE)-1)))==0&&(offline&(1<<wing))==0;
+        return !reactorLost && breach<0 && (broken&(severed|((1<<CitadelMount.PAGE)-1)))==0&&(offline&(1<<wing))==0;
     }
     private int destroyed, previousIndicator;
     int powerLoss(){
@@ -97,6 +136,7 @@ final class OrbitalStationState {
 
     private void release(int wing) {
         owners[wing]=null;
+        if (wing==3) capturedDock=false;
         if (wing==0) gravityBypass=false;
         if (wing==3) passageLock=false;
     }
@@ -266,7 +306,7 @@ final class OrbitalStationState {
             brief(world,body,i);
             boolean active=(lost&(1<<i))==0;
             var gravity=active&&!gravityBypass?DECK_GRAVITY:ZERO;
-            if(!gravity.equals(body.passengerGravity()))body.setPassengerGravity(gravity);
+            body.setPassengerRoomGravity(gravity);
             if(indicatorDirty[i] || (previousIndicator&(1<<i))!=(lost&(1<<i))) {
                 CitadelWing.indicate(body,active,circuits(i));
                 indicatorDirty[i]=false;
@@ -341,11 +381,15 @@ final class OrbitalStationState {
     }
 
     /** Keep native constraints only for locally occupied interfaces. A broken material weld never reforms. */
+    boolean updateWelds(ServerWorld world, UUID station, List<UUID> pages) {
+        return updateWelds(world,station,null,pages);
+    }
+
     boolean updateWelds(ServerWorld world, UUID station, UUID engineering, List<UUID> pages) {
         if (!started) return false;
         var registry = BodyJointRegistry.get(world);
         int oldWelded = welded, oldBroken = broken;
-        for (int page = 1; page < pages.size(); page++) {
+        for (int page = engineering==null?2:1; page < pages.size(); page++) {
             int bit = 1 << (page - 1);
             if ((broken & bit) != 0) continue;
             UUID id = OrbitalStationPage.weldId(station, page);
@@ -397,6 +441,11 @@ final class OrbitalStationState {
         if (!started) return;
         var station = new NbtCompound();
         station.putInt("layout", 1);
+        station.putLong("breach",breach);
+        station.putBoolean("reactorLost",reactorLost);
+        station.putBoolean("pendingRupture",pendingRupture);
+        station.putBoolean("feedCut",feedCut);
+        station.putBoolean("capturedDock",capturedDock);
         station.putInt("welded", welded);
         station.putInt("broken", broken);
         station.putInt("destroyed",destroyed);
@@ -405,7 +454,7 @@ final class OrbitalStationState {
         if (gravityBypass) station.putBoolean("gravityBypass",true);
         if (passageLock) station.putBoolean("passageLock",true);
         station.putInt("offline",offline);station.putInt("deployed",deployed);
-        if (frame != null) {
+        if (frame != null && !HaloFrame.fixed(frame)) {
             var p = frame.pose();
             put(station,"origin", p.centre()); put(station,"velocity", p.velocity()); put(station,"spin", p.angularVelocity());
             station.putDouble("qx",p.rotation().x()); station.putDouble("qy",p.rotation().y());
@@ -419,6 +468,11 @@ final class OrbitalStationState {
         laser.read(outer.contains("LaserCycle") ? outer.getCompound("LaserCycle") : tag.getCompound("laser"));
         if (tag.getInt("layout") != 1) return;
         started = true;
+        breach=tag.contains("breach")?tag.getLong("breach"):-1;
+        reactorLost=tag.getBoolean("reactorLost");
+        pendingRupture=reactorLost && tag.getBoolean("pendingRupture");
+        feedCut=tag.getBoolean("feedCut");
+        capturedDock=tag.getBoolean("capturedDock");
         destroyed=tag.getInt("destroyed")&15;
         failedCircuits=tag.getInt("failedCircuits")&255;
         Arrays.fill(entities,-1);

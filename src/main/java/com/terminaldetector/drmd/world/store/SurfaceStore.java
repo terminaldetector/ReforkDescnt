@@ -72,6 +72,13 @@ public final class SurfaceStore {
 	/** Metadata-only fast path for the server streamer. Never starts a storage read. */
 	SurfaceSection resident(long key) { return live.get(key); }
 
+    /** A chart is already a complete snapshot merged with the async disk read.
+     * Its shader builds the two colour mips. It must never feed the XZ hierarchy. */
+    void publishChart(long key, SurfaceSection section) {
+        if (SurfaceChart.tag(key) == 0) throw new IllegalArgumentException("Not a surface chart");
+        install(key, section, false);
+    }
+
 	/** The section for a key only if something is known there — never creates one. */
 	public SurfaceSection peek(long key) {
 		SurfaceSection existing = live.get(key);

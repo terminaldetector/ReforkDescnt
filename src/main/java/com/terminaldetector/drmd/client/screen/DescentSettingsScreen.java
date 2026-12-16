@@ -240,13 +240,14 @@ public class DescentSettingsScreen extends Screen {
 		});
 		cubismButton.setTooltip(Tooltip.of(Text.translatable(CUBISM_VIEW + ".tip")));
 		refreshCubismButton();
-		y = addRow(y,
-				toggle(left, y, "options.drmd.level_sky", DescentConfig.levelSky, v -> {
+		boolean planetary = client != null && com.terminaldetector.drmd.world.level.PlanetScale.of(client.world) != null;
+		var sky = toggle(left, y, "options.drmd.level_sky", planetary || DescentConfig.levelSky, v -> {
 					DescentConfig.levelSky = v;
 					DescentConfig.save();
 					refreshCubismButton();
-				}),
-                cubismButton);
+				});
+		sky.active = !planetary;
+		y = addRow(y, sky, cubismButton);
         y = addRow(y, ButtonWidget.builder(Text.translatable(DescentConfig.moonShape.key()), button -> {
             DescentConfig.moonShape = DescentConfig.moonShape.next();
             DescentConfig.save();
@@ -474,7 +475,7 @@ public class DescentSettingsScreen extends Screen {
 	private void refreshCubismButton() {
 		if (cubismButton == null) return;
 		boolean available = client != null && EarthHalo.scaleOf(client.world) != null
-				&& DescentConfig.hybridRender && DescentConfig.levelSky && !SkyContinuum.shaderPackActive();
+				&& SkyContinuum.active(client.world) && !SkyContinuum.shaderPackActive();
 		if (cubismButton.active == available) return;
 		cubismButton.active = available;
 		cubismButton.setMessage(!available && DescentConfig.cubismFarView

@@ -321,7 +321,9 @@ public final class CitadelMountGameTests {
             var eye=archive.localToWorld(Vec3d.ofCenter(door.up())).add(-3,0,0);
             player.setPosition(eye.add(0,player.getY()-player.getEyeY(),0));
             var use=new BodyBlockInteraction.Edit(archive.getUuid(),archive.shapeRevision(),door.up(),BodyBlockInteraction.USE);
-            c.assertTrue(BodyBlockInteraction.receive(player,use) && archive.getLocalBlock(door).get(Properties.OPEN),
+            var scoped=new BodyBlockInteraction.FlightEdit(player.getWorld().getRegistryKey().getValue(),data.portalEpoch(),use);
+            c.assertTrue(!BodyBlockInteraction.receive(player,use),"walking click cannot act through flight controls");
+            c.assertTrue(BodyBlockInteraction.receiveFlight(player,scoped) && archive.getLocalBlock(door).get(Properties.OPEN),
                     "rolled pilot opens the moving door while vanilla aim points away");
         } finally {archive.discard();player.discard();}
         c.complete();

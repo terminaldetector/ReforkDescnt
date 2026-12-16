@@ -47,11 +47,15 @@ public final class BlastStructuralCollapseGameTests {
     public void remainingGroundSupportAndASeparateChestComponentRefuseDetachmentWithoutDataLoss(TestContext c) {
         drive(c,new Fixture(c,512,Mode.ANCHORED),new Fixture(c,768,Mode.CHEST));
     }
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="building-free-containers",tickLimit=240)
+    public void aSeveredRoofReleasesItsFurnaceAndChestContentsExactlyOnce(TestContext c) {
+        drive(c,new Fixture(c,1280,Mode.FREE_STORAGE));
+    }
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="building-real-glazed-tnt",tickLimit=240)
     public void actualTntDropsASeveredGlazedRoofWithItsWindowCollision(TestContext c) {
         drive(c,new Fixture(c,1024,Mode.GLAZED));
     }
-    enum Mode {TNT,ROCKETS,ANCHORED,CHEST,GLAZED}
+    enum Mode {TNT,ROCKETS,ANCHORED,CHEST,GLAZED,FREE_STORAGE}
     private static void drive(TestContext c,Fixture... fixtures) {
         c.runAtEveryTick(()->{
             try {
@@ -122,7 +126,7 @@ public final class BlastStructuralCollapseGameTests {
             for(int y=SUPPORT_HEIGHT;y<ROOF_HEIGHT;y++) {
                 var p=base.add(1,y,0);obsidian.add(p);put(p,Blocks.OBSIDIAN.getDefaultState());
             }
-            if(mode==Mode.ANCHORED||mode==Mode.CHEST||mode==Mode.GLAZED) {
+            if(mode==Mode.ANCHORED||mode==Mode.CHEST||mode==Mode.GLAZED||mode==Mode.FREE_STORAGE) {
                 for(int x=2;x<=9;x++){var p=base.add(x,ROOF_HEIGHT,0);obsidian.add(p);put(p,Blocks.OBSIDIAN.getDefaultState());}
                 if(mode==Mode.ANCHORED)for(int y=1;y<ROOF_HEIGHT;y++) {
                     var p=base.add(9,y,0);secondPillar.add(p);put(p,Blocks.BRICKS.getDefaultState());
@@ -137,6 +141,12 @@ public final class BlastStructuralCollapseGameTests {
                     windowPanes.forEach(this::put);
                 }
                 else {
+                    if (mode == Mode.CHEST) {
+                        // The second load path runs through the furnace. Its
+                        // inventory must survive the loss of the other pillar.
+                        for(int y=1;y<ROOF_HEIGHT-1;y++) put(base.add(9,y,0),Blocks.BRICKS.getDefaultState());
+                        put(base.add(9,ROOF_HEIGHT-1,0),Blocks.FURNACE.getDefaultState());
+                    }
                     chestPos=base.add(9,ROOF_HEIGHT+1,0);put(chestPos,Blocks.CHEST.getDefaultState());
                     c.assertTrue(world.getBlockEntity(chestPos) instanceof ChestBlockEntity,"ADMISSION: real native chest exists");
                     var chest=(ChestBlockEntity)world.getBlockEntity(chestPos);
@@ -144,6 +154,11 @@ public final class BlastStructuralCollapseGameTests {
                     var named=chest.createNbt(world.getRegistryManager());named.putString("CustomName","{\"text\":\"structural-data-control\"}");
                     chest.read(named,world.getRegistryManager());chest.markDirty();
                     chestBefore=chest.createNbt(world.getRegistryManager());
+                    if(mode==Mode.FREE_STORAGE) {
+                        put(chestPos.up(),Blocks.FURNACE.getDefaultState());
+                        ((net.minecraft.inventory.Inventory)world.getBlockEntity(chestPos.up()))
+                                .setStack(0,new ItemStack(Items.EMERALD,4));
+                    }
                 }
             }
             c.assertTrue(world.getBlockState(base.add(1,3,0)).isOf(Blocks.OBSIDIAN)
@@ -208,6 +223,14 @@ public final class BlastStructuralCollapseGameTests {
                     c.assertTrue(world.getTime()-capturedAt<=64&&actualBodyTicks<=48,"GAMEPLAY: gravity must lower the actual ticked roof, no manual body.step/tick: "+state());return false;
                 }
                 c.assertTrue(world.getTime()-capturedAt>=8&&body.physicsGravity()&&peakBodies==1,"normal world and entity ages prove actual gravitational movement");
+                if (mode==Mode.FREE_STORAGE) {
+                    var drops=world.getEntitiesByClass(ItemEntity.class,new Box(base).expand(24),Entity::isAlive);
+                    c.assertTrue(world.getBlockEntity(chestPos)==null && world.getBlockEntity(chestPos.up())==null
+                            && body.cells().stream().noneMatch(cell->cell.state().hasBlockEntity())
+                            && drops.stream().filter(e->e.getStack().isOf(Items.DIAMOND)).mapToInt(e->e.getStack().getCount()).sum()==3
+                            && drops.stream().filter(e->e.getStack().isOf(Items.EMERALD)).mapToInt(e->e.getStack().getCount()).sum()==4,
+                            "native inventories scatter exactly once, without a second palette owner");
+                }
             }
             done=true;System.out.println("BUILDING_BLAST_PASS "+state());return true;
         }

@@ -416,7 +416,7 @@ public final class EarthHalo {
         }
         for (int i=0; i<SECTORS; i++) {
             BlockPos pos = destination(world,i);
-            String kind = i == 0 ? "действующий" : "разрушенный";
+            String kind = i == 0 ? AsteroidOrbitSystem.stationSignal(world).label().getString() : "разрушенный";
             var label = Text.translatable("hud.drmd.route.sector."+i).append(
                     " · " + kind + " сектор " + (i+1) + " · подход XYZ "
                     + pos.getX() + " " + pos.getY() + " " + pos.getZ());

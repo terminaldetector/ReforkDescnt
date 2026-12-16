@@ -4,6 +4,7 @@ import net.minecraft.client.model.ModelPart;
 import net.minecraft.client.render.LightmapTextureManager;
 import net.minecraft.client.render.OverlayTexture;
 import net.minecraft.client.render.RenderLayer;
+import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.entity.boss.WitherEntity;
@@ -95,6 +96,24 @@ public final class PrimeArmour {
     public static void dragon(DragonPose pose, VertexConsumerProvider provider, int light) {
         draw(HEAD, pose.drmd$visor(), provider, light);
         draw(BACK, pose.drmd$harness(), provider, light);
+    }
+
+    /** Use the same fitted plates on a private book model without borrowing a boss or dispatcher. */
+    public static void preview(MatrixStack matrices, VertexConsumer out, ModelPart root, boolean dragon) {
+        VertexConsumerProvider plates = layer -> out;
+        int light = LightmapTextureManager.MAX_LIGHT_COORDINATE;
+        if (!dragon) {
+            draw(WITHER, matrices.peek(), plates, light);
+            return;
+        }
+        matrices.push();
+        root.getChild("head").rotate(matrices);
+        draw(HEAD, matrices.peek(), plates, light);
+        matrices.pop();
+        matrices.push();
+        root.getChild("body").rotate(matrices);
+        draw(BACK, matrices.peek(), plates, light);
+        matrices.pop();
     }
 
     private static void draw(List<Plate> plates, MatrixStack.Entry pose, VertexConsumerProvider provider, int light) {

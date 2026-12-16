@@ -5,6 +5,10 @@ import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
 import com.terminaldetector.drmd.DescentMod;
 import com.terminaldetector.drmd.inventory.CargoModuleItem;
 import com.terminaldetector.drmd.entity.TripodSpawnEggItem;
+import com.terminaldetector.drmd.entity.ModEntities;
+import com.terminaldetector.drmd.entity.VariantSpawnEggItem;
+import net.minecraft.entity.EquipmentSlot;
+import net.minecraft.item.SpawnEggItem;
 import com.terminaldetector.drmd.entity.mob.TripodClass;
 import com.terminaldetector.drmd.world.mega.SkyUfoBeaconItem;
 import com.terminaldetector.drmd.world.contraption.mech.MechHangarItem;
@@ -107,6 +111,7 @@ public final class ModItems {
 	public static Item EGG_RPG;
 	public static Item EGG_HEAVY;
 	public static Item EGG_SEEKER;
+	public static Item EGG_GRAV, EGG_SHAPES_ROCKET, EGG_CUBE_GUARD, EGG_REACTOR_KEEPER, EGG_AIR_MINE;
 
 	public static Item BOMB_TNT;
 	public static Item BOMB_CLUSTER;
@@ -260,6 +265,7 @@ public final class ModItems {
 		EGG_RPG = egg("spawn_egg_rpg", com.terminaldetector.drmd.ai.AiRole.RPG, 0xCC7733, 0x442211);
 		EGG_HEAVY = egg("spawn_egg_heavy", com.terminaldetector.drmd.ai.AiRole.HEAVY, 0x555577, 0x222233);
 		EGG_SEEKER = egg("spawn_egg_seeker", com.terminaldetector.drmd.ai.AiRole.SEEKER, 0x55FFAA, 0x115533);
+		EGG_GRAV = egg("spawn_egg_grav", com.terminaldetector.drmd.ai.AiRole.GRAV, 0x9F7BE0, 0x212048);
 
 		BOMB_TNT = register("bomb_tnt", new com.terminaldetector.drmd.world.bombardment.BombardmentItems.BombBayItem(
 				com.terminaldetector.drmd.world.bombardment.OrdnanceType.TNT_BOMB, new Item.Settings()));
@@ -307,6 +313,11 @@ public final class ModItems {
             com.terminaldetector.drmd.entity.FlightEnemyKind.TELEPORT_FLYER.secondaryColour,new Item.Settings()));
         EGG_SHAPES_INFANTRY = register("spawn_egg_shapes_infantry",new net.minecraft.item.SpawnEggItem(
             com.terminaldetector.drmd.entity.ModEntities.SHAPES_INFANTRY,0x161616,0xCC33CC,new Item.Settings()));
+		EGG_SHAPES_ROCKET = register("spawn_egg_shapes_rocket", new VariantSpawnEggItem<>(ModEntities.SHAPES_INFANTRY,
+				mob -> mob.equipStack(EquipmentSlot.MAINHAND, new ItemStack(ROCKET_DUAL))));
+		EGG_CUBE_GUARD = register("spawn_egg_cube_guard", new SpawnEggItem(ModEntities.CUBE_GUARD, 0x334F61, 0x45DED5, new Item.Settings()));
+		EGG_REACTOR_KEEPER = register("spawn_egg_reactor_keeper", new SpawnEggItem(ModEntities.REACTOR_KEEPER, 0x229FB4, 0xFAED9C, new Item.Settings()));
+		EGG_AIR_MINE = register("spawn_egg_air_mine", new SpawnEggItem(ModEntities.AIR_MINE, 0x293747, 0xFF562D, new Item.Settings()));
 		SUPPORTER_DEFENSE_MODULE = register("supporter_defense_module",new Item(new Item.Settings().maxCount(1)));
         SUBSPACE_CALIBRATOR = register("subspace_calibrator", new com.terminaldetector.drmd.world.subspace.SubspaceCalibratorItem(new Item.Settings()));
         SECOND_ARTIFACT = register("second_artifact", new Item(new Item.Settings().maxCount(1)));
@@ -390,9 +401,10 @@ public final class ModItems {
                 PRIME_DRAGON_CALL, PRIME_WITHER_CALL,
                 EGG_ORB,EGG_ROCKET,EGG_JET,
 				EGG_ASSAULT, EGG_INTERCEPTOR, EGG_ARTILLERY, EGG_SUPPORT, EGG_HEAVY_ELITE,
-				EGG_MG, EGG_LASER, EGG_RPG, EGG_HEAVY, EGG_SEEKER,
+				EGG_MG, EGG_LASER, EGG_RPG, EGG_HEAVY, EGG_SEEKER, EGG_GRAV,
 				EGG_TRIPOD, EGG_TRIPOD_MEDIUM, EGG_TRIPOD_HEAVY, EGG_TRIPOD_COLOSSUS, EGG_TRIPOD_FLYING,
-				EGG_SCANNER, EGG_SPIDER_TURRET, EGG_OBLIVION_SEEKER, EGG_TELEPORT_FLYER, EGG_SHAPES_INFANTRY
+				EGG_SCANNER, EGG_SPIDER_TURRET, EGG_OBLIVION_SEEKER, EGG_TELEPORT_FLYER, EGG_SHAPES_INFANTRY,
+				EGG_SHAPES_ROCKET, EGG_CUBE_GUARD, EGG_REACTOR_KEEPER, EGG_AIR_MINE
 		};
 	}
 

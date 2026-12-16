@@ -206,6 +206,14 @@ public final class TrapBlocks {
 		@Override
 		protected boolean hasRandomTicks(BlockState state) { return true; }
 
+        @Override
+        protected void onBlockAdded(BlockState state, World world, BlockPos pos, BlockState old, boolean notify) {
+            super.onBlockAdded(state,world,pos,old,notify);
+            if (!old.isOf(this) && world instanceof ServerWorld server && server.getServer().isOnThread()
+                    && !server.captureBlockSnapshots && !server.restoringBlockSnapshots)
+                com.terminaldetector.drmd.world.orbit.HaloCitadel.onRestored(server,pos);
+        }
+
 		@Override
 		protected void onStateReplaced(BlockState state, World world, BlockPos pos, BlockState newState, boolean moved) {
 			if (!state.isOf(newState.getBlock()) && world instanceof ServerWorld sw

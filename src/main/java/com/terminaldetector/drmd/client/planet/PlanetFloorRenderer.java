@@ -6,6 +6,8 @@ import com.terminaldetector.drmd.world.access.CubicAvailability;
 import com.terminaldetector.drmd.world.compat.DistantHorizonsCompat;
 import com.terminaldetector.drmd.world.planet.PlanetMap;
 import com.terminaldetector.drmd.world.level.PlanetScale;
+import com.terminaldetector.drmd.world.store.SurfaceChart;
+import com.terminaldetector.drmd.world.store.SurfaceSection;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderContext;
 import com.terminaldetector.drmd.forge.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
@@ -64,7 +66,18 @@ public final class PlanetFloorRenderer {
 		Vec3d cam = ctx.camera().getPos();
 		long seed = PlanetClientState.INSTANCE.seed();
         PlanetScale scale = observedOnly ? PlanetScale.of(mc.world) : null;
-        double ground = overworld ? PlanetClientState.INSTANCE.eyeGround(cam.x,cam.z,seed,observedOnly,scale) : PlanetMap.SEA_LEVEL;
+        HorizonChart chart = null;
+        if (scale != null) {
+            var salt = PlanetClientState.INSTANCE.coastSalt(scale);
+            var face = SurfaceChart.face(cam.x,cam.y-scale.earthCenterY(),cam.z);
+            if (salt.isPresent()) {
+                chart = new HorizonChart(scale,face,salt.getAsLong());
+                cam = chart.local(cam);
+            } else if (face != SurfaceChart.NORTH) return;
+        }
+        double ground = chart != null ? PlanetClientState.INSTANCE.chartGround(cam.x,cam.z,chart)
+                : overworld ? PlanetClientState.INSTANCE.eyeGround(cam.x,cam.z,seed,observedOnly,scale) : PlanetMap.SEA_LEVEL;
+        if (chart != null && ground == SurfaceSection.NO_HEIGHT) return;
         double drop = cam.y - ground;
         float alpha = overworld ? HorizonProjection.groundOpacity(drop + PlanetMap.SEA_LEVEL) : 1f;
 
@@ -75,7 +88,7 @@ public final class PlanetFloorRenderer {
 
 		double viewBlocks = mc.options.getClampedViewDistance() * 16.0;
 		double clip = viewBlocks * 4.0;
-        float opacity = overworld ? GROUND_COVERAGE.opacity(mc, cam, seed, alpha, clip, observedOnly, ground) : alpha;
+        float opacity = overworld ? GROUND_COVERAGE.opacity(mc, cam, seed, alpha, clip, observedOnly, ground, chart) : alpha;
         if (dh && observedOnly) {
             opacity *= DhTerrainCoverage.altitudeWeight(drop, DistantHorizonsCompat.cubicVerticalViewDistance(mc.world));
         }
@@ -98,7 +111,7 @@ public final class PlanetFloorRenderer {
 		double reach = clip * clipUse;
 		double inner = endDim ? 0.0 : HorizonProjection.innerRadius(viewBlocks, clip, drop);
 
-		PlanetSurfaceMesh mesh = PlanetClientState.INSTANCE.mesh(cam.x, eyeY, cam.z, inner, reach, observedOnly, scale);
+		PlanetSurfaceMesh mesh = PlanetClientState.INSTANCE.mesh(cam.x, eyeY, cam.z, inner, reach, observedOnly, scale, chart);
 		// Null for the first frames of a world: the field is built on drmd-horizon now, and this asks
 		// for it rather than waiting. Drawing nothing for a frame or two is what buys never spending
 		// 26ms of one — see PlanetClientState.mesh.
@@ -109,6 +122,7 @@ public final class PlanetFloorRenderer {
 
 		// In 1.21 the object stack is local; positionMatrix is the terrain view, including camera rotation.
 		Matrix4f mat = new Matrix4f(ctx.positionMatrix());
+        if (chart != null) chart.rotate(mat);
         float dx = (float)(mesh.originX-cam.x), dy = endDim ? 0f : (float)(mesh.originY-cam.y);
         float dz = (float)(mesh.originZ-cam.z);
         if (!HorizonVertexBuffer.cull(mat, dx, dy, dz, (float)inner, (float)reach)) return;
@@ -123,7 +137,7 @@ public final class PlanetFloorRenderer {
         HorizonShader.orbitalPixelShift(HorizonShader.program(),orbitalShift);
         HorizonShader.position(dx, dy, dz, (float)inner, (float)reach);
         HorizonShader.atmosphere(HorizonExtent.atmosphereY(scale, cam.x, cam.y, cam.z), mc.world.getSkyAngle(ctx.tickCounter().getTickDelta(false)),
-                observedOnly && com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile.applies(mc.world));
+                observedOnly && com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile.applies(mc.world),chart,cam);
 
 		boolean depth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST), write = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
 		boolean cull = GL11.glIsEnabled(GL11.GL_CULL_FACE), blend = GL11.glIsEnabled(GL11.GL_BLEND);

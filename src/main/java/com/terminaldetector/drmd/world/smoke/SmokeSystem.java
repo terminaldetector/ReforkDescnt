@@ -68,9 +68,9 @@ public final class SmokeSystem {
             this.life = life;
         }
 
-        boolean tick() {
+        boolean tick(ServerWorld world) {
             if (--life <= 0) return true;
-            var band = AtmosphereBand.at(y);
+            var band = AtmosphereBand.at(world, x, y, z);
             x += driftX;
             y += driftY;
             z += driftZ;
@@ -141,6 +141,10 @@ public final class SmokeSystem {
         private double minX, minY, minZ, maxX, maxY, maxZ;
 
         void emit(long tick, Vec3d position, Source source, float radius, float density, int lifetime, Vec3d drift) {
+            emit(null, tick, position, source, radius, density, lifetime, drift);
+        }
+
+        private void emit(ServerWorld world, long tick, Vec3d position, Source source, float radius, float density, int lifetime, Vec3d drift) {
             if (tick != budgetTick) {
                 budgetTick = tick;
                 Arrays.fill(freshDecorations, 0, decorationCount, null);
@@ -148,7 +152,7 @@ public final class SmokeSystem {
             }
             boolean plume = source == Source.TNT || source == Source.REACTOR || source == Source.VOLCANO;
             if (plume ? plumeBirths >= PLUMES_PER_TICK : puffBirths >= PUFFS_PER_TICK) return;
-            int life = (int) (lifetime * AtmosphereBand.at(position.y).smokeLifeScale());
+            int life = (int) (lifetime * AtmosphereBand.at(world, position.x, position.y, position.z).smokeLifeScale());
             if (life <= 0) return;
             Vec3d initialDrift = drift != null ? drift : source.defaultDrift;
             float boundedRadius = Math.min(24f, radius);
@@ -194,13 +198,13 @@ public final class SmokeSystem {
             if (phase >= 0 && (weatherLoad(phase) == 0 ||
                     com.terminaldetector.drmd.world.level.PlanetScale.of(world) == null)) phase = -1;
             var wind = phase < 0 ? null : new RegionalWeather.WindBatch(world);
-            advance(plumes, wind, phase);
-            advance(puffs, wind, phase);
+            advance(plumes, wind, phase, world);
+            advance(puffs, wind, phase, world);
         }
 
         int weatherLoad(int phase) { return weatherLoad[phase]; }
 
-        private void advance(ArrayDeque<Cloud> active, RegionalWeather.WindBatch weather, int phase) {
+        private void advance(ArrayDeque<Cloud> active, RegionalWeather.WindBatch weather, int phase, ServerWorld world) {
             for (int remaining = active.size(); remaining > 0; remaining--) {
                 var cloud = active.removeFirst();
                 // Stagger samples across the existing smoke snapshot interval. No extra particles.
@@ -210,7 +214,7 @@ public final class SmokeSystem {
                     cloud.driftY += wind.y * .009;
                     cloud.driftZ += wind.z * .009;
                 }
-                if (cloud.tick()) {
+                if (cloud.tick(world)) {
                     weatherLoad[cloud.weatherPhase]--;
                     cloud.snapshot = null;
                     recycled.addLast(cloud);
@@ -462,7 +466,7 @@ public final class SmokeSystem {
     public static void emit(ServerWorld world, Vec3d pos, Source source, float radius, float density, int lifeTicks, Vec3d drift) {
         if (!world.getServer().isOnThread() || (!source.conceals && world.getPlayers().isEmpty())) return;
         WORLDS.computeIfAbsent(world, ignored -> new Clouds())
-                .emit(world.getServer().getTicks(), pos, source, radius, density, lifeTicks, drift);
+                .emit(world, world.getServer().getTicks(), pos, source, radius, density, lifeTicks, drift);
     }
 
     public static void emitExplosion(ServerWorld world, Vec3d pos, float power) {

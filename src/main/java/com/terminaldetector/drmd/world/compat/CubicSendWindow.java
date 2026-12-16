@@ -5,6 +5,8 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.ChunkSectionPos;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Vec3d;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -21,6 +23,8 @@ public final class CubicSendWindow {
     private final MethodHandle distance;
     private final Probe probe;
     private long[] ranks = new long[0];
+    private long lastSection = Long.MIN_VALUE;
+    private int retryClock, retryRow;
 
     private CubicSendWindow(LongOpenHashSet ready, MethodHandle distance, Probe probe) {
         this.ready = ready;
@@ -79,8 +83,46 @@ public final class CubicSendWindow {
             throw new IllegalStateException("Cannot read BCC sender player", failure);
         }
         if (player == null || player.isRemoved()) return;
-        queueNearby(player.getBlockX() >> 4, player.getBlockY() >> 4, player.getBlockZ() >> 4,
-                probe.sentColumns, probe.pendingSend, ready, probe.unchecked);
+        int x = player.getBlockX() >> 4, y = player.getBlockY() >> 4, z = player.getBlockZ() >> 4;
+        long section = ChunkSectionPos.asLong(x,y,z);
+        // Crossing a boundary must not wait up to four ticks for a stationary retry.
+        if (section == lastSection && ++retryClock < 4) return;
+        lastSection = section;
+        retryClock = 0;
+        queueNearby(x,y,z,probe.sentColumns,probe.pendingSend,ready,probe.unchecked);
+        var velocity = player.hasVehicle() ? player.getVehicle().getVelocity() : player.getVelocity();
+        queueAhead(player.getPos(),velocity,retryRow,probe.sentColumns,probe.pendingSend,ready,probe.unchecked);
+        retryRow = (retryRow+1)%81;
+    }
+
+    /** Both vanilla entity velocities and the 6DoF publication use blocks/tick.
+     * Look half a second ahead, then revisit one row of nearby missed arrivals
+     * even after the pilot stops. This never requests generation, adds a ticket,
+     * modifies the ready set, or sends a cube outside BCC's own subscription. */
+    static void queueAhead(Vec3d feet, Vec3d velocity, int row, LongOpenHashSet sentColumns,
+                           LongOpenHashSet pending, LongOpenHashSet ready, LongArrayList unchecked) {
+        double speed = velocity.length();
+        if (Double.isFinite(speed) && speed > .1) {
+            double ticks = Math.min(10.0, 48.0 / speed);
+            int x = MathHelper.floor(feet.x + ticks * velocity.x) >> 4;
+            int y = MathHelper.floor(feet.y + ticks * velocity.y) >> 4;
+            int z = MathHelper.floor(feet.z + ticks * velocity.z) >> 4;
+            queueNearby(x,y,z,sentColumns,pending,ready,unchecked);
+        }
+        int x = MathHelper.floor(feet.x) >> 4, y = MathHelper.floor(feet.y) >> 4;
+        int z = (MathHelper.floor(feet.z) >> 4) - 4 + row%9;
+        // Rotate the first column of each pass, so unready cubes on one edge
+        // cannot indefinitely consume the retry budget of the opposite edge.
+        for (int i = 0; i < 9 && unchecked.size()<64; i++) {
+            int column = x-4+(i+row/9)%9;
+            if (!sentColumns.contains(ChunkPos.toLong(column,z))) continue;
+            for (int high = y-4; high <= y+4 && unchecked.size()<64; high++)
+                retry(ChunkSectionPos.asLong(column,high,z),pending,ready,unchecked);
+        }
+    }
+
+    private static void retry(long key, LongOpenHashSet pending, LongOpenHashSet ready, LongArrayList unchecked) {
+        if (pending.contains(key) && !ready.contains(key) && !unchecked.contains(key)) unchecked.add(key);
     }
 
     static void queueNearby(int px, int py, int pz, LongOpenHashSet sentColumns, LongOpenHashSet pending,
@@ -91,7 +133,7 @@ public final class CubicSendWindow {
                 if (!sentColumns.contains(ChunkPos.toLong(x, z))) continue;
                 for (int y = py - 1; y <= py + 1; y++) {
                     long key = ChunkSectionPos.asLong(x, y, z);
-                    if (pending.contains(key) && !ready.contains(key)) unchecked.add(key);
+                    retry(key,pending,ready,unchecked);
                 }
             }
         }

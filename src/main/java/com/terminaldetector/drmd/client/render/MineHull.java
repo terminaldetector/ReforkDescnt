@@ -7,7 +7,7 @@ import org.joml.Vector3f;
 import java.util.ArrayList;
 
 /** Shared faceted casing. The beacon and solid panels share a buffer and a depth pass. */
-final class MineHull {
+public final class MineHull {
     private static final int SHELL = 0, RIM = 1, BEACON = 2;
     private static final int FULL = 0xf000f0;
     private static final Face[] NEAR = bake(true), FAR = bake(false);
@@ -59,6 +59,10 @@ final class MineHull {
                     new Point(-r,y,-z), 0, sign, 0, BEACON));
         }
         return faces.toArray(Face[]::new);
+    }
+
+    public static void preview(MatrixStack.Entry entry, VertexConsumer out, int overlay) {
+        new MineHull().draw(entry, out, 0, 6, 0, 0, 1, -1, FULL, overlay, true);
     }
 
     void draw(MatrixStack.Entry entry, VertexConsumer out, int id, float age, double distanceSquared,

@@ -37,6 +37,7 @@ public final class CreateWorkpiece {
     }
 
     private static boolean supports(BlockState state) {
+        if (CreateAssembly.shaft(state)) return true;
         if (state.hasBlockEntity() || state.getBlock() instanceof net.minecraft.block.BlockEntityProvider
                 || StructuralMaterials.wet(state) || CreateAssembly.protectedComponent(state)) return false;
         if (state.getBlock() instanceof MechanicalBearingBlock || BlockBodyEntity.canCutMaterial(state)) return true;
@@ -59,7 +60,7 @@ public final class CreateWorkpiece {
                 || BodySpatialIndex.find(world, body.getId()).orElse(null) != body
                 || body.getClass() != BlockBodyEntity.class || body.isOrbitalConstruction()
                 || body.cells().size() > 4096 || !(body.getLocalBlock(bearing).getBlock() instanceof MechanicalBearingBlock)
-                || body.controlCore().bound() || body.passengerGravity().lengthSquared()>0) return Result.UNSUPPORTED;
+                || body.controlCore().bound() || body.hasPassengerField()) return Result.UNSUPPORTED;
 
         if (body.hasPassengers() || body.hasVehicle() || FragmentCarry.held(body.getUuid())
                 || GravyPhysics.held(body.getUuid())) return Result.BUSY;

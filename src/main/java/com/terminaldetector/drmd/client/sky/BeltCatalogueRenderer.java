@@ -6,6 +6,7 @@ import com.terminaldetector.drmd.network.BeltCatalogueSync;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import com.terminaldetector.drmd.world.level.ArchonMoon;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.level.LunarDebrisBelt;
 import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.world.orbit.AsteroidOrbitRecord;
@@ -15,6 +16,8 @@ import com.terminaldetector.drmd.world.orbit.BeltArcMember;
 import com.terminaldetector.drmd.world.orbit.CitadelFragment;
 import com.terminaldetector.drmd.world.orbit.OrbitalBeltSector;
 import com.terminaldetector.drmd.world.orbit.StationTrace;
+import com.terminaldetector.drmd.world.orbit.StationSignal;
+import com.terminaldetector.drmd.world.orbit.EarthHalo;
 import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientEntityEvents;
 import com.terminaldetector.drmd.forge.client.event.lifecycle.v1.ClientLifecycleEvents;
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayConnectionEvents;
@@ -62,6 +65,11 @@ public final class BeltCatalogueRenderer {
     private static List<BeltContact> tracks = List.of();
     private static List<StationTrace> parts=List.of();
     private static int unpowered;
+    private static StationSignal status=StationSignal.UNKNOWN;
+
+    public static StationSignal status(ClientWorld world) {
+        return world!=null && world==source ? status : StationSignal.UNKNOWN;
+    }
     private static Optional<BeltStationFrame> station = Optional.empty();
     private static BeltCatalogueSync.StationStrike strike;
     private static ClientWorld source;
@@ -112,6 +120,7 @@ public final class BeltCatalogueRenderer {
                 station = snapshot.frame();
                 parts = snapshot.physical();
                 unpowered = snapshot.unpowered();
+                status=snapshot.signal();
             }
         });
         ClientPlayNetworking.registerGlobalReceiver(BeltCatalogueSync.StationStrike.ID, (event, ctx) -> {
@@ -150,6 +159,7 @@ public final class BeltCatalogueRenderer {
         station = Optional.empty();
         parts = List.of();
         unpowered=0;
+        status=StationSignal.UNKNOWN;
         strike = null;
         visible.clear();
         HANDED_OFF.clear();
@@ -199,11 +209,14 @@ public final class BeltCatalogueRenderer {
         double focalPixels = .5 * client.getWindow().getFramebufferHeight() * Math.abs(projection.m11());
         visible.clear();
         LUNAR.collect(world, tick, eye, vp, marginScale, focalPixels, BeltCatalogueRenderer::lunarFragment);
+        // The two receipts may arrive on different frames. Never draw the
+        // old polar orbit for even one frame while waiting for the Halo datum.
+        boolean awaitingHalo=station.isEmpty() && EarthHalo.scaleOf(world)!=null;
         for(int i=0;i<tracks.size()+parts.size();i++){
             var part=i<tracks.size()?null:parts.get(i-tracks.size());
             var track=part==null?tracks.get(i):null;
             if(part==null){
-                if(HANDED_OFF.contains(track.id()))continue;
+                if(awaitingHalo || HANDED_OFF.contains(track.id()))continue;
                 // Snapshot and pose arrive as separate payloads. Give the physical
                 // receipt priority during their one-packet overlap.
                 if(physical(track.id()))continue;
@@ -235,6 +248,12 @@ public final class BeltCatalogueRenderer {
             var shape = archon ? LunarLighting.archon(eye.y, LunarLighting.square())
                     : LunarLighting.project(lunarBox, eye.y, LunarLighting.square());
             boolean clipped = shape.clipSphere() && shape.clipsBox();
+            var earth=shader.getUniform("EarthEye");
+            if(earth!=null) {
+                var planet=PlanetScale.of(world);
+                if(planet==null) earth.set(0f,0f,0f,0f);
+                else earth.set((float)eye.x,(float)(eye.y-planet.earthCenterY()),(float)eye.z,(float)planet.earthRadius());
+            }
             shader.getUniform("ClipLunarSphere").set(clipped ? 1 : 0);
             if (!archon || clipped) {
                 var centre = archon ? new Vec3d(ArchonMoon.CENTER_X, ArchonMoon.CENTER_Y, ArchonMoon.CENTER_Z)

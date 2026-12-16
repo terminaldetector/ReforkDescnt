@@ -15,6 +15,7 @@ import com.terminaldetector.drmd.world.level.PlanetInfrastructure.Node;
 import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.level.BabelComplex;
 import com.terminaldetector.drmd.world.orbit.EarthHalo;
+import com.terminaldetector.drmd.client.sky.BeltCatalogueRenderer;
 import com.terminaldetector.drmd.client.planet.PlanetClientState;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
@@ -439,6 +440,8 @@ final class InfrastructureNavigation {
             var coords=Text.translatable(KEY+"coordinates",(int)Math.floor(pos.x),(int)Math.floor(pos.y),(int)Math.floor(pos.z));
             if (page==Page.RING && height>=29 && width>=190 && textRenderer.getWidth(coords)<=width-33) button.detail=coords;
             var tip=coords.copy();
+            if(target==Transfer.CITADEL && client!=null)
+                tip.append("\n").append(BeltCatalogueRenderer.status(client.world).label());
             if (client != null && client.player != null) {
                 var step=trip.guide(client.player.getPos());
                 tip.append("\n").append(Text.translatable(KEY+"remaining",distance(step.remaining())));
@@ -571,10 +574,16 @@ final class InfrastructureNavigation {
                 if (y%(r/3)==0) ctx.fill(cx-span,cy+y,cx+span+1,cy+y+1,0xff2a5563);
             }
             hover=sectorAt(mx,my);
+            int citadel = switch (BeltCatalogueRenderer.status(client==null?null:client.world)) {
+                case OFFLINE -> 0xffdda950;
+                case CAPTURED -> 0xff71dda5;
+                case DESTROYED -> 0xffe27660;
+                default -> CYAN;
+            };
             for (int i=0;i<arcs.length;i++) {
                 var arc=arcs[i];
                 boolean focus=hover==i || sectors[i].isSelected() || sectors[i].isMouseOver(mx,my);
-                int color=focus?GOLD:sectors[i].marked?0xffdcfff2:i==0?CYAN:LABEL;
+                int color=focus?GOLD:sectors[i].marked?0xffdcfff2:i==0?citadel:LABEL;
                 int size=focus || sectors[i].marked ? 2 : 1;
                 for (int j=0;j<arc.x.length;j++) {
                     int px=cx+arc.x[j], py=cy+arc.z[j];

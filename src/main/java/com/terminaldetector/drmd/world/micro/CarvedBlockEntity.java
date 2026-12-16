@@ -143,6 +143,21 @@ public class CarvedBlockEntity extends BlockEntity {
         return column != null && column.getBlockEntity(pos) == this;
     }
 
+    /** A proven unsupported wet panel cannot enter a dry hull palette. Leave
+     * the fluid in its original cell and spend only the surviving solid mask. */
+    public boolean releaseWetRubble(ServerWorld server) {
+        if (!currentOwner(server) || server.restoringBlockSnapshots || !authoredRigid || organic()
+                || thermalReadOnly() || thermal != null || getCachedState().getFluidState().isEmpty()
+                || !CarvedBlock.rigidMaterial(source) || mask()==MicroGrid.EMPTY || mask()==MicroGrid.FULL
+                || !com.terminaldetector.drmd.world.edit.WorldEditSafety.permitsNaturalDebris(server,pos)
+                || !com.terminaldetector.drmd.world.edit.WorldEditSafety.mayChange(server,pos,null)) return false;
+        var material=source;
+        long remaining=mask();
+        if (!server.breakBlock(pos,false)) return false;
+        if (isRemoved()) MasonryRubble.release(server,pos,material,remaining,net.minecraft.util.math.Vec3d.ofCenter(pos.down()));
+        return true;
+    }
+
     /** Quiet exchange during a fragment transfer. The transaction publishes the result or
      * exchanges the same snapshots in reverse. Never roll back over an intervening edit. */
     public boolean exchangeRigid(ServerWorld server, CellSnapshot before, CellSnapshot after) {

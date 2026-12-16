@@ -4,6 +4,7 @@ in vec3 eyeRay;
 in vec4 material;
 in float hullSlice;
 uniform int HullSlices;
+uniform vec4 EarthEye;
 uniform vec3 MoonDelta;
 uniform float MoonGap;
 uniform int ClipLunarSphere;
@@ -41,6 +42,14 @@ void main() {
         int lo = int(clamp(hullSlice - 0.0001, 0.0, 31.0));
         int hi = int(clamp(hullSlice + 0.0001, 0.0, 31.0));
         if ((HullSlices & ((1 << lo) | (1 << hi))) == 0) discard;
+    }
+    // The fixed ring and its detachable freight shaft share one horizon.
+    // Conventional cubic saves do not have a spherical Earth occluder.
+    if (EarthEye.w > 0.0) {
+        float t = clamp(-dot(EarthEye.xyz, eyeRay) / max(0.00001,dot(eyeRay, eyeRay)), 0.0, 1.0);
+        vec3 nearest = EarthEye.xyz + t*eyeRay;
+        float radius = min(EarthEye.w, length(EarthEye.xyz));
+        if (t > 0.0 && dot(nearest, nearest) < radius*radius) discard;
     }
     // At clear depth the lunar envelope has no distance buffer. Clip individual covered fragments.
     if (ClipLunarSphere == 0 && MoonGap >= 0.0) {

@@ -4,15 +4,17 @@ import com.terminaldetector.drmd.client.portal.PortalTransform.*;
 import com.terminaldetector.drmd.physics.collision.BodyBounds;
 import java.util.Optional;
 
-/** Optional local acceleration volume attached to one physical hull; zero means no artificial field. */
-public record BodyGravityField(Vec3 localAcceleration,BodyBounds localVolume) {
+/** Absence inherits ambient gravity. An explicit zero vector cancels it inside the room. */
+public record BodyGravityField(Vec3 localAcceleration,BodyBounds localVolume,boolean enabled) {
     public static final BodyGravityField NONE=new BodyGravityField(new Vec3(0,0,0),
-        new BodyBounds(new Vec3(-1,-1,-1),new Vec3(1,1,1)));
+        new BodyBounds(new Vec3(-1,-1,-1),new Vec3(1,1,1)),false);
+    public BodyGravityField(Vec3 acceleration,BodyBounds bounds) {this(acceleration,bounds,true);}
     public BodyGravityField {
         BodyBounds.finite(localAcceleration);
-        if(localVolume==null||localAcceleration.length()>64)throw new IllegalArgumentException("invalid body gravity field");
+        if(localVolume==null||localAcceleration.length()>64||!enabled&&localAcceleration.lengthSquared()!=0)
+            throw new IllegalArgumentException("invalid body gravity field");
     }
-    public boolean enabled(){return localAcceleration.lengthSquared()>1e-8;}
+    public boolean weightless(){return enabled && localAcceleration.lengthSquared()==0;}
     public Optional<Vec3> at(Vec3 world,Vec3 bodyPosition,Vec3 localCom,Quat rotation) {
         if(!enabled())return Optional.empty();
         Vec3 local=localCom.plus(rotation.inverse().rotate(world.minus(bodyPosition)));

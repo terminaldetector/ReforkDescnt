@@ -37,6 +37,7 @@ public final class DynamicBodyAttachment {
     }
     public interface Motion {
         Move move(Vec3 feet,Quat frame,Vec3 requested);
+        default Vec3 ambientGravity(Vec3 point) { return new Vec3(0,-32,0); }
         default boolean canOrient(Vec3 feet,Quat frame){return true;}
         /** Optional, side-effect-free world sweep for deck-to-terrain steps. */
         default Motion preview(){return null;}
@@ -105,7 +106,8 @@ public final class DynamicBodyAttachment {
         var deck=bearing(bodies,1,raw.feet,raw.frame,raw.velocity,ZERO,width,height,state.support,surfaceUp,middle);
         Vec3 carrier=deck==null?departure:deck.body.surfaceVelocity(deck.point,1);
         Vec3 relative=raw.velocity.minus(carrier);
-        Vec3 damped=field!=null && drag.x()==drag.z() && drag.x()!=drag.y()
+        Vec3 damped=field!=null && field.weightless() && deck==null ? relative
+                : field!=null && drag.x()==drag.z() && drag.x()!=drag.y()
                 ? DeckMotor.damp(relative,surfaceUp,drag.x(),drag.y())
                 : new Vec3(relative.x()*drag.x(),relative.y()*drag.y(),relative.z()*drag.z());
         var result=new State(raw.feet,carrier.plus(damped),deck!=null,deck==null?-1:deck.body.id,
@@ -123,7 +125,7 @@ public final class DynamicBodyAttachment {
         new OrientedBox(state.feet,new Vec3(1,1,1),frame); // validate physical orientation
         Vec3 centre=state.feet.plus(PassengerFrame.up(frame).scaled(height/2));
         BodyMotion owner=flight?null:gravityAt(bodies,centre,0,state.gravityOwner,state.support);
-        Vec3 targetUp=flight?PassengerFrame.up(frame):owner==null?UP:owner.gravityUp(1);
+        Vec3 targetUp=flight || owner!=null&&owner.weightless()?PassengerFrame.up(frame):owner==null?UP:owner.gravityUp(1);
         double turn=Math.acos(Math.max(-1,Math.min(1,PassengerFrame.up(frame).dot(targetUp))));
         int steps=Math.max(1,Math.min(32,(int)Math.ceil((state.velocity.length()*seconds+
             bodies.stream().mapToDouble(BodyMotion::travelBound).max().orElse(0)+Math.min(turn,6*seconds)*height)/.08)));
@@ -135,7 +137,7 @@ public final class DynamicBodyAttachment {
         if (transfer || !flight && grounded && (input.jump||owner==null||owner.id!=state.support)) {
             // Compare both velocities at the same material point. With a rolling
             // deck the toe has a normal velocity even if the feet centre does not.
-            Vec3 spin=owner==null?ZERO:PassengerFrame.angularVelocity(owner.rotation(0),owner.rotation(1),seconds);
+            Vec3 spin=owner==null||owner.weightless()?ZERO:PassengerFrame.angularVelocity(owner.rotation(0),owner.rotation(1),seconds);
             var bearing = bearing(bodies, 0, feet, frame, velocity, spin, width, height, state.support, PassengerFrame.up(frame), feet);
             if (!input.jump || !grounded) {
                 if(bearing!=null)platform=bearing.body;
@@ -171,8 +173,11 @@ public final class DynamicBodyAttachment {
                 }
             }
             if(transfer&&platform!=null)preferred=platform.id;
-            Quat carried=flight?frame:PassengerFrame.carry(frame,owner,grounded?platform:null,t,end);
-            Quat candidate=flight?frame:PassengerFrame.turn(carried,owner==null?UP:owner.gravityUp(end),6*dt);
+            // An unpowered cabin owns the gravity override, not the passenger's
+            // frame. Rotation alone cannot steer a floating passenger or impart spin.
+            boolean inertial=flight||owner!=null&&owner.weightless();
+            Quat carried=inertial?frame:PassengerFrame.carry(frame,owner,grounded?platform:null,t,end);
+            Quat candidate=inertial?frame:PassengerFrame.turn(carried,owner==null?UP:owner.gravityUp(end),6*dt);
             if(!candidate.equals(frame)) {
                 if(canOrient(feet,candidate,bodies,t,width,height,world))frame=candidate;
                 else {
@@ -191,7 +196,7 @@ public final class DynamicBodyAttachment {
             // Neutral air input does not erase the carrier speed inherited at departure.
             if(!flight) {
                 if(!grounded&&wish.lengthSquared()>1e-8)velocity=velocity.plus(wish.normalized().scaled(2*dt));
-                velocity=velocity.plus((owner==null?new Vec3(0,-32,0):owner.acceleration((t+end)/2)).scaled(dt));
+                velocity=velocity.plus((owner==null?world.ambientGravity(centre):owner.acceleration((t+end)/2)).scaled(dt));
             }
             // A toe may still touch the parent as the sole crosses onto a slider.
             // Solve the load-bearing contact first: the first floor takes the
@@ -301,7 +306,7 @@ public final class DynamicBodyAttachment {
             // The last substep can cross a field boundary. Probe along the actual
             // local down at the final pose, including inverted and banked decks.
             var field = continueGravity(bodies,feet.plus(PassengerFrame.up(frame).scaled(height/2)),1,owner,preferred);
-            Vec3 gravity = field == null ? UP.scaled(-32) : field.acceleration(1);
+            Vec3 gravity = field == null ? world.ambientGravity(feet) : field.acceleration(1);
             support = seam(bodies, feet, frame, velocity, lastSpin, width, height, preferred, seconds, gravity);
         }
         Vec3 up=PassengerFrame.up(frame);
@@ -459,15 +464,19 @@ public final class DynamicBodyAttachment {
         return candidate<selected;
     }
     private static BodyMotion continueGravity(List<BodyMotion> bodies,Vec3 centre,double time,BodyMotion owner,int support){
-        if(owner!=null&&owner.gravity(centre,time).isPresent())return owner;
-        return gravityAt(bodies,centre,time,-1,support);
+        if(owner!=null&&(owner.weightless()||bodies.size()==1)&&owner.gravity(centre,time).isPresent())return owner;
+        return gravityAt(bodies,centre,time,owner==null?-1:owner.id,support);
     }
     static BodyMotion gravityAt(List<BodyMotion> bodies,Vec3 centre,double time,int retained,int support){
         BodyMotion best=null;
         for(var body:bodies) {
             if(!body.hasGravity()||body.gravity(centre,time).isEmpty())continue;
-            if(body.id==retained)return body;
-            if(best==null||preferSupport(body.id,best.id,support))best=body;
+            // A powered neighbour's approach halo cannot leak into a
+            // powerless cabin. Retain the previous owner within the same tier.
+            if(body.weightless()&&body.id==retained)return body;
+            if(best==null||body.weightless()&&!best.weightless()
+                    ||body.weightless()==best.weightless()&&(body.id==retained
+                        ||best.id!=retained&&preferSupport(body.id,best.id,support)))best=body;
         }
         return best;
     }

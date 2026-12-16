@@ -6,7 +6,6 @@ import com.terminaldetector.drmd.physics.collision.BodyCollisionQuery;
 import com.terminaldetector.drmd.physics.collision.OrientedBox;
 import com.terminaldetector.drmd.world.contraption.BodySpatialIndex;
 import net.minecraft.entity.Entity;
-import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.MovementType;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.math.Box;
@@ -34,7 +33,7 @@ public final class VanillaBodyClip {
         finally { if (previous == null) SOLVING.remove(); else SOLVING.set(previous); }
     }
 
-    public static Vec3d clip(LivingEntity actor, Vec3d allowed) {
+    public static Vec3d clip(Entity actor, Vec3d allowed) {
         if (actor.noClip || actor.isSpectator() || actor.hasVehicle() || !actor.isAlive()
                 || SOLVING.get()==actor || actor instanceof PlayerEntity p && BoardingPose.checkedMove(p)
                 || !Double.isFinite(allowed.lengthSquared()) || allowed.lengthSquared()<1e-20) return allowed;

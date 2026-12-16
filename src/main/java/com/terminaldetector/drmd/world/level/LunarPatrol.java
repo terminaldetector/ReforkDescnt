@@ -10,7 +10,7 @@ final class LunarPatrol {
     private static final List<String> INDUSTRY = List.of("drone_grav", "orb", "drone_support", "spider_turret", "shapes_laser", "tripod_medium");
     private static final List<String> RESEARCH = List.of("scanner", "oblivion_seeker", "teleport_flyer", "drone_laser");
     private static final List<String> COMMAND = List.of("drone_heavy_elite", "jet", "shapes_rocket", "drone_artillery", "tripod_heavy","tripod_flying");
-    private static final List<String> SHIELD = List.of("air_mine", "rocket", "drone_interceptor", "reactor_keeper", "tripod_colossus");
+    private static final List<String> SHIELD = List.of("air_mine", "rocket", "drone_interceptor", "reactor_keeper", "tripod_colossus", "cube_guard");
     private static final List<String> REACTOR = List.of("reactor_keeper", "drone_heavy_elite", "end_reactor_boss", "orb");
 
     private LunarPatrol() {}

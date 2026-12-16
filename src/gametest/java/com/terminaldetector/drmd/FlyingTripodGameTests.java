@@ -1,5 +1,10 @@
 package com.terminaldetector.drmd;
 
+import com.terminaldetector.drmd.ai.AiRole;
+import com.terminaldetector.drmd.entity.DroneEntity;
+import com.terminaldetector.drmd.entity.DroneSpawnEggItem;
+import com.terminaldetector.drmd.entity.mob.ShapesInfantryEntity;
+import com.terminaldetector.drmd.world.level.LunarHostileEncounters;
 import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.entity.mob.TripodClass;
 import com.terminaldetector.drmd.entity.mob.TripodEntity;
@@ -7,6 +12,7 @@ import com.terminaldetector.drmd.d6.D6ChunkPos;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import net.minecraft.block.Blocks;
+import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.item.ItemGroups;
 import net.minecraft.item.ItemUsageContext;
 import net.minecraft.registry.Registries;
@@ -26,6 +32,61 @@ import static com.terminaldetector.drmd.ForgeGameTests.EMPTY_STRUCTURE;
 
 @GameTestPrefix("drmd.supportlossgametests")
 public final class FlyingTripodGameTests {
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="bestiary-eggs",tickLimit=200)
+    public void missingVariantsSpawnFromBothCreativeLists(TestContext c) {
+        var world = c.getWorld();
+        var pad = c.getAbsolutePos(new BlockPos(609256,128,65000));
+        var chunks = new AiFixtureChunks(world, pad, 1);
+        c.runAtEveryTick(() -> {
+            if (!chunks.entityTicking(pad)) return;
+            var player = c.createMockCreativeServerPlayerInWorld();
+            var old = world.getBlockState(pad);
+            try {
+                world.setBlockState(pad, Blocks.IRON_BLOCK.getDefaultState(), 2);
+                var centre = Vec3d.ofCenter(pad);
+                player.refreshPositionAndAngles(centre.x, centre.y + 1, centre.z - 4, 0, 0);
+                var hit = new BlockHitResult(centre.add(0,.5,0), Direction.UP, pad, false);
+                ItemGroups.updateDisplayContext(world.getEnabledFeatures(), true, world.getRegistryManager());
+                for (var tab : java.util.List.of(ItemGroups.SPAWN_EGGS, ModItems.GROUP_KEY)) {
+                    var entries = Registries.ITEM_GROUP.get(tab).getDisplayStacks();
+                    for (var role : AiRole.values()) {
+                        c.assertTrue(entries.stream().filter(s -> s.getItem() instanceof DroneSpawnEggItem egg
+                                && egg.getRole() == role).count() == 1, "one egg per drone role in " + tab + " / " + role);
+                    }
+                    for (var item : java.util.List.of(ModItems.EGG_SHAPES_ROCKET, ModItems.EGG_CUBE_GUARD,
+                            ModItems.EGG_REACTOR_KEEPER, ModItems.EGG_AIR_MINE, ModItems.PRIME_DRAGON_CALL,
+                            ModItems.PRIME_WITHER_CALL, ModItems.MECH_HANGAR, ModItems.SKY_UFO_BEACON))
+                        c.assertTrue(entries.stream().filter(s -> s.isOf(item)).count() == 1, "missing or duplicate " + item + " in " + tab);
+                }
+                c.assertTrue(LunarHostileEncounters.rosterKeys().contains("cube_guard"), "cube missing from patrols");
+                var variants = java.util.Map.of(ModItems.EGG_GRAV, ModEntities.DRONE,
+                        ModItems.EGG_SHAPES_ROCKET, ModEntities.SHAPES_INFANTRY, ModItems.EGG_CUBE_GUARD, ModEntities.CUBE_GUARD,
+                        ModItems.EGG_REACTOR_KEEPER, ModEntities.REACTOR_KEEPER, ModItems.EGG_AIR_MINE, ModEntities.AIR_MINE);
+                for (var variant : variants.entrySet()) {
+                    var item = variant.getKey();
+                    player.setStackInHand(Hand.MAIN_HAND, item.getDefaultStack());
+                    var result = item == ModItems.EGG_GRAV ? item.use(world, player, Hand.MAIN_HAND).getResult()
+                            : item.useOnBlock(new ItemUsageContext(player, Hand.MAIN_HAND, hit));
+                    var mobs = world.getEntitiesByClass(MobEntity.class, new Box(pad.up()).expand(3), e -> e.getType() == variant.getValue());
+                    try {
+                        c.assertTrue(result.isAccepted() && mobs.size() == 1, "one spawn from " + item);
+                        var mob = mobs.getFirst();
+                        if (mob instanceof DroneEntity drone) c.assertTrue(drone.getRole() == AiRole.GRAV, "GRAV role");
+                        if (mob instanceof ShapesInfantryEntity infantry) c.assertTrue(infantry.infantryRole() == AiRole.RPG, "Shapes variant");
+                        c.assertTrue(player.getMainHandStack().isOf(item), "creative must keep " + item);
+                    } finally {
+                        mobs.forEach(MobEntity::discard);
+                    }
+                }
+                c.complete();
+            } finally {
+                player.discard();
+                world.setBlockState(pad, old, 2);
+                chunks.close();
+            }
+        });
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE,batchId="tripod-eggs",tickLimit=200)
     public void creativeEggsSpawnAllFiveTripodClasses(TestContext c) {
         var world=c.getWorld();

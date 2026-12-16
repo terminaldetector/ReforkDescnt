@@ -48,6 +48,17 @@ public final class BodyBlockInteraction {
         },b->new Edit(b.readUuid(),b.readVarLong(),b.readBlockPos(),b.readUnsignedByte()));
         public Id<? extends CustomPayload> getId(){return ID;}
     }
+    /** Personal flight has a different authoritative aim and may cross a portal
+     * without changing dimensions. Never reinterpret a delayed walking click in flight. */
+    public record FlightEdit(Identifier dimension, int portalEpoch, Edit edit) implements CustomPayload {
+        public static final Id<FlightEdit> ID = new Id<>(Identifier.of("drmd","flight_body_edit"));
+        public static final PacketCodec<RegistryByteBuf,FlightEdit> CODEC = PacketCodec.of((p,b)->{
+            b.writeIdentifier(p.dimension);
+            b.writeVarInt(p.portalEpoch);
+            Edit.CODEC.encode(b,p.edit);
+        }, b -> new FlightEdit(b.readIdentifier(), b.readVarInt(), Edit.CODEC.decode(b)));
+        public Id<? extends CustomPayload> getId() { return ID; }
+    }
     /** An absent owner means terrain. Keep all three coordinate axes at full precision in cubic worlds.
      * No client-provided ray, face, mask, or material participates in the edit. */
     public record Precision(Identifier dimension, boolean flight, int portalEpoch, UUID body,
@@ -75,9 +86,9 @@ public final class BodyBlockInteraction {
     public record Target(BlockBodyEntity body,BlockBodyWorldAccess.BodyHit hit) {}
     public record BodyPose(com.terminaldetector.drmd.client.portal.PortalTransform.Vec3 position,com.terminaldetector.drmd.client.portal.PortalTransform.Quat rotation) {}
     private static final class Mining {
-        final Edit edit;final ItemStack tool;final net.minecraft.registry.RegistryKey<World> dimension;
+        final Edit edit;final FlightEdit flight;final ItemStack tool;final net.minecraft.registry.RegistryKey<World> dimension;
         long lastPulse,lastAdvanced=Long.MIN_VALUE;double progress;
-        Mining(ServerPlayerEntity p,Edit edit,long now){this.edit=edit;tool=p.getMainHandStack().copy();dimension=p.getWorld().getRegistryKey();lastPulse=now;}
+        Mining(ServerPlayerEntity p,Edit edit,FlightEdit flight,long now){this.edit=edit;this.flight=flight;tool=p.getMainHandStack().copy();dimension=p.getWorld().getRegistryKey();lastPulse=now;}
     }
     private record Budget(long tick,int count) {}
     private static final Map<UUID,Budget> BUDGET=new HashMap<>();
@@ -91,6 +102,8 @@ public final class BodyBlockInteraction {
         PayloadTypeRegistry.playC2S().register(Edit.ID,Edit.CODEC);
         PayloadTypeRegistry.playS2C().register(Edit.ID,Edit.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(Edit.ID,(e,c)->c.server().execute(()->receive(c.player(),e)));
+        PayloadTypeRegistry.playC2S().register(FlightEdit.ID,FlightEdit.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(FlightEdit.ID,(e,c)->c.server().execute(()->receiveFlight(c.player(),e)));
         PayloadTypeRegistry.playC2S().register(Precision.ID, Precision.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(Precision.ID,(e,c)->c.server().execute(()->receivePrecision(c.player(),e)));
         ServerTickEvents.END_WORLD_TICK.register(w->{for(var p:com.terminaldetector.drmd.world.contraption.boarding.BoardingSystem.players(w))tick(p);});
@@ -101,19 +114,18 @@ public final class BodyBlockInteraction {
         return target(p,from,direction,reach,b->new BodyPose(b.massPosition(),b.rotation()));
     }
     /** Player camera/network angles own interaction aim; animated LivingEntity head yaw may lag.
-     * A rolled pilot's wrench follows the same authoritative ray on the initial hit
+     * A rolled pilot follows the same authoritative ray on the initial hit
      * and when the door, hatch or terminal independently revalidates the interaction. */
     public static Vec3d viewDirection(PlayerEntity player) {
-        if (player instanceof ServerPlayerEntity && (player.getMainHandStack().isOf(ModWorldBlocks.MECHANISM_WRENCH)
-                || player.getMainHandStack().getItem() instanceof com.terminaldetector.drmd.world.contraption.mech.MechHangarItem)) {
+        if (player instanceof ServerPlayerEntity) {
             var data=DescentPlayerData.get(player);
             if (data.isEnabled() && data.hasShipAttitude()) return data.shipForward(player);
         }
         return player.getRotationVector(player.getPitch(),player.getYaw());
     }
 
-    public static boolean flightControl(BlockState state) {
-        return state.getBlock() instanceof ReactorPartBlock || state.isOf(ModWorldBlocks.SHIP_CAMERA) || state.isOf(net.minecraft.block.Blocks.LEVER) || BodyLocalDoors.supports(state) || BodyLocalHatches.supports(state);
+    public static boolean flightMiningTool(ItemStack stack) {
+        return precisionTool(stack) || !stack.isEmpty() && stack.getItem() instanceof BlockItem;
     }
     public static Optional<Target> target(PlayerEntity p,Vec3d from,Vec3d direction,double reach,java.util.function.Function<BlockBodyEntity,BodyPose> pose) {
         return Optional.ofNullable(sight(p,from,direction,reach,pose,false).body());
@@ -153,15 +165,26 @@ public final class BodyBlockInteraction {
         if (best != null) return new Sight(best,null);
         return terrainVisible ? new Sight(null,terrain) : Sight.MISS;
     }
-    private static Optional<Target> validated(ServerPlayerEntity p,Edit e) {
+    private static Optional<Target> validated(ServerPlayerEntity p,Edit e,FlightEdit flight) {
         if(p.isSpectator()||!p.isAlive()||p.hasVehicle()||!(creative(p)||p.interactionManager.getGameMode()==GameMode.SURVIVAL))return Optional.empty();
-        boolean flightUse=e.action==USE && DescentPlayerData.get(p).isEnabled();
-        if (flightUse && (!p.getMainHandStack().isOf(ModWorldBlocks.MECHANISM_WRENCH)
-                || !DescentPlayerData.get(p).hasShipAttitude() || UfoControlSystem.controls(p)
-                || p.isUsingItem() || !p.getAbilities().allowModifyWorld)) return Optional.empty();
+        var data=DescentPlayerData.get(p);
+        if (data.isEnabled()!=(flight!=null)) return Optional.empty();
+        var held=p.getMainHandStack();
+        if (flight!=null) {
+            if (!data.hasShipAttitude() || UfoControlSystem.controls(p) || p.isUsingItem() || p.isSleeping()
+                    || !p.getAbilities().allowModifyWorld || data.portalEpoch()!=flight.portalEpoch()
+                    || !p.getWorld().getRegistryKey().getValue().equals(flight.dimension())) return Optional.empty();
+            boolean allowed=switch(e.action){
+                case MINE -> flightMiningTool(held);
+                case PLACE -> !held.isEmpty() && held.getItem() instanceof BlockItem;
+                case USE -> held.isEmpty() || held.isOf(ModWorldBlocks.MECHANISM_WRENCH);
+                default -> false;
+            };
+            if(!allowed)return Optional.empty();
+        }
         var target=target(p,p.getEyePos(),viewDirection(p),Math.min(16,p.getBlockInteractionRange()));
         if(target.isEmpty())return Optional.empty();var t=target.get();
-        if(flightUse && !flightControl(t.body().getLocalBlock(t.hit().localBlock()))) return Optional.empty();
+        if(flight!=null && e.action==USE && !t.body().canUseLocalBlock(t.hit().localBlock(),held))return Optional.empty();
         if(!t.body().getUuid().equals(e.body)||t.hit().revision()!=e.revision||!t.hit().localBlock().equals(e.local)
             ||!p.getServerWorld().canPlayerModifyAt(p,BlockPos.ofFloored(t.hit().worldPoint().x(),t.hit().worldPoint().y(),t.hit().worldPoint().z())))return Optional.empty();
         return target;
@@ -252,6 +275,14 @@ public final class BodyBlockInteraction {
     }
 
     public static boolean receive(ServerPlayerEntity p,Edit e) {
+        return receive(p,e,null);
+    }
+    public static boolean receiveFlight(ServerPlayerEntity p,FlightEdit flight) {
+        var e=flight.edit();
+        if(e.action!=MINE && e.action!=PLACE && e.action!=USE)return false;
+        return receive(p,e,flight);
+    }
+    private static boolean receive(ServerPlayerEntity p,Edit e,FlightEdit flight) {
         if(!p.getServer().isOnThread()||e.action<0||e.action>CUT)return false;
         if(e.action==RELEASE)return FragmentCarry.release(p.getUuid(),e.body);
         if(e.action==STOP){MINING.remove(p.getUuid());return true;}
@@ -259,12 +290,11 @@ public final class BodyBlockInteraction {
                 false,DescentPlayerData.get(p).portalEpoch(),e.body,e.local,e.revision));
         long now=p.getServer().getTicks();
         if(!admit(p,now))return false;
-        if(e.action==MINE && DescentPlayerData.get(p).isEnabled()){MINING.remove(p.getUuid());return false;}
         if(e.action==SET_DOWN)return FragmentCarry.setDown(p,e);
         // A rotation can only address an existing grip. Never treat a rejected turn as a block edit.
         if(e.action>=PITCH_UP&&e.action<=ROLL_RIGHT)return FragmentCarry.turn(p,e);
         if(e.action==CARRY && FragmentCarry.pulse(p,e))return true;
-        var target=validated(p,e);if(target.isEmpty())return false;
+        var target=validated(p,e,flight);if(target.isEmpty())return false;
         if(e.action==CARRY) {
             if(!FragmentCarry.begin(p,target.get(),e))return false;
             MINING.remove(p.getUuid());
@@ -272,13 +302,13 @@ public final class BodyBlockInteraction {
         }
         FragmentCarry.release(p.getUuid(),null);
         if(e.action==USE){if(now-LAST_ACTION.getOrDefault(p.getUuid(),Long.MIN_VALUE/2)<4)return false;var t=target.get();boolean used=t.body().useLocalBlock(p,t.hit().localBlock());if(used){LAST_ACTION.put(p.getUuid(),now);MINING.remove(p.getUuid());}return used;}
-        if(e.action==MINE && precisionMode(p,target.get())) {
+        if(e.action==MINE && flight==null && precisionMode(p,target.get())) {
             MINING.remove(p.getUuid());
             return false;
         }
         if(e.action==MINE&&!creative(p)) {
             var old=MINING.get(p.getUuid());
-            if(old==null||!old.edit.equals(e)||!ItemStack.areItemsAndComponentsEqual(old.tool,p.getMainHandStack()))MINING.put(p.getUuid(),new Mining(p,e,now));
+            if(old==null||!old.edit.equals(e)||!Objects.equals(old.flight,flight)||!ItemStack.areItemsAndComponentsEqual(old.tool,p.getMainHandStack()))MINING.put(p.getUuid(),new Mining(p,e,flight,now));
             else old.lastPulse=now;return true;
         }
         if(now-LAST_ACTION.getOrDefault(p.getUuid(),Long.MIN_VALUE/2)<4)return false;
@@ -306,9 +336,9 @@ public final class BodyBlockInteraction {
         PartGrip.tick(p);
         var mine=MINING.get(p.getUuid());if(mine==null)return;
         long now=p.getServer().getTicks();if(mine.lastAdvanced==now)return;mine.lastAdvanced=now;
-        if(DescentPlayerData.get(p).isEnabled()||p.getServer().getTicks()-mine.lastPulse>4||p.getWorld().getRegistryKey()!=mine.dimension
+        if(p.getServer().getTicks()-mine.lastPulse>4||p.getWorld().getRegistryKey()!=mine.dimension
             ||!ItemStack.areItemsAndComponentsEqual(mine.tool,p.getMainHandStack())){MINING.remove(p.getUuid());return;}
-        var target=validated(p,mine.edit);if(target.isEmpty() || precisionMode(p,target.get())){MINING.remove(p.getUuid());return;}
+        var target=validated(p,mine.edit,mine.flight);if(target.isEmpty() || mine.flight==null && precisionMode(p,target.get())){MINING.remove(p.getUuid());return;}
         var state=OrganicMaterials.materialSource(target.get().body().getLocalBlock(mine.edit.local));
         float hardness=state.getHardness(p.getWorld(),BlockPos.ofFloored(p.getPos()));
         if(hardness<0){MINING.remove(p.getUuid());return;}
@@ -392,6 +422,7 @@ public final class BodyBlockInteraction {
             }
         }
         var position=t.hit().localBlock().offset(t.hit().localFace());
+        if(!BodyLocalDoors.canModify(p,t.body(),List.of(position)))return false;
         if(BodyLocalDoors.supports(state)){
             if(!BodyLocalDoors.canModify(p,t.body(),List.of(position,position.up())))return false;
             state=BodyLocalDoors.placementState(state,t.body(),viewDirection(p));

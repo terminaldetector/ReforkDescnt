@@ -39,6 +39,7 @@ public final class ModEntityRenderers {
 		EntityRendererRegistry.register(ModEntities.REACTOR_DISPLAY, ReactorDisplayRenderer::new);
 		EntityRendererRegistry.register(ModEntities.DRONE_SWARM, DroneSwarmRenderer::new);
 		EntityRendererRegistry.register(ModEntities.REACTOR_KEEPER, ReactorKeeperRenderer::new);
+		EntityRendererRegistry.register(ModEntities.CUBE_GUARD, CubeGuardRenderer::new);
 		EntityRendererRegistry.register(ModEntities.AERIAL_BOMB, AerialBombRenderer::new);
 		EntityRendererRegistry.register(ModEntities.END_REACTOR_BOSS, EndReactorBossRenderer::new);
 		EntityRendererRegistry.register(ModEntities.SKY_UFO, SkyUfoRenderer::new);

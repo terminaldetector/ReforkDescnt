@@ -97,6 +97,8 @@ public final class SupportLossGameTests {
                 world.setBlockState(rebuilt,Blocks.GLASS.getDefaultState(),2);
                 world.setBlockState(protectedCell,Blocks.BRICKS.getDefaultState(),2);
                 world.setBlockState(protectedCell.up(),Blocks.CHEST.getDefaultState(),2);
+                // The remaining anchor is reached through the storage block.
+                world.setBlockState(protectedCell.up().north(),Blocks.BEDROCK.getDefaultState(),2);
                 for(int y=0;y<4;y++)world.setBlockState(tree.up(y),Blocks.OAK_LOG.getDefaultState(),2);
                 world.setBlockState(tree.up(4),Blocks.OAK_LEAVES.getDefaultState(),2);
                 world.breakBlock(pillar,false);
@@ -393,6 +395,51 @@ public final class SupportLossGameTests {
                 chunks.close();
                 throw failure;
             }
+        });
+    }
+
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="support-wet-free",tickLimit=240)
+    public void removingTheLastSideBraceReleasesBothWetOwnersButLeavesTheirWater(TestContext c) {
+        var world=c.getWorld();
+        var slab=c.getAbsolutePos(new BlockPos(608352,141,65000));
+        var carved=slab.east(6);
+        var area=new Box(slab).union(new Box(carved)).expand(5);
+        var chunks=new AiFixtureChunks(world,slab,1);
+        var brick=Blocks.BRICKS.getDefaultState();
+        long[] start={-1};
+        c.runAtEveryTick(()->{
+            world.resetIdleTimeout();
+            if(start[0]<0) {
+                if (!chunks.entityTicking(slab,carved)) return;
+                for (var at:java.util.List.of(slab,carved)) {
+                    world.setBlockState(at.north(),Blocks.BEDROCK.getDefaultState(),2);
+                    world.setBlockState(at.up(),brick,2);
+                }
+                world.setBlockState(slab,Blocks.STONE_SLAB.getDefaultState().with(Properties.SLAB_TYPE,SlabType.TOP)
+                        .with(Properties.WATERLOGGED,true),2);
+                c.assertTrue(CarvedBlock.restoreRigid(world,carved,brick,new CellSnapshot(~1L,9,90)),"wet masonry");
+                world.setBlockState(carved,CarvedBlock.withFluid(world.getBlockState(carved),
+                        Blocks.WATER.getDefaultState().getFluidState()),2);
+                start[0]=world.getTime();
+                return;
+            }
+            long elapsed=world.getTime()-start[0];
+            if(elapsed==4) for(var at:java.util.List.of(slab,carved)) {
+                c.assertTrue(world.getBlockState(at.up())==brick && world.getFluidState(at).isStill(),"anchored wet load");
+                world.breakBlock(at.north(),false);
+            }
+            if(elapsed<16)return;
+            var bodies=BodySpatialIndex.query(world,area);
+            c.assertTrue(bodies.stream().flatMap(body->body.cells().stream())
+                    .filter(cell->cell.state()==brick&&cell.cut()==null).count()==2,"two complete loads detach");
+            for(var at:java.util.List.of(slab,carved)) {
+                c.assertTrue(world.getBlockState(at).isOf(Blocks.WATER) && world.getFluidState(at).isStill()
+                        && world.getBlockState(at.up()).isAir(),"retained native fluid and detached load at "+at);
+                world.setBlockState(at,Blocks.AIR.getDefaultState(),2);
+            }
+            bodies.forEach(BlockBodyEntity::discard);
+            chunks.close();
+            c.complete();
         });
     }
 

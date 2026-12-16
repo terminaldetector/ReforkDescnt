@@ -44,7 +44,11 @@ public final class BodyMotion {
     }
     public java.util.Optional<Vec3> gravity(Vec3 point,double t) {return gravity.at(point,position(t),localCom,rotation(t));}
     public boolean hasGravity(){return gravity.enabled();}
-    public Vec3 gravityUp(double t){return rotation(t).rotate(gravity.localAcceleration()).scaled(-1).normalized();}
+    public boolean weightless(){return gravity.weightless();}
+    public Vec3 gravityUp(double t){
+        return !hasGravity()||weightless() ? PassengerFrame.WORLD_UP
+                : acceleration(t).scaled(-1/gravity.localAcceleration().length());
+    }
     public Vec3 acceleration(double t){return rotation(t).rotate(gravity.localAcceleration());}
     public Vec3 point(Vec3 localOffset,double t){return position(t).plus(rotation(t).rotate(localOffset));}
     public Vec3 localOffset(Vec3 point,double t){return rotation(t).inverse().rotate(point.minus(position(t)));}

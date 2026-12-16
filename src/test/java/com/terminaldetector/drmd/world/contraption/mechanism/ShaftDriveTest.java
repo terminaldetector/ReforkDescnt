@@ -13,6 +13,21 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ShaftDriveTest {
+    @Test void wrenchConnectsPassiveAndPoweredPairsAndKeepsLinearRail() {
+        assertEquals(BodyJointConstraint.Kind.HINGE, MechanicalBearingSystem.jointKind(false,true,false));
+        assertEquals(BodyJointConstraint.Kind.FIXED, MechanicalBearingSystem.jointKind(false,false,true));
+        assertEquals(BodyJointConstraint.Kind.MOTOR, MechanicalBearingSystem.jointKind(false,false,false));
+        assertEquals(BodyJointConstraint.Kind.SLIDER, MechanicalBearingSystem.jointKind(true,true,false));
+    }
+
+    @Test void localShaftChainCannotMultiplyThePoweredSpeed() {
+        for (int p = 0; p <= 15; p++) {
+            double rpm = ShaftDrive.localRpm(p, false);
+            assertEquals(MechanicalBearingSystem.MAX_SPEED * p/15, ShaftDrive.targetSpeed(rpm,false,false),1e-9);
+            assertEquals(-rpm, ShaftDrive.localRpm(p,true),1e-9);
+        }
+    }
+
     @Test void rearSocketFindsTheCorrectShaftOnAllSixFacesAtCubicAltitudes() {
         var shaft = new BlockPos(-123, 100_874, -1);
         for (var direction : Direction.values()) {

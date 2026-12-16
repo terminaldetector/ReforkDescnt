@@ -41,4 +41,19 @@ class DropContactTest {
         assertEquals(3,result.gravityOwner());
         assertEquals(2.94,result.velocity().z(),1e-9);
     }
+
+    @Test void aFloatingDropAndNativeMobKeepTheirVelocityInAnUnpoweredCabin() {
+        var shape=new CompoundCollider(List.of(new BodyBounds(new Vec3(-2,-1,-2),new Vec3(2,0,2))));
+        var field=new BodyGravityField(ZERO,new BodyBounds(new Vec3(-3,-2,-3),new Vec3(3,4,3)));
+        var room=new BodyMotion(4,shape,ZERO,ZERO,Quat.IDENTITY,ZERO,Quat.IDENTITY,new D6PhysicsBody().withMass(0),field);
+        var initial=new DynamicBodyAttachment.State(new Vec3(0,1,0),new Vec3(2,.3,1),false,-1);
+        var drop=DynamicBodyAttachment.dropContact(initial,List.of(room),.25,.25,FREE,DRAG);
+        var mob=DynamicBodyAttachment.nativeContact(initial,List.of(room),.6,1.8,FREE,1,new Vec3(.91,.98,.91),ZERO);
+        assertTrue(mob.field().weightless());
+        for(var result:List.of(drop,mob.state())) {
+            assertEquals(4,result.gravityOwner());
+            assertFalse(result.grounded());
+            assertEquals(initial.velocity(),result.velocity());
+        }
+    }
 }

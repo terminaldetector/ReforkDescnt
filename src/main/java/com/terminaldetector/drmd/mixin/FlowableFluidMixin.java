@@ -60,7 +60,7 @@ public abstract class FlowableFluidMixin {
 	private void drmd$weightlessVelocity(BlockView world, BlockPos pos, FluidState state,
 										 CallbackInfoReturnable<Vec3d> cir) {
 		World w = world instanceof World ww ? ww : null;
-		if (AtmosphereRules.isWeightlessFluid(w, pos.getY())) {
+		if (AtmosphereRules.isWeightlessFluid(w, pos.getX(), pos.getY(), pos.getZ())) {
 			cir.setReturnValue(Vec3d.ZERO);
 		}
 	}

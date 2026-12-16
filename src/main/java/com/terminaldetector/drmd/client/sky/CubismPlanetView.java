@@ -168,9 +168,10 @@ final class CubismPlanetView {
             double angle = world.getSkyAngle(delta) * 2 * Math.PI;
             program.getUniform("EarthSun").set((float)-Math.sin(angle), (float)Math.cos(angle), 0f);
             program.getUniform("EarthEye").set((float)eye.x, (float)(eye.y - scale.earthCenterY()), (float)eye.z);
+            program.getUniform("EarthChart").set((float)scale.earthRadius(), (float)(1 + 6*scale.ordinal()));
             GlStateManager._activeTexture(GL13.GL_TEXTURE0);
             state.plainSampler(0);
-            program.addSampler("EarthSurvey", SURVEY.update(PlanetClientState.INSTANCE.survey()));
+            program.addSampler("EarthSurvey", SURVEY.update(PlanetClientState.INSTANCE.surveyAt(scale,eye.x,eye.y,eye.z)));
             program.initializeUniforms(detailed ? VertexFormat.DrawMode.TRIANGLES : VertexFormat.DrawMode.QUADS,
                     view, projection,
                     net.minecraft.client.MinecraftClient.getInstance().getWindow());

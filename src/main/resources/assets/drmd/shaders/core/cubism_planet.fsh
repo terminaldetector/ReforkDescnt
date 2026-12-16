@@ -1,6 +1,7 @@
 #version 150
 
-in vec2 surfaceXZ;
+in vec3 surfacePoint;
+uniform vec2 EarthChart;
 in vec3 radial;
 uniform sampler2D EarthSurvey;
 in vec3 toEye;
@@ -17,21 +18,30 @@ vec3 observation(ivec2 address) {
 
 // Integer coordinates remain anchored to the source world during roll and translation.
 vec3 measuredSurface(vec3 normal) {
+    vec3 d=abs(normal);
+    int axis = d.x >= d.y && d.x >= d.z ? 0 : (d.y >= d.z ? 1 : 2);
+    int tag = int(EarthChart.y) + 2*axis + (normal[axis] < 0.0 ? 1 : 0);
+    vec2 uv = axis == 0 ? surfacePoint.yz : (axis == 1 ? surfacePoint.xz : surfacePoint.xy);
     // Major axis of the world-space pixel footprint. Unlike fwidth's sum of
     // absolute derivatives, this length does not change just because we roll.
-    vec2 dx = dFdx(surfaceXZ), dy = dFdy(surfaceXZ);
+    vec3 dx = dFdx(surfacePoint), dy = dFdy(surfacePoint);
     float a = dot(dx,dx), b = dot(dx,dy), c = dot(dy,dy);
     float footprint = sqrt(0.5 * (a+c + length(vec2(a-c, 2.0*b))));
-    // The heightfield describes the top hemisphere only. A column must never
-    // appear on the far side of the planet at the same XZ coordinates.
-    if (normal.y <= 0.0 || footprint > 320.0) return albedo;
-    ivec2 key = ivec2(floor(surfaceXZ / 512.0));
-    ivec2 slot = (key & ivec2(15)) * ivec2(32, 43);
+    if (footprint > 320.0) return albedo;
+    ivec2 tile = ivec2(floor(uv / 512.0));
+    ivec2 key = tile + ivec2(1027 * tag,0);
+    ivec2 slot = (key & ivec2(15)) * ivec2(32, 75);
     ivec4 bytes = ivec4(texelFetch(EarthSurvey, slot + ivec2(0,42), 0) * 255.0 + 0.5);
     ivec2 stored = bytes.xz + bytes.yw * 256 - ivec2(32768);
-    if (any(notEqual(key, stored))) return albedo;
+    if (any(notEqual(key, stored))) {
+        // Older saves still have absolute XZ samples around the north pole.
+        if (axis != 1 || normal.y < 0.0) return albedo;
+        slot = (tile & ivec2(15)) * ivec2(32,75);
+        bytes = ivec4(texelFetch(EarthSurvey,slot + ivec2(0,42),0) * 255.0 + 0.5);
+        if (any(notEqual(tile, bytes.xz + bytes.yw*256 - ivec2(32768)))) return albedo;
+    }
 
-    ivec2 cell = ivec2(floor(surfaceXZ / 16.0)) - key * 32;
+    ivec2 cell = ivec2(floor(uv / 16.0)) - tile * 32;
     if (footprint <= 16.0) return observation(slot + cell);
     int mid = (cell.y / 2) * 16 + cell.x / 2;
     ivec2 middle = slot + ivec2(mid % 32, 34 + mid / 32);

@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import sys
-from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED, ZIP_STORED
 
 from package_flight import UPSTREAM, sums
 
@@ -47,16 +47,51 @@ def check_continuum(mod):
             raise ValueError("Wrong planetary scale in " + profile)
 
 
+def fresh_profile(base):
+    """Take only pinned dependencies from a local distribution. No inherited player config."""
+    from package_flight import CONFIG, HERE
+    from sol_resources import packs
+    upstream = [*UPSTREAM, "LICENSE_bettercubicchunks.txt"]
+    if base.is_dir():
+        files = {name: (base / name).read_bytes() for name in upstream}
+    else:
+        with ZipFile(base) as archive:
+            files = {name: archive.read(name) for name in upstream}
+    profile = HERE / "flight"
+    files["config/bettercubicchunks.json"] = (json.dumps(CONFIG, indent=2) + "\n").encode()
+    files["config/drmd.properties"] = (profile / "drmd.properties").read_bytes()
+    dh = (profile / "DistantHorizons.toml").read_bytes()
+    section = b"[client.advanced.graphics.quality]"
+    if dh.count(section) != 1 or b"vanillaFadeMode" in dh:
+        raise ValueError("Unexpected DH profile")
+    files["config/DistantHorizons.toml"] = dh.replace(section, section + b'\n    vanillaFadeMode = "NONE"')
+    files["Stream.cmd"] = (profile / "Stream.cmd").read_text().replace("\n", "\r\n").encode("ascii")
+    source = profile / "FlightProfile.java"
+    files["flight/" + source.name] = source.read_bytes()
+    with TemporaryDirectory() as tmp:
+        subprocess.run(["javac", "-proc:none", "--release", "21", "-encoding", "UTF-8", "-d", tmp, source], check=True)
+        for compiled in Path(tmp).glob("FlightProfile*.class"):
+            files["flight/" + compiled.name] = compiled.read_bytes()
+    files["SOL81_SURFACE_CHARTS.md"] = Path("SOL81_SURFACE_CHARTS.md").read_bytes()
+    files.update(packs())
+    return files
+
+
 def package(previous, jar, output):
-    continuum = jar.name.endswith("-neoforge.80.jar")
-    source = sha256(previous.read_bytes()).hexdigest()
-    if source != "2176b8957796580607d720a95c3432d51ceff819b8fcc39deeb0b3751d197f84" and not (
-            continuum and source == "40baf2a222e63f0f3f2953503b9baa2307114f4b7bd19adfa34d7e0e16284224"):
-        raise ValueError("Expected the verified offline Sol profile")
-    version = "80" if continuum else "79"
-    with ZipFile(previous) as archive:
-        files = {n: archive.read(n) for n in archive.namelist()
-                 if n in UPSTREAM or n.startswith(("config/", "LICENSE", "NOTICE", "Stream.cmd", "flight/"))}
+    release = jar.name.endswith("-neoforge.81.jar")
+    continuum = release or jar.name.endswith("-neoforge.80.jar")
+    if release:
+        version = "81"
+        files = fresh_profile(previous)
+    else:
+        source = sha256(previous.read_bytes()).hexdigest()
+        if source != "2176b8957796580607d720a95c3432d51ceff819b8fcc39deeb0b3751d197f84" and not (
+                continuum and source == "40baf2a222e63f0f3f2953503b9baa2307114f4b7bd19adfa34d7e0e16284224"):
+            raise ValueError("Expected the verified offline Sol profile")
+        version = "80" if continuum else "79"
+        with ZipFile(previous) as archive:
+            files = {n: archive.read(n) for n in archive.namelist()
+                     if n in UPSTREAM or n.startswith(("config/", "LICENSE", "NOTICE", "Stream.cmd", "flight/"))}
     for name, digest in UPSTREAM.items():
         if sha256(files[name]).hexdigest() != digest:
             raise ValueError(name)
@@ -69,6 +104,15 @@ def package(previous, jar, output):
         for name in ("forge/networking/v1/FlightProtocol", "flight/GliderFrames", "network/PlayerStateSync",
                      "network/DroneLoadoutSync", "inventory/FlightRack", "client/render/SolRailField"):
             mod.getinfo("com/terminaldetector/drmd/" + name + ".class")
+        if release:
+            for feature in ("world/orbit/HaloFrame", "world/gravity/PlanetWalking",
+                            "world/store/PlanetSurfaceIngest", "entity/mob/CubeGuardEntity"):
+                mod.getinfo("com/terminaldetector/drmd/" + feature + ".class")
+            for egg in ("grav", "cube_guard", "air_mine", "reactor_keeper", "shapes_rocket"):
+                mod.getinfo(f"assets/drmd/models/item/spawn_egg_{egg}.json")
+            for legacy in ("ungravity_cubic_moon", "ungravity_continuum"):
+                if f"resourcepacks/{legacy}/data/minecraft/tags/worldgen/world_preset/normal.json" in mod.namelist():
+                    raise ValueError("Obsolete world preset still in creation menu")
         if continuum:
             check_continuum(mod)
             files["config/drmd.properties"] = files["config/drmd.properties"].rstrip() + b"\nmoonShape=ROUND\n"
@@ -90,18 +134,24 @@ def package(previous, jar, output):
         '@echo off\r\nsetlocal\r\ncd /d "%~dp0" || exit /b 1\r\n'
         'java -cp . CheckSolServer\r\nset "code=%errorlevel%"\r\npause\r\nexit /b %code%\r\n'
     ).encode("ascii")
-    files["README-RU.txt"] = Path("SOL80_CONTINUUM.md" if continuum else "SOL79_MULTIPLAYER.md").read_bytes()
+    files["README-RU.txt"] = Path("SOL81_CONTINUUM.md" if release else "SOL80_CONTINUUM.md" if continuum else "SOL79_MULTIPLAYER.md").read_bytes()
     guide = Path("SOL78_LOADOUT.md").read_text()
     section = guide[guide.index("## Как собрать пару"):guide.index("В галерее приведены кадры")]
     section += "\n\n" + guide[guide.index("Установите гравирельс"):guide.index("Файл `Sol78-Field.html`")]
     files["LOADOUT-RU.md"] = (section.rstrip() + "\n").encode()
     files["SHA256SUMS.txt"] = sums(files)
     output.mkdir(exist_ok=True, parents=True)
-    target = output / ("Ungravity-Sol80-NeoForge-1.21.1-Continuum.zip" if continuum else
+    target = output / (f"Ungravity-Sol{version}-NeoForge-1.21.1-Continuum.zip" if continuum else
                        "Ungravity-Sol79-Pre1-NeoForge-1.21.1-Multiplayer.zip")
+    if target.resolve() == previous.resolve():
+        raise ValueError("Refusing to overwrite the source distribution")
     with ZipFile(target, "w", compression=ZIP_DEFLATED) as archive:
-        for name, data in files.items():
-            archive.writestr(name, data, compress_type=ZIP_STORED if name.endswith(".jar") else ZIP_DEFLATED)
+        # Repacks with the same inputs must match the public checksum.
+        for name, data in sorted(files.items()):
+            entry = ZipInfo(name, (2026, 12, 16, 0, 0, 0))
+            entry.create_system = 3
+            entry.external_attr = 0o100644 << 16
+            archive.writestr(entry, data, compress_type=ZIP_STORED if name.endswith(".jar") else ZIP_DEFLATED)
     with ZipFile(target) as archive:
         if archive.testzip() or set(archive.namelist()) != set(files):
             raise ValueError("Invalid archive")

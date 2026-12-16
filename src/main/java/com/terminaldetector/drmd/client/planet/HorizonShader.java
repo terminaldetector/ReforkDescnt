@@ -51,7 +51,8 @@ public final class HorizonShader {
     }
 
     /** The limb is evaluated only on the Earth geometry, in source coordinates. */
-    public static void atmosphere(double eyeY, float skyAngle, boolean continuum) {
+    static void atmosphere(double eyeY, float skyAngle, boolean continuum,
+                           HorizonChart chart, net.minecraft.util.math.Vec3d eye) {
         if (program == null) return;
         var world = net.minecraft.client.MinecraftClient.getInstance().world;
         var air = com.terminaldetector.drmd.client.sky.RegionalCloudRenderer.ambient(world);
@@ -60,5 +61,9 @@ public final class HorizonShader {
         float strength = continuum ? HorizonExtent.airglow(eyeY) : 0f;
         double angle = skyAngle * 2 * Math.PI;
         program.getUniform("EarthLimb").set(strength, (float) -Math.sin(angle), (float) Math.cos(angle));
+        var chartEye = program.getUniform("ChartEye");
+        if (chart == null) chartEye.set(0f,0f,0f,0f);
+        else chartEye.set((float)eye.x,(float)(eye.y-chart.scale().earthCenterY()),(float)eye.z,
+                (float)(chart.face().sign()*(chart.face().axis()+1)));
     }
 }

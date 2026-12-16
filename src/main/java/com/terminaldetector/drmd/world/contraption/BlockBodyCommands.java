@@ -60,6 +60,9 @@ public final class BlockBodyCommands {
             })));
             root.then(cutCommand(true));
             root.then(cutCommand(false));
+            root.then(literal("gravity").then(argument("body", EntityArgumentType.entity())
+                    .then(literal("zero").executes(ctx -> clearGravity(ctx,true)))
+                    .then(literal("inherit").executes(ctx -> clearGravity(ctx,false)))));
             for (String action : new String[]{"impulse", "spin", "gravity"}) {
                 root.then(literal(action).then(argument("body", EntityArgumentType.entity())
                     .then(argument("x", DoubleArgumentType.doubleArg(-10000, 10000))
@@ -149,6 +152,14 @@ public final class BlockBodyCommands {
         } catch (IllegalArgumentException | IllegalStateException e) {
             return error(ctx, e);
         }
+    }
+    private static int clearGravity(CommandContext<ServerCommandSource> ctx,boolean weightless) throws CommandSyntaxException {
+        try {
+            var body=selected(ctx);
+            if (weightless) body.setPassengerRoomGravity(new Vec3(0,0,0));
+            else body.setPassengerGravity(new Vec3(0,0,0));
+            return 1;
+        } catch (IllegalArgumentException | IllegalStateException e) { return error(ctx,e); }
     }
     private static BlockBodyEntity selected(CommandContext<ServerCommandSource> ctx) throws CommandSyntaxException {
         if (EntityArgumentType.getEntity(ctx,"body") instanceof BlockBodyEntity body) return body;

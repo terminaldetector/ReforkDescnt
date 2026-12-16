@@ -224,6 +224,11 @@ public final class BlastStructuralCollapse {
             return cell != null && BlockBodyEntity.supportsCarved(cell);
         }
 
+        static boolean wetRigid(ServerWorld world, BlockPos pos) {
+            var cell = loaded(world, pos);
+            return rigidSupport(cell) && StructuralMaterials.wet(cell.getCachedState());
+        }
+
         /** Water makes a rigid cut immovable, but does not fill any bearing
          * patch. Unknown and curved carriers have no trustworthy lattice here. */
         static boolean rigidSupport(CarvedBlockEntity cell) {

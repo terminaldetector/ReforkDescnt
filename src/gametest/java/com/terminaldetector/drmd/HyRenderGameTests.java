@@ -54,6 +54,36 @@ public final class HyRenderGameTests {
 
     private static final long TUNNEL = MicroGrid.build((x,y,z) -> y >= 1 && y <= 2 && z >= 1 && z <= 2);
 
+    @GameTest(templateName=EMPTY_STRUCTURE,batchId="hyrender-large-hull")
+    public void deepBoreAcrossSectionBoundaryKeepsRemoteMeshesAndCollision(TestContext c) {
+        var cells=new java.util.ArrayList<BlockBodyEntity.Cell>();
+        var target=new BlockPos(15,0,7);
+        for(int x=0;x<=32;x++) for(int z=0;z<16;z++) {
+            var pos=new BlockPos(x,0,z);
+            var cut=!pos.equals(target)&&(x<32||z==0)?new CellSnapshot(~TUNNEL,1,1):null;
+            cells.add(new BlockBodyEntity.Cell(pos,Blocks.BRICKS.getDefaultState(),cut));
+        }
+        var hull=BlockBodyEntity.createLocal(c.getWorld(),cells,Vec3d.of(c.getAbsolutePos(new BlockPos(1,120,1))));
+        try {
+            var remote=cells.get(512);
+            var remoteMesh=hull.surface(remote);
+            var bvh=hull.colliderSection(remote.pos()).orElseThrow();
+            var across=cells.get(16*16+7);
+            var previous=hull.surface(across);
+            var start=new Vec3(-1,.5,7.5);
+            var end=new Vec3(31.99,.5,7.5);
+            c.assertTrue(hull.surface(cells.get(16*2+7))==hull.surface(cells.get(16*3+7)),
+                    "identical local cut neighbourhoods share their geometry");
+            c.assertTrue(remoteMesh!=null && previous!=null && hull.collider().raycast(start,end).isPresent(),
+                    "a final brick separates the two halves of a thirty-two block bore");
+            c.assertTrue(hull.cutLocalBlock(target,hull.shapeRevision(),TUNNEL),"cut number 513");
+            c.assertTrue(hull.surface(remote)==remoteMesh && hull.colliderSection(remote.pos()).orElseThrow()==bvh
+                    && hull.surface(across)!=previous && hull.collider().raycast(start,end).isEmpty(),
+                    "both sides of the seam update without rebaking the distant hull");
+        } finally {hull.discard();}
+        c.complete();
+    }
+
     @GameTest(templateName=EMPTY_STRUCTURE, batchId="hyrender-material", tickLimit=200)
     public void engineeredStoneRetainsItsOpeningAndRevision(TestContext c) {
         var world = c.getWorld();

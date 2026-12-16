@@ -298,7 +298,7 @@ public class PyroShipEntity extends VehicleEntity {
 	/** End dimension or near-space / end-space altitude bands. */
 	public boolean isZeroGZone() {
 		if (getWorld().getRegistryKey() == World.END) return true;
-		AtmosphereBand band = AtmosphereBand.at(getY());
+		AtmosphereBand band = AtmosphereBand.at(getWorld(), getX(), getY(), getZ());
 		if (band == AtmosphereBand.NEAR_SPACE) return true;
 		return WorldRules.practicalLayer(getY()) == WorldRules.Layer.END_SPACE;
 	}

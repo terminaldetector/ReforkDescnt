@@ -152,7 +152,7 @@ public final class FragmentCarry {
     private static boolean candidate(BlockBodyEntity body,int maxCells,double maxMass,double radiusSquared) {
         if (body.getClass()!=BlockBodyEntity.class || !body.isAlive()
                 || body.isOrbitalConstruction() || body.hasVehicle() || body.hasPassengers()
-                || body.passengerGravity().lengthSquared()>0 || body.controlCore().bound()
+                || body.hasPassengerField() || body.controlCore().bound()
                 || body.cells().isEmpty() || body.cells().size()>maxCells || !(body.physicsMass()>0 && body.physicsMass()<=maxMass+1e-6))
             return false;
         // The tracking pivot can still be at the centre of a former larger body.

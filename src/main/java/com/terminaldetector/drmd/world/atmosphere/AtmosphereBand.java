@@ -75,6 +75,20 @@ public enum AtmosphereBand {
 		return at(y);
 	}
 
+    /** Use the same signed height and optical column as the client on every face. */
+    public static AtmosphereBand at(net.minecraft.world.World world, double x, double y, double z) {
+        if (world != null && AtmosphereColumn.applies(world)) {
+            return fromColumn(AtmosphereColumn.sampleContinuum(world, x, y, z));
+        }
+        return at(world, y);
+    }
+
+    static AtmosphereBand fromColumn(AtmosphereColumn.Sample air) {
+        if (air.relativeHeight() < -83) return DEEP_PRESSURE;
+        if (air.vacuum() >= 1) return NEAR_SPACE;
+        return air.thinning() >= .5f ? THIN : CLASSIC;
+    }
+
 	/** Smoke particle lifetime multiplier. */
 	public float smokeLifeScale() {
 		return switch (this) {

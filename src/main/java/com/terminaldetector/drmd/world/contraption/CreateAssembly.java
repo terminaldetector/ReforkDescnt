@@ -18,6 +18,26 @@ import java.util.Set;
  * inventories, mounted storage, glue ownership or block entity data. */
 public final class CreateAssembly {
     private static final Identifier GLUE = Identifier.of("create", "super_glue");
+    private static final Identifier SHAFT = Identifier.of("create", "shaft");
+    private static volatile java.util.function.Predicate<net.minecraft.block.entity.BlockEntity> portable;
+
+    /** Only the loader that knows Create can admit a plain, disconnected axle. */
+    public static void installShaftAdapter(java.util.function.Predicate<net.minecraft.block.entity.BlockEntity> adapter) {
+        portable = java.util.Objects.requireNonNull(adapter);
+    }
+
+    public static boolean shaft(BlockState state) {
+        return portable != null && state.contains(net.minecraft.state.property.Properties.AXIS)
+                && state.hasBlockEntity() && state.getFluidState().isEmpty()
+                && SHAFT.equals(Registries.BLOCK.getId(state.getBlock()));
+    }
+
+    static boolean transferable(BlockState state, net.minecraft.block.entity.BlockEntity owner) {
+        if (!state.hasBlockEntity()) return owner == null;
+        return shaft(state) && owner != null && !owner.isRemoved() && owner.getCachedState() == state
+                && portable.test(owner);
+    }
+
     private static final Identifier GIRDER = Identifier.of("create", "metal_girder");
     private static final Direction[] FACES = Direction.values();
     private static final Set<String> MATERIALS = materials();

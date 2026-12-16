@@ -48,6 +48,7 @@ final class MeshSurfaceReader {
 
     private final EarthRelief relief;
     private final PlanetScale scale;
+    private final HorizonChart chart;
     private final RecentSurfaceTiles.Snapshot recent;
 
     MeshSurfaceReader(SurfaceStore source) { this(source, null); }
@@ -62,9 +63,15 @@ final class MeshSurfaceReader {
 
     MeshSurfaceReader(java.util.function.LongFunction<SurfaceSection> source, EarthRelief relief,
                       RecentSurfaceTiles.Snapshot recent, PlanetScale scale) {
+        this(source,relief,recent,scale,null);
+    }
+
+    MeshSurfaceReader(java.util.function.LongFunction<SurfaceSection> source, EarthRelief relief,
+                      RecentSurfaceTiles.Snapshot recent, PlanetScale scale, HorizonChart chart) {
         this.recent = recent;
         this.relief = relief;
         this.scale = scale;
+        this.chart = chart;
         this.source = source;
         Arrays.fill(keys, Long.MIN_VALUE);
         Arrays.fill(parentKeys, Long.MIN_VALUE);
@@ -76,6 +83,17 @@ final class MeshSurfaceReader {
     }
 
     private SurfaceSection section(int x, int z, int level) {
+        if (chart != null) {
+            // Each measured cell stores radial altitude. Never look up a polar
+            // XZ column or its MAX mips when travelling on another face.
+            int slot = ((z >> 9) & 3)*4 + ((x >> 9) & 3);
+            long key = chart.key(x,z);
+            if (keys[slot] != key) {
+                sections[slot] = read(key);
+                keys[slot] = key;
+            }
+            return sections[slot];
+        }
         int footprint = recent == null ? level : Math.max(0, level - RecentSurfaceTiles.LEVELS);
         int sx = SectionKey.sectionOf(x, footprint), sz = SectionKey.sectionOf(z, footprint);
         int slot = 16 * level + 4 * (sz & 3) + (sx & 3);
@@ -96,7 +114,7 @@ final class MeshSurfaceReader {
         return sections[slot];
     }
 
-    boolean coast() { return relief != null && relief.canRefine(); }
+    boolean coast() { return chart != null || relief != null && relief.canRefine(); }
 
     // The row walk visits each corner from four tiles. Share noise and projection
     // between these visits, not measurements, which always win on the next build.
@@ -117,15 +135,18 @@ final class MeshSurfaceReader {
         if (pairs[slot]!=key || Float.isNaN(elevations[slot])) {
             pairs[slot]=key;
             albedo[slot]=-1;
-            elevations[slot]=relief.coastElevation(x,z);
-            projected[slot]=relief.surfaceY(x,z,elevations[slot]);
+            elevations[slot]=chart == null ? relief.coastElevation(x,z)
+                    : (float)chart.face().elevation(scale,chart.salt(),x,z);
+            projected[slot]=chart == null ? relief.surfaceY(x,z,elevations[slot])
+                    : chart.estimate(x,z,elevations[slot]);
         }
         return slot;
     }
 
     int coastColour(int x, int z) {
         int slot = sample(x,z);
-        if (albedo[slot] < 0) albedo[slot] = relief.coastColour(x,z,elevations[slot]);
+        if (albedo[slot] < 0) albedo[slot] = chart == null ? relief.coastColour(x,z,elevations[slot])
+                : chart.face().colour(scale,chart.salt(),x,z,elevations[slot]);
         return albedo[slot];
     }
 
@@ -134,8 +155,8 @@ final class MeshSurfaceReader {
         if (s==null) return terrain(x,z);
         int a=SectionKey.cellInSection(x,0), b=SectionKey.cellInSection(z,0);
         int quadrant=((x&8)>>3) | ((z&8)>>2);
-        return s.surfaceY(a,b) - com.terminaldetector.drmd.world.store.SurfaceRelief.units(
-                s.relief(a,b),quadrant)/256f;
+        float elevation = s.surfaceY(a,b) - SurfaceRelief.units(s.relief(a,b),quadrant)/256f;
+        return chart == null ? elevation : chart.project(x,z,elevation);
     }
 
     private float terrain(int x,int z) {
@@ -146,6 +167,11 @@ final class MeshSurfaceReader {
     float height(double worldX, double worldZ, int level) {
         int x = (int) Math.floor(worldX), z = (int) Math.floor(worldZ);
         SurfaceSection section = section(x, z, level);
+        if (chart != null) {
+            int i=SectionKey.cellInSection(x,0), j=SectionKey.cellInSection(z,0);
+            return section != null && section.known(i,j)
+                    ? chart.project(x,z,section.reliefY(i,j)) : terrain(x,z);
+        }
         float h = section == null ? SurfaceSection.NO_HEIGHT
                 : section.reliefY(SectionKey.cellInSection(x, level), SectionKey.cellInSection(z, level));
         if (h != SurfaceSection.NO_HEIGHT || relief == null) return h;
@@ -155,13 +181,21 @@ final class MeshSurfaceReader {
     }
 
     /** No generated fallback. A finer reconstruction needs independent measurements. */
+    boolean measured(int x,int z,int level) {
+        return surveyed(x,z,chart == null ? level : 0) != null;
+    }
+
     SurfaceSection surveyed(int x, int z, int level) {
+        // Chart L0 is a real observation. Never claim a complete quartet of
+        // measurements for a coarser ring by reusing a single cell.
+        if (chart != null && level > 0) return null;
         var tile = section(x,z,level);
         return tile != null && tile.known(SectionKey.cellInSection(x,level),SectionKey.cellInSection(z,level))
                 ? tile : null;
     }
 
     long relief(int x, int z, int level) {
+        if (chart != null && level > 0) return 0;
         var section = section(x, z, level);
         return section == null ? 0L : section.relief(SectionKey.cellInSection(x, level), SectionKey.cellInSection(z, level));
     }
@@ -270,6 +304,7 @@ final class MeshSurfaceReader {
     }
 
     int colour(double worldX, double worldZ, int level) {
+        if (chart != null) level = 0;
         int x = (int) Math.floor(worldX), z = (int) Math.floor(worldZ);
         SurfaceSection section = section(x, z, level);
         int col = SectionKey.cellInSection(x, level), row = SectionKey.cellInSection(z, level);

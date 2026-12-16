@@ -92,7 +92,8 @@ public final class BoardingRestore {
         var supportMotion=support.boardingMotion();
         var fieldMotion=field==null?null:field==support?supportMotion:field.boardingMotion();
         var centre=feet.plus(up.scaled(p.getHeight()/2));
-        if(fieldMotion==null?up.y()<=.6:fieldMotion.gravity(centre,1).isEmpty()||fieldMotion.gravityUp(1).dot(up)<=.6)
+        if(fieldMotion==null?up.y()<=.6:fieldMotion.gravity(centre,1).isEmpty()
+                ||!fieldMotion.weightless()&&fieldMotion.gravityUp(1).dot(up)<=.6)
             return reject(p);
         var relativeVelocity=support.rotation().rotate(anchor.velocity());
         var contact=supportMotion.query(1).contacts(box,.01).stream()

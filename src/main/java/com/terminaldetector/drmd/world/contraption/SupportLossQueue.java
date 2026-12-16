@@ -20,7 +20,7 @@ import static com.terminaldetector.drmd.world.contraption.BlastStructuralCollaps
 
 /** Server-thread support graph for committed edits. A pending frontier never holds a world or chunk ticket. */
 public final class SupportLossQueue extends PersistentState {
-    private static final int MAX_SEEDS = 16384, MAX_GEOLOGY = 2 * BlockBodyEntity.MAX_BLOCKS, VISITS = 384, TRANSFERS = 2;
+    private static final int MAX_SEEDS = 16384, VISITS = 384, TRANSFERS = 2;
     // Soft limit for graph traversal only. Never interrupt an atomic transfer.
     private static final long SLICE_NS = 2_000_000L;
     // Keep medium buildings coherent. Split larger free components into
@@ -167,7 +167,7 @@ public final class SupportLossQueue extends PersistentState {
         if (!PhysicsProfileState.expanded(world)) return;
         var queue = get(world);
         if (queue.transferring.contains(pos)) return;
-        if (inert(after)) queue.fresh(pos.toImmutable());
+        if (inert(after) || StructuralMaterials.nativeRelease(after)) queue.fresh(pos.toImmutable());
         for (var face : FACES) queue.fresh(pos.offset(face));
     }
 
@@ -213,8 +213,8 @@ public final class SupportLossQueue extends PersistentState {
         if (!world.getServer().isOnThread() || !PhysicsProfileState.expanded(world)
                 || !WorldEditSafety.permitsNaturalDebris(world,at)) return false;
         var state = WorldAccess.of(world).readIfLoaded(at).orElse(null);
-        if (state == null || !(inert(state) || placedLeaves(state) || state.getBlock() instanceof com.terminaldetector.drmd.world.micro.CarvedBlock
-                && Contacts.transferable(world,at))) return false;
+        if (state == null || !(inert(state) || StructuralMaterials.nativeRelease(state) || placedLeaves(state) || state.getBlock() instanceof com.terminaldetector.drmd.world.micro.CarvedBlock
+                && (Contacts.transferable(world,at) || Contacts.wetRigid(world,at)))) return false;
         get(world).fresh(at.toImmutable());
         return true;
     }
@@ -282,7 +282,7 @@ public final class SupportLossQueue extends PersistentState {
         queue.drain(world);
     }
 
-    private enum Result { PENDING, ATTACHED, UNKNOWN, LIMIT, FREE }
+    private enum Result { PENDING, ATTACHED, UNKNOWN, FREE }
 
     private static final class Search {
         final BlockPos seed;
@@ -317,7 +317,12 @@ public final class SupportLossQueue extends PersistentState {
         // Masks for individual cut islands still live in selected.
         final SupportOverflow watched = new SupportOverflow();
         final SupportOverflow suffix = new SupportOverflow();
-        int geologicalCells;
+        // Do not discard an unresolved proof at a fixed volume of buried
+        // rock. Spill whole-cell work into section bitsets. Cut islands need
+        // their individual masks and stay in the ordinary frontier.
+        final SupportOverflow spill = new SupportOverflow();
+        BlockPos release;
+        BlockState releaseState;
         // Only oversize searches need a frozen selection. A different island at
         // the same position can still join the suffix through a distant bridge.
         Map<BlockPos,Long> prefixCuts;
@@ -331,10 +336,16 @@ public final class SupportLossQueue extends PersistentState {
         // memoize live cut geometry, permissions or chunk availability.
         final Map<BlockState,Boolean> passable = new IdentityHashMap<>();
         final Map<BlockState,Boolean> movable = new IdentityHashMap<>();
-        boolean movable(BlockPos at, BlockState state) {
-            if (state.getBlock() instanceof com.terminaldetector.drmd.world.micro.CarvedBlock)
-                return contacts.movable(at,state);
-            return movable.computeIfAbsent(state,BlastStructuralCollapse::inert);
+        boolean traversable(ServerWorld world, BlockPos at, BlockState state) {
+            if (state.getBlock() instanceof com.terminaldetector.drmd.world.micro.CarvedBlock) {
+                if (contacts.movable(at,state)) return true;
+                if (!StructuralMaterials.wet(state) || !Contacts.wetRigid(world,at)) return false;
+            } else {
+                if (movable.computeIfAbsent(state,BlastStructuralCollapse::inert)) return true;
+                if (!StructuralMaterials.nativeRelease(state)) return false;
+            }
+            if (release == null) { release = at; releaseState = state; }
+            return true;
         }
 
         Search(BlockPos seed, long skipSeed) { this(seed,skipSeed,null); }
@@ -422,7 +433,7 @@ public final class SupportLossQueue extends PersistentState {
             var part = node.part;
             if (material.isEmpty()) {
                 foliage = placedLeaves(state);
-                if (!foliage && !movable(from, state)) return Result.ATTACHED;
+                if (!foliage && !traversable(world, from, state)) return Result.ATTACHED;
                 for (var first : contacts.parts(from)) {
                     if (first == null || (first.mask() & skipSeed) == 0) {
                         part = first;
@@ -433,16 +444,6 @@ public final class SupportLossQueue extends PersistentState {
                 add(from, state, part);
             }
             var source = contacts.material(from, state);
-            // A vast stone roof or a two-layer ledge is not a geological
-            // volume. Only charge the exploration cap for buried rock.
-            if (parent == null && part == null && naturalFoundation(state)) {
-                var below = sample(world,slice,from.down());
-                if (below != null && naturalFoundation(below)) {
-                    var above = sample(world,slice,from.up());
-                    if (above != null && naturalFoundation(above) && ++geologicalCells > MAX_GEOLOGY)
-                        return Result.LIMIT;
-                }
-            }
             for (var dir : FACES) {
                 var to = from.offset(dir);
                 if (reached(to) && !selected.containsKey(to)) continue;
@@ -470,7 +471,7 @@ public final class SupportLossQueue extends PersistentState {
                     if (island != null && (selected.getOrDefault(to, 0L) & island.mask()) != 0) continue;
                     if (!contacts.touching(source, part, neighbour, island,
                             dir.getOffsetX(), dir.getOffsetY(), dir.getOffsetZ())) continue;
-                    if (supported.contains(to) || !(foliage ? placedLeaves(other) : movable(to, other))
+                    if (supported.contains(to) || !(foliage ? placedLeaves(other) : traversable(world, to, other))
                             || !WorldEditSafety.permitsNaturalDebris(world, to)) return Result.ATTACHED;
                     if (parent != null && (!parent.remaining.contains(to) || island != null))
                         return Result.UNKNOWN;
@@ -479,12 +480,13 @@ public final class SupportLossQueue extends PersistentState {
                     // this section. Do not expand those same branches again.
                     if (parent != null && !inPrefix(to, island)) continue;
                     if (prefixCuts != null && inPrefix(from, part) && !inPrefix(to, island)) seam.add(to);
-                    var next = new Node(to, island);
                     if (dir == Direction.DOWN && naturalFoundation(other))
-                        frontier.addFirst(next);
-                    else frontier.addLast(next);
+                        frontier.addFirst(new Node(to, island));
+                    else if (island == null && frontier.size() >= 4 * VISITS) spill.add(to);
+                    else frontier.addLast(new Node(to, island));
                 }
             }
+            if (frontier.isEmpty() && !spill.isEmpty()) frontier.addLast(new Node(spill.removeFirst(), null));
             if (!frontier.isEmpty()) return Result.PENDING;
             return unknownBudget < 0 ? Result.FREE : Result.UNKNOWN;
         }
@@ -605,8 +607,6 @@ public final class SupportLossQueue extends PersistentState {
                 defer(job.seed, now);
                 continue;
             }
-            // A memory limit is not evidence of a support. Never memoize it as an anchor.
-            if (result == Result.LIMIT) continue;
             if (result == Result.ATTACHED) {
                 for (var p : job.material.keySet())
                     if (job.contacts.parts(p).length == 1) supported.add(p);
@@ -614,6 +614,16 @@ public final class SupportLossQueue extends PersistentState {
                 if (job.material.containsKey(job.seed) && checked != 0
                         && (job.contacts.occupied(job.seed) & ~checked) != 0)
                     active = new Search(job.seed, checked);
+                continue;
+            }
+            if (job.release != null) {
+                // Releasing one native owner may change the next one (double
+                // chest, fluid update, redstone). Never replay cached inventory
+                // or reuse the old proof for a second mutation.
+                if (job.parent != null) { invalidateDetached(); break; }
+                if (releaseNative(world, slice, job, now)) bodies++;
+                slice.reset();
+                supported.clear();
                 continue;
             }
             var owner = job.parent;
@@ -701,5 +711,36 @@ public final class SupportLossQueue extends PersistentState {
                 supported.clear();
             }
         }
+    }
+
+    private boolean releaseNative(ServerWorld world, SupportCubes.Slice slice, Search job, long now) {
+        var pos = job.release;
+        if (world.restoringBlockSnapshots || !WorldEditSafety.permitsNaturalDebris(world, pos)
+                || !WorldEditSafety.permitsNaturalDebris(world, job.seed)) return false;
+        if (!slice.mayTransfer(world, pos) || slice.state(world,pos) != job.releaseState) {
+            defer(job.seed,now);
+            return false;
+        }
+        if (BodyJointRegistry.get(world).occupiedSocket(pos)) return false;
+        try {
+            CreateAssembly.rejectGlue(world, Set.of(pos), pos, pos);
+        } catch (CreateAssembly.GlueConflict fixed) {
+            return false;
+        }
+        var owner = job.releaseState.hasBlockEntity() ? world.getBlockEntity(pos) : null;
+        if (owner instanceof com.terminaldetector.drmd.world.micro.CarvedBlockEntity cut) {
+            if (!cut.releaseWetRubble(world)) return false;
+        } else {
+            // Native break keeps the water source, loot table and inventory scatter.
+            // Do not separately copy stacks, drop contents or add this cell to a hull.
+            if (job.releaseState.hasBlockEntity() && (!(owner instanceof net.minecraft.inventory.Inventory)
+                    || owner.isRemoved() || !owner.getType().supports(job.releaseState))) {
+                defer(job.seed,now);
+                return false;
+            }
+            if (!world.breakBlock(pos, true)) return false;
+        }
+        for (var face : FACES) fresh(pos.offset(face));
+        return true;
     }
 }

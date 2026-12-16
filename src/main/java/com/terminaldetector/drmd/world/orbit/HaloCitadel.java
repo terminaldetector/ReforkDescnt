@@ -12,25 +12,20 @@ import com.terminaldetector.drmd.world.reactor.ReactorCycle;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
-import net.minecraft.nbt.NbtCompound;
-import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.state.property.Properties;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.PersistentState;
 import net.minecraft.world.World;
 
-import java.util.UUID;
 
 /** One fixed, destructible equatorial harbour. Sampling is local, independent of cube order. */
 public final class HaloCitadel {
     private HaloCitadel() {}
     private static final int AUXILIARY_X = -12;
     private static final int CORE = CitadelOptics.AXIS, LENS = CitadelOptics.LENS;
-    private static final UUID STATION = UUID.fromString("6c26c036-e946-4da2-8710-8629f78dca11");
     private static final Vec3d WEST = new Vec3d(-1,0,0);
     private static final Block SHELL = Blocks.DEEPSLATE_TILES, FRAME = Blocks.POLISHED_ANDESITE,
             PANEL = Blocks.SMOOTH_QUARTZ, GLASS = Blocks.CYAN_STAINED_GLASS,
@@ -57,6 +52,8 @@ public final class HaloCitadel {
 
     public static BlockState sample(int x, int y, int z) {
         if (x < -176 || x > 176 || z < -176 || z > 176 || y < -76 || y > 244) return null;
+        if (x==-3 && y==-HaloFrame.KEEL && z==-3)
+            return ModWorldBlocks.MECHANICAL_BEARING.getDefaultState().with(Properties.FACING,Direction.EAST);
         if (Math.abs(x-AUXILIARY_X)<=6 && Math.abs(z)<=6 && Math.abs(y-CORE)<=6)
             return auxiliaryChamber(x-AUXILIARY_X,y-CORE,z);
         int ax = Math.abs(x), az = Math.abs(z);
@@ -106,6 +103,9 @@ public final class HaloCitadel {
         }
 
         if (y < 0) {
+            // The freight lane opens directly into the rear side of the first
+            // boardable section. Retain the surrounding keel as a docking rim.
+            if (y>=-HaloFrame.KEEL && x>=-2 && x<=2 && z>=-1 && z<=2) return Blocks.AIR;
             // Keel, engine room and four luminous cooling vanes below the deck.
             if (y >= -64 && r <= 23) return tower(y,u,v,r,23);
             if (y >= -12) return null;
@@ -125,6 +125,8 @@ public final class HaloCitadel {
                 return r == 1 ? GLASS : Blocks.AIR;
             }
         }
+        // Keep the rear access throat open through the docking floor.
+        if (y==0 && x>=-2 && x<=2 && z>=-1 && z<=2) return Blocks.AIR;
         if (y <= 192 && r <= 28) return tower(y,u,v,r,28);
 
         // Crown with a four-way observation deck and split antenna.
@@ -214,29 +216,8 @@ public final class HaloCitadel {
         return height==15 ? ModWorldBlocks.SHIP_CONTROL_CORE : height%8==0 ? LIGHT : STRIPE;
     }
 
-    private static final PersistentState.Type<Systems> SYSTEMS =
-            new PersistentState.Type<>(Systems::new, Systems::read, null);
-
-    private static final class Systems extends PersistentState {
-        final OrbitalStationLaser laser = new OrbitalStationLaser();
-        long breach = -1;
-
-        static Systems read(NbtCompound tag, RegistryWrapper.WrapperLookup lookup) {
-            var s = new Systems();
-            if (tag.contains("breach")) s.breach = tag.getLong("breach");
-            s.laser.read(tag.getCompound("laser"));
-            return s;
-        }
-
-        @Override public NbtCompound writeNbt(NbtCompound tag, RegistryWrapper.WrapperLookup lookup) {
-            tag.putLong("breach",breach);
-            tag.put("laser",laser.write());
-            return tag;
-        }
-    }
-
-    private static Systems systems(ServerWorld world) {
-        return world.getPersistentStateManager().getOrCreate(SYSTEMS, "drmd_halo_citadel");
+    static BlockPos lens(World world) {
+        return EarthHalo.worldPos(world,0,0,LENS,0);
     }
 
     public static BlockPos core(PlanetScale scale) {
@@ -253,13 +234,24 @@ public final class HaloCitadel {
 
     public static boolean onRemoved(ServerWorld world, BlockPos pos) {
         if (!isNode(world,pos)) return false;
-        var s = systems(world);
-        if (s.breach < 0) {
+        var record=AsteroidOrbitSystem.authority(world);
+        var s=record.station;
+        if (!s.reactorLost && s.breach < 0) {
             s.breach = world.getTime() + 900;
-            s.markDirty();
+            record.markDirty();
             announce(world,pos,"breach",45);
         }
         return true;
+    }
+
+    /** Record an emergency replacement even on the last tick before unloading. */
+    public static void onRestored(ServerWorld world,BlockPos pos) {
+        if (!isNode(world,pos)) return;
+        var record=AsteroidOrbitSystem.authority(world);
+        if (record.station.advanceBreach(world.getTime(),true)) {
+            record.markDirty();
+            announce(world,pos,"restored",0);
+        }
     }
 
     private static void announce(ServerWorld world, BlockPos pos, String key, int seconds) {
@@ -268,48 +260,57 @@ public final class HaloCitadel {
                 player.sendMessage(Text.translatable("citadel.drmd.halo."+key,seconds),false);
     }
 
-    private static boolean powered(WorldAccess access, BlockPos core) {
+    /** Missing cubes are unknown, not a cut feed. A confirmed interruption
+     * persists until the entire repaired path is observed together. */
+    private static StationSignal feed(WorldAccess access, BlockPos core) {
+        boolean complete=true;
         for (int h=LENS; h>CORE; h--) {
             var actual=access.readIfLoaded(core.add(CORE-h,0,0)).orElse(null);
-            if (actual==null || !actual.equals(sample(0,h,0))) return false;
+            if (actual==null) complete=false;
+            else if (!actual.equals(sample(0,h,0))) return StationSignal.OFFLINE;
         }
-        return true;
+        return complete ? StationSignal.ACTIVE : StationSignal.UNKNOWN;
     }
 
     /** The saved countdown advances on world time. No chunk tickets, catch-up barrages or respawns. */
     public static void tick(ServerWorld world) {
         long now = world.getTime();
-        if (now%5 != 0 || world.getPlayers().isEmpty()) return;
-        if (EarthHalo.scaleOf(world)==null) return;
+        if (now%5 != 0 || world.getPlayers().isEmpty() || EarthHalo.scaleOf(world)==null) return;
         var core=core(world);
         var center=Vec3d.ofCenter(core);
-        boolean near=false;
-        for (var player:world.getPlayers()) if (player.squaredDistanceTo(center)<320*320) {
-            near=true;
-            break;
-        }
-        if (!near) return;
+        var record=AsteroidOrbitSystem.authority(world);
+        var s=record.station;
+        if (s.reactorLost && !s.pendingRupture) return;
         var access=WorldAccess.of(world);
         var block=access.readIfLoaded(core).orElse(null);
-        var s=systems(world);
         boolean online=block!=null && block.isOf(ModWorldBlocks.UNSTABLE_REACTOR);
-        if (s.breach>=0 && block!=null) {
+        if (s.breach>=0) {
             long left=s.breach-now;
-            if (online) {
-                s.breach=-1;
-                s.markDirty();
-                announce(world,core,"restored",0);
-            } else if (left<=0 && WorldEditSafety.neighbourhoodLoaded(world,core)) {
-                s.breach=-1;
-                s.markDirty();
-                WeaponFx.explode(null,world,center,48f,24f,DamageClass.EXPLOSIVE,
-                        WorldEditSafety.permitsNaturalDebris(world,core));
-                announce(world,core,"offline",0);
+            if (s.advanceBreach(now,online)) {
+                record.markDirty();
+                announce(world,core,online?"restored":"offline",0);
             } else if (left>0 && (left%200==0 || left<=100 && left%20==0)) {
                 announce(world,core,"breach",(int)((left+19)/20));
             }
         }
-        if (s.laser.tickFixed(world, STATION, now, center.add(CORE-LENS-.65,0,0), WEST,
-                () -> online && powered(access, core))) s.markDirty();
+        if (s.reactorLost) {
+            if (block!=null && WorldEditSafety.neighbourhoodLoaded(world,core) && s.consumeRupture()) {
+                // Commit before world edits, whose callbacks may re-enter onRemoved.
+                record.markDirty();
+                WeaponFx.explode(null,world,center,48f,24f,DamageClass.EXPLOSIVE,
+                        WorldEditSafety.permitsNaturalDebris(world,core));
+            }
+            return;
+        }
+        if (now%20==0 && block!=null && s.breach<0) {
+            var observed=online?feed(access,core):StationSignal.OFFLINE;
+            if (observed!=StationSignal.UNKNOWN && s.feedCut!=(observed==StationSignal.OFFLINE)) {
+                s.feedCut=observed==StationSignal.OFFLINE;
+                record.markDirty();
+            }
+        }
+        if (s.laser.tickFixed(world, record.id(), now, center.add(CORE-LENS-.65,0,0), WEST,
+                () -> online && s.signal()==StationSignal.ACTIVE && feed(access,core)==StationSignal.ACTIVE))
+            record.markDirty();
     }
 }

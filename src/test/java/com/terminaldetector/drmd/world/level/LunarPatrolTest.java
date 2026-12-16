@@ -23,6 +23,7 @@ class LunarPatrolTest {
         assertTrue(LunarPatrol.districtRoster(lowerApproach(16000)).contains("scanner"));
         assertTrue(LunarPatrol.districtRoster(lowerApproach(24000)).contains("drone_heavy_elite"));
         assertTrue(LunarPatrol.districtRoster(lowerApproach(29000)).contains("air_mine"));
+        assertTrue(LunarPatrol.districtRoster(lowerApproach(29000)).contains("cube_guard"));
         assertTrue(LunarPatrol.districtRoster(lowerApproach(35000)).contains("reactor_keeper"));
     }
 

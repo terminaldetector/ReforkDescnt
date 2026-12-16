@@ -17,7 +17,6 @@ import com.terminaldetector.drmd.world.geometry.OrganicBlock;
 import com.terminaldetector.drmd.world.gravity.ActorFrameMath;
 import com.terminaldetector.drmd.world.gravity.ActorFrames;
 import com.terminaldetector.drmd.world.gravity.GravityFields;
-import com.terminaldetector.drmd.world.gravity.MoonGravity;
 import com.terminaldetector.drmd.world.micro.CarvedBlock;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
 import net.minecraft.block.ShapeContext;
@@ -113,10 +112,10 @@ public final class TripodSupport {
         if (field != null && field.strength() >= .05f) {
             // The actor's hull must first pass the frame-change clearance check.
             if (field.upDir().dotProduct(up) < .95) return AIR;
-        } else if (FlightEnvironment.ambientGravity(world, actor.getY()) <= 0) {
-            var pull = MoonGravity.relativePull(world, actor.getPos());
+        } else {
+            var pull = FlightEnvironment.celestialPull(world, actor.getPos());
             if (pull.lengthSquared() < 1e-8 || pull.normalize().dotProduct(up) > -.5) return AIR;
-        } else if (up.y < .5) return AIR;
+        }
 
         double travel = Math.max(1.25, actor.tripodClass().height() * .09);
         var feet = new Foot[3];

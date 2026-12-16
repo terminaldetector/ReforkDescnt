@@ -10,6 +10,7 @@ import net.minecraft.world.World;
 import net.minecraft.world.chunk.ChunkStatus;
 import net.minecraft.world.chunk.WorldChunk;
 import java.lang.reflect.Method;
+import java.util.BitSet;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 
@@ -53,6 +54,37 @@ public final class CubicAvailability {
     /** For immediate owner-thread reads only. A parent column alone never proves cube residency. */
     public static WorldChunk fullColumnAt(World world,D6ChunkPos cube) {
         return probe(world,cube,(status,chunk)->status==CubeState.FULL?chunk:null);
+    }
+
+    /** Optional render optimization. BCC updates this bit set with materialize,
+     * install and unload. Borrow it synchronously on the owner thread only.
+     * Missing render metadata must never disable normal cube availability. */
+    public static BitSet borrowClientSectionIndex(WorldChunk chunk) {
+        var world=chunk.getWorld();
+        if (!world.isClient || !onWorldThread(world) || backend(world)!=Backend.NATIVE_CUBIC
+                || RenderIndex.method==null) return null;
+        var sky=chunk.getChunkSkyLight();
+        if (!skyExtension.isInstance(sky)) return null;
+        try {
+            var state=column.invoke(sky);
+            if (state!=null && RenderIndex.method.invoke(state) instanceof BitSet set
+                    && set.length()<=world.countVerticalSections()) return set;
+        } catch (ReflectiveOperationException | LinkageError unavailable) {
+            // The original section-array scan remains valid.
+        }
+        return null;
+    }
+
+    private static final class RenderIndex {
+        static final Method method=find();
+        private static Method find() {
+            try {
+                return Class.forName("dev.fallingcloud.bettercubicchunks.chunk.CubicColumnState")
+                        .getMethod("materializedSections");
+            } catch (ReflectiveOperationException | LinkageError unavailable) {
+                return null;
+            }
+        }
     }
 
     // Return either metadata or the very column whose status we checked. Stateless projections

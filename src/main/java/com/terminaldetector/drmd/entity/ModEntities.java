@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.entity;
 import com.terminaldetector.drmd.forge.registry.ForgeRegistries;
 
 import com.terminaldetector.drmd.DescentMod;
+import com.terminaldetector.drmd.entity.mob.CubeGuardEntity;
 import com.terminaldetector.drmd.world.bombardment.AerialBombEntity;
 import com.terminaldetector.drmd.world.mega.DroneSwarmEntity;
 import com.terminaldetector.drmd.world.mega.ReactorKeeperEntity;
@@ -172,10 +173,16 @@ public final class ModEntities {
 					.maxTrackingRange(80)
 					.trackingTickInterval(2));
 
+	public static final EntityType<CubeGuardEntity> CUBE_GUARD = ForgeRegistries.entity(Registries.ENTITY_TYPE,
+			Identifier.of(DescentMod.MOD_ID, "cube_guard"),
+			EntityType.Builder.<CubeGuardEntity>create(CubeGuardEntity::new, SpawnGroup.MONSTER)
+					.dimensions(1.5f, 1.5f).eyeHeight(.75f).maxTrackingRange(10).trackingTickInterval(2));
+
 	private ModEntities() {}
 
 	public static void register() {
 		ForgeRegistries.attributes(SUPPORTER,SupporterEntity::attributes);
+		ForgeRegistries.attributes(CUBE_GUARD, CubeGuardEntity::attributes);
         ForgeRegistries.attributes(SUBSPACE_FORM,com.terminaldetector.drmd.entity.mob.SubspaceFormEntity::attributes);
         ForgeRegistries.attributes(DRONE, () ->  DroneEntity.createDroneAttributes());
         for(var kind:FlightEnemyKind.values())ForgeRegistries.attributes(kind.entityType(), () -> DroneEntity.createDroneAttributes());

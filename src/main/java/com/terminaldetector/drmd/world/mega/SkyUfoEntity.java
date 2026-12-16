@@ -198,7 +198,7 @@ public class SkyUfoEntity extends BlockBodyEntity {
             var origin=getPos();initializeLocal(blueprint,origin);
             if(legacyMotionPending)restoreLegacyMotion(origin);
             initialized=true;cruiseAltitude=massPosition().y();
-            setPassengerGravity(crashing?ZERO:new Vec3(0,-16,0));setPhysicsGravity(crashing);
+            setPassengerRoomGravity(crashing?ZERO:new Vec3(0,-16,0));setPhysicsGravity(crashing);
         } else if(cells().isEmpty()){discard();return;}
         ACTIVE.put(getUuid(),new WeakReference<>(this));
         if(!crashing&&getLocalBlock(CORE).isAir())destroyFromCore(world,null,"local reactor destroyed");
@@ -313,7 +313,7 @@ public class SkyUfoEntity extends BlockBodyEntity {
         if(initialized&&!isRemoved()&&getLocalBlock(CORE).isAir())enterCrash(fragments);
     }
     private void enterCrash(List<BlockBodyEntity> fragments) {
-        if(crashing)return;crashing=true;UfoControlSystem.releaseBody(this);setPassengerGravity(ZERO);setPhysicsGravity(true);
+        if(crashing)return;crashing=true;UfoControlSystem.releaseBody(this);setPassengerRoomGravity(ZERO);setPhysicsGravity(true);
         escorts.carrierLost(this,(ServerWorld)getWorld());
         for(var fragment:fragments)fragment.setPhysicsGravity(true);
         if(destructionMode==DestructionMode.SHOCKWAVE)crashTicks=reactorEscapeTicks;

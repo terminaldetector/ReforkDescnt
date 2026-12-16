@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.mixin.client;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.sugar.Local;
 import com.terminaldetector.drmd.client.render.terrain.CubicColumnHeader;
 import java.util.List;
 import net.minecraft.block.BlockState;
@@ -25,8 +26,8 @@ public abstract class NativeCubicRenderSnapshotMixin {
     @ModifyExpressionValue(method = "<init>", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/chunk/WorldChunk;getSectionArray()[Lnet/minecraft/world/chunk/ChunkSection;"),
             require = 0, allow = 1)
-    private ChunkSection[] drmd$copyPalettes(ChunkSection[] sections) {
-        drmd$pendingSnapshot = CubicColumnHeader.snapshot(sections);
+    private ChunkSection[] drmd$copyPalettes(ChunkSection[] sections, @Local(argsOnly=true) WorldChunk chunk) {
+        drmd$pendingSnapshot = CubicColumnHeader.snapshot(chunk,sections);
         return drmd$pendingSnapshot == null ? sections : drmd$emptySnapshot;
     }
 

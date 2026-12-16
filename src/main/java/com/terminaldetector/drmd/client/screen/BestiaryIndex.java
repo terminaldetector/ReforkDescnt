@@ -12,15 +12,33 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/** Variant names match LunarHostileEncounters. Browsing needs only the registered types and game data. */
+/** Patrol ids match LunarHostileEncounters. The pilot, hangar and boss sections have independent access paths. */
 final class BestiaryIndex {
-    enum Category { ALL, AIR, DRONES, GROUND, TRIPODS, SPECIAL }
-    enum Model { FLIGHT, DRONE, TRIPOD, SCANNER, MINE, SEEKER, INFANTRY, SPIDER, GOLEM, KEEPER, REACTOR, FORM, BOSS_FORM }
+    enum Category { ALL, AIR, DRONES, GROUND, TRIPODS, HULLS, SPECIAL }
+    enum Model {
+        FLIGHT, DRONE, TRIPOD, SCANNER, MINE, SEEKER, INFANTRY, SPIDER, GOLEM, KEEPER, REACTOR, FORM, BOSS_FORM,
+        SUPPORTER, CUBE_GUARD, PRIME_DRAGON, PRIME_WITHER, UFO, CARRIER, SWIFT, STRIDER, ATLAS;
+
+        int chassis() { return switch (this) { case SWIFT -> 0; case STRIDER -> 1; case ATLAS -> 2; default -> -1; }; }
+    }
 
     record Entry(String id, Category category, Model model, AiRole role, FlightEnemyKind flight,
                  TripodClass walker, CyberGolemKind golem) {
         Entry(String id, Category category, Model model) {
             this(id, category, model, null, null, null, null);
+        }
+
+        /** The actual item name doubles as a search phrase in Creative. No command or synthetic summon. */
+        String creativeItem() {
+            return switch (model) {
+                case FLIGHT, TRIPOD, SCANNER, MINE, SEEKER, SPIDER, KEEPER, CUBE_GUARD -> "spawn_egg_" + id;
+                case DRONE -> "spawn_egg_" + role.id;
+                case INFANTRY -> id.equals("shapes_laser") ? "spawn_egg_shapes_infantry" : "spawn_egg_shapes_rocket";
+                case PRIME_DRAGON, PRIME_WITHER -> id + "_call";
+                case UFO, CARRIER -> "sky_ufo_beacon";
+                case SWIFT, STRIDER, ATLAS -> "mech_hangar";
+                case SUPPORTER, REACTOR, FORM, BOSS_FORM, GOLEM -> null;
+            };
         }
 
         EntityType<? extends MobEntity> type() {
@@ -37,6 +55,12 @@ final class BestiaryIndex {
                 case KEEPER -> ModEntities.REACTOR_KEEPER;
                 case REACTOR -> ModEntities.END_REACTOR_BOSS;
                 case FORM, BOSS_FORM -> ModEntities.SUBSPACE_FORM;
+                case SUPPORTER -> ModEntities.SUPPORTER;
+                case CUBE_GUARD -> ModEntities.CUBE_GUARD;
+                case PRIME_DRAGON -> EntityType.ENDER_DRAGON;
+                case PRIME_WITHER -> EntityType.WITHER;
+                case UFO, CARRIER, SWIFT, STRIDER, ATLAS ->
+                        throw new IllegalStateException("Physical hulls use blueprint statistics");
             };
         }
     }
@@ -48,8 +72,10 @@ final class BestiaryIndex {
         entries.add(new Entry("scanner", Category.AIR, Model.SCANNER));
         entries.add(new Entry("oblivion_seeker", Category.AIR, Model.SEEKER));
         entries.add(new Entry("air_mine", Category.AIR, Model.MINE));
+        entries.add(new Entry("cube_guard", Category.AIR, Model.CUBE_GUARD));
         for (var role : AiRole.values())
             entries.add(new Entry("drone_" + role.id, Category.DRONES, Model.DRONE, role, null, null, null));
+        entries.add(new Entry("supporter", Category.DRONES, Model.SUPPORTER));
         entries.add(new Entry("shapes_laser", Category.GROUND, Model.INFANTRY));
         entries.add(new Entry("shapes_rocket", Category.GROUND, Model.INFANTRY));
         entries.add(new Entry("spider_turret", Category.GROUND, Model.SPIDER));
@@ -61,6 +87,13 @@ final class BestiaryIndex {
             String key = walker == TripodClass.LIGHT ? "tripod" : "tripod_" + walker.id();
             entries.add(new Entry(key, Category.TRIPODS, Model.TRIPOD, null, null, walker, null));
         }
+        entries.add(new Entry("sky_ufo", Category.HULLS, Model.UFO));
+        entries.add(new Entry("mothership", Category.HULLS, Model.CARRIER));
+        entries.add(new Entry("mech_swift", Category.HULLS, Model.SWIFT));
+        entries.add(new Entry("mech_strider", Category.HULLS, Model.STRIDER));
+        entries.add(new Entry("mech_atlas", Category.HULLS, Model.ATLAS));
+        entries.add(new Entry("prime_dragon", Category.SPECIAL, Model.PRIME_DRAGON));
+        entries.add(new Entry("prime_wither", Category.SPECIAL, Model.PRIME_WITHER));
         entries.add(new Entry("reactor_keeper", Category.SPECIAL, Model.KEEPER));
         entries.add(new Entry("end_reactor_boss", Category.SPECIAL, Model.REACTOR));
         entries.add(new Entry("subspace_form", Category.SPECIAL, Model.FORM));

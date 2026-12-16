@@ -1,9 +1,19 @@
 package com.terminaldetector.drmd.client.input;
 import net.minecraft.client.MinecraftClient;
-import net.minecraft.block.BarrelBlock;
+import net.minecraft.block.BlockEntityProvider;
+import net.minecraft.block.ButtonBlock;
+import net.minecraft.block.CraftingTableBlock;
+import net.minecraft.block.DoorBlock;
+import net.minecraft.block.FenceGateBlock;
+import net.minecraft.block.LeverBlock;
+import net.minecraft.block.TrapdoorBlock;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
 import com.terminaldetector.drmd.world.babel.BabelPanel;
+import com.terminaldetector.drmd.world.enclave.EnclaveHeraldBlock;
+import com.terminaldetector.drmd.world.mega.BridgeCameraBlock;
+import com.terminaldetector.drmd.world.reactor.ReactorPartBlock;
+import com.terminaldetector.drmd.client.flight.BodyEditClient;
 import com.terminaldetector.drmd.world.subspace.SubspaceNode;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.inventory.DroneArsenal;
@@ -16,6 +26,7 @@ import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking
 import com.terminaldetector.drmd.network.ModNetworking;
 public final class DroneCombatInput {
  private static int last,age,taps;
+ private static final FlightUsePress usePress=new FlightUsePress();
  // Vanilla consumes key clicks before the flight tick. Keep a short click even
  // if its press and release were delivered by the same rendered frame.
  public static void tap(MinecraftClient client, int bit){
@@ -27,16 +38,36 @@ public final class DroneCombatInput {
   if(stack.getItem() instanceof PortalProjectorItem)return false;
   return stack.getItem() instanceof DescentWeaponItem || stack.getItem() instanceof com.terminaldetector.drmd.world.bombardment.BombardmentItems.BombBayItem bomb&&bomb.programmable() || DescentClientState.enabled && (stack.isEmpty() || com.terminaldetector.drmd.inventory.DroneArsenal.supported(stack));
  }
- /** Leave the vanilla use path open for an empty hand at a reachable mission control. */
- public static boolean ownsUse(MinecraftClient c){
-  if(!ownsMouse(c))return false;
-  if(!c.player.getMainHandStack().isEmpty() || c.world==null ||
-    !(c.crosshairTarget instanceof BlockHitResult hit) || hit.getType()!=HitResult.Type.BLOCK ||
-    !c.player.canInteractWithBlockAt(hit.getBlockPos(),0))return true;
+ /** Static panels, routers, locator, generator, containers and Create machinery provide
+  * block entities. Keep the ordinary interaction path so item use and reach stay vanilla. */
+ private static boolean worldControl(MinecraftClient c){
+  if(c.world==null || !(c.crosshairTarget instanceof BlockHitResult hit)
+    || hit.getType()!=HitResult.Type.BLOCK || !c.player.canInteractWithBlockAt(hit.getBlockPos(),0))return false;
   var block=c.world.getBlockState(hit.getBlockPos()).getBlock();
-  return !(block instanceof SubspaceNode || block instanceof BabelPanel || block instanceof BarrelBlock
-      || block instanceof com.terminaldetector.drmd.world.subspace.SubspaceCache
-      || block instanceof com.terminaldetector.drmd.world.enclave.EnclaveHeraldBlock);
+  return block instanceof BlockEntityProvider || block instanceof SubspaceNode || block instanceof BabelPanel
+      || block instanceof EnclaveHeraldBlock || block instanceof BridgeCameraBlock || block instanceof ReactorPartBlock
+      || block instanceof DoorBlock || block instanceof TrapdoorBlock || block instanceof FenceGateBlock
+      || block instanceof ButtonBlock || block instanceof LeverBlock || block instanceof CraftingTableBlock;
+ }
+ /** Called only from doItemUse. Resolve the press once so a moving door, an exhausted
+  * stack or an offhand beacon cannot also activate a module on the same held key. */
+ public static boolean handleUse(MinecraftClient c){
+  if(c.player==null)return false;
+  if(owner!=c.player){reset();owner=c.player;}
+  if(!ownsMouse(c)){
+   usePress.release();
+   usePress.route(FlightUsePress.Route.VANILLA);
+   return false;
+  }
+  if(!usePress.claimed()){
+   boolean empty=c.player.getMainHandStack().isEmpty();
+   if(empty && !c.player.getOffHandStack().isEmpty())usePress.route(FlightUsePress.Route.VANILLA);
+   else if(empty && BodyEditClient.useFlightControl(c))usePress.route(FlightUsePress.Route.CONTROL);
+   else if(empty && worldControl(c))usePress.route(FlightUsePress.Route.VANILLA);
+   else usePress.route(FlightUsePress.Route.MODULE);
+  }
+  if(usePress.module())tap(c,2);
+  return usePress.consumed();
  }
  /** Same supported socket/fallback selection used by the server; no inventory mutation. */
  public static ItemStack weapon(MinecraftClient c,int channel){
@@ -85,7 +116,7 @@ public final class DroneCombatInput {
       "mega_laser".equals(w.getDef().behavior))return true;
   return false;
  }
- static void reset(){owner=null;last=age=pending=taps=0;scroll=0;lower.clear();upper.clear();}
+ static void reset(){owner=null;last=age=pending=taps=0;scroll=0;lower.clear();upper.clear();usePress.release();}
  private static int clicks(KeyBinding key){
   int n=0;while(key.wasPressed())n++;
   return n;
@@ -108,9 +139,10 @@ public final class DroneCombatInput {
   int mines=clicks(DescentKeybinds.mine);
   int edges=taps;
   taps=0;
+  if(!c.options.useKey.isPressed() || !c.isWindowFocused() || c.currentScreen!=null)usePress.release();
   boolean attack=((edges&1)!=0||c.options.attackKey.isPressed()) && !com.terminaldetector.drmd.client.flight.BodyEditClient.cutting(c);
   int mask=ownsMouse(c) && c.isWindowFocused() && !com.terminaldetector.drmd.client.hud.TerrainMap3d.isOpen()
-      ?(attack?1:0)|(((edges&2)!=0||c.options.useKey.isPressed())&&ownsUse(c)?2:0):0;
+      ?(attack?1:0)|(((edges&2)!=0||usePress.module())?2:0):0;
   if(piloting(c)){
    mask|=module(c,2,lower,DescentKeybinds.auxiliary,lo);
    mask|=module(c,3,upper,DescentKeybinds.solRightWeapon,hi);

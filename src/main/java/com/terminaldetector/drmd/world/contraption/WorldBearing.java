@@ -61,6 +61,21 @@ public record WorldBearing(UUID owner, BlockPos socket, BlockPos cell, Direction
         return new WorldBearing(newOwner,socket,cell,outward,localFace,slider,localFrame);
     }
 
+    /** A freshly materialised static-world coupling has no Create motor.
+     * Both real bearing faces must already match. Never seek or pull in a hull. */
+    public static boolean mountPassive(ServerWorld world, BlockBodyEntity body, BlockPos socket,
+                                       BlockPos cell, Direction outward, Direction localFace) {
+        if (!world.getServer().isOnThread() || body.getWorld()!=world || body.isRemoved()
+                || body.hasPassengers() || body.hasVehicle() || body.controlCore().bound()
+                || body.physics().angularVelocity().lengthSquared()>1e-8
+                || body.physics().linearVelocity().lengthSquared()>1e-8) return false;
+        var frame=ImmPtlQuaternions.hamiltonProduct(body.rotation().inverse(),
+                PortalTransform.rotationBetween(X,axis(outward))).normalized();
+        if (frame.rotate(X).dot(axis(localFace))>-.999) return false;
+        var candidate=new WorldBearing(body.getUuid(),socket,cell,outward,localFace,false,frame);
+        return candidate.status(world,body)==Status.READY && BodyJointRegistry.get(world).mount(body,candidate);
+    }
+
     /** Require two actual meeting faces before admission. A socket never catches
      * a passing hull, reaches across a gap or aligns a body by teleporting it. */
     public static boolean mount(ServerPlayerEntity player, BlockBodyEntity body, BlockPos cell) {

@@ -19,7 +19,6 @@ import java.lang.invoke.MethodHandles;
 public abstract class NativeCubeSendMixin {
     @Unique private CubicSendWindow drmd$sendWindow;
     @Unique private boolean drmd$checkedSender;
-    @Unique private int drmd$retryClock;
 
     @Unique private void drmd$attachSender() {
         if (!drmd$checkedSender) {
@@ -32,7 +31,6 @@ public abstract class NativeCubeSendMixin {
     @Inject(method = "tick(Ldev/fallingcloud/bettercubicchunks/server/CubicServerLevel;)V",
             at = @At("RETURN"), require = 0, remap = false)
     private void drmd$retryNearby(@Coerce Object level, CallbackInfo ci) {
-        if ((++drmd$retryClock & 3) != 0) return;
         drmd$attachSender();
         if (drmd$sendWindow != null) drmd$sendWindow.retryNearby();
     }

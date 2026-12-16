@@ -67,6 +67,7 @@ public final class SurfaceIngest {
 	private static ServerWorld storeWorld;
 	private static final java.util.LinkedHashMap<Long, Integer> dirtyChunks = new java.util.LinkedHashMap<>();
 	private static final NativeRefreshQueue nativePending = new NativeRefreshQueue();
+    private static PlanetSurfaceIngest sphere;
 	private static List<ObjectSpec> orbitalFootprints = List.of();
 	private static Map<Long, OrbitalGroundColumns> orbitalColumns = Map.of();
 
@@ -115,6 +116,8 @@ public final class SurfaceIngest {
 		if (!(chunk.getWorld() instanceof ServerWorld world)
 				|| !CubicAvailability.onWorldThread(world) || world != storeWorld || store == null) return;
 		int minY = D6ChunkPos.chunkToMinBlock(sectionY);
+        if (sphere != null)
+            sphere.loaded(chunk.getPos().getStartX(), minY, chunk.getPos().getStartZ());
 		if (ContinuumAltitudeProfile.applies(world)
 				&& !intersectsContinuumGround(minY, minY + D6ChunkPos.CHUNK_SIZE)) return;
 		nativePending.offer(chunk.getPos().toLong());
@@ -130,6 +133,8 @@ public final class SurfaceIngest {
 			Path root = server.getSavePath(WorldSavePath.ROOT).resolve("drmd").resolve("surface");
 			store = new SurfaceStore(new CompressedSectionStorage(new FileSectionStorage(root)));
 			storeWorld = server.getOverworld();
+            var scale = com.terminaldetector.drmd.world.level.PlanetScale.of(storeWorld);
+            if (scale != null) sphere = new PlanetSurfaceIngest(scale);
 			readCommittedPilot(root.getParent().getParent(),storeWorld);
 			syncOrbitalFootprints(storeWorld, store);
 			DescentMod.LOGGER.info("Surface store open at {}", root);
@@ -141,6 +146,8 @@ public final class SurfaceIngest {
 	}
 
 	public static void close() {
+        if (sphere != null) sphere.clear();
+        sphere = null;
 		storeWorld = null;
 		nativePending.clear();
 		if (store != null) {
@@ -416,7 +423,7 @@ public final class SurfaceIngest {
 		return validPendingMask(pending) ? missingLayers(pending.getLong("mask")) : 0;
 	}
 
-	private static boolean validPendingMask(NbtCompound pending) {
+	static boolean validPendingMask(NbtCompound pending) {
 		if (pending == null || !"drmd:carved".equals(pending.getString("id"))
 				|| !pending.contains("mask", NbtElement.LONG_TYPE)) return false;
 		if (pending.contains("hyRender")) {
@@ -450,7 +457,7 @@ public final class SurfaceIngest {
 		return state;
 	}
 
-	private static int residentColourAt(WorldChunk chunk, BlockPos pos) {
+	static int residentColourAt(WorldChunk chunk, BlockPos pos) {
 		var colour = surfaceMaterial(chunk, pos).getMapColor(EmptyBlockView.INSTANCE, pos);
 		return colour == null ? 0x4C7638 : colour.color;
 	}
@@ -572,6 +579,7 @@ public final class SurfaceIngest {
         com.terminaldetector.drmd.world.planet.AuthoredOrbitalCatalogue.changed(world,pos);
 		SurfaceStore live = store;
 		if (live == null || world != storeWorld) return;
+        if (sphere != null) sphere.edited(pos.getX(),pos.getY(),pos.getZ());
 		if (ContinuumAltitudeProfile.applies(world) && !intersectsContinuumGround(pos.getY(), pos.getY() + 1)) return;
 		if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) return;
 		dirtyChunks.merge(ChunkPos.toLong(pos.getX() >> 4, pos.getZ() >> 4), pos.getY(), Math::max);
@@ -596,6 +604,7 @@ public final class SurfaceIngest {
 		SurfaceStore live = store;
 		if (live == null) return;
         ServerWorld world=server.getOverworld();
+        if (sphere != null && world == storeWorld) sphere.tick(world, live, server.getTicks());
 		syncOrbitalFootprints(world, live);
 		int remaining = REBUILD_PER_TICK;
 		// Edits under an active player take priority. Never retain a chunk or request

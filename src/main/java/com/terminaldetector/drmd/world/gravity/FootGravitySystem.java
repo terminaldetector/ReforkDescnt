@@ -134,10 +134,18 @@ public final class FootGravitySystem {
         var field = GravityFields.sample(player.getWorld(), player.getPos());
         if (field == null) {
             observe(player, null);
+            boolean planet = previous != null && PlanetWalking.LABEL.equals(previous.label());
+            var target = PlanetWalking.playerUp(player, planet ? previous.up() : null);
+            if (target != null) {
+                if (planet && target.equals(previous.up())) return;
+                if (adoptFrame(player, previous == null ? WORLD_UP : previous.up(), target, PlanetWalking.LABEL))
+                    ModNetworking.syncPlayer(player, data);
+                return;
+            }
             if (previous == null || !releaseSafely(player)) return;
             // Keep the camera's smooth recovery separate from collision geometry. Turning
             // the physical box in steps can wedge it between the ceiling and a nearby wall.
-            player.sendMessage(Text.translatable("message.drmd.local_gravity_released"), true);
+            if (!planet) player.sendMessage(Text.translatable("message.drmd.local_gravity_released"), true);
             ModNetworking.syncPlayer(player, data);
             return;
         }

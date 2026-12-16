@@ -40,7 +40,7 @@ final class CitadelRuin {
                 && body.getLocalBlock(RELAY.down()).isOf(Blocks.GOLD_BLOCK)
                 && body.getLocalBlock(new BlockPos(0,4,-3)).isOf(Blocks.SEA_LANTERN);
         var next = live ? GRAVITY : ZERO;
-        if (!body.passengerGravity().equals(next)) body.setPassengerGravity(next);
+        body.setPassengerRoomGravity(next);
     }
 
     static Box bounds(OrbitalBeltSector sector, AsteroidOrbitRecord.Pose pose) {

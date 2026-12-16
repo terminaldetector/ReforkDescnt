@@ -56,6 +56,22 @@ final class StructuralMaterials {
         return !state.getFluidState().isEmpty() || state.contains(Properties.WATERLOGGED) && state.get(Properties.WATERLOGGED);
     }
 
+    /** Native contents must never enter a state-only palette. These blocks can
+     * transmit support, but only a proven path through them can hold a load.
+     * Keep unrecognised mod capabilities, protected blocks and multiblock
+     * machines out of this path. A waterlogged state must be transferable dry. */
+    static boolean nativeRelease(BlockState state) {
+        var block = state.getBlock();
+        if (block == Blocks.CHEST || block == Blocks.TRAPPED_CHEST || block == Blocks.BARREL
+                || block == Blocks.FURNACE || block == Blocks.BLAST_FURNACE || block == Blocks.SMOKER
+                || block == Blocks.HOPPER || block == Blocks.DROPPER || block == Blocks.DISPENSER)
+            return true;
+        return !state.hasBlockEntity() && state.contains(Properties.WATERLOGGED)
+                && state.get(Properties.WATERLOGGED)
+                && "minecraft".equals(Registries.BLOCK.getId(block).getNamespace())
+                && BlastStructuralCollapse.inert(state.with(Properties.WATERLOGGED, false));
+    }
+
     /** These vanilla attachments depend on a wall, ceiling or floor. None can
      * carry it. Never infer this from a modded block's shape or replaceability. */
     static boolean fixture(BlockState state) {

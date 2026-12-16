@@ -64,6 +64,28 @@ class PassengerGravityTest {
         assertTrue(BodyGravityField.NONE.at(ZERO,ZERO,ZERO,Quat.IDENTITY).isEmpty());
         assertThrows(IllegalArgumentException.class,()->new BodyGravityField(v(0,65,0),field.localVolume()));
     }
+    @Test void unpoweredRotatingCabinPreservesInertiaUntilExit() {
+        var vacuum=new BodyGravityField(ZERO,new BodyBounds(v(-2,0,-2),v(2,6,2)));
+        var rotation=q(v(0,0,1),.04);
+        var hull=new D6PhysicsBody().withMass(0).withRotation(rotation);
+        var room=new BodyMotion(2,floor(),ZERO,ZERO,Quat.IDENTITY,ZERO,rotation,hull,vacuum);
+        var halo=motion(Quat.IDENTITY,Quat.IDENTITY,ZERO,ZERO);
+        var frame=q(v(0,0,1),.3);
+        var velocity=v(1,.4,.5);
+        var start=new DynamicBodyAttachment.State(v(0,3,0),velocity,false,-1,frame,1);
+        for(var bodies:List.of(List.of(halo,room),List.of(room,halo))){
+            var result=DynamicBodyAttachment.step(start,DynamicBodyAttachment.Input.idle(),bodies,.6,1.8,.05,FREE);
+            assertEquals(2,result.gravityOwner());
+            assertTrue(PassengerFrame.up(frame).minus(PassengerFrame.up(result.frame())).length()<1e-10);
+            assertTrue(frame.rotate(v(0,0,1)).minus(result.frame().rotate(v(0,0,1))).length()<1e-10);
+            assertTrue(result.velocity().minus(velocity).length()<1e-10);
+            assertTrue(result.feet().minus(start.feet().plus(velocity.scaled(.05))).length()<1e-10);
+        }
+        var outside=new DynamicBodyAttachment.State(v(3,3,0),velocity,false,-1,Quat.IDENTITY,2);
+        var released=DynamicBodyAttachment.step(outside,DynamicBodyAttachment.Input.idle(),List.of(room),.6,1.8,.05,FREE);
+        assertEquals(-1,released.gravityOwner());
+        assertEquals(velocity.y()-1.6,released.velocity().y(),1e-9);
+    }
     @Test void anUnloadedOrOccupiedHeadSpaceCanBlockPhysicalRotation() {
         var initial=new DynamicBodyAttachment.State(v(0,3,0),ZERO,false,-1,Quat.IDENTITY,1);
         var b=motion(q(v(0,0,1),Math.PI/2),q(v(0,0,1),Math.PI/2),ZERO,ZERO);

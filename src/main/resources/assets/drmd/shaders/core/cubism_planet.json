@@ -65,6 +65,12 @@
       ]
     },
     {
+      "name": "EarthChart",
+      "type": "float",
+      "count": 2,
+      "values": [128000.0, 13.0]
+    },
+    {
       "name": "EarthEye",
       "type": "float",
       "count": 3,

@@ -80,7 +80,7 @@ final class CubismStationView {
         var anchor = PlanetClientState.INSTANCE.coastStation();
         var client = MinecraftClient.getInstance();
         if (anchor == null || world == null || world != client.world || program == null || failed
-                || !DescentConfig.hybridRender || !DescentConfig.cubismFarView || OffscreenWorldView.busy()
+                || !SkyContinuum.active(world) || !DescentConfig.cubismFarView || OffscreenWorldView.busy()
                 || DescentClientState.lostEarth() || DescentClientState.isVoidEnding()
                 || SkyContinuum.shaderPackActive() || Ps1SkyBackground.protectedView(ctx.camera(),false)) return;
         var eye = ctx.camera().getPos();

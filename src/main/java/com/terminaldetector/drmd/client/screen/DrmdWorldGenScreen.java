@@ -42,17 +42,15 @@ public final class DrmdWorldGenScreen extends Screen {
     private final CreateWorldScreen parent;
     private final WorldCreator creator;
     private final boolean originalVanilla;
-    private final boolean originalLegacy;
     private Mode mode = Mode.VANILLA;
     private Preset ungravityPreset = Preset.UNGRAVITY_CONTINUUM;
-    // Empty identifies the original Continuum key, including a world reopened on a HUGE client.
-    private Optional<PlanetScale> scale = Optional.of(PlanetScale.REALISM);
+    private PlanetScale scale = PlanetScale.REALISM;
     private String seed;
     private boolean bonusChest, bestiary;
     private CheckboxWidget bestiaryBox;
     private boolean nativeAvailable;
     private CyclingButtonWidget<Preset> presetButton;
-    private CyclingButtonWidget<Optional<PlanetScale>> scaleButton;
+    private CyclingButtonWidget<PlanetScale> scaleButton;
     private CyclingButtonWidget<Boolean> chestButton;
     private TextFieldWidget seedField;
     private ButtonWidget apply;
@@ -71,7 +69,8 @@ public final class DrmdWorldGenScreen extends Screen {
                 if (option.mode() == Mode.UNGRAVITY && current.matchesKey(option.key())) {
                     ungravityPreset = option;
                     mode = option.mode();
-                    if (option == Preset.UNGRAVITY_CONTINUUM) scale = Optional.empty();
+                    // Recreating a legacy seed always offers the current generator. Loading a save is unchanged.
+                    if (option == Preset.UNGRAVITY_CUBIC_MOON) ungravityPreset = Preset.UNGRAVITY_CONTINUUM;
                     break;
                 }
             }
@@ -79,13 +78,12 @@ public final class DrmdWorldGenScreen extends Screen {
                 if (current.matchesKey(variant.key())) {
                     mode = Mode.UNGRAVITY;
                     ungravityPreset = Preset.UNGRAVITY_CONTINUUM;
-                    scale = Optional.of(variant);
+                    scale = variant;
                     break;
                 }
             }
         }
         originalVanilla = mode == Mode.VANILLA;
-        originalLegacy = scale.isEmpty();
         seed = creator.getSeed();
         bonusChest = creator.isBonusChestEnabled();
         bestiary = creator.getGameRules().getBoolean(BestiarySpawns.RULE);
@@ -95,16 +93,14 @@ public final class DrmdWorldGenScreen extends Screen {
         int width = Math.min(290, this.width - 24);
         int left = (this.width - width) / 2;
         top = Math.max(42, (height - 190) / 2);
-        var scales = new ArrayList<Optional<PlanetScale>>();
+        var scales = new ArrayList<PlanetScale>();
         for (var variant : PlanetScale.values()) {
-            if (resolveScale(variant).isPresent()) scales.add(Optional.of(variant));
+            if (resolveScale(variant).isPresent()) scales.add(variant);
         }
-        if ((originalLegacy || scales.isEmpty()) && resolve(Preset.UNGRAVITY_CONTINUUM).isPresent())
-            scales.add(Optional.empty());
 
         List<Preset> nativePresets = new ArrayList<>();
         for (var option : Preset.values()) {
-            if (option.mode() != Mode.UNGRAVITY) continue;
+            if (option.mode() != Mode.UNGRAVITY || option == Preset.UNGRAVITY_CUBIC_MOON) continue;
             if (option == Preset.UNGRAVITY_CONTINUUM ? !scales.isEmpty() : resolve(option).isPresent())
                 nativePresets.add(option);
         }
@@ -164,11 +160,10 @@ public final class DrmdWorldGenScreen extends Screen {
 
     private void updateControls() {
         presetButton.visible = mode == Mode.UNGRAVITY;
-        scaleButton.visible = presetButton.visible && ungravityPreset == Preset.UNGRAVITY_CONTINUUM
-                && (scaleButton.active || scale.isPresent());
-        boolean dimensions = scaleButton.visible && scale.isPresent();
+        scaleButton.visible = presetButton.visible && ungravityPreset == Preset.UNGRAVITY_CONTINUUM;
+        boolean dimensions = scaleButton.visible;
         if (dimensions) {
-            var value = scale.orElseThrow();
+            var value = scale;
             earth = Text.translatable("screen.drmd.world_profile.earth", blocks(value.earthDiameter()), blocks(value.earthRadius()));
             moon = Text.translatable("screen.drmd.world_profile.moon", blocks(value.moonEdge()));
         }
@@ -188,9 +183,7 @@ public final class DrmdWorldGenScreen extends Screen {
         preview.active = apply.active;
         String key;
         if (!apply.active) key = "unavailable";
-        else if (mode == Mode.UNGRAVITY) key = dimensions ? "planet_bounds" :
-                ungravityPreset == Preset.UNGRAVITY_CONTINUUM || ungravityPreset == Preset.UNGRAVITY_CUBIC_MOON
-                        ? "belt_bounds" : "native_bounds";
+        else if (mode == Mode.UNGRAVITY) key = dimensions ? "planet_bounds" : "native_bounds";
         else if (!nativeAvailable) key = "requires_cubic";
         else key = keepParentType() ? "keep_type" : "vanilla_dimensions";
         status = textRenderer.wrapLines(Text.translatable("screen.drmd.world_profile." + key), width - 16);
@@ -206,7 +199,7 @@ public final class DrmdWorldGenScreen extends Screen {
 
     private Optional<RegistryEntry.Reference<WorldPreset>> selected() {
         if (mode == Mode.VANILLA) return resolve(Preset.VANILLA);
-        if (ungravityPreset == Preset.UNGRAVITY_CONTINUUM && scale.isPresent()) return resolveScale(scale.get());
+        if (ungravityPreset == Preset.UNGRAVITY_CONTINUUM) return resolveScale(scale);
         return resolve(ungravityPreset);
     }
 
@@ -236,7 +229,7 @@ public final class DrmdWorldGenScreen extends Screen {
 
     private void preview() {
         var entry=selected();
-        if (entry.isEmpty() || scale.isEmpty()) return;
+        if (entry.isEmpty() || ungravityPreset != Preset.UNGRAVITY_CONTINUUM) return;
         var overworld=entry.get().value().createDimensionsRegistryHolder().dimensions().get(DimensionOptions.OVERWORLD);
         if (overworld==null || !(overworld.chunkGenerator() instanceof NoiseChunkGenerator generator)) {
             status = textRenderer.wrapLines(PlanetSurveyScreen.label("unsupported"), width-16);
@@ -249,7 +242,7 @@ public final class DrmdWorldGenScreen extends Screen {
             var registry=creator.getGeneratorOptionsHolder().getCombinedRegistryManager();
             var config=NoiseConfig.create(generator.getSettings().value(),
                     registry.get(RegistryKeys.NOISE_PARAMETERS).getReadOnlyWrapper(),actual);
-            client.setScreen(new PlanetSurveyScreen(this,scale.get(),actual,PlanetCoast.seed(config),
+            client.setScreen(new PlanetSurveyScreen(this,scale,actual,PlanetCoast.seed(config),
                     bonusChest,creator.shouldGenerateStructures()));
         } catch (RuntimeException failure) {
             com.terminaldetector.drmd.DescentMod.LOGGER.warn("Planet survey unavailable",failure);
@@ -286,8 +279,8 @@ public final class DrmdWorldGenScreen extends Screen {
         return Text.translatable("generator." + id.getNamespace() + "." + id.getPath());
     }
 
-    private static Text scaleName(Optional<PlanetScale> variant) {
-        return Text.translatable("screen.drmd.world_profile.scale." + variant.map(PlanetScale::id).orElse("legacy"));
+    private static Text scaleName(PlanetScale variant) {
+        return Text.translatable("screen.drmd.world_profile.scale." + variant.id());
     }
 
     @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
@@ -298,7 +291,7 @@ public final class DrmdWorldGenScreen extends Screen {
             context.drawCenteredTextWithShadow(textRenderer, line, width / 2, y, apply.active ? 0xBBBBBB : 0xFF9966);
             y += textRenderer.fontHeight;
         }
-        if (scaleButton.visible && scale.isPresent()) {
+        if (scaleButton.visible) {
             context.drawCenteredTextWithShadow(textRenderer, earth, width / 2, top + 73, 0xAADDFF);
             context.drawCenteredTextWithShadow(textRenderer, moon, width / 2, top + 85, 0xDDDDDD);
         }

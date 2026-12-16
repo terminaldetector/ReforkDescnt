@@ -21,10 +21,9 @@ public abstract class EntityFluidMixin {
 										  CallbackInfoReturnable<Boolean> cir) {
 		Entity self = (Entity) (Object) this;
 		World world = self.getWorld();
-		if (!AtmosphereRules.isWeightlessFluid(world, self.getY())) return;
-		if (!cir.getReturnValueZ()) return;
+		if (!cir.getReturnValueZ() || !AtmosphereRules.isWeightlessFluid(world, self.getX(), self.getY(), self.getZ())) return;
 		Vec3d v = self.getVelocity();
 		// Kill downward preference; keep gentle horizontal drift of the blob.
-		self.setVelocity(v.x * 0.98, v.y * 0.98 + 0.01, v.z * 0.98);
+		self.setVelocity(v.multiply(.98));
 	}
 }

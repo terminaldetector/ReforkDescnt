@@ -8,7 +8,6 @@ import com.terminaldetector.drmd.entity.ModEntities;
 import com.terminaldetector.drmd.entity.PyroShipEntity;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.world.DescentWorldState;
-import com.terminaldetector.drmd.world.DrmdServerConfig;
 import com.terminaldetector.drmd.world.WorldFeatures;
 import com.terminaldetector.drmd.world.WorldRules;
 import com.terminaldetector.drmd.world.psychedelic.PsychedelicWorldgen;
@@ -127,7 +126,7 @@ public final class DescentSession {
 		if (state.isStockSeeded()) return;
 
 		// Stock option: psychedelic fractal void worlds (weightless orbital start)
-		if (DrmdServerConfig.psychedelicEnabled() || state.isPsychedelic()) {
+		if (state.isPsychedelic()) {
 			PsychedelicWorldgen.seed(server, state);
 			state.setStockSeeded(true);
 			DescentMod.LOGGER.info("Descent psychedelic stock seeded — variant=#{}",
@@ -139,7 +138,7 @@ public final class DescentSession {
 		// tiles the city itself as chunks load near a player. Locking the choice into per-world state
 		// (not just reading DrmdServerConfig live) matches psychedelic above: a later change to the
 		// global default must not reach back into a world already committed to one or the other.
-		if (DrmdServerConfig.infiniteMegacityEnabled() || state.isInfiniteMegacity()) {
+		if (state.isInfiniteMegacity()) {
 			state.setInfiniteMegacity(true);
 			state.setStockSeeded(true);
 			DescentMod.LOGGER.info("Descent infinite-megacity stock seeded — grid pitch {}",

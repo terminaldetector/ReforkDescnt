@@ -4,6 +4,9 @@ import com.terminaldetector.drmd.world.contraption.boarding.BoardingPose;
 import com.terminaldetector.drmd.world.contraption.boarding.VanillaBodyClip;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.FallingBlockEntity;
+import net.minecraft.entity.ItemEntity;
+import net.minecraft.entity.vehicle.VehicleEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.math.Vec3d;
 import org.spongepowered.asm.mixin.Mixin;
@@ -24,7 +27,11 @@ public class BoardingWorldMovementMixin {
     }
     @Inject(method="adjustMovementForCollisions(Lnet/minecraft/util/math/Vec3d;)Lnet/minecraft/util/math/Vec3d;",at=@At("RETURN"),cancellable=true)
     private void drmd$clipNativeHull(Vec3d requested,CallbackInfoReturnable<Vec3d> cir) {
-        if (!((Object)this instanceof LivingEntity actor)) return;
+        Entity actor=(Entity)(Object)this;
+        // Native vehicles, falling construction and items outside the deck motor
+        // budget also sweep solid hulls. Leave projectiles and special movers alone.
+        if (!(actor instanceof LivingEntity || actor instanceof VehicleEntity
+                || actor instanceof ItemEntity || actor instanceof FallingBlockEntity)) return;
         var allowed=cir.getReturnValue();
         var clipped=VanillaBodyClip.clip(actor,allowed);
         if (clipped!=allowed) cir.setReturnValue(clipped);

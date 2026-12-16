@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.mixin;
 
 import com.terminaldetector.drmd.world.gravity.LocalSurfaceMotion;
 import com.terminaldetector.drmd.world.gravity.LocalSurfaceNavigation;
+import com.terminaldetector.drmd.world.gravity.EntityGravitySystem;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.util.math.Vec3d;
 import org.spongepowered.asm.mixin.Mixin;
@@ -20,7 +21,9 @@ public abstract class LocalSurfaceTravelMixin {
     private void begin(Vec3d input,CallbackInfo ci) {
         drmd$moved=null;
         if(++drmd$travelDepth!=1){drmd$travelUp=null;return;}
-        drmd$travelUp=LocalSurfaceNavigation.cardinalPhysicsUp((LivingEntity)(Object)this);
+        LivingEntity actor = (LivingEntity)(Object)this;
+        EntityGravitySystem.admitPlanetWalker(actor);
+        drmd$travelUp=LocalSurfaceNavigation.cardinalPhysicsUp(actor);
     }
     @Inject(method="travel",at=@At("RETURN"))
     private void end(Vec3d input,CallbackInfo ci) {

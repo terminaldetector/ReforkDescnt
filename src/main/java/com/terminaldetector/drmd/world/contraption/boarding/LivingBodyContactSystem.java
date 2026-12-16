@@ -221,10 +221,10 @@ public final class LivingBodyContactSystem {
             }
             actor.setVelocity(next);
             actor.setOnGround(actor.isOnGround() || after.grounded());
-            if (after.grounded()) actor.fallDistance=0;
+            if (after.grounded() || contact.field()!=null && contact.field().weightless()) actor.fallDistance=0;
             if ((after.grounded() || contact.field()!=null) && supports.size()<MAX_ACTORS) {
                 Vec3d carrier=after.grounded()?BoardingSystem.mc(contact.carrier().scaled(.05)):Vec3d.ZERO;
-                var frame=contact.field()==null ? Quat.IDENTITY
+                var frame=contact.field()==null || contact.field().weightless() ? Quat.IDENTITY
                         : DeckMotor.align(p.field==after.gravityOwner()?p.frame:Quat.IDENTITY,contact.field().gravityUp(1));
                 supports.put(actor.getUuid(),new Support(new WeakReference<>(actor),world.getTime(),actor.getPos(),
                         new DeckMotor(frame,carrier),after.support(),after.gravityOwner()));

@@ -1,6 +1,5 @@
 package com.terminaldetector.drmd.mixin;
 
-import com.terminaldetector.drmd.world.gravity.MoonGravity;
 import com.terminaldetector.drmd.world.contraption.boarding.LooseItemBodyAccess;
 import com.terminaldetector.drmd.world.contraption.boarding.LooseItemBodySystem;
 import net.minecraft.entity.Entity;
@@ -70,8 +69,8 @@ public abstract class LooseItemBodyMixin extends Entity implements LooseItemBody
     private void drmd$deferDryForce(ItemEntity item) {
         drmd$itemPhase = LooseItemBodySystem.prepare(item);
         if (drmd$itemPhase != LooseItemBodySystem.Phase.NATIVE) return;
-        if (!item.hasNoGravity() && MoonGravity.inFlightZone(item.getWorld(), item.getPos())) {
-            var pull = MoonGravity.relativePull(item.getWorld(), item.getPos());
+        var pull = item.hasNoGravity() ? null : LooseItemBodySystem.dryPull(item);
+        if (pull != null) {
             item.setVelocity(item.getVelocity().add(pull.multiply(item.getFinalGravity())));
         } else super.applyGravity();
     }

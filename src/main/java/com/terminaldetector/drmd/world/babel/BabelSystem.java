@@ -277,18 +277,7 @@ public final class BabelSystem extends PersistentState {
             state.checkTerminal(world,a,1);
             state.checkTerminal(world,b,2);
             var relay=at(site,RELAY);
-            boolean watch=state.ledger.powered() && world.getTime()%20==0;
-            boolean sampled=false;
-            Text cue=null;
             for (var player:world.getPlayers()) {
-                if(watch && player.isAlive() && !player.isSpectator()
-                        && site.receivesTransit(player.getX(),player.getY(),player.getZ())) {
-                    if(!sampled) {
-                        cue=AsteroidOrbitSystem.babelSignal(world,site);
-                        sampled=true;
-                    }
-                    if(cue!=null)player.sendMessage(cue,true);
-                }
                 if (player.isSpectator() || !player.isAlive() || state.ledger.seen(player.getUuid())) continue;
                 var point=player.getPos();
                 if (a.getSquaredDistance(point)<=576 && present(world,a,ModBlocks.BABEL_TERMINAL)

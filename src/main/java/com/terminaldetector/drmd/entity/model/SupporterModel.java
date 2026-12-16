@@ -98,6 +98,12 @@ public final class SupporterModel extends EntityModel<SupporterEntity> {
         }
     }
 
+    public static void preview(MatrixStack matrices, VertexConsumer out, int overlay) {
+        var model = new SupporterModel(getTexturedModelData().createModel());
+        model.awake = model.upgraded = model.lit = true;
+        model.render(matrices, out, FULL, overlay, -1);
+    }
+
     @Override public void render(MatrixStack m,VertexConsumer out,int light,int overlay,int color) {
         m.push();
         m.translate(0,1.501f-.325f+hover,0);

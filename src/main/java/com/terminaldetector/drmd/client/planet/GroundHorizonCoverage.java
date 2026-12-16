@@ -24,7 +24,7 @@ final class GroundHorizonCoverage {
     private double observedCoverage;
 
     float opacity(MinecraftClient client, Vec3d eye, long seed, float altitudeOpacity, double clip,
-                  boolean observedOnly, double ground) {
+                  boolean observedOnly, double ground, HorizonChart chart) {
         var world = client.world;
         if (observedWorld.get() != world) {
             observedWorld = new WeakReference<>(world);
@@ -39,7 +39,7 @@ final class GroundHorizonCoverage {
         long tick = world.getTime();
         if (tick != sampledTick) {
             sampledTick = tick;
-            observedCoverage = availableFootprint(client, eye, seed, observedOnly);
+            observedCoverage = availableFootprint(client, eye, seed, observedOnly, chart);
         }
         long now = System.nanoTime();
         if (lastFrame == 0 || now - lastFrame > 1_000_000_000L) {
@@ -55,16 +55,20 @@ final class GroundHorizonCoverage {
         return bridgeOpacity(altitudeOpacity, drop, coverage * inProjection);
     }
 
-    private static double availableFootprint(MinecraftClient client, Vec3d eye, long seed, boolean observedOnly) {
+    private static double availableFootprint(MinecraftClient client, Vec3d eye, long seed, boolean observedOnly,
+                                             HorizonChart chart) {
         if (client.worldRenderer.getCompletedChunkCount() == 0) return 0;
         var access = WorldAccess.of(client.world);
         double resident = 0;
         for (int dx : FOOTPRINT) for (int dz : FOOTPRINT) {
             double x = eye.x + dx, z = eye.z + dz;
-            double y = PlanetClientState.INSTANCE.surfaceForCoverage((int)Math.floor(x), (int)Math.floor(z),
-                    seed, observedOnly);
+            double y = chart != null ? PlanetClientState.INSTANCE.chartGround(x,z,chart)
+                    : PlanetClientState.INSTANCE.surfaceForCoverage((int)Math.floor(x), (int)Math.floor(z),seed, observedOnly);
             if (!Double.isFinite(y)) continue;
-            var surface = BlockPos.ofFloored(x, surfaceBlockY(y), z);
+            // Transform the centre of the outward block. A negative axis
+            // would otherwise pick the adjacent cube at a 16-block boundary.
+            var surface = chart == null ? BlockPos.ofFloored(x, surfaceBlockY(y), z)
+                    : BlockPos.ofFloored(chart.world(x,surfaceBlockY(y)+.5,z));
             if (access.readIfLoaded(surface).isPresent() && client.worldRenderer.isRenderingReady(surface)) resident++;
         }
         return resident / (FOOTPRINT.length * FOOTPRINT.length);

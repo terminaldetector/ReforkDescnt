@@ -1,6 +1,8 @@
 package com.terminaldetector.drmd.world.contraption.boarding;
 
+import com.terminaldetector.drmd.flight.FlightEnvironment;
 import com.terminaldetector.drmd.world.gravity.MoonGravity;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Quat;
 import com.terminaldetector.drmd.client.portal.PortalTransform.Vec3;
 import com.terminaldetector.drmd.world.contraption.BlockBodyEntity;
@@ -67,8 +69,9 @@ public final class LooseItemBodySystem {
         if (bodies.isEmpty()) return Phase.NATIVE;
         if (bodies.size() <= MAX_BODIES) {
             boolean interacts = false;
+            var delta = BoardingSystem.pure(item.getVelocity().add(gravityStep(item, item.getFinalGravity())));
             for (var body : bodies) {
-                if (interacts(item, body)) {
+                if (interacts(item, body, delta)) {
                     interacts = true;
                     break;
                 }
@@ -90,7 +93,17 @@ public final class LooseItemBodySystem {
         pending.put(item.getUuid(), new Pending(item));
         return Phase.DEFERRED;
     }
-    private static boolean interacts(ItemEntity item, BlockBodyEntity body) {
+    /** Null leaves the legacy dry item integrator in control. ZERO means a real vacuum. */
+    public static Vec3d dryPull(ItemEntity item) {
+        var world = item.getWorld();
+        if (PlanetScale.of(world) != null) return FlightEnvironment.celestialPull(world, item.getPos());
+        return MoonGravity.inFlightZone(world, item.getPos()) ? MoonGravity.relativePull(world, item.getPos()) : null;
+    }
+    private static Vec3d gravityStep(ItemEntity item, double gravity) {
+        var pull = dryPull(item);
+        return pull == null ? new Vec3d(0, -gravity, 0) : pull.multiply(gravity);
+    }
+    private static boolean interacts(ItemEntity item, BlockBodyEntity body, Vec3 delta) {
         var motion = body.boardingMotion();
         if (motion.hasGravity()) {
             var centre = BoardingSystem.pure(item.getBoundingBox().getCenter());
@@ -106,7 +119,6 @@ public final class LooseItemBodySystem {
         }
         var start = motion.query(0);
         if (start.hasContact(box, reach) || motion.query(1).hasContact(box, reach)) return true;
-        var delta = BoardingSystem.pure(item.getVelocity().add(0, -item.getFinalGravity(), 0));
         return start.sweep(box, delta, motion.position(1).minus(motion.position(0))).isPresent();
     }
     private static Pending pending(ItemEntity item) {
@@ -139,7 +151,7 @@ public final class LooseItemBodySystem {
             var bodies = nearby(item, moving); if (bodies.size() > MAX_BODIES) continue;
             var near = new ArrayList<BodyMotion>();
             for (var body : bodies) {near.add(motions.computeIfAbsent(body.getId(), id -> body.boardingMotion()));}
-            var geometry = new LooseItemWorldMotion(item);
+            var geometry = new LooseItemWorldMotion(item, true);
             if (!geometry.available(item.getBoundingBox())) continue;
             double reach = near.stream().mapToDouble(BodyMotion::travelBound).max().orElse(0) + .5;
             // Prove the whole prospective envelope before a contact can react on a hull.
@@ -152,9 +164,7 @@ public final class LooseItemBodySystem {
             var field=DynamicBodyAttachment.gravityAt(near,BoardingSystem.pure(item.getBoundingBox().getCenter()),
                     1,access.drmd$dropField(),access.drmd$dropSupport());
             var acceleration = field != null ? field.acceleration(1)
-                    : MoonGravity.inFlightZone(item.getWorld(), item.getPos())
-                    ? BoardingSystem.pure(MoonGravity.relativePull(item.getWorld(), item.getPos())).scaled(p.gravity * 400)
-                    : new Vec3(0, -p.gravity*400, 0);
+                    : BoardingSystem.pure(gravityStep(item, p.gravity)).scaled(400);
             var velocity=BoardingSystem.pure(moving).scaled(20).plus(acceleration.scaled(.05));
             var state=new DynamicBodyAttachment.State(BoardingSystem.pure(item.getPos()),velocity,false,
                     access.drmd$dropSupport(),Quat.IDENTITY,field==null?-1:field.id);
@@ -162,7 +172,7 @@ public final class LooseItemBodySystem {
             access.drmd$rememberDeck(after.gravityOwner(),after.support());
             item.setVelocity(BoardingSystem.mc(after.velocity().scaled(.05)));
             item.setOnGround(item.isOnGround() || after.grounded());
-            if (after.grounded()) item.fallDistance=0;
+            if (after.grounded() || field!=null && field.weightless()) item.fallDistance=0;
             if (!geometry.blockedUnknown()) ((LooseItemBodyAccess)item).drmd$finishBodyMove();
             item.velocityModified = true; item.velocityDirty = true;
             com.terminaldetector.drmd.world.portal.PortalTravel.afterDeferredMove(world, item, p.start);

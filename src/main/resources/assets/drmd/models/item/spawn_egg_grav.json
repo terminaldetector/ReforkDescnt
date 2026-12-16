@@ -1,0 +1,8 @@
+{
+  "parent": "drmd:item/variant_capsule",
+  "textures": {
+    "case": "minecraft:block/amethyst_block",
+    "signal": "minecraft:block/sea_lantern",
+    "badge": "drmd:block/gravity_generator"
+  }
+}

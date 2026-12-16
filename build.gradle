@@ -202,3 +202,14 @@ tasks.register('packageStackSetup', Exec) {
     outputs.files(setup, new File(setup.parent, setup.name.replace('.jar', '.zip')))
     commandLine python, 'scripts/forge/stack/package_setup.py', forge, neo, setup, gson
 }
+
+// Supply an offline directory (mods/ plus the BCC licence) or a previous Sol ZIP.
+// Only the three hash-pinned dependencies are reused. Settings and resources are rebuilt.
+tasks.register('packageSol', Exec) {
+    dependsOn 'packageNeoForge'
+    def source = providers.gradleProperty('solDependencies').orElse('sol-dependencies')
+    def jarVersion = project.version.toString().replace('-forge.', '-neoforge.')
+    def jarFile = new File(artifact.parent, "${project.archives_base_name}-${jarVersion}.jar")
+    commandLine python, 'scripts/forge/stack/package_multiplayer.py', file(source.get()), jarFile,
+            layout.buildDirectory.dir('sol').get().asFile
+}

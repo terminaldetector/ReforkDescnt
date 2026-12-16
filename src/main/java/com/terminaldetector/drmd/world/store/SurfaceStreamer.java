@@ -94,13 +94,32 @@ public final class SurfaceStreamer {
         final Delivered delivered = new Delivered();
         private final EarthSurfaceWindow earth = new EarthSurfaceWindow();
         final SurfaceInterest interest = new SurfaceInterest();
+        private final long[] chart = new long[OFFSETS.length];
+        private int chartCount;
+        private boolean chartMoved;
         private final long[] survey = new long[(SectionKey.MAX_LEVEL + 1) * OFFSETS.length];
         private boolean started, watchesEarth, moving;
         private int lastX, lastZ, lastTick, window, packets, reads, cooldown;
 
+        /** The tile directly beneath an orbital observer follows the radial
+         * direction, not an infinitely tall column through the far hemisphere. */
+        void locate(PlanetScale scale, double x, double y, double z) {
+            if (scale == null) {
+                chartCount = 0;
+                return;
+            }
+            long center = SurfaceChart.under(scale,x,y,z);
+            if (chartCount > 0 && chart[0] == center) return;
+            int u=SectionKey.sectionX(center), v=SectionKey.sectionZ(center);
+            chartMoved = true;
+            chartCount = 0;
+            for (int[] offset : OFFSETS)
+                chart[chartCount++] = SectionKey.of(0,u+offset[0],SectionKey.sectionY(center),v+offset[1]);
+        }
+
         int begin(int tick, int x, int z, boolean watch, int allowance) {
             int dt = tick - lastTick;
-            boolean moved = x != lastX || z != lastZ;
+            boolean moved = x != lastX || z != lastZ || chartMoved;
             if (!started || tick - window >= 20 || tick - window < 0) {
                 window = tick;
                 packets = reads = 0;
@@ -124,6 +143,7 @@ public final class SurfaceStreamer {
                 }
             }
             started = true;
+            chartMoved = false;
             lastX = x;
             lastZ = z;
             lastTick = tick;
@@ -137,8 +157,10 @@ public final class SurfaceStreamer {
 
         int survey(int budget, LongPredicate send) {
             if (budget <= 0) return 0;
-            int used = send.test(survey[0]) ? 1 : 0;
+            int used = send.test(chartCount == 0 ? survey[0] : chart[0]) ? 1 : 0;
             if (used < budget && interest.revision(send)) used++;
+            if (chartCount > 0 && used < budget && send.test(survey[0])) used++;
+            for (int i=1;i<chartCount && used<budget;i++) if (send.test(chart[i])) used++;
             // Share the pass with the Earth inset, without taking the pilot's centre tile.
             if (used < budget && watchesEarth) used += earth.send(1, send);
             for (int i = 1; i < survey.length && used < budget; i++) if (send.test(survey[i])) used++;
@@ -156,11 +178,16 @@ public final class SurfaceStreamer {
             if (delivered.contains(key)) {
                 interest.changed(key);
                 delivered.invalidate(key);
-            } else if (cooldown > 2 && interest.observes(key)) {
+            } else if (cooldown > 2 && (interest.observes(key) || watchesChart(key))) {
                 // First observation of previously unknown terrain is not an
                 // edit, but it must still wake an idle nearby viewer.
                 cooldown = 2;
             }
+        }
+
+        private boolean watchesChart(long key) {
+            for (int i=0;i<chartCount;i++) if (chart[i]==key) return true;
+            return false;
         }
     }
 
@@ -202,6 +229,7 @@ public final class SurfaceStreamer {
             var world = player.getWorld();
             if (world.getRegistryKey() != World.OVERWORLD && world.getRegistryKey() != World.END) continue;
             var sub = sent.computeIfAbsent(player.getUuid(), id -> new Subscription());
+            sub.locate(PlanetScale.of(world),player.getX(),player.getY(),player.getZ());
             boolean watch = ContinuumAltitudeProfile.earthRelativeHeight(player.getY()) >= EarthSurfaceWindow.FADE_START
                     && ContinuumAltitudeProfile.applies(world);
             int budget = sub.begin(tick, player.getBlockX(), player.getBlockZ(), watch, packets);

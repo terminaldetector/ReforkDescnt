@@ -4,6 +4,7 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.ChunkSectionPos;
+import net.minecraft.util.math.Vec3d;
 import org.junit.jupiter.api.Test;
 import java.lang.invoke.MethodHandles;
 import java.util.Arrays;
@@ -86,5 +87,50 @@ class CubicSendWindowTest {
         pending.remove(missing);
         CubicSendWindow.queueNearby(x, y, z, sentColumns, pending, ready, unchecked);
         assertTrue(unchecked.isEmpty());
+    }
+
+    @Test void sweepsForwardAndRevisitsMissedColumnsWithoutDuplicatesOrBreakingBackpressure() {
+        var sentColumns = new LongOpenHashSet();
+        var pending = new LongOpenHashSet();
+        var ready = new LongOpenHashSet();
+        var unchecked = new LongArrayList();
+        var feet = new Vec3d(-.25, -127936, 32);
+        int x = -1, y = -7996, z = 2;
+        long here = ChunkSectionPos.asLong(x,y,z), ahead = ChunkSectionPos.asLong(x,y-3,z);
+        long stale = ChunkSectionPos.asLong(x+3,y,z+4);
+        long blocked = ChunkSectionPos.asLong(x-1,y-3,z);
+        long waiting = ChunkSectionPos.asLong(x,y-2,z);
+        sentColumns.add(ChunkPos.toLong(x,z));
+        sentColumns.add(ChunkPos.toLong(x+3,z+4));
+        pending.addAll(new LongOpenHashSet(new long[]{here,ahead,stale,blocked,waiting}));
+        ready.add(waiting);
+        CubicSendWindow.queueNearby(x,y,z,sentColumns,pending,ready,unchecked);
+        CubicSendWindow.queueAhead(feet,new Vec3d(0,-4,0),4,sentColumns,pending,ready,unchecked);
+        assertArrayEquals(new long[]{here,ahead},unchecked.toLongArray());
+        unchecked.clear();
+        CubicSendWindow.queueAhead(feet,Vec3d.ZERO,8,sentColumns,pending,ready,unchecked);
+        assertArrayEquals(new long[]{stale},unchecked.toLongArray());
+        assertEquals(5,pending.size());
+        assertEquals(1,ready.size());
+    }
+
+    @Test void fullRetryRowsAreBounded() {
+        var sent = new LongOpenHashSet();
+        var pending = new LongOpenHashSet();
+        var ready = new LongOpenHashSet();
+        var unchecked = new LongArrayList();
+        for (int x=-4; x<=4; x++) {
+            sent.add(ChunkPos.toLong(x,0));
+            for (int y=-4; y<=4; y++) pending.add(ChunkSectionPos.asLong(x,y,0));
+        }
+        CubicSendWindow.queueAhead(Vec3d.ZERO,Vec3d.ZERO,4,sent,pending,ready,unchecked);
+        assertEquals(64,unchecked.size());
+        assertEquals(64,new LongOpenHashSet(unchecked).size());
+        long edge=ChunkSectionPos.asLong(4,4,0);
+        assertFalse(unchecked.contains(edge));
+        unchecked.clear();
+        CubicSendWindow.queueAhead(Vec3d.ZERO,Vec3d.ZERO,8*9+4,sent,pending,ready,unchecked);
+        assertTrue(unchecked.contains(edge),"late columns also get a turn under persistent backpressure");
+        assertTrue(ready.isEmpty());
     }
 }

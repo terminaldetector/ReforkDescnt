@@ -4,6 +4,7 @@
   "attributes": ["Position", "Color"],
   "samplers": [],
   "uniforms": [
+    {"name": "EarthEye", "type": "float", "count": 4, "values": [0, 0, 0, 0]},
     {"name": "ClipLunarSphere", "type": "int", "count": 1, "values": [0]},
     {"name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]},
     {"name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]},

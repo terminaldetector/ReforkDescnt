@@ -8,6 +8,7 @@ uniform vec4 Dimensions;
 uniform vec4 ColorModulator;
 uniform sampler2D HorizonDepth;
 uniform int SurfacePass;
+uniform int CitadelPower;
 out vec4 fragColor;
 
 uint haloHash(int x, int z, int salt) {
@@ -329,6 +330,16 @@ void main() {
     } else {
         vec3 local=vec3(uv.x,Dimensions.y+.5-dot(relative,axis),uv.y);
         body=station(local,stationVector(normal,axis,tangent),sector,kind,body,aa,fine,glow);
+    }
+    // The server reports the same core state used by the campaign. Keep
+    // distant station lamps distinct from the independent public belt lights.
+    if (sector==0 && abs(u)<=300 && abs(v)<=300) {
+        if (CitadelPower==1) glow*=vec3(.32,.13,.04);
+        if (CitadelPower==2) glow=vec3(.12,1.0,.43)*length(glow);
+        if (CitadelPower==3) {
+            glow=vec3(0.0);
+            body*=vec3(.49,.39,.35);
+        }
     }
     // Cool reflected light from the planet, warm sunlit facets and a fine
     // steel highlight. Leave lamps readable during orbital night.

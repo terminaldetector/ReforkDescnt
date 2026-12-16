@@ -24,7 +24,7 @@ import com.terminaldetector.drmd.entity.mob.TripodEntity;
 import com.terminaldetector.drmd.physics.OrientationFrame;
 import com.terminaldetector.drmd.world.gravity.ActorFrames;
 import com.terminaldetector.drmd.flight.FlightEnvironment;
-import com.terminaldetector.drmd.world.gravity.MoonGravity;
+import com.terminaldetector.drmd.world.level.PlanetScale;
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.gravity.GravityFields;
 import net.minecraft.entity.Entity;
@@ -465,10 +465,8 @@ public final class RagdollEntity extends Entity implements PhysicsTarget {
 	private Vec3 gravityVector() {
 		GravityFields.Sample field = GravityFields.sample(getWorld(), getPos());
 		if (field == null || field.strength() < .05f || field.downDir().lengthSquared() < 1.0e-10) {
-			if (!tripodHull() && !shapesHull()) return new Vec3(0, -9.81, 0);
-			double ambient=FlightEnvironment.ambientGravity(getWorld(),getY());
-			return ambient>0 ? new Vec3(0,-9.81*ambient,0)
-					: pure(MoonGravity.relativePull(getWorld(),getPos())).scaled(9.81);
+			if (!tripodHull() && !shapesHull() && PlanetScale.of(getWorld()) == null) return new Vec3(0, -9.81, 0);
+			return pure(FlightEnvironment.celestialPull(getWorld(), getPos())).scaled(9.81);
 		}
 		Vec3d down = field.downDir().normalize();
 		return new Vec3(down.x, down.y, down.z).scaled(9.81 * field.strength());

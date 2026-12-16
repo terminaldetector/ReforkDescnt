@@ -62,7 +62,23 @@ public final class CreateIntegration {
             return ActionResult.FAIL;
         });
         ShaftDrive.install(CreateIntegration::shaftRpm);
+        CreateAssembly.installShaftAdapter(CreateIntegration::detachedShaft);
         DescentMod.LOGGER.info("Ungravity registered Create contraption movement rules and kinetic shaft inputs");
+    }
+
+    // Never turn an owned or powered machine into a state-only item. Create
+    // re-establishes the network on landing from the restored axis and neighbours.
+    private static boolean detachedShaft(net.minecraft.block.entity.BlockEntity owner) {
+        if (!(owner instanceof KineticBlockEntity kinetic) || !(owner.getWorld() instanceof ServerWorld world)
+                || kinetic.hasSource() || kinetic.hasNetwork() || kinetic.needsSpeedUpdate()
+                || kinetic.getSpeed() != 0 || kinetic.isOverStressed()) return false;
+        var tag = kinetic.createNbt(world.getRegistryManager());
+        // Attachments and data components can belong to a third-party mod. Refuse
+        // transfer rather than silently losing them when the shaft is detached.
+        for (var field : tag.getKeys()) {
+            if (!field.equals("Speed") && !field.equals("NeedsSpeedUpdate")) return false;
+        }
+        return true;
     }
 
     // Sample the existing network, including clutches and overstress, without ticking it

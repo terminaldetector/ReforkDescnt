@@ -21,9 +21,6 @@ public class DroneCombatInputMixin {
  @Inject(method="doItemUse",at=@At("HEAD"),cancellable=true)
  private void use(CallbackInfo ci){
   var client=(MinecraftClient)(Object)this;
-  if(DroneCombatInput.ownsUse(client)){
-   DroneCombatInput.tap(client,2);
-   ci.cancel();
-  }
+  if(DroneCombatInput.handleUse(client))ci.cancel();
  }
 }

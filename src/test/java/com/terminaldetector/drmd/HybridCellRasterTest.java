@@ -1,5 +1,6 @@
 package com.terminaldetector.drmd;
 import com.terminaldetector.drmd.world.geometry.*;
+import com.terminaldetector.drmd.world.geometry.HybridMesh.Point;
 import com.terminaldetector.drmd.world.micro.MicroGrid;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -89,7 +90,6 @@ class HybridCellRasterTest {
         var random=new Random(11435);
         var ground=new HybridMesh.Block(-1,true,false,true);
         var hard=new HybridMesh.Block(-1,false,true,true);
-        int fingerprint=1;
         for(int i=0;i<32;i++){
             var around=new ArrayList<HybridMesh.Block>();
             for(int n=0;n<27;n++)around.add(switch(random.nextInt(5)){
@@ -98,10 +98,106 @@ class HybridCellRasterTest {
                 default -> ground;
             });
             around.set(13,i%2==0?ground:new HybridMesh.Block(random.nextLong(),true,false,true));
-            var cells=new HybridMesh(new HybridMesh.Neighbourhood(around)).collisionCells();
-            fingerprint=31*fingerprint+HybridCellRaster.raster(cells).hashCode();
+            var mesh=new HybridMesh(new HybridMesh.Neighbourhood(around));
+            var cells=mesh.collisionCells();
+            assertEquals(Long.bitCount(around.get(13).mask()),cells.size());
+            var expected=voxelReference(cells);
+            assertGrid(i,"materialized",expected,HybridCellRaster.raster(cells));
+            assertGrid(i,"streamed",expected,HybridCellRaster.raster(mesh));
+            assertGrid(i,"reverse",expected,HybridCellRaster.raster(cells.reversed()));
+            // Sol 68 (22ac776) curved seven of these intact neighbourhoods.
+            // Check both sides of the change: an outward shoulder and a clearance.
+            if(i==18)assertTrue(expected.get(HybridCellRaster.index(7,8,5)));
+            if(i==22)assertFalse(expected.get(HybridCellRaster.index(23,6,20)));
         }
-        // Generated with the original, independent per-voxel traversal in Forge 4.
-        assertEquals(1927646687,fingerprint);
+    }
+
+    private static void assertGrid(int sample,String path,BitSet expected,BitSet actual) {
+        if(expected.equals(actual))return;
+        var diff=(BitSet)expected.clone();
+        diff.xor(actual);
+        int first=diff.nextSetBit(0);
+        fail("sample "+sample+" "+path+" differs at "+diff.cardinality()+" sites, first ("
+                +first%32+","+first/1024+","+first/32%32+") expected occupied="+expected.get(first));
+    }
+
+    // Forge 4's independent voxel-first traversal (586fd2a) on the actual
+    // mesh. No projection scratch buffer, row clipping or aligned fast path.
+    // A hash of the old terrain would also fail when the mesh itself changes.
+    private static final int[][] SIDES={{2,0,1,3},{4,6,7,5},{5,1,0,4},{6,2,3,7},{4,0,2,6},{7,3,1,5}};
+    private static final Point[] AXES={new Point(1,0,0),new Point(0,1,0),new Point(0,0,1)};
+
+    private static BitSet voxelReference(List<HybridMesh.Cell> cells) {
+        var occupied=new BitSet(32*32*32);
+        for(var cell:cells) {
+            var p=cell.vertices();
+            double x=0,y=0,z=0;
+            var lo=new int[]{32,32,32};
+            var hi=new int[3];
+            for(var v:p) {
+                x+=v.x(); y+=v.y(); z+=v.z();
+                for(int axis=0;axis<3;axis++) {
+                    double grid=8+16*dot(v,AXES[axis]);
+                    lo[axis]=Math.min(lo[axis],(int)Math.floor(grid));
+                    hi[axis]=Math.max(hi[axis],(int)Math.ceil(grid));
+                }
+            }
+            var centre=new Point(x/8,y/8,z/8);
+            var solids=new ArrayList<List<Interval>>(12);
+            for(var side:SIDES) {
+                tetra(solids,centre,p.get(side[0]),p.get(side[1]),p.get(side[2]));
+                tetra(solids,centre,p.get(side[2]),p.get(side[3]),p.get(side[0]));
+            }
+            for(int j=lo[1];j<hi[1];j++)for(int k=lo[2];k<hi[2];k++)for(int i=lo[0];i<hi[0];i++) {
+                int bit=1024*j+32*k+i;
+                if(occupied.get(bit))continue;
+                var midpoint=new Point((i-7.5)/16,(j-7.5)/16,(k-7.5)/16);
+                nextSolid: for(var solid:solids) {
+                    for(var interval:solid)if(!interval.overlaps(midpoint))continue nextSolid;
+                    occupied.set(bit);
+                    break;
+                }
+            }
+        }
+        return occupied;
+    }
+
+    private record Interval(Point normal,double min,double max,double radius) {
+        boolean overlaps(Point centre) {
+            double mid=dot(normal,centre);
+            return mid+radius>min+1e-12 && mid-radius<max-1e-12;
+        }
+    }
+    private static void tetra(List<List<Interval>> solids,Point a,Point b,Point c,Point d) {
+        if(Math.abs(dot(subtract(b,a),cross(subtract(c,a),subtract(d,a))))<=1e-15)return;
+        Point[] points={a,b,c,d};
+        var axes=new ArrayList<>(List.of(AXES));
+        for(int i=0;i<4;i++)for(int j=i+1;j<4;j++) {
+            var edge=subtract(points[j],points[i]);
+            for(var axis:AXES)axes.add(cross(edge,axis));
+            for(int k=j+1;k<4;k++)axes.add(cross(edge,subtract(points[k],points[i])));
+        }
+        var projections=new ArrayList<Interval>(25);
+        for(var axis:axes) {
+            double scale=Math.max(Math.abs(axis.x()),Math.max(Math.abs(axis.y()),Math.abs(axis.z())));
+            if(scale<1e-15)continue;
+            var n=new Point(axis.x()/scale,axis.y()/scale,axis.z()/scale);
+            double low=Double.POSITIVE_INFINITY,high=Double.NEGATIVE_INFINITY;
+            for(var p:points) {
+                double v=dot(n,p);
+                low=Math.min(low,v);high=Math.max(high,v);
+            }
+            projections.add(new Interval(n,low,high,(Math.abs(n.x())+Math.abs(n.y())+Math.abs(n.z()))/32));
+        }
+        solids.add(projections);
+    }
+    private static Point subtract(Point a,Point b) {
+        return new Point(a.x()-b.x(),a.y()-b.y(),a.z()-b.z());
+    }
+    private static Point cross(Point a,Point b) {
+        return new Point(a.y()*b.z()-a.z()*b.y(),a.z()*b.x()-a.x()*b.z(),a.x()*b.y()-a.y()*b.x());
+    }
+    private static double dot(Point a,Point b) {
+        return a.x()*b.x()+a.y()*b.y()+a.z()*b.z();
     }
 }

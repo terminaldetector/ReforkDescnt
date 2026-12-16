@@ -2,7 +2,6 @@ package com.terminaldetector.drmd.world.atmosphere;
 
 import com.terminaldetector.drmd.world.access.WorldAccess;
 import com.terminaldetector.drmd.world.edit.WorldEditSafety;
-import com.terminaldetector.drmd.world.level.WorldLevels;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
 import net.minecraft.server.world.ServerWorld;
@@ -25,7 +24,7 @@ public final class FluidHeat {
 
     /** Invoked after vanilla has committed obsidian or cobblestone at the contact. */
     public static void afterLavaQuench(ServerWorld world, BlockPos lava, BlockPos water) {
-        if (!world.getServer().isOnThread() || !WorldLevels.isAdvancedColumn(world)) return;
+        if (!world.getServer().isOnThread() || !AtmosphereRules.active(world)) return;
         var budget = BUDGETS.computeIfAbsent(world, key -> new Budget());
         long tick = world.getServer().getTicks();
         if (budget.tick != tick) {

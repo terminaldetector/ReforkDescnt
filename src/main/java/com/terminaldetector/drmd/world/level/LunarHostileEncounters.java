@@ -106,6 +106,7 @@ public final class LunarHostileEncounters {
         out.add(new Variant("air_mine",ModEntities.AIR_MINE,null,true,Special.NONE));
         out.add(new Variant("reactor_keeper",ModEntities.REACTOR_KEEPER,null,true,Special.KEEPER));
         out.add(new Variant("end_reactor_boss",ModEntities.END_REACTOR_BOSS,null,true,Special.BOSS));
+        out.add(new Variant("cube_guard",ModEntities.CUBE_GUARD,null,true,Special.NONE));
         return List.copyOf(out);
     }
     static List<Variant> ambientRoster() { return ROSTER.stream().filter(Variant::ambient).toList(); }

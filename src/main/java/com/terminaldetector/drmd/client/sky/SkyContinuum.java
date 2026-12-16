@@ -38,7 +38,9 @@ public final class SkyContinuum {
     }
 
     public static boolean active(ClientWorld world) {
-        return world != null && DescentConfig.hybridRender && DescentConfig.levelSky && AtmosphereColumn.applies(world);
+        // Planetary skies are part of the generator. Old client switches controlled flat-world overlays.
+        return world != null && (com.terminaldetector.drmd.world.level.PlanetScale.of(world) != null
+                || DescentConfig.hybridRender && DescentConfig.levelSky && AtmosphereColumn.applies(world));
     }
 
     public static AtmosphereColumn.Sample sample(ClientWorld world, Vec3d position) {

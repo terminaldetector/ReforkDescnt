@@ -66,8 +66,14 @@ final class SurfaceLookupBudget {
     int submitted() { return submitted; }
     boolean waiting() { return waiting; }
 
+    /** A pending or failed read does not give an editor permission to replace a tile. */
+    boolean absent(long key) {
+        return !jobs.containsKey(key) && missing.containsKey(key);
+    }
+
     private SurfaceSection publish(long key, CompletableFuture<SurfaceSection> job) {
-        var section = job.isCompletedExceptionally() ? null : job.getNow(null);
+        if (job.isCompletedExceptionally()) return null;
+        var section = job.getNow(null);
         if (section == null) {
             missing.putLast(key, now);
             if (missing.size() > MAX_MISSES) missing.pollFirstEntry();

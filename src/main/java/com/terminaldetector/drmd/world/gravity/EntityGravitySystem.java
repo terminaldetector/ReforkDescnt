@@ -33,6 +33,7 @@ public final class EntityGravitySystem {
 		final WeakReference<LivingEntity> actor;
 		final WeakReference<net.minecraft.world.World> world;
 		Vec3d fieldUp;
+		boolean planet;
 		MobState(LivingEntity entity,Vec3d up) {
 			actor=new WeakReference<>(entity);world=new WeakReference<>(entity.getWorld());fieldUp=up;
 		}
@@ -56,6 +57,29 @@ public final class EntityGravitySystem {
 	/** Keep the launched actor's collision-safe pose and momentum until its upright box fits. */
 	public static void releasedByThrow(LivingEntity entity) {
 		if (ActorFrames.active(entity)) THROWN_FRAMES.add(entity);
+	}
+
+	/** Discover only the walker already starting a dry step, never scan planetary
+	 * volumes. Its safe frame suppresses vanilla acceleration immediately. The
+	 * ordinary server gravity pass remains the sole owner of force and contacts. */
+	public static void admitPlanetWalker(LivingEntity actor) {
+		if (!(actor instanceof net.minecraft.entity.mob.MobEntity mob)
+				|| !(actor.getWorld() instanceof ServerWorld world) || !world.getServer().isOnThread()
+				|| STATE.containsKey(actor.getUuid()) || THROWN_FRAMES.contains(actor)) return;
+		var natural = PlanetWalking.mobField(actor);
+		if (natural == null || GravityFields.sample(world, actor.getPos()) != null
+				|| com.terminaldetector.drmd.physics.GravyPhysics.controls(mob)) return;
+		var up = natural.upDir();
+		if (!ActorFrames.trySetUp(actor, up) && !ActorFrames.trySupportPivot(actor, up)) return;
+		var state = new MobState(actor, ActorFrames.up(actor));
+		state.planet = true;
+		STATE.put(actor.getUuid(), state);
+	}
+
+	static boolean planetFrame(LivingEntity actor) {
+		var state = STATE.get(actor.getUuid());
+		return state != null && state.planet && state.owns(actor)
+				&& state.fieldUp.squaredDistanceTo(ActorFrames.up(actor)) < 1e-12;
 	}
 
 	/** Suppress only the standard scalar acceleration, never the entity's saved NoGravity flag. */
@@ -117,6 +141,8 @@ public final class EntityGravitySystem {
         }
 
 		GravityFields.Sample sample = GravityFields.sample(entity.getWorld(), entity.getPos());
+		boolean planet = sample == null;
+		if (planet) sample = PlanetWalking.mobField(entity);
 		if (sample == null || sample.strength() < 0.05f) {
 			if(!ActorFrames.tryRelease(entity) && (THROWN_FRAMES.contains(entity)
                     || !ActorFrames.trySupportPivot(entity, Vec3d.ZERO))) {
@@ -148,8 +174,11 @@ public final class EntityGravitySystem {
 			if(!ActorFrames.trySetUp(entity,up) && !ActorFrames.trySupportPivot(entity,up))return;
 			up=ActorFrames.up(entity);
 		}
-		if(prev==null)STATE.put(entity.getUuid(),new MobState(entity,up));
-		else prev.fieldUp=up;
+		if (prev == null) {
+			prev = new MobState(entity, up);
+			STATE.put(entity.getUuid(), prev);
+		} else prev.fieldUp = up;
+		prev.planet = planet;
 
 		entity.fallDistance = 0f;
 		applyMobPhysics(entity, up,sample.strength(),forceOnly);

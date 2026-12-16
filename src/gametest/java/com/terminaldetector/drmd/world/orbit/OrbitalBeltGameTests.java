@@ -231,7 +231,17 @@ public final class OrbitalBeltGameTests {
             player.setPosition(section.localToWorld(Vec3d.ofCenter(OrbitalStationEngineering.POWER_SWITCH).add(0, 0, 1)));
             ctx.assertTrue(BodyMountedWeapons.useLever(player, section, OrbitalStationEngineering.POWER_SWITCH), "actual service switch actuates");
             OrbitalStationEngineering.updateGravity(section);
-            ctx.assertTrue(section.passengerGravity().lengthSquared() == 0, "opening local power removes field");
+            var interior=section.passengerField(section.passengerGravity());
+            ctx.assertTrue(section.passengerGravity().lengthSquared()==0 && interior.weightless(),
+                    "opening local power leaves an explicit inertial room");
+            var savedSection=new BlockBodyEntity(com.terminaldetector.drmd.entity.ModEntities.BLOCK_BODY,world);
+            try {
+                savedSection.readNbt(section.writeNbt(new net.minecraft.nbt.NbtCompound()));
+                ctx.assertTrue(savedSection.passengerField(savedSection.passengerGravity()).weightless(),
+                        "a saved power cut must not inherit gravity on reload");
+                savedSection.setPassengerGravity(savedSection.passengerGravity());
+                ctx.assertTrue(!savedSection.hasPassengerField(),"inherit can clear an explicit zero field");
+            } finally {savedSection.discard();}
             ctx.assertTrue(BodyMountedWeapons.useLever(player, section, OrbitalStationEngineering.POWER_SWITCH), "service switch closes");
             OrbitalStationEngineering.updateGravity(section);
             ctx.assertTrue(section.passengerGravity().y() < 0, "powered intact generator restores field");

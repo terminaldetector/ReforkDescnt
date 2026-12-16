@@ -96,7 +96,7 @@ final class OrbitalStationEngineering {
 
     static void updateGravity(BlockBodyEntity section) {
         Vec3 gravity = powered(section) ? ARTIFICIAL_DOWN : ZERO;
-        if (!gravity.equals(section.passengerGravity())) section.setPassengerGravity(gravity);
+        section.setPassengerRoomGravity(gravity);
     }
 
     static BlockBodyEntity attach(ServerWorld world, BlockBodyEntity dock) {

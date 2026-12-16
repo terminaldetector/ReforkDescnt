@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.client.render.terrain;
 
 import com.terminaldetector.drmd.forge.loader.PlatformLoader;
 import com.terminaldetector.drmd.world.compat.CubicSendWindow;
+import com.terminaldetector.drmd.world.access.CubicAvailability;
 import io.netty.buffer.ByteBuf;
 import java.lang.ref.WeakReference;
 import java.util.Arrays;
@@ -10,6 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import net.minecraft.block.BlockState;
 import net.minecraft.world.chunk.ChunkSection;
 import net.minecraft.world.chunk.PalettedContainer;
+import net.minecraft.world.chunk.WorldChunk;
 
 /** Optimizations for BCC's synthetic column before its individual cube packets arrive. */
 public final class CubicColumnHeader {
@@ -64,12 +66,14 @@ public final class CubicColumnHeader {
     }
 
     /** Null asks vanilla for its normal snapshot. Keep every materialised nonempty palette. */
-    public static List<PalettedContainer<BlockState>> snapshot(ChunkSection[] sections) {
+    public static List<PalettedContainer<BlockState>> snapshot(WorldChunk chunk,ChunkSection[] sections) {
         if (!nativeColumn(sections, template)) return null;
-        var copy = SparseSectionSnapshot.copy(sections, sections[0],
+        var resident = CubicAvailability.borrowClientSectionIndex(chunk);
+        var copy = SparseSectionSnapshot.copy(sections, sections[0], resident,
                 section -> section.isEmpty() ? null : section.getBlockStateContainer().copy());
         if (TRACE && SNAPSHOT.compareAndSet(false, true)) {
-            System.getLogger("drmd").log(System.Logger.Level.INFO, "BCC sparse render snapshot, sections=" + sections.length);
+            System.getLogger("drmd").log(System.Logger.Level.INFO, "BCC sparse render snapshot, sections=" + sections.length
+                    + " indexed=" + (resident == null ? "fallback" : resident.cardinality()));
         }
         return copy;
     }

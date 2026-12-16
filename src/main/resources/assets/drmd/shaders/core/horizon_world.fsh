@@ -13,6 +13,8 @@ uniform vec3 DhRange;
 uniform float InnerRadius;
 uniform float FieldOuterRadius;
 uniform vec3 EarthLimb;
+// Local eye relative to Earth centre, signed dominant world axis (or 0 for columns).
+uniform vec4 ChartEye;
 uniform vec4 WeatherAir;
 uniform sampler2D DhTerrainDepth;
 uniform vec3 DhTarget;
@@ -84,8 +86,10 @@ float surveyWeight(vec3 eye, float distance, out bool clearPixel) {
     if (confidence <= 0.0) return 0.0;
     // Distances on the two axes are independent. Do not advance the vertical
     // handoff just because the pilot is looking towards the edge of the map.
-    float radial = DhRange.x > 0.0 ? length(eye.xz) / DhRange.x : 0.0;
-    float vertical = DhRange.y > 0.0 ? -eye.y / DhRange.y : 0.0;
+    // DH's horizontal/vertical extents are always Minecraft XZ/Y, even on the side faces.
+    vec3 world = abs(ChartEye.w)==1.0 ? eye.yxz : (abs(ChartEye.w)==3.0 ? eye.xzy : eye);
+    float radial = DhRange.x > 0.0 ? length(world.xz) / DhRange.x : 0.0;
+    float vertical = DhRange.y > 0.0 ? (ChartEye.w==0.0 ? -world.y : abs(world.y)) / DhRange.y : 0.0;
     float progress = smoothstep(.66,.96,max(radial, vertical));
     if (progress < 1.0) progress = mix(progress,1.0,boundary(p,size,forward));
     return confidence * progress;
@@ -126,12 +130,26 @@ void main() {
     }
     colour.a *= nearFade;
     if (colour.a < 0.01) discard;
+    vec3 sun = vec3(EarthLimb.y, EarthLimb.z, 0.0);
+    vec3 up = vec3(0.0,1.0,0.0);
+    if (ChartEye.w != 0.0) {
+        // Re-express Cubism's world sun in the same axes as the observed slopes.
+        if (abs(ChartEye.w)==1.0) sun=sun.yxz;
+        if (abs(ChartEye.w)==3.0) sun=sun.xzy;
+        sun.y*=sign(ChartEye.w);
+        up=normalize(ChartEye.xyz+sourceEyeVector);
+    }
+    float incident=dot(sun,up);
     if (authoredOrbital == 0) {
-        vec3 sun = vec3(EarthLimb.y, EarthLimb.z, 0.0);
-        float day = smoothstep(-.18,.36,sun.y);
-        float slope = dot(normal,sun) - sun.y;
-        float shade = clamp(1.0 + .53*slope - .18*(1.0-normal.y),.5,1.25);
-        colour.rgb *= mix(vec3(.36,.42,.56),vec3(1),day) * shade;
+        if (ChartEye.w != 0.0) {
+            float day = smoothstep(-.16,.22,incident);
+            colour.rgb *= .12 + .88*day*(.5+.5*max(0.0,dot(normal,sun)));
+        } else {
+            float day = smoothstep(-.18,.36,sun.y);
+            float slope = dot(normal,sun) - sun.y;
+            float shade = clamp(1.0 + .53*slope - .18*(1.0-normal.y),.5,1.25);
+            colour.rgb *= mix(vec3(.36,.42,.56),vec3(1),day) * shade;
+        }
         float air = max(length(sourceEyeVector)-64.0,0.0);
         colour.rgb = mix(colour.rgb,WeatherAir.rgb,.79*(1.0-exp(-WeatherAir.a*air/720.0)));
     }
@@ -144,12 +162,13 @@ void main() {
     }
     // Only actual ground fragments get atmospheric scattering. No full-screen
     // fog, no lunar outline and no tint on orbital stations or asteroids.
-    if (authoredOrbital == 0 && EarthLimb.x > 0.0 && sourceEyeVector.y < 0.0) {
-        float facing = EarthLimb.z + 0.48 * EarthLimb.y * sourceEyeVector.x / max(horizontal, 1.0);
+    if (authoredOrbital == 0 && EarthLimb.x > 0.0 && dot(sourceEyeVector,up) < 0.0) {
+        float facing = ChartEye.w != 0.0 ? incident :
+                EarthLimb.z + 0.48 * EarthLimb.y * sourceEyeVector.x / max(horizontal, 1.0);
         float day = smoothstep(-0.38, 0.4, facing);
         // A view down onto the ice is not a grazing ray. Use the same cubic
         // grazing-angle law as the outer Cubism shell, independent of mesh LOD.
-        float grazing = 1.0 - clamp(-sourceEyeVector.y / max(range,.001),0.0,1.0);
+        float grazing = 1.0 - clamp(-dot(sourceEyeVector,up) / max(range,.001),0.0,1.0);
         float scattering = EarthLimb.x * grazing * grazing * grazing;
         vec3 air = mix(vec3(.08, .23, .54), vec3(.31, .67, 1.0), day);
         colour.rgb = mix(colour.rgb, air, 0.82 * scattering);

@@ -69,7 +69,7 @@ final class MeridianView {
         var world=ctx.world();
         var client=MinecraftClient.getInstance();
         if(world==null || world!=client.world || program==null || failed
-                || !DescentConfig.hybridRender || !DescentConfig.cubismFarView || OffscreenWorldView.busy()
+                || !SkyContinuum.active(world) || !DescentConfig.cubismFarView || OffscreenWorldView.busy()
                 || DescentClientState.lostEarth() || DescentClientState.isVoidEnding()
                 || SkyContinuum.shaderPackActive() || Ps1SkyBackground.protectedView(ctx.camera(),false))return;
         var scale=PlanetScale.of(world);

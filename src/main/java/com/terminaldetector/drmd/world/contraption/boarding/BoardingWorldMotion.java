@@ -77,6 +77,11 @@ public final class BoardingWorldMotion implements DynamicBodyAttachment.Motion {
         return replay ? this : new BoardingWorldMotion(player,clip,true,loading,flightReplayBounds);
     }
     @Override public double stepHeight() { return player.getStepHeight(); }
+    @Override public Vec3 ambientGravity(Vec3 point) {
+        var pull=com.terminaldetector.drmd.flight.FlightEnvironment.celestialPull(
+                player.getWorld(),BoardingSystem.mc(point));
+        return BoardingSystem.pure(pull).scaled(32);
+    }
     /** Reuse only the previous read-only capture from the same synchronous packet replay. */
     public static BoardingWorldMotion captureFlightReplay(PlayerEntity player,DynamicBodyAttachment.State state,
                                                            List<BodyMotion> hulls,BoardingWorldMotion previous) {
