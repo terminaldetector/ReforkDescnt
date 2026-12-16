@@ -82,6 +82,10 @@ public final class NaturalGeometry {
         return BoundedHybridShape.fluidBoundary(HybridTerrain.collisionSnapshot(world,pos,state));
     }
 
+    public static double pathHeight(BlockState state,BlockView world,BlockPos pos) {
+        return BoundedHybridShape.pathHeight(HybridTerrain.collisionSnapshot(world,pos,state));
+    }
+
     public static VoxelShape shape(BlockState state,BlockView world,BlockPos pos) {
         var key=HybridTerrain.collisionSnapshot(world,pos,state);
         return shape(key);

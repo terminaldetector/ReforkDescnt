@@ -24,6 +24,31 @@ public final class HybridCellRaster {
         return raster(null, mesh, mesh.occupancy());
     }
 
+    /** Exact top of the 1/16 movement grid. Every tetrahedron is bounded
+     * by its eight cell vertices. Rasterize a cell touching the highest vertex
+     * as a witness. Only accept a hit on the upper bound, otherwise retain
+     * the ordinary SAT path for flat degeneracies and rounding ties. */
+    public static double pathHeight(HybridMesh mesh) {
+        if (mesh.unwarpedFullCube()) return 1;
+        if (mesh.occupancy() == -1L) {
+            double max = Double.NEGATIVE_INFINITY;
+            int cell = 0;
+            for (int y=4; y>=0; y--) for (int z=0; z<=4; z++) for (int x=0; x<=4; x++) {
+                var point = mesh.vertex(x,y,z);
+                check(point);
+                if (point.y() > max) {
+                    max = point.y();
+                    cell = Math.min(x,3) + 4*Math.min(z,3) + 16*Math.min(y,3);
+                }
+            }
+            int top = upper(max);
+            int length = raster(null,mesh,1L << cell).length();
+            if (length > 0 && (length-1)/(SIZE*SIZE)+1 == top) return MIN + top*PITCH;
+        }
+        int length = raster(mesh).length();
+        return length==0 ? 0 : MIN + ((length-1)/(SIZE*SIZE)+1)*PITCH;
+    }
+
     private static BitSet raster(List<HybridMesh.Cell> cells, HybridMesh mesh, long rest) {
         var result = new BitSet(SIZE*SIZE*SIZE);
         Tetra scratch = null;

@@ -120,6 +120,8 @@ class HybridCellRasterTest {
             var cells=mesh.collisionCells();
             assertEquals(Long.bitCount(around.get(13).mask()),cells.size());
             var expected=voxelReference(cells);
+            double top = expected.isEmpty() ? 0 : -.5 + ((expected.length()-1)/1024 + 1)/16.0;
+            assertEquals(top, HybridCellRaster.pathHeight(mesh), "path surface "+i);
             assertGrid(i,"materialized",expected,HybridCellRaster.raster(cells));
             assertGrid(i,"streamed",expected,HybridCellRaster.raster(mesh));
             assertGrid(i,"reverse",expected,HybridCellRaster.raster(cells.reversed()));

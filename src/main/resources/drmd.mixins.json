@@ -43,6 +43,7 @@
     "CubicDhGenerationQueueMixin",
     "MicroExplosionMixin",
     "NaturalGeometryMixin",
+    "HybridPathFloorMixin",
     "CanopyUpdateMixin",
     "ConstructionBlockItemMixin",
     "StructureMasonryMixin",

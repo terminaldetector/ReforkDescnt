@@ -28,6 +28,18 @@ public final class BoundedHybridShape extends ArrayVoxelShape {
         return SHAPES.getUnchecked(neighbourhood);
     }
 
+    // Walking paths frequently examine hundreds of cold blocks that are
+    // never walked on. Keep only a scalar per distinct immutable neighbourhood.
+    private static final LoadingCache<HybridMesh.Neighbourhood, Double> PATH_HEIGHTS =
+            CacheBuilder.newBuilder().maximumSize(2048).build(CacheLoader.from(
+                    key -> HybridCellRaster.pathHeight(new HybridMesh(key))));
+
+    static double pathHeight(HybridMesh.Neighbourhood key) {
+        var existing = SHAPES.getIfPresent(key);
+        if (existing != null) return existing.isEmpty() ? 0 : existing.getMax(Direction.Axis.Y);
+        return PATH_HEIGHTS.getUnchecked(key);
+    }
+
     // Only for the two vanilla fluid face predicates. In 1.21.1 they require
     // an extremum exactly on the unit boundary AND sample the outermost grid
     // slice. The padded raster spans [-.5,1.5], so an occupied outer slice
