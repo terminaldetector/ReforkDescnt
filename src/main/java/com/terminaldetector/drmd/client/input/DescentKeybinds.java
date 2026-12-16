@@ -3,6 +3,7 @@ package com.terminaldetector.drmd.client.input;
 import com.terminaldetector.drmd.client.DescentClient;
 import com.terminaldetector.drmd.client.DescentClientState;
 import com.terminaldetector.drmd.client.flight.ShipAttitudeClient;
+import com.terminaldetector.drmd.client.screen.QuickGameModeScreen;
 import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.forge.client.keybinding.v1.KeyBindingHelper;
 import com.terminaldetector.drmd.forge.client.networking.v1.ClientPlayNetworking;
@@ -16,6 +17,8 @@ import org.lwjgl.glfw.GLFW;
  */
 public final class DescentKeybinds {
 	public static KeyBinding toggle;
+    private static KeyBinding quickMode;
+    private static final GameModeShortcut modePress = new GameModeShortcut();
 	public static KeyBinding dash;
 	public static KeyBinding flightPrecision;
 	public static KeyBinding alwaysRun;
@@ -43,6 +46,8 @@ public final class DescentKeybinds {
 	/** Call on disconnect so the next join sees a clean false→true edge. */
 	public static void resetSession() {
 		DroneCombatInput.reset();
+        modePress.reset();
+        modeNumber = 0;
         wasEnabled = false;
 		dashQueued = false;
 		hookQueued = false;
@@ -87,6 +92,8 @@ public final class DescentKeybinds {
         bridge=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.bridge",InputUtil.Type.KEYSYM,GLFW.GLFW_KEY_K,"key.category.drmd"));
         turretLeft=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.turret_left",InputUtil.Type.KEYSYM,GLFW.GLFW_KEY_LEFT,"key.category.drmd"));
         turretRight=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.turret_right",InputUtil.Type.KEYSYM,GLFW.GLFW_KEY_RIGHT,"key.category.drmd"));
+        quickMode = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.quick_mode",
+                InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F6, "key.category.drmd"));
         toggle = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_H, "key.category.drmd"));
 		flightPrecision = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.flight_precision", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_ALT, "key.category.drmd"));
 		dash = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.dash", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_SHIFT, "key.category.drmd"));
@@ -105,7 +112,18 @@ public final class DescentKeybinds {
 		settings = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.drmd.settings", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_COMMA, "key.category.drmd"));
 	}
 
-    private static int pendingMap;
+    private static int pendingMap, modeNumber;
+
+    /** Reserve 1..4 only while the player is using the game mode shortcut in the world. */
+    public static boolean captureModeNumber(InputUtil.Key key) {
+        if (quickMode == null || key.getCategory() != InputUtil.Type.KEYSYM
+                || key.getCode() < GLFW.GLFW_KEY_1 || key.getCode() > GLFW.GLFW_KEY_4
+                || !quickMode.isPressed() || key.equals(KeyBindingHelper.getBoundKeyOf(quickMode))) return false;
+        var client = MinecraftClient.getInstance();
+        if (client.currentScreen != null || client.player == null || !client.isWindowFocused()) return false;
+        modeNumber = key.getCode() - GLFW.GLFW_KEY_0;
+        return true;
+    }
 
     // Cache modifiers at the binding edge. A long render frame can otherwise
     // turn a quick Ctrl+Tab+H into a flight-mode change before the next tick.
@@ -132,6 +150,15 @@ public final class DescentKeybinds {
 			DescentClientState.attitudeValid = false;
 		}
 		wasEnabled = en;
+
+        int clicks = 0;
+        while (quickMode.wasPressed()) clicks++;
+        int number = modeNumber;
+        modeNumber = 0;
+        var mode = modePress.update(clicks, quickMode.isPressed(),
+                client.currentScreen == null && client.isWindowFocused() && client.player != null
+                        && client.player.isAlive() && client.interactionManager != null, number, System.nanoTime());
+        if (mode != GameModeShortcut.Action.NONE) QuickGameModeScreen.activate(client, quickMode, mode, number);
 
         int map=pendingMap;
         pendingMap=0;

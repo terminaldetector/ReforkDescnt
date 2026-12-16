@@ -1,5 +1,7 @@
 # Ungravity Sol · Minecraft Forge 1.21.1
 
+**Sol 82 · NeoForge 21.1.219** — [быстрая смена режима игры по F6](SOL82_QUICK_MODE.md)
+
 **Sol 81 · NeoForge 21.1.219** — [установка и изменения](SOL81_CONTINUUM.md) · [дальность и фактические изменения рельефа](SOL81_SURFACE_CHARTS.md) · [результаты проверки и оставшиеся проблемы](SOL81_VERIFICATION.md)
 
 Для сборки полного комплекта используйте Java 21, Python с Pillow и `./gradlew packageSol -PsolDependencies=/путь/к/комплекту.zip`. Подойдёт локальный архив Sol с теми же версиями Better Cubic Chunks, Distant Horizons и Create либо его распакованный каталог. Задача сверяет SHA-256 трёх зависимостей и заново формирует настройки и ресурспаки. Готовый комплект появится в `build/sol/`.

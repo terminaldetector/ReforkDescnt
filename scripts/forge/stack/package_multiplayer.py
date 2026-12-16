@@ -78,10 +78,10 @@ def fresh_profile(base):
 
 
 def package(previous, jar, output):
-    release = jar.name.endswith("-neoforge.81.jar")
+    release = jar.name.endswith(("-neoforge.81.jar", "-neoforge.82.jar"))
     continuum = release or jar.name.endswith("-neoforge.80.jar")
     if release:
-        version = "81"
+        version = jar.stem.rsplit(".", 1)[1]
         files = fresh_profile(previous)
     else:
         source = sha256(previous.read_bytes()).hexdigest()
@@ -104,6 +104,14 @@ def package(previous, jar, output):
         for name in ("forge/networking/v1/FlightProtocol", "flight/GliderFrames", "network/PlayerStateSync",
                      "network/DroneLoadoutSync", "inventory/FlightRack", "client/render/SolRailField"):
             mod.getinfo("com/terminaldetector/drmd/" + name + ".class")
+        if version == "82":
+            for feature in ("client/input/GameModeShortcut", "client/screen/QuickGameModeScreen",
+                            "mixin/GameModeFlightMixin"):
+                mod.getinfo("com/terminaldetector/drmd/" + feature + ".class")
+            for locale in ("ru_ru", "en_us"):
+                language = json.loads(mod.read(f"assets/drmd/lang/{locale}.json"))
+                if not language.get("key.drmd.quick_mode") or not language.get("screen.drmd.quick_mode.hint"):
+                    raise ValueError(f"Missing game mode controls for {locale}")
         if release:
             for feature in ("world/orbit/HaloFrame", "world/gravity/PlanetWalking",
                             "world/store/PlanetSurfaceIngest", "entity/mob/CubeGuardEntity"):
@@ -135,6 +143,11 @@ def package(previous, jar, output):
         'java -cp . CheckSolServer\r\nset "code=%errorlevel%"\r\npause\r\nexit /b %code%\r\n'
     ).encode("ascii")
     files["README-RU.txt"] = Path("SOL81_CONTINUUM.md" if release else "SOL80_CONTINUUM.md" if continuum else "SOL79_MULTIPLAYER.md").read_bytes()
+    if version == "82":
+        files["SOL81_CONTINUUM.md"] = files["README-RU.txt"]
+        files["README-RU.txt"] = Path("SOL82_QUICK_MODE.md").read_bytes() + (
+            "\nПодробная установка и описание мира приведены в SOL81_CONTINUUM.md.\n".encode()
+        )
     guide = Path("SOL78_LOADOUT.md").read_text()
     section = guide[guide.index("## Как собрать пару"):guide.index("В галерее приведены кадры")]
     section += "\n\n" + guide[guide.index("Установите гравирельс"):guide.index("Файл `Sol78-Field.html`")]

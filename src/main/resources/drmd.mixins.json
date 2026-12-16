@@ -51,6 +51,7 @@
     "SupplyRecipeMixin",
     "PopulationPolicyMixin",
     "ServerPlayerFlightTravelMixin",
+    "GameModeFlightMixin",
     "LivingEntityMixin",
     "EnderDragonFightMixin",
     "FlowableFluidMixin",

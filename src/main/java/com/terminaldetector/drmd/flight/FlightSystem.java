@@ -398,6 +398,15 @@ public final class FlightSystem {
 		enableFreeFlight(player, data);
 	}
 
+    /** A free pilot may resume flight, but never take control back from a seat or a deck. */
+    public static boolean hasFreeControls(ServerPlayerEntity player, DescentPlayerData data) {
+        return player.isAlive() && !player.hasVehicle() && !player.hasPassengers()
+                && !player.isSleeping() && !player.isFallFlying() && !data.isGliderParked()
+                && !BoardingSystem.drives(player)
+                && !com.terminaldetector.drmd.world.mega.UfoControlSystem.controls(player)
+                && !com.terminaldetector.drmd.world.gravity.FootGravitySystem.isActive(player);
+    }
+
     public static void ensureLunarFlight(ServerPlayerEntity player, DescentPlayerData data) {
         if (data.isEnabled() || !player.isAlive() || player.isSpectator() || player.hasVehicle()
                 || !MoonGravity.inFlightZone(player.getWorld(), player.getPos())

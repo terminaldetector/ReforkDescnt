@@ -46,7 +46,9 @@ public class ClientPlayerEntityMixin {
 	private void lockOutVanillaFly() {
 		if (!DescentClientState.enabled) return;
 		ClientPlayerEntity self = (ClientPlayerEntity) (Object) this;
-		var ab = self.getAbilities();
+		// Vanilla can grant spectator flight one packet before the 6DoF HUD is cleared.
+        if (self.isSpectator()) return;
+        var ab = self.getAbilities();
 		boolean dirty = false;
 		if (ab.flying) {
 			ab.flying = false;

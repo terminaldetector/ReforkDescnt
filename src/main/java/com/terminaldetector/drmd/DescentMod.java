@@ -344,10 +344,13 @@ public class DescentMod {
 
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             com.terminaldetector.drmd.world.build.ConstructionMode.clear(handler.player.getUuid());
-            // PlayerLoggedOut precedes PlayerList.save. Release transient authority as usual,
-            // but preserve the saved mode for a live free pilot still inside the expedition.
+            // PlayerLoggedOut precedes PlayerList.save. Clear velocity and input without
+            // writing a mid-air free pilot back as a walker on the next login.
             var data=DescentPlayerData.get(handler.player);
-            boolean keepFlight=SubspaceSystem.freeFlightInside(handler.player);
+            boolean keepFlight = data.isEnabled() && !handler.player.isSpectator()
+                    && (SubspaceSystem.freeFlightInside(handler.player)
+                        || !WorldModeAuthority.isVanilla(handler.player.getServerWorld())
+                            && FlightSystem.hasFreeControls(handler.player, data));
             FlightSystem.forceDisable(handler.player,data);
             if(keepFlight)data.setEnabled(true);
             com.terminaldetector.drmd.world.gravity.FootGravitySystem.forget(handler.player.getUuid());
