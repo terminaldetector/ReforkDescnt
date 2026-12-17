@@ -137,7 +137,7 @@ public final class LunarDebrisBelt {
         var world=source.getWorld();
         var failure=ArchonReactor.failure(world);
         if (failure==null) {
-            source.sendFeedback(()->Text.literal("Лунный пояс обломков ещё не образовался"),false);
+            source.sendFeedback(()->Text.translatable("drmd.command.lunar.no_belt"),false);
             return 0;
         }
         var mask=ArchonReactor.state(world).beltMask;
@@ -157,15 +157,14 @@ public final class LunarDebrisBelt {
             if (d<distance) {distance=d;best=i;target=point;}
         }
         if (best<0) {
-            source.sendFeedback(()->Text.literal("В зоне наблюдения нет обломков"),false);
+            source.sendFeedback(()->Text.translatable("drmd.command.lunar.no_debris"),false);
             return 0;
         }
-        String text="Лунный обломок №"+(best+1)+" · XYZ "+BlockPos.ofFloored(target).toShortString();
+        var fix=Text.translatable("drmd.command.lunar.debris", best+1, BlockPos.ofFloored(target).toShortString());
         if ((mask&(1L<<best))==0) {
             var ahead=pose(failure.eventId(),failure.tick(),edge,best,world.getTime()+100.0).centre();
-            text+=" · через 5 с "+BlockPos.ofFloored(ahead).toShortString();
+            fix.append(Text.translatable("drmd.command.lunar.ahead", BlockPos.ofFloored(ahead).toShortString()));
         }
-        Text fix=Text.literal(text);
         source.sendFeedback(()->fix,false);
         return best+1;
     }

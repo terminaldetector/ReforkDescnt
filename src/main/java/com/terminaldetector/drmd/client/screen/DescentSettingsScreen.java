@@ -100,6 +100,9 @@ public class DescentSettingsScreen extends Screen {
         contentTop=32+hintLines.size()*9+8;
         viewBottom = this.height - 32;
         int y = contentTop;
+        y = addRow(y, SolUpdateScreen.languageButton(client, this::clearAndInit),
+                ButtonWidget.builder(Text.translatable("drmd.updates.title"),
+                        b -> client.setScreen(new SolUpdateScreen(this))).build());
 		y = section(y, "options.drmd.settings.section.cockpit");
 		y = addRow(y,
 				toggle(left, y, "options.drmd.cockpit", DescentConfig.cockpit, v -> {
@@ -306,16 +309,14 @@ public class DescentSettingsScreen extends Screen {
 		y = addRow(y,
 				ButtonWidget.builder(Text.translatable("options.drmd.export_diagnostics"), b -> {
 					java.nio.file.Path written = com.terminaldetector.drmd.client.diag.DiagnosticsExport.write();
-					b.setMessage(Text.literal(written == null
-							? "§cCould not write — see the log"
-							: "§aSaved: " + written.getFileName()));
-					// The full path goes to chat, because the button is too narrow for it and the point of
-					// the report is being able to find and send the file.
-					if (this.client != null && this.client.player != null) {
-						this.client.player.sendMessage(Text.literal(written == null
-								? "§cDRMD diagnostics could not be written — see the log."
-								: "§aDRMD diagnostics written to §f" + written), false);
-					}
+					b.setMessage(written == null
+                            ? Text.translatable("options.drmd.diagnostics.failed")
+                            : Text.translatable("options.drmd.diagnostics.saved", written.getFileName().toString()));
+                    if (this.client != null && this.client.player != null) {
+                        this.client.player.sendMessage(written == null
+                                ? Text.translatable("options.drmd.diagnostics.failed")
+                                : Text.translatable("options.drmd.diagnostics.saved", written.toString()), false);
+                    }
 				})
 						.tooltip(net.minecraft.client.gui.tooltip.Tooltip.of(
 								Text.translatable("options.drmd.export_diagnostics_hint")))
@@ -363,7 +364,7 @@ public class DescentSettingsScreen extends Screen {
         contentHeight = y - contentTop;
         positionSettings();
         refreshGameplayButtons();
-		addDrawableChild(ButtonWidget.builder(Text.translatable("gui.done"), b -> close())
+		addDrawableChild(ButtonWidget.builder(Text.translatable("drmd.gui.done"), b -> close())
 				.dimensions(cx - 100, this.height - 28, 200, 20).build());
 	}
 
@@ -406,7 +407,7 @@ public class DescentSettingsScreen extends Screen {
         boolean enabled = DescentClientState.enabled;
         if (shownFlight == null || shownFlight != enabled) {
             flightButton.setMessage(Text.translatable("options.drmd.toggle_6dof",
-                    Text.translatable(enabled ? "options.on" : "options.off")));
+                    Text.translatable(enabled ? "drmd.options.on" : "drmd.options.off")));
             shownFlight = enabled;
         }
         giveShip.active = giveKit.active = connected && client.player.isCreative();
@@ -420,11 +421,11 @@ public class DescentSettingsScreen extends Screen {
     private Text presentationLabel(){return Text.translatable("options.drmd.presentation",Text.translatable("options.drmd.presentation."+DescentConfig.presentationProfile.name().toLowerCase(java.util.Locale.ROOT)));}
     private Text presentationSizeLabel(){return Text.translatable("options.drmd.presentation_size",DescentConfig.ps1SceneHeight);}
     private Text presentationPaletteLabel(){return Text.translatable("options.drmd.ps1_palette",DescentConfig.ps1ColorLevels==256?Text.translatable("options.drmd.ps1_palette.raw"):Text.translatable("options.drmd.ps1_palette.levels",DescentConfig.ps1ColorLevels));}
-    private Text presentationSnapLabel(){return Text.translatable("options.drmd.ps1_vertex_snap",DescentConfig.ps1Geometry.snapPixels()==0?Text.translatable("options.off"):Float.toString(DescentConfig.ps1Geometry.snapPixels()));}
+    private Text presentationSnapLabel(){return Text.translatable("options.drmd.ps1_vertex_snap",DescentConfig.ps1Geometry.snapPixels()==0?Text.translatable("drmd.options.off"):Float.toString(DescentConfig.ps1Geometry.snapPixels()));}
     private Text presentationAffineLabel(){return Text.translatable("options.drmd.ps1_affine",Math.round(DescentConfig.ps1Geometry.affineAmount()*100));}
-    private Text presentationFarFogLabel(){return Text.translatable("options.drmd.ps1_far_fog",DescentConfig.ps1FarFog.density()==0?Text.translatable("options.off"):Float.toString(DescentConfig.ps1FarFog.density()));}
+    private Text presentationFarFogLabel(){return Text.translatable("options.drmd.ps1_far_fog",DescentConfig.ps1FarFog.density()==0?Text.translatable("drmd.options.off"):Float.toString(DescentConfig.ps1FarFog.density()));}
     private Text presentationAssetsLabel(){return Text.translatable("options.drmd.ps1_assets",Text.translatable("options.drmd.ps1_assets."+DescentConfig.ps1Assets.name().toLowerCase(java.util.Locale.ROOT)));}
-    private Text presentationPacingLabel(){return Text.translatable("options.drmd.ps1_pacing",DescentConfig.ps1Pacing.fps()==0?Text.translatable("options.off"):Integer.toString(DescentConfig.ps1Pacing.fps()));}
+    private Text presentationPacingLabel(){return Text.translatable("options.drmd.ps1_pacing",DescentConfig.ps1Pacing.fps()==0?Text.translatable("drmd.options.off"):Integer.toString(DescentConfig.ps1Pacing.fps()));}
     private Text presentationDitherLabel(){return Text.translatable("options.drmd.ps1_dither",Math.round(DescentConfig.ps1DitherStrength*100));}
     private void refreshPhysicsButton() {
         if (physicsButton == null) return;
@@ -540,7 +541,7 @@ public class DescentSettingsScreen extends Screen {
 
 	private static Text label(String key, boolean on) {
 		return Text.translatable(key).append(": ")
-				.append(Text.translatable(on ? "options.on" : "options.off"));
+				.append(Text.translatable(on ? "drmd.options.on" : "drmd.options.off"));
 	}
 
 	@Override

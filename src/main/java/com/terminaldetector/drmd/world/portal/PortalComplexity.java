@@ -85,7 +85,7 @@ public final class PortalComplexity {
 	private static boolean consumeCatalyst(PlayerEntity player, Item catalyst, String kind) {
 		if (player.getAbilities().creativeMode) return true;
 		if (hasImmersivePortals()) {
-			player.sendMessage(Text.literal("§8ImmPtl stack detected — catalyst still required."), true);
+			player.sendMessage(Text.translatable("message.drmd.immptl_catalyst"), true);
 		}
 		for (int i = 0; i < player.getInventory().size(); i++) {
 			ItemStack s = player.getInventory().getStack(i);

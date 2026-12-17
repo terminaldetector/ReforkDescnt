@@ -39,13 +39,12 @@ public class AcceleratorModuleItem extends Item {
 
 	@Override
 	public void appendTooltip(ItemStack stack, TooltipContext context, List<Text> tooltip, TooltipType type) {
-		tooltip.add(Text.literal(colorCode(tier) + AfterburnerTiers.colorName(tier).toUpperCase()
-				+ " §7propulsion module"));
-		tooltip.add(Text.literal(String.format(Locale.ROOT,
-				"§7Burn: §f%.1f/s §7· Accel §f×%.2f-%.2f §7· Speed §f×%.2f-%.2f",
-				AfterburnerTiers.costPerSec(tier),
-				AfterburnerTiers.accelMult(tier, 0f), AfterburnerTiers.accelMult(tier, 1f),
-				AfterburnerTiers.speedMult(tier, 0f), AfterburnerTiers.speedMult(tier, 1f))));
-		tooltip.add(Text.literal("§8Socket into the ship's propulsion slot"));
-	}
+		tooltip.add(Text.literal(colorCode(tier)).append(
+                Text.translatable("tooltip.drmd.engine." + AfterburnerTiers.colorName(tier))));
+        tooltip.add(Text.translatable("tooltip.drmd.engine.specs",
+                String.format(Locale.ROOT, "%.1f", AfterburnerTiers.costPerSec(tier)),
+                String.format(Locale.ROOT, "%.2f–%.2f", AfterburnerTiers.accelMult(tier, 0f), AfterburnerTiers.accelMult(tier, 1f)),
+                String.format(Locale.ROOT, "%.2f–%.2f", AfterburnerTiers.speedMult(tier, 0f), AfterburnerTiers.speedMult(tier, 1f))));
+        tooltip.add(Text.translatable("tooltip.drmd.engine.install"));
+    }
 }

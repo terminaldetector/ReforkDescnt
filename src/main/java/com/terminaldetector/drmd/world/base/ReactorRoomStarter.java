@@ -96,8 +96,8 @@ public final class ReactorRoomStarter {
 		data.setShield(100);
 
 		giveKit(player);
-		player.sendMessage(Text.literal("§bDRMD §fReactor Room online. §7Board the Pyro ship (ПКМ) or fly free (H)."), false);
-		player.sendMessage(Text.literal("§7Weapons in inventory · M = Workshop · /6dof_spawn assault for more drones"), false);
+		player.sendMessage(Text.translatable("drmd.pilot.reactor", Text.keybind("key.use"), Text.keybind("key.drmd.toggle")), false);
+		player.sendMessage(Text.translatable("drmd.pilot.kit", Text.keybind("key.drmd.workshop")), false);
 		return true;
 	}
 

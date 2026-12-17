@@ -26,11 +26,18 @@ public final class UfoControlClient {
         sequence=0;fireSequence=0;turretSequence=0;pitch=yaw=0;
         if(active&&c.player!=null){
             boolean core=next.kind()==ControlStateRules.Kind.CORE;
-            c.player.sendMessage(Text.literal((core?"Корабль":"UFO")+": WASD, Space/Ctrl, Q/E, мышь")
-                    .append(Text.translatable("drmd.bridge.hint",DescentKeybinds.bridge.getBoundKeyLocalizedText()))
-                    .append(" · ЛКМ — лазеры · ПКМ — ракеты")
-                    .append(core?"":" · ←/→ — турель · B — залп")
-                    .append(" · Alt — обзор · H — выход"),true);
+            var controls=Text.translatable("drmd.pilot.move",
+                    Text.translatable(core ? "drmd.pilot.ship" : "drmd.bestiary.name.sky_ufo"),
+                    DescentKeybinds.ascend.getBoundKeyLocalizedText(), DescentKeybinds.descend.getBoundKeyLocalizedText(),
+                    DescentKeybinds.rollLeft.getBoundKeyLocalizedText(), DescentKeybinds.rollRight.getBoundKeyLocalizedText())
+                    .append(Text.translatable("drmd.bridge.hint", DescentKeybinds.bridge.getBoundKeyLocalizedText()))
+                    .append(Text.translatable("drmd.pilot.weapons",
+                            c.options.attackKey.getBoundKeyLocalizedText(), c.options.useKey.getBoundKeyLocalizedText()));
+            if(!core) controls.append(Text.translatable("drmd.pilot.turret",
+                    DescentKeybinds.turretLeft.getBoundKeyLocalizedText(), DescentKeybinds.turretRight.getBoundKeyLocalizedText(),
+                    DescentKeybinds.auxiliary.getBoundKeyLocalizedText()));
+            controls.append(Text.translatable("drmd.pilot.exit", DescentKeybinds.toggle.getBoundKeyLocalizedText()));
+            c.player.sendMessage(controls, true);
         }
     }
     public static void mouse(double x,double y){yaw=Math.max(-1,Math.min(1,yaw-x*.01));pitch=Math.max(-1,Math.min(1,pitch-y*.01));}

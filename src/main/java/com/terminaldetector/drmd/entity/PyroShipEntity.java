@@ -477,7 +477,7 @@ public class PyroShipEntity extends VehicleEntity {
 					sp.setNoGravity(true);
 				}
 				ConstructionMode.onShipLanded(sp);
-				sp.sendMessage(Text.literal("§7Local floor locked to §f" + floor.asString()), false);
+				sp.sendMessage(Text.translatable("message.drmd.local_floor", Text.translatable("drmd.floor." + floor.asString())), false);
 				ModNetworking.syncPlayer(sp, data);
 				return;
 			}

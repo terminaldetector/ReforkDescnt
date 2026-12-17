@@ -29,16 +29,16 @@ public final class GliderParking {
                 .then(literal("recover").executes(c -> recover(c.getSource().getPlayerOrThrow()))));
     }
 
-    private static int tell(ServerPlayerEntity player, String message, int result) {
-        player.sendMessage(Text.literal(message), false);
+    private static int tell(ServerPlayerEntity player, Text message, int result) {
+        player.sendMessage(message, false);
         return result;
     }
 
     private static int status(ServerPlayerEntity player) {
         var berth = DescentPlayerData.get(player).gliderBerth();
-        return tell(player, berth == null ? "Парковка глайдера • /drmdglider park"
-            : "Sol • " + berth.dimension() + " • " + berth.pos().toShortString()
-                + " • ПКМ для посадки. Если корпус пропал, на месте стоянки введите /drmdglider recover", 1);
+        return tell(player, berth == null
+            ? Text.translatable("drmd.glider.park")
+            : Text.translatable("drmd.glider.berth", berth.dimension(), berth.pos().toShortString()), 1);
     }
 
     public static int park(ServerPlayerEntity player) {
@@ -47,13 +47,13 @@ public final class GliderParking {
         if (player.getVehicle() instanceof PyroShipEntity ship) {
             // Normal, independently placed Sol and Pyro retain their own inventory.
             var exit = GravityMount.uprightDismountPosition(player, ship);
-            if (exit.isEmpty()) return tell(player, "Нет свободного места для выхода.", 0);
+            if (exit.isEmpty()) return tell(player, Text.translatable("drmd.glider.blocked"), 0);
             ship.dismountAt(player, exit.get());
             return player.hasVehicle() ? 0 : 1;
         }
         if (data.isGliderParked()) return status(player);
         if (player.hasVehicle() || !data.isEnabled())
-            return tell(player, "Для парковки включите свободный полёт 6DoF.", 0);
+            return tell(player, Text.translatable("drmd.glider.flight"), 0);
 
         var world = player.getServerWorld();
         var hull = ModEntities.PYRO_SHIP.create(world);
@@ -83,14 +83,14 @@ public final class GliderParking {
             ModNetworking.syncPlayer(player, data);
             return status(player);
         }
-        return tell(player, "Для парковки нужно свободное место рядом с пилотом.", 0);
+        return tell(player, Text.translatable("drmd.glider.space"), 0);
     }
 
     public static int board(ServerPlayerEntity player, PyroShipEntity hull) {
         if (!hull.isPersonalGlider() || hull.isRemoved() || player.getWorld() != hull.getWorld()
                 || !player.isAlive() || player.isSpectator() || player.hasVehicle() || player.isSleeping()
                 || UfoControlSystem.controls(player) || player.squaredDistanceTo(hull) > 49) return 0;
-        if (!player.getUuid().equals(hull.getOwnerUuid())) return tell(player, "Это глайдер другого пилота.", 0);
+        if (!player.getUuid().equals(hull.getOwnerUuid())) return tell(player, Text.translatable("drmd.glider.owner"), 0);
         var data = DescentPlayerData.get(player);
         var berth = data.gliderBerth();
         if (berth == null || !berth.hull().equals(hull.getUuid())) return 0;
@@ -115,10 +115,10 @@ public final class GliderParking {
         if (!world.getRegistryKey().getValue().toString().equals(berth.dimension())
                 || player.squaredDistanceTo(Vec3d.ofCenter(berth.pos())) > 36
                 || !GravityMount.loadedSpace(world, new net.minecraft.util.math.Box(berth.pos()))) return status(player);
-        if (world.getEntity(berth.hull()) != null) return tell(player, "Глайдер на месте. Нажмите ПКМ по корпусу.", 0);
+        if (world.getEntity(berth.hull()) != null) return tell(player, Text.translatable("drmd.glider.present"), 0);
         data.setGliderBerth(null);
         ModNetworking.syncPlayer(player, data);
-        return tell(player, "Связь с личным глайдером восстановлена.", 1);
+        return tell(player, Text.translatable("drmd.glider.recovered"), 1);
     }
 
     /** Old save of an already boarded entity must not become another ship. An

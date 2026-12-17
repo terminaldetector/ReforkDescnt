@@ -57,20 +57,19 @@ public final class CoastStationCommand {
         Survey survey = survey(world);
         survey.observe(world);
         if (range == 0) {
-            String status = survey.job != null ? "монтаж, осталось секций " + survey.job.pending.size()
-                    : survey.visible() ? survey.verified ? "обнаружена" : "по данным генератора"
-                    : "не обнаружена";
-            source.sendFeedback(() -> Text.literal("Северная бухта • " + status + " • центр "
-                    + CENTER.toShortString()), false);
+            Text status = survey.job != null ? Text.translatable("drmd.command.coast.installing", survey.job.pending.size())
+                    : !survey.visible() ? Text.translatable("drmd.command.coast.absent")
+                    : Text.translatable(survey.verified ? "drmd.command.coast.present" : "drmd.command.coast.predicted");
+            source.sendFeedback(() -> Text.translatable("drmd.command.coast.status", status, CENTER.toShortString()), false);
             for (int i=0; i<CoastStation.WINGS; i++) {
-                String line = "Локатор " + (i+1) + " • пульт " + CoastStation.core(i).toShortString()
-                        + " • зеркало " + CoastStation.dish(i).toShortString();
-                source.sendFeedback(() -> Text.literal(line), false);
+                Text line = Text.translatable("drmd.command.coast.locator", i+1,
+                        CoastStation.core(i).toShortString(), CoastStation.dish(i).toShortString());
+                source.sendFeedback(() -> line, false);
             }
-            if (survey.visible()) suggest(source, "Причал", CENTER.add(0, 1, 52), 0);
-            suggest(source, "Обзор", CENTER.add(0, 108, 160), 19);
+            if (survey.visible()) suggest(source, Text.translatable("drmd.command.coast.dock"), CENTER.add(0, 1, 52), 0);
+            suggest(source, Text.translatable("drmd.command.coast.view"), CENTER.add(0, 108, 160), 19);
             if (!survey.visible() && source.hasPermissionLevel(2))
-                source.sendFeedback(() -> Text.literal("Ручная установка • /drmdcoast install"), false);
+                source.sendFeedback(() -> Text.translatable("drmd.command.coast.manual"), false);
         }
         // Match the EGL survey exactly: aim at (128.5,109.5,-87.5) from above the northern horizon.
         Vec3d target = Vec3d.ofCenter(CENTER).add(0, 35, 0);
@@ -82,38 +81,36 @@ public final class CoastStationCommand {
             Vec3d feet = target.add(offset.multiply(distance)).subtract(0, 1.62, 0);
             BlockPos at = BlockPos.ofFloored(feet);
             if (!world.getWorldBorder().contains(at)) continue;
-            String label = distance + " м" + (world.isOutOfHeightLimit(at) ? " (выше границы строительства)" : "");
+            Text label = Text.translatable(world.isOutOfHeightLimit(at)
+                    ? "drmd.command.coast.above" : "drmd.command.coast.distance", distance);
             suggest(source, label, String.format(Locale.ROOT, "/tp @s %.4f %.4f %.4f %.6f %.6f",
                     feet.x, feet.y, feet.z, yaw, pitch));
         }
         return 1;
     }
 
-    private static void suggest(ServerCommandSource source, String label, BlockPos at, double pitch) {
+    private static void suggest(ServerCommandSource source, Text label, BlockPos at, double pitch) {
         if (!source.getWorld().getWorldBorder().contains(at) || source.getWorld().isOutOfHeightLimit(at)) return;
         String command = String.format(Locale.ROOT, "/tp @s %d %d %d %d %.3f",
                 at.getX(), at.getY(), at.getZ(), at.getZ() > CENTER.getZ() ? 180 : 0, pitch);
         suggest(source, label, command);
     }
 
-    private static void suggest(ServerCommandSource source, String label, String command) {
-        source.sendFeedback(() -> Text.literal(label + "  ").append(Text.literal(command)
+    private static void suggest(ServerCommandSource source, Text label, String command) {
+        source.sendFeedback(() -> label.copy().append("  ").append(Text.literal(command)
                 .styled(s -> s.withUnderline(true).withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, command)))), false);
     }
 
     private static int wrongWorld(ServerCommandSource source) {
-        source.sendError(Text.literal("Северная бухта находится в Верхнем мире."));
+        source.sendError(Text.translatable("drmd.command.coast.world"));
         return 0;
     }
 
     private static int preview(ServerCommandSource source) {
         if (!World.OVERWORLD.equals(source.getWorld().getRegistryKey())) return wrongWorld(source);
-        source.sendFeedback(() -> Text.literal("Область " + CENTER.add(-144,-42,-64).toShortString()
-                + " … " + CENTER.add(144,90,64).toShortString()
-                + ". Монтаж в загруженном воздухе и воде. Существующие твёрдые блоки останутся."
-                + " Для запуска рядом со станцией • /drmdcoast install confirm"
-                + " • остановить без отката • /drmdcoast install cancel"), false);
-        suggest(source, "Обзор", CENTER.add(0,108,160), 19);
+        source.sendFeedback(() -> Text.translatable("drmd.command.coast.preview",
+                CENTER.add(-144,-42,-64).toShortString(), CENTER.add(144,90,64).toShortString()), false);
+        suggest(source, Text.translatable("drmd.command.coast.view"), CENTER.add(0,108,160), 19);
         return 1;
     }
 
@@ -122,22 +119,22 @@ public final class CoastStationCommand {
         if (!World.OVERWORLD.equals(world.getRegistryKey())) return wrongWorld(player.getCommandSource());
         Survey survey = survey(world);
         if (survey.job != null) {
-            player.sendMessage(Text.literal("Монтаж уже выполняется. Осталось секций " + survey.job.pending.size()), false);
+            player.sendMessage(Text.translatable("drmd.command.coast.busy", survey.job.pending.size()), false);
             return 0;
         }
         if (!player.getAbilities().allowModifyWorld || player.isSpectator() || world.isOutOfHeightLimit(CENTER.down(42))
                 || world.isOutOfHeightLimit(CENTER.up(90))) {
-            player.sendMessage(Text.literal("Проверь режим игрока и доступную высоту мира."), false);
+            player.sendMessage(Text.translatable("drmd.command.coast.limits"), false);
             return 0;
         }
         var marker = WorldAccess.of(world).readIfLoaded(MARKER).orElse(null);
         if (marker == null || !(marker.isAir() || marker.isOf(Blocks.WATER) || marker.isOf(Blocks.LODESTONE))
                 || !WorldEditSafety.mayChange(world, MARKER, player)) {
-            player.sendMessage(Text.literal("Загрузи район центра и проверь доступ к маркеру " + MARKER.toShortString()), false);
+            player.sendMessage(Text.translatable("drmd.command.coast.marker", MARKER.toShortString()), false);
             return 0;
         }
         survey.job = new Install(player.getUuid());
-        player.sendMessage(Text.literal("Монтаж начат • для прогресса /drmdcoast"), false);
+        player.sendMessage(Text.translatable("drmd.command.coast.started"), false);
         return 1;
     }
 
@@ -146,7 +143,7 @@ public final class CoastStationCommand {
         Survey survey = survey(source.getWorld());
         if (survey.job == null) return 0;
         survey.job = null;
-        source.sendFeedback(() -> Text.literal("Монтаж остановлен. Установленные блоки сохранены."), false);
+        source.sendFeedback(() -> Text.translatable("drmd.command.coast.stopped"), false);
         return 1;
     }
 
@@ -287,7 +284,7 @@ public final class CoastStationCommand {
                 if (old == null || !WorldEditSafety.neighbourhoodLoaded(world, MARKER)) {
                     if (world.getTime() >= nextHint) {
                         nextHint = world.getTime() + 200;
-                        player.sendMessage(Text.literal("Для завершения подлети к " + MARKER.toShortString()), false);
+                        player.sendMessage(Text.translatable("drmd.command.coast.finish", MARKER.toShortString()), false);
                     }
                     return false;
                 }
@@ -296,14 +293,13 @@ public final class CoastStationCommand {
                             && world.setBlockState(MARKER, Blocks.LODESTONE.getDefaultState(), Block.NOTIFY_LISTENERS | Block.FORCE_STATE)) placed++;
                     else skipped++;
                 }
-                player.sendMessage(Text.literal("Северная бухта • установлено " + placed
-                        + " • пропущено занятых или недоступных " + skipped), false);
+                player.sendMessage(Text.translatable("drmd.command.coast.finished", placed, skipped), false);
                 return true;
             }
             if (scans < 64 && writes == 0 && world.getTime() >= nextHint) {
                 nextHint = world.getTime() + 200;
-                player.sendMessage(Text.literal("Для продолжения подлети к " + pending.getFirst().min.toShortString()
-                        + " • осталось секций " + pending.size()), false);
+                player.sendMessage(Text.translatable("drmd.command.coast.resume",
+                        pending.getFirst().min.toShortString(), pending.size()), false);
             }
             return false;
         }

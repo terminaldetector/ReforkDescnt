@@ -67,9 +67,9 @@ public final class HudColorsScreen extends Screen {
         int button = (panelWidth - 12) / 3;
         addDrawableChild(ButtonWidget.builder(label("reset"), b -> preset(0))
                 .dimensions(left,bottom,button,20).build());
-        addDrawableChild(ButtonWidget.builder(Text.translatable("gui.cancel"), b -> close())
+        addDrawableChild(ButtonWidget.builder(Text.translatable("drmd.gui.cancel"), b -> close())
                 .dimensions(left+button+6,bottom,button,20).build());
-        done = addDrawableChild(ButtonWidget.builder(Text.translatable("gui.done"), b -> save())
+        done = addDrawableChild(ButtonWidget.builder(Text.translatable("drmd.gui.done"), b -> save())
                 .dimensions(left+2*button+12,bottom,panelWidth-2*button-12,20).build());
         refresh();
     }

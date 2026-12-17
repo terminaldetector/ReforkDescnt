@@ -151,9 +151,9 @@ public final class DrmdWorldGenScreen extends Screen {
                 .callback((box, value) -> bestiary = value).build());
         preview = addDrawableChild(ButtonWidget.builder(PlanetSurveyScreen.label("open"), b->preview())
                 .dimensions(left+width/2+3,top,width/2-3,20).build());
-        apply = addDrawableChild(ButtonWidget.builder(Text.translatable("gui.done"), button -> apply())
+        apply = addDrawableChild(ButtonWidget.builder(Text.translatable("drmd.gui.done"), button -> apply())
                 .dimensions(left, top, width / 2 - 3, 20).build());
-        cancel = addDrawableChild(ButtonWidget.builder(Text.translatable("gui.cancel"), button -> close())
+        cancel = addDrawableChild(ButtonWidget.builder(Text.translatable("drmd.gui.cancel"), button -> close())
                 .dimensions(left + width / 2 + 3, top, width / 2 - 3, 20).build());
         updateControls();
     }

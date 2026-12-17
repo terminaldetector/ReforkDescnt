@@ -40,7 +40,7 @@ import java.util.UUID;
  */
 public class EndReactorBossEntity extends HostileEntity {
 	private final ServerBossBar bossBar = new ServerBossBar(
-			Text.literal("Giga-Reactor Core"), BossBar.Color.PURPLE, BossBar.Style.NOTCHED_10);
+			Text.translatable("drmd.end.core"), BossBar.Color.PURPLE, BossBar.Style.NOTCHED_10);
 
 	private UUID macroId;
 	private Vec3d anchor = Vec3d.ZERO;
@@ -227,15 +227,11 @@ public class EndReactorBossEntity extends HostileEntity {
 		boolean inEnd = sw.getRegistryKey() == World.END;
 		// This encounter controls its own gateways and regional aftermath only.
 		// Planetary machine spawning is independent of individual reactor encounters.
-		String tail = inEnd
-				? "station breaking up — debris falling planetward. Exit gateways online."
-				: "landing pad secured; planet scars inbound.";
 		for (ServerPlayerEntity p : sw.getPlayers()) {
-			p.sendMessage(Text.literal("§dGiga-Reactor destroyed §7— " + tail), false);
-			p.sendMessage(Text.literal(
-					"§8Enable §ffall aftermath§8 in DRMD settings to corkscrew down and inspect impacts."), false);
-		}
-		bossBar.clearPlayers();
+            p.sendMessage(Text.translatable(inEnd ? "drmd.end.exit" : "drmd.end.pad"), false);
+            p.sendMessage(Text.translatable("drmd.end.inspect"), false);
+        }
+        bossBar.clearPlayers();
 	}
 
 	@Override

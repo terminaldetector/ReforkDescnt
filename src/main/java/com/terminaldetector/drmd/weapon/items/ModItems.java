@@ -165,7 +165,12 @@ public final class ModItems {
 		return ForgeRegistries.register(Registries.ITEM, Identifier.of(DescentMod.MOD_ID, id), item);
 	}
 
-	private static Item wep(String itemId, WeaponDef def) {
+	private static Item wep(String itemId, String id, String category, float energyCost, float fireRate,
+			float damage, float splashDamage, float splashRadius, float speed, float recoil,
+			DamageClass dmgClass, String behavior) {
+		// Several weapon IDs were renamed. The item ID still names the original translation key.
+		WeaponDef def = new WeaponDef(id, Text.translatable("item.drmd." + itemId), category, energyCost,
+				fireRate, damage, splashDamage, splashRadius, speed, recoil, dmgClass, behavior);
 		Item item = register(itemId, new DescentWeaponItem(def, new Item.Settings()));
 		WeaponRegistry.register(def);
 		return item;
@@ -173,77 +178,77 @@ public final class ModItems {
 
 	public static void register() {
 		// --- Lasers (5) — item paths keep legacy textures where remapped ---
-		LASER = wep("weapon_d6_laser", new WeaponDef("laser", "Лазер", "laser", 0f, 0.12f, 36f, 12f, 85f, 6200f, 16f, DamageClass.ENERGY, "laser"));
-		LASER_PULSE = wep("weapon_d6_darklance", new WeaponDef("laser_pulse", "Импульс-лазер", "laser", 2.5f, 0.07f, 14f, 6f, 60f, 7200f, 8f, DamageClass.ENERGY, "laser_pulse"));
+		LASER = wep("weapon_d6_laser", "laser", "laser", 0f, 0.12f, 36f, 12f, 85f, 6200f, 16f, DamageClass.ENERGY, "laser");
+		LASER_PULSE = wep("weapon_d6_darklance", "laser_pulse", "laser", 2.5f, 0.07f, 14f, 6f, 60f, 7200f, 8f, DamageClass.ENERGY, "laser_pulse");
 		DARKLANCE = LASER_PULSE;
-		QUAD_LASER = wep("weapon_d6_quad_laser", new WeaponDef("quad_laser", "Quad-лазер", "laser", 12f, 0.22f, 45f, 55f, 160f, 6500f, 20f, DamageClass.ENERGY, "quad_laser"));
-		MEGA_LASER = wep("weapon_d6_mega_laser", new WeaponDef("mega_laser", "Мега-лазер", "laser", 55f, 1.1f, 210f, 140f, 520f, 7800f, 90f, DamageClass.ENERGY, "mega_laser"));
-		LASER_PRISM = wep("weapon_d6_overdrive", new WeaponDef("laser_prism", "Призменный лазер", "laser", 6f, 0.16f, 22f, 10f, 80f, 6400f, 14f, DamageClass.ENERGY, "laser_prism"));
+		QUAD_LASER = wep("weapon_d6_quad_laser", "quad_laser", "laser", 12f, 0.22f, 45f, 55f, 160f, 6500f, 20f, DamageClass.ENERGY, "quad_laser");
+		MEGA_LASER = wep("weapon_d6_mega_laser", "mega_laser", "laser", 55f, 1.1f, 210f, 140f, 520f, 7800f, 90f, DamageClass.ENERGY, "mega_laser");
+		LASER_PRISM = wep("weapon_d6_overdrive", "laser_prism", "laser", 6f, 0.16f, 22f, 10f, 80f, 6400f, 14f, DamageClass.ENERGY, "laser_prism");
 		OVERDRIVE = LASER_PRISM;
 
 		// --- Blasters ---
-		SPREAD = wep("weapon_d6_flak", new WeaponDef("spread", "Spreadfire", "blaster", 6f, 0.35f, 10f, 8f, 70f, 3800f, 25f, DamageClass.KINETIC, "spread"));
+		SPREAD = wep("weapon_d6_flak", "spread", "blaster", 6f, 0.35f, 10f, 8f, 70f, 3800f, 25f, DamageClass.KINETIC, "spread");
 		FLAK = SPREAD;
 		FUSION = register("weapon_d6_fusion", new FusionCannonItem(
-				new WeaponDef("fusion", "Fusion", "blaster", 25f, 0.5f, 195f, 90f, 260f, 2400f, 320f, DamageClass.EXOTIC, "fusion"),
+				new WeaponDef("fusion", Text.translatable("item.drmd.weapon_d6_fusion"), "blaster", 25f, 0.5f, 195f, 90f, 260f, 2400f, 320f, DamageClass.EXOTIC, "fusion"),
 				new Item.Settings()));
 		WeaponRegistry.register(((FusionCannonItem) FUSION).getDef());
-		VULCAN = wep("weapon_d6_vulcan", new WeaponDef("vulcan", "Vulcan", "blaster", 2f, 0.065f, 15f, 0f, 0f, 4800f, 8f, DamageClass.KINETIC, "vulcan"));
-		GATLING = wep("weapon_d6_mg", new WeaponDef("gatling", "Гатлинг", "blaster", 1.5f, 0.04f, 11f, 0f, 0f, 5200f, 4f, DamageClass.KINETIC, "gatling"));
+		VULCAN = wep("weapon_d6_vulcan", "vulcan", "blaster", 2f, 0.065f, 15f, 0f, 0f, 4800f, 8f, DamageClass.KINETIC, "vulcan");
+		GATLING = wep("weapon_d6_mg", "gatling", "blaster", 1.5f, 0.04f, 11f, 0f, 0f, 5200f, 4f, DamageClass.KINETIC, "gatling");
 		MG = GATLING;
-		PLASMA = wep("weapon_d6_plasma", new WeaponDef("plasma", "Плазма", "blaster", 8f, 0.45f, 45f, 25f, 120f, 3200f, 40f, DamageClass.EXOTIC, "plasma"));
+		PLASMA = wep("weapon_d6_plasma", "plasma", "blaster", 8f, 0.45f, 45f, 25f, 120f, 3200f, 40f, DamageClass.EXOTIC, "plasma");
 
 		// --- Descent 2 super primaries (4) — each one the D1 weapon taken a step further ---
-		GAUSS = wep("weapon_d6_gauss", new WeaponDef("gauss", "Gauss", "blaster", 6f, 0.55f, 130f, 0f, 0f, 0f, 55f, DamageClass.KINETIC, "gauss"));
-		HELIX = wep("weapon_d6_helix", new WeaponDef("helix", "Helix", "blaster", 9f, 0.4f, 22f, 10f, 60f, 4200f, 30f, DamageClass.KINETIC, "helix"));
-		PHOENIX = wep("weapon_d6_phoenix", new WeaponDef("phoenix", "Phoenix", "blaster", 11f, 0.5f, 55f, 30f, 130f, 3000f, 45f, DamageClass.EXOTIC, "phoenix"));
-		OMEGA = wep("weapon_d6_omega", new WeaponDef("omega", "Omega", "blaster", 30f, 0.15f, 40f, 0f, 0f, 0f, 10f, DamageClass.EXOTIC, "omega"));
+		GAUSS = wep("weapon_d6_gauss", "gauss", "blaster", 6f, 0.55f, 130f, 0f, 0f, 0f, 55f, DamageClass.KINETIC, "gauss");
+		HELIX = wep("weapon_d6_helix", "helix", "blaster", 9f, 0.4f, 22f, 10f, 60f, 4200f, 30f, DamageClass.KINETIC, "helix");
+		PHOENIX = wep("weapon_d6_phoenix", "phoenix", "blaster", 11f, 0.5f, 55f, 30f, 130f, 3000f, 45f, DamageClass.EXOTIC, "phoenix");
+		OMEGA = wep("weapon_d6_omega", "omega", "blaster", 30f, 0.15f, 40f, 0f, 0f, 0f, 10f, DamageClass.EXOTIC, "omega");
 
 		// --- Descent 1 secondaries (4 launched; Proximity Bomb is the fifth, laid, below) ---
 		// The item ids were always the canonical ones — only the weapon ids had gone generic, so the
 		// names come back here and every saved inventory still points at the same registry entry.
-		CONCUSSION = wep("weapon_d6_concussion", new WeaponDef("concussion", "Concussion", "rocket", 8f, 0.9f, 70f, 55f, 220f, 3000f, 18f, DamageClass.EXPLOSIVE, "concussion"));
-		HOMING = wep("weapon_d6_homing", new WeaponDef("homing", "Homing", "rocket", 12f, 1.2f, 110f, 85f, 280f, 2400f, 22f, DamageClass.EXPLOSIVE, "homing"));
-		SMART_MISSILE = wep("weapon_d6_smart_missile", new WeaponDef("smart_missile", "Smart", "rocket", 20f, 1.3f, 85f, 70f, 260f, 2500f, 36f, DamageClass.EXPLOSIVE, "smart_missile"));
-		MEGA_MISSILE = wep("weapon_d6_mega_missile", new WeaponDef("mega_missile", "Атомная ракета", "rocket", 55f, 3.5f, 420f, 360f, DescentRocketFire.Kind.MEGA.splashR, 1600f, 70f, DamageClass.EXPLOSIVE, "mega_missile"));
+		CONCUSSION = wep("weapon_d6_concussion", "concussion", "rocket", 8f, 0.9f, 70f, 55f, 220f, 3000f, 18f, DamageClass.EXPLOSIVE, "concussion");
+		HOMING = wep("weapon_d6_homing", "homing", "rocket", 12f, 1.2f, 110f, 85f, 280f, 2400f, 22f, DamageClass.EXPLOSIVE, "homing");
+		SMART_MISSILE = wep("weapon_d6_smart_missile", "smart_missile", "rocket", 20f, 1.3f, 85f, 70f, 260f, 2500f, 36f, DamageClass.EXPLOSIVE, "smart_missile");
+		MEGA_MISSILE = wep("weapon_d6_mega_missile", "mega_missile", "rocket", 55f, 3.5f, 420f, 360f, DescentRocketFire.Kind.MEGA.splashR, 1600f, 70f, DamageClass.EXPLOSIVE, "mega_missile");
 
 		// --- Descent 2 super secondaries (4) — each the D1 missile taken a step, not rescaled ---
-		FLASH = wep("weapon_d6_flash", new WeaponDef("flash", "Flash", "rocket", 20f, 1.0f, 12f, 18f, 200f, 3200f, 6f, DamageClass.EXPLOSIVE, "flash"));
-		GUIDED = wep("weapon_d6_guided", new WeaponDef("guided", "Guided", "rocket", 26f, 1.4f, 100f, 80f, 270f, 1700f, 10f, DamageClass.EXPLOSIVE, "guided"));
-		MERCURY = wep("weapon_d6_mercury", new WeaponDef("mercury", "Mercury", "rocket", 40f, 1.5f, 200f, 110f, 300f, 5200f, 34f, DamageClass.EXPLOSIVE, "mercury"));
-		EARTHSHAKER = wep("weapon_d6_earthshaker", new WeaponDef("earthshaker", "Earthshaker", "rocket", 85f, 4.0f, 480f, 420f, 820f, 1500f, 75f, DamageClass.EXPLOSIVE, "earthshaker"));
+		FLASH = wep("weapon_d6_flash", "flash", "rocket", 20f, 1.0f, 12f, 18f, 200f, 3200f, 6f, DamageClass.EXPLOSIVE, "flash");
+		GUIDED = wep("weapon_d6_guided", "guided", "rocket", 26f, 1.4f, 100f, 80f, 270f, 1700f, 10f, DamageClass.EXPLOSIVE, "guided");
+		MERCURY = wep("weapon_d6_mercury", "mercury", "rocket", 40f, 1.5f, 200f, 110f, 300f, 5200f, 34f, DamageClass.EXPLOSIVE, "mercury");
+		EARTHSHAKER = wep("weapon_d6_earthshaker", "earthshaker", "rocket", 85f, 4.0f, 480f, 420f, 820f, 1500f, 75f, DamageClass.EXPLOSIVE, "earthshaker");
 
 		// --- Two weights that predate the port; no canon weapon answers to either ---
-		ROCKET_DUAL = wep("weapon_d6_rockets", new WeaponDef("rocket_dual", "Ракета сдвоенная", "rocket", 16f, 1.0f, 95f, 80f, 300f, 2600f, 28f, DamageClass.EXPLOSIVE, "rocket_dual"));
+		ROCKET_DUAL = wep("weapon_d6_rockets", "rocket_dual", "rocket", 16f, 1.0f, 95f, 80f, 300f, 2600f, 28f, DamageClass.EXPLOSIVE, "rocket_dual");
 		ROCKETS = ROCKET_DUAL;
-		ROCKET_HEAVY = wep("weapon_d6_frag", new WeaponDef("rocket_heavy", "Ракета тяжёлая", "rocket", 28f, 1.8f, 180f, 160f, DescentRocketFire.Kind.HEAVY.splashR, 2000f, 45f, DamageClass.EXPLOSIVE, "rocket_heavy"));
+		ROCKET_HEAVY = wep("weapon_d6_frag", "rocket_heavy", "rocket", 28f, 1.8f, 180f, 160f, DescentRocketFire.Kind.HEAVY.splashR, 2000f, 45f, DamageClass.EXPLOSIVE, "rocket_heavy");
 		FRAG = ROCKET_HEAVY;
 
 		// --- Air mines (4, no gravity) ---
-		MINE_PROX = wep("weapon_d6_gravmine", new WeaponDef("mine_prox", "Proximity Bomb", "mine", 25f, 1.2f, 0f, 90f, 220f, 700f, 8f, DamageClass.EXPLOSIVE, "mine_prox"));
+		MINE_PROX = wep("weapon_d6_gravmine", "mine_prox", "mine", 25f, 1.2f, 0f, 90f, 220f, 700f, 8f, DamageClass.EXPLOSIVE, "mine_prox");
 		GRAVMINE = MINE_PROX;
-		MINE_PLASMA = wep("weapon_d6_plasmamine", new WeaponDef("mine_plasma", "Плазма-мина", "mine", 28f, 1.2f, 0f, 120f, 260f, 700f, 8f, DamageClass.EXPLOSIVE, "mine_plasma"));
+		MINE_PLASMA = wep("weapon_d6_plasmamine", "mine_plasma", "mine", 28f, 1.2f, 0f, 120f, 260f, 700f, 8f, DamageClass.EXPLOSIVE, "mine_plasma");
 		PLASMAMINE = MINE_PLASMA;
-		MINE_ENERGY = wep("weapon_d6_energytrap", new WeaponDef("mine_energy", "Энерго-мина", "mine", 22f, 1.2f, 0f, 70f, 200f, 700f, 8f, DamageClass.ENERGY, "mine_energy"));
+		MINE_ENERGY = wep("weapon_d6_energytrap", "mine_energy", "mine", 22f, 1.2f, 0f, 70f, 200f, 700f, 8f, DamageClass.ENERGY, "mine_energy");
 		ENERGYTRAP = MINE_ENERGY;
-		MINE_SMART = wep("weapon_d6_darkfield", new WeaponDef("mine_smart", "Smart Mine", "mine", 35f, 1.5f, 0f, 140f, 300f, 700f, 8f, DamageClass.EXPLOSIVE, "mine_smart"));
+		MINE_SMART = wep("weapon_d6_darkfield", "mine_smart", "mine", 35f, 1.5f, 0f, 140f, 300f, 700f, 8f, DamageClass.EXPLOSIVE, "mine_smart");
 		DARKFIELD = MINE_SMART;
 
 		// --- Unique ---
-		BFG = wep("weapon_d6_bfg", new WeaponDef("bfg", "BFG", "unique", 80f, 10.0f, 300f, 150f, 600f, 400f, 200f, DamageClass.EXOTIC, "bfg"));
-		BEAM_LANCE = wep("weapon_d6_shockwave", new WeaponDef("beam_lance", "Лучевой снаряд", "unique", 40f, 1.6f, 160f, 80f, 200f, 2800f, 40f, DamageClass.ENERGY, "beam_lance"));
+		BFG = wep("weapon_d6_bfg", "bfg", "unique", 80f, 10.0f, 300f, 150f, 600f, 400f, 200f, DamageClass.EXOTIC, "bfg");
+		BEAM_LANCE = wep("weapon_d6_shockwave", "beam_lance", "unique", 40f, 1.6f, 160f, 80f, 200f, 2800f, 40f, DamageClass.ENERGY, "beam_lance");
 		SHOCKWAVE = BEAM_LANCE;
-		WARP = wep("weapon_d6_warp", new WeaponDef("warp", "Телепорт", "unique", 30f, 2.5f, 100f, 0f, 200f, 0f, 0f, DamageClass.EXOTIC, "warp"));
-		GRAVITY_SWARM = wep("weapon_d6_gravity_swarm", new WeaponDef("gravity_swarm", "Роевой гравизахват", "unique", 0f, 0.25f, 0f, 0f, 0f, 0f, 0f, DamageClass.EXOTIC, "gravity_swarm"));
-		GRAVY_RAILGUN = wep("weapon_d6_gravy_railgun", new WeaponDef("gravy_railgun", "Грави-рельса", "unique", 0f, 0.3f, 0f, 0f, 0f, 0f, 0f, DamageClass.EXOTIC, "gravity_rail"));
-		GRAVITY_SHIFTER = wep("weapon_d6_gravity_shifter", new WeaponDef("gravity_shift", "Гравитационный метатель", "unique", 0f, 0.35f, 0f, 0f, 0f, 0f, 0f, DamageClass.EXOTIC, "gravity_shift"));
+		WARP = wep("weapon_d6_warp", "warp", "unique", 30f, 2.5f, 100f, 0f, 200f, 0f, 0f, DamageClass.EXOTIC, "warp");
+		GRAVITY_SWARM = wep("weapon_d6_gravity_swarm", "gravity_swarm", "unique", 0f, 0.25f, 0f, 0f, 0f, 0f, 0f, DamageClass.EXOTIC, "gravity_swarm");
+		GRAVY_RAILGUN = wep("weapon_d6_gravy_railgun", "gravy_railgun", "unique", 0f, 0.3f, 0f, 0f, 0f, 0f, 0f, DamageClass.EXOTIC, "gravity_rail");
+		GRAVITY_SHIFTER = wep("weapon_d6_gravity_shifter", "gravity_shift", "unique", 0f, 0.35f, 0f, 0f, 0f, 0f, 0f, DamageClass.EXOTIC, "gravity_shift");
 
 		// --- Retired placeholders (still registered, hidden from creative) ---
-		HEAVY = wep("weapon_d6_heavy", new WeaponDef("heavy", "Тяжёлый (retired)", "retired", 18f, 1.1f, 80f, 60f, 220f, 1100f, 160f, DamageClass.EXPLOSIVE, "basic"));
-		RAILMK2 = wep("weapon_d6_railmk2", new WeaponDef("railmk2", "Рельса МК2 (retired)", "retired", 18f, 0.6f, 120f, 0f, 0f, 8000f, 80f, DamageClass.KINETIC, "rail"));
-		REACTOR = wep("weapon_d6_reactor", new WeaponDef("reactor", "Реактор (retired)", "retired", 30f, 15.0f, 300f, 300f, 600f, 600f, 0f, DamageClass.EXPLOSIVE, "reactor"));
-		TELEFRAG = wep("weapon_d6_telefrag", new WeaponDef("telefrag", "Телефраг (retired)", "retired", 50f, 5.0f, 1000f, 0f, 140f, 0f, 0f, DamageClass.EXOTIC, "telefrag"));
-		WHIPLASH = wep("weapon_d6_whiplash", new WeaponDef("whiplash", "Хлыст (retired)", "retired", 20f, 3.0f, 80f, 0f, 160f, 0f, 0f, DamageClass.KINETIC, "whiplash"));
+		HEAVY = wep("weapon_d6_heavy", "heavy", "retired", 18f, 1.1f, 80f, 60f, 220f, 1100f, 160f, DamageClass.EXPLOSIVE, "basic");
+		RAILMK2 = wep("weapon_d6_railmk2", "railmk2", "retired", 18f, 0.6f, 120f, 0f, 0f, 8000f, 80f, DamageClass.KINETIC, "rail");
+		REACTOR = wep("weapon_d6_reactor", "reactor", "retired", 30f, 15.0f, 300f, 300f, 600f, 600f, 0f, DamageClass.EXPLOSIVE, "reactor");
+		TELEFRAG = wep("weapon_d6_telefrag", "telefrag", "retired", 50f, 5.0f, 1000f, 0f, 140f, 0f, 0f, DamageClass.EXOTIC, "telefrag");
+		WHIPLASH = wep("weapon_d6_whiplash", "whiplash", "retired", 20f, 3.0f, 80f, 0f, 160f, 0f, 0f, DamageClass.KINETIC, "whiplash");
 
 		SHIELD_ORB = register("shield_orb", new com.terminaldetector.drmd.pickup.ShieldOrbItem(new Item.Settings().maxCount(16)));
 		ENERGY_ORB_PICKUP = register("energy_orb_pickup", new com.terminaldetector.drmd.pickup.EnergyOrbItem(new Item.Settings().maxCount(16)));

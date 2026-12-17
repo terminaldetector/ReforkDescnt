@@ -21,7 +21,7 @@ public class CheckpointBlock extends Block {
 		DescentPlayerData data = DescentPlayerData.get(player);
 		if (!data.isEnabled()) return;
 		if (player.age % 40 == 0) {
-			player.sendMessage(Text.literal("§aDRMD Checkpoint saved"), true);
+			player.sendMessage(Text.translatable("message.drmd.checkpoint_saved"), true);
 		}
 	}
 }

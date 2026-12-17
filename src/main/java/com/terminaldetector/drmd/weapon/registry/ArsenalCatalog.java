@@ -2,6 +2,7 @@ package com.terminaldetector.drmd.weapon.registry;
 
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import net.minecraft.item.Item;
+import net.minecraft.text.Text;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,78 +22,78 @@ public final class ArsenalCatalog {
 		LASER, BLASTER, ROCKET, MINE, UNIQUE, DRILL, BUILD, ORDNANCE
 	}
 
-	public record Entry(String id, Family family, String label, String hudSlot) {}
+	public record Entry(String id, Family family, Text hudSlot) {}
 
 	private static final Map<String, Entry> BY_ID = new LinkedHashMap<>();
 
 	static {
 		// 1) Five laser installations — Descent travel-time bolts from modules
-		put("laser", Family.LASER, "Лазер", "LASER");
-		put("laser_pulse", Family.LASER, "Импульс-лазер", "PULSE");
-		put("quad_laser", Family.LASER, "Quad-лазер", "QUAD");
-		put("mega_laser", Family.LASER, "Мега-луч (удерж.)", "MEGA-B");
-		put("laser_prism", Family.LASER, "Призменный лазер", "PRISM");
+		put("laser", Family.LASER);
+		put("laser_pulse", Family.LASER);
+		put("quad_laser", Family.LASER);
+		put("mega_laser", Family.LASER);
+		put("laser_prism", Family.LASER);
 
 		// 2) Blasters — Spreadfire / Fusion / Vulcan / Gatling / Plasma
-		put("spread", Family.BLASTER, "Spreadfire", "SPREAD");
-		put("fusion", Family.BLASTER, "Fusion", "FUSION");
-		put("vulcan", Family.BLASTER, "Vulcan", "VULCAN");
-		put("gatling", Family.BLASTER, "Гатлинг", "GATLING");
-		put("plasma", Family.BLASTER, "Плазма", "PLASMA");
+		put("spread", Family.BLASTER);
+		put("fusion", Family.BLASTER);
+		put("vulcan", Family.BLASTER);
+		put("gatling", Family.BLASTER);
+		put("plasma", Family.BLASTER);
 
 		// 2b) Descent 2 super primaries — the halves of the canon that were never ported
-		put("gauss", Family.BLASTER, "Gauss", "GAUSS");
-		put("helix", Family.BLASTER, "Helix", "HELIX");
-		put("phoenix", Family.BLASTER, "Phoenix", "PHOENIX");
-		put("omega", Family.BLASTER, "Omega", "OMEGA");
+		put("gauss", Family.BLASTER);
+		put("helix", Family.BLASTER);
+		put("phoenix", Family.BLASTER);
+		put("omega", Family.BLASTER);
 
 		// 3) Secondaries — the launched half. Canon names, because these are named weapons and not
 		// weights: the generic rocket_* ids were the placeholder, not the other way round.
-		put("concussion", Family.ROCKET, "Concussion", "CONC");
-		put("homing", Family.ROCKET, "Homing", "HOMING");
-		put("smart_missile", Family.ROCKET, "Smart", "SMART");
-		put("mega_missile", Family.ROCKET, "Атомная ракета", "ATOM");
+		put("concussion", Family.ROCKET);
+		put("homing", Family.ROCKET);
+		put("smart_missile", Family.ROCKET);
+		put("mega_missile", Family.ROCKET);
 
 		// 3b) Descent 2 super secondaries — one older brother per D1 secondary, same as the primaries.
 		// The fifth pair is Proximity Bomb → Smart Mine, and both of those are laid, so they sit in
 		// the mine family below rather than here.
-		put("flash", Family.ROCKET, "Flash", "FLASH");
-		put("guided", Family.ROCKET, "Guided", "GUIDED");
-		put("mercury", Family.ROCKET, "Mercury", "MERCURY");
-		put("earthshaker", Family.ROCKET, "Earthshaker", "SHAKER");
+		put("flash", Family.ROCKET);
+		put("guided", Family.ROCKET);
+		put("mercury", Family.ROCKET);
+		put("earthshaker", Family.ROCKET);
 
 		// 3c) Two weights that predate the port and answer to nothing in the canon. Kept because they
 		// are somebody's loadout by now, named so they do not read as Descent weapons.
-		put("rocket_dual", Family.ROCKET, "Ракета сдвоенная", "R-DUAL");
-		put("rocket_heavy", Family.ROCKET, "Ракета тяжёлая", "R-HVY");
+		put("rocket_dual", Family.ROCKET);
+		put("rocket_heavy", Family.ROCKET);
 
 		// 4) Air mines (no gravity mines) — mine_prox and mine_smart are secondaries 3 and 8 of the
 		// canon bank; the other two are extras like the rockets above.
-		put("mine_prox", Family.MINE, "Proximity Bomb", "M-PROX");
-		put("mine_plasma", Family.MINE, "Плазма-мина", "M-PLAS");
-		put("mine_energy", Family.MINE, "Энерго-мина", "M-NRG");
-		put("mine_smart", Family.MINE, "Smart Mine", "M-SMRT");
+		put("mine_prox", Family.MINE);
+		put("mine_plasma", Family.MINE);
+		put("mine_energy", Family.MINE);
+		put("mine_smart", Family.MINE);
 
 		// 5) Unique
-		put("bfg", Family.UNIQUE, "BFG", "BFG");
-		put("beam_lance", Family.UNIQUE, "Лучевой снаряд", "BEAM");
-		put("warp", Family.UNIQUE, "Телепорт", "WARP");
-		put("gravity_swarm", Family.UNIQUE, "Роевой гравизахват", "G-SWARM");
-		put("gravy_railgun", Family.UNIQUE, "Грави-рельса", "G-RAIL");
-		put("gravity_shift", Family.UNIQUE, "Гравитационный метатель", "G-SHIFT");
+		put("bfg", Family.UNIQUE);
+		put("beam_lance", Family.UNIQUE);
+		put("warp", Family.UNIQUE);
+		put("gravity_swarm", Family.UNIQUE);
+		put("gravy_railgun", Family.UNIQUE);
+		put("gravity_shift", Family.UNIQUE);
 
 		// 6) Droppable bomb bay (cluster / rocket / guided…) — kept for release
-		put("bomb_tnt", Family.ORDNANCE, "Бомба ТНТ", "BOMB");
-		put("bomb_cluster", Family.ORDNANCE, "Кассетная", "CLUSTER");
-		put("bomb_heavy_cluster", Family.ORDNANCE, "Тяж. кассета", "H-CLST");
-		put("bomb_rocket", Family.ORDNANCE, "Ракетный отсек", "B-RKT");
-		put("bomb_incendiary", Family.ORDNANCE, "Зажигательная", "INCEND");
-		put("bomb_guided", Family.ORDNANCE, "Управляемая", "GUIDED");
-		put("laser_designator", Family.ORDNANCE, "Целеуказатель", "DESIGN");
+		put("bomb_tnt", Family.ORDNANCE);
+		put("bomb_cluster", Family.ORDNANCE);
+		put("bomb_heavy_cluster", Family.ORDNANCE);
+		put("bomb_rocket", Family.ORDNANCE);
+		put("bomb_incendiary", Family.ORDNANCE);
+		put("bomb_guided", Family.ORDNANCE);
+		put("laser_designator", Family.ORDNANCE);
 	}
 
-	private static void put(String id, Family family, String label, String hud) {
-		BY_ID.put(id, new Entry(id, family, label, hud));
+	private static void put(String id, Family family) {
+		BY_ID.put(id, new Entry(id, family, Text.translatable("hud.drmd.slot." + id)));
 	}
 
 	public static boolean isOpen(String weaponId) {

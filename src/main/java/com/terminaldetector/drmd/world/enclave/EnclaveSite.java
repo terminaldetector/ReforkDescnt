@@ -1,6 +1,7 @@
 package com.terminaldetector.drmd.world.enclave;
 
 import net.minecraft.nbt.NbtCompound;
+import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.random.Random;
@@ -147,8 +148,9 @@ public final class EnclaveSite {
 		);
 	}
 
-	public String shortLabel() {
-		return origin.labelEn + " · " + attitude.id + " · tech " + techLevel;
+	public Text shortLabel() {
+		return Text.translatable("drmd.command.enclave.site", Text.translatable("dialogue.drmd.contact.origin." + origin.id),
+				Text.translatable("drmd.command.enclave.attitude." + attitude.id), techLevel);
 	}
 
 	private static long hash(long seed, int cx, int cz) {

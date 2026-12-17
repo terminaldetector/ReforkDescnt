@@ -75,7 +75,7 @@ final class PlanetSurveyScreen extends Screen {
                 .dimensions(start+19,height-26,step-22,20).build());
         addDrawableChild(ButtonWidget.builder(label("export"), b->export())
                 .dimensions(start+step,height-26,step-3,20).build());
-        addDrawableChild(ButtonWidget.builder(Text.translatable("gui.back"),b->close())
+        addDrawableChild(ButtonWidget.builder(Text.translatable("drmd.gui.back"),b->close())
                 .dimensions(start+2*step,height-26,step-3,20).build());
         if (texture==null) refreshMap();
     }

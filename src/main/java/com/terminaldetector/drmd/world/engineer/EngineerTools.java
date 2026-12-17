@@ -301,7 +301,7 @@ public final class EngineerTools {
 				var pulse = ThermalDrillCut.pulseHeld(sw, hit, eye, axis, player, wide ? 3 : 2, wide ? 5 : 3);
 				WeaponFx.beamDrill(sw, eye, pulse.beamEnd(), true, pulse.materialContact());
 				if (pulse.changes() > 0) {
-					player.sendMessage(Text.literal("§6Tunnel bore §f" + pulse.changes() + " §7blocks"), true);
+					player.sendMessage(Text.translatable("message.drmd.bore", pulse.changes()), true);
 				}
 				if (pulse.materialContact()) {
 					world.playSound(null, BlockPos.ofFloored(pulse.beamEnd()), SoundEvents.BLOCK_BEACON_AMBIENT,

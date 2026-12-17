@@ -28,6 +28,8 @@ import com.terminaldetector.drmd.world.level.ContinuumAltitudeProfile;
 import com.terminaldetector.drmd.client.sky.SkyContinuum;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.resource.language.I18n;
+import net.minecraft.util.Language;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.item.Item;
@@ -195,7 +197,7 @@ public final class DescentHud {
 		if (scope && right + 80 < sh * .87f) {
 			drawRadar(ctx, mc, sw - SIDE_MARGIN - 68, right, 60, contacts);
 		} else if (!DescentClientState.radar) {
-			tag(ctx, mc, sw - SIDE_MARGIN - 34, right, "RDR OFF", colors.primary());
+			tag(ctx, mc, sw - SIDE_MARGIN - 34, right, Language.getInstance().get("hud.drmd.status.radar_off"), colors.primary());
 		}
 
 		int banner = top;
@@ -257,7 +259,7 @@ public final class DescentHud {
 		line(ctx,mc,x+29,y+4,mc.options.getPerspective().isFirstPerson() ? "6DOF" : "CAM",colors.muted());
 		right(ctx,mc,end,y+4,speedLabel(DescentClientState.speed),colors.text());
 		line(ctx,mc,x+5,y+15,clip(mc, layer.title().getString().toUpperCase(Locale.ROOT), 74),colors.secondary());
-		right(ctx,mc,end,y+15,DescentClientState.flightAssist ? "FA ON" : "FA OFF",
+		right(ctx,mc,end,y+15,DescentClientState.flightAssist ? Language.getInstance().get("hud.drmd.status.assist_on") : Language.getInstance().get("hud.drmd.status.assist_off"),
 				DescentClientState.flightAssist ? colors.muted() : colors.primary());
 		int tier = boostTier(mc);
 		float thrust = commandedThrust();
@@ -282,7 +284,7 @@ public final class DescentHud {
 		value(ctx, mc, x, y+4, "X", p.getX());
 		value(ctx, mc, x, y+14, "Y", p.getY());
 		value(ctx, mc, x, y+24, "Z", p.getZ());
-		if (air != null) value(ctx, mc, x, y+34, "ALT", air.relativeHeight());
+		if (air != null) value(ctx, mc, x, y+34, Language.getInstance().get("hud.drmd.status.alt"), air.relativeHeight());
 	}
 
 	private static void value(DrawContext ctx, MinecraftClient mc, int x, int y, String name, double v) {
@@ -298,7 +300,7 @@ public final class DescentHud {
 		int end = x + COLUMN - 5;
 		if (living) {
 			drawTargetThumb(ctx, x+15, y+14, t);
-			line(ctx, mc, x+31, y+4, clip(mc,t.type, COLUMN - 40),colors.primary());
+			line(ctx, mc, x+31, y+4, clip(mc,Language.getInstance().get("hud.drmd.status." + t.type), COLUMN - 40),colors.primary());
 			line(ctx, mc, x+31, y+16, String.format(Locale.ROOT,"%.1f m/s",t.vel),colors.text());
 		} else {
 			line(ctx, mc, x + 5, y + 4, clip(mc, t.name, COLUMN - 16 - mc.textRenderer.getWidth(distance)), colors.text());
@@ -582,7 +584,8 @@ public final class DescentHud {
 		ctx.drawText(tr, Text.literal("+X"), x + size + 7 - tr.getWidth("+X"), oy - 4, colors.text(), false);
 
 		if (!DescentClientState.radar) {
-			ctx.drawText(tr, Text.literal("OFF"), ox - tr.getWidth("OFF") / 2, oy - 4, colors.primary(), false);
+			Text off = Text.translatable("drmd.options.off");
+			ctx.drawText(tr, off, ox - tr.getWidth(off) / 2, oy - 4, colors.primary(), false);
 			return y + h;
 		}
 
@@ -615,15 +618,20 @@ public final class DescentHud {
 		return y + h;
 	}
 
+    private static String weaponLabel(String key) {
+        return Language.getInstance().get("hud.drmd.armament." + key);
+    }
+
     private static String armamentName(ItemStack stack){
         if(stack.isEmpty())return "—";
         if(stack.getItem() instanceof DescentWeaponItem weapon){
             var entry=ArsenalCatalog.get(weapon.getDef().id);
-            return entry==null?weapon.getDef().displayName:entry.hudSlot();
+            return (entry == null ? weapon.getDef().displayName : entry.hudSlot()).getString();
         }
         if(stack.getItem() instanceof BombardmentItems.BombBayItem bomb&&bomb.programmable()){
             var program=bomb.program(stack);
-            return (bomb.getOrdnance().heavyCluster?"H.CL ":"CL ")+program.map(p->p.pattern().name()).orElse("?");
+            return (bomb.getOrdnance().heavyCluster ? weaponLabel("cluster_heavy_short") : weaponLabel("cluster_short"))
+                    + " " + program.map(p -> weaponLabel("pattern." + p.pattern().name().toLowerCase(Locale.ROOT))).orElse("?");
         }
         return stack.getName().getString();
     }
@@ -647,7 +655,7 @@ public final class DescentHud {
 		return switch (binding.getBoundKeyTranslationKey()) {
 			case "key.mouse.left" -> Text.translatable("hud.drmd.key_left").getString();
 			case "key.mouse.right" -> Text.translatable("hud.drmd.key_right").getString();
-			case "key.mouse.middle" -> "MB3";
+			case "key.mouse.middle" -> Text.translatable("hud.drmd.key_middle").getString();
             case "key.mouse.4" -> "MB4";
 			default -> clip(mc, binding.getBoundKeyLocalizedText().getString(), 22);
 		};
@@ -682,7 +690,7 @@ public final class DescentHud {
                 default -> DescentKeybinds.solRightWeapon;
             };
             String key=bindingLabel(mc,binding);
-            if(bank<2 && (socket>=5 || (visible&(1<<(i+1)))!=0))key+=socket>=5?" R":" L";
+            if(bank<2 && (socket>=5 || (visible&(1<<(i+1)))!=0))key += " " + weaponLabel(socket >= 5 ? "right" : "left");
             else if(socket==0 && rows[0]==rows[2])key+="/"+bindingLabel(mc,mc.options.useKey);
             String resource=armamentResource(stack);
             int start=x+10+mc.textRenderer.getWidth(key);
@@ -695,22 +703,22 @@ public final class DescentHud {
             row+=11;
         }
 		if (first) {
-			line(ctx,mc,x+5,row,"RKT " + rockets, colors.muted());
-			right(ctx,mc,x+w-5,row,bindingLabel(mc,DescentKeybinds.mine)+" MINE " + mines, colors.muted());
+			line(ctx,mc,x+5,row,weaponLabel("rockets") + " " + rockets, colors.muted());
+			right(ctx,mc,x+w-5,row,bindingLabel(mc,DescentKeybinds.mine) + " " + weaponLabel("mines") + " " + mines, colors.muted());
 			row += 11;
 		}
 		if (second) {
-			line(ctx,mc,x+5,row,"BOMB " + bombs, colors.muted());
-			right(ctx,mc,x+w-5,row,"ORB " + orbs, colors.muted());
+			line(ctx,mc,x+5,row,weaponLabel("bombs") + " " + bombs, colors.muted());
+			right(ctx,mc,x+w-5,row,weaponLabel("orbs") + " " + orbs, colors.muted());
 		}
 		return y+h;
 	}
 
 	private static int drawDefense(DrawContext ctx, MinecraftClient mc, int x, int y, int w) {
 		panel(ctx, x, y, w, 37);
-		meter(ctx, mc, x, y+4, "SHD", DescentClientState.shield / Math.max(1f, DescentClientState.shieldMax), colors.secondary());
-		meter(ctx, mc, x, y+15, "NRG", DescentClientState.energy / Math.max(1f, DescentClientState.energyMax), colors.primary());
-		meter(ctx, mc, x, y+26, "HP", mc.player.getHealth() / Math.max(1f, mc.player.getMaxHealth()), colors.text());
+		meter(ctx, mc, x, y+4, Language.getInstance().get("hud.drmd.status.shield"), DescentClientState.shield / Math.max(1f, DescentClientState.shieldMax), colors.secondary());
+		meter(ctx, mc, x, y+15, Language.getInstance().get("hud.drmd.status.energy"), DescentClientState.energy / Math.max(1f, DescentClientState.energyMax), colors.primary());
+		meter(ctx, mc, x, y+26, Language.getInstance().get("hud.drmd.status.hp"), mc.player.getHealth() / Math.max(1f, mc.player.getMaxHealth()), colors.text());
 		return y+37;
 	}
 
@@ -728,28 +736,31 @@ public final class DescentHud {
 		panel(ctx, x, y, w, h);
 		if (held.getItem() instanceof BombardmentItems.BombBayItem bomb) {
 			OrdnanceType o = bomb.getOrdnance();
-			line(ctx, mc, x + 4, y + 4, "BOMB", colors.primary());
-			line(ctx, mc, x + 4, y + 15, o.payload == OrdnanceType.SubmunitionPayload.VIRUS_NETHER ? "NETHER VIRUS"
-					: o.payload == OrdnanceType.SubmunitionPayload.VIRUS_SCULK ? "SCULK VIRUS"
-					: o.payload == OrdnanceType.SubmunitionPayload.LASER ? "LASER CLUSTER"
-					: o.heavyCluster ? "HEAVY CLUSTER"
-					: o.cluster ? "CLUSTER SPREAD"
-					: o.rocket ? "ROCKET STRIKE"
-					: o.incendiary ? "INCENDIARY" : "AREA DAMAGE", colors.text());
-			if(bomb.programmable())line(ctx,mc,x+4,y+26,clip(mc,bomb.program(held).map(p->p.pattern().name()+" / "+p.stages()).orElse("PROGRAM UNAVAILABLE"),w-8),colors.text());
-            else line(ctx, mc, x + 4, y + 26, "BLAST: " + (o.blastPower >= 1.2f ? "HIGH"
-					: o.blastPower >= 0.8f ? "MEDIUM" : "LOW"), colors.text());
-			line(ctx, mc, x + 4, y + 36, String.format(Locale.ROOT, "RADIUS: %.0fm", o.blastPower * 8f), colors.text());
-			line(ctx, mc, x + 4, y + 46, String.format(Locale.ROOT, "COUNT: %02d", held.getCount()), colors.text());
+			line(ctx, mc, x + 4, y + 4, weaponLabel("bomb"), colors.primary());
+			String payload = o.payload == OrdnanceType.SubmunitionPayload.VIRUS_NETHER ? "virus_nether"
+					: o.payload == OrdnanceType.SubmunitionPayload.VIRUS_SCULK ? "virus_sculk"
+					: o.payload == OrdnanceType.SubmunitionPayload.LASER ? "cluster_laser"
+					: o.heavyCluster ? "cluster_heavy"
+					: o.cluster ? "cluster"
+					: o.rocket ? "rocket"
+					: o.incendiary ? "incendiary" : "area";
+			line(ctx, mc, x + 4, y + 15, clip(mc, weaponLabel(payload), w - 8), colors.text());
+			String program = bomb.programmable()
+					? bomb.program(held).map(p -> weaponLabel("pattern." + p.pattern().name().toLowerCase(Locale.ROOT)) + " / " + p.stages())
+							.orElseGet(() -> weaponLabel("no_program"))
+					: weaponLabel(o.blastPower >= 1.2f ? "blast_high" : o.blastPower >= 0.8f ? "blast_medium" : "blast_low");
+			line(ctx, mc, x + 4, y + 26, clip(mc, program, w - 8), colors.text());
+			line(ctx, mc, x + 4, y + 36, I18n.translate("hud.drmd.armament.radius", Math.round(o.blastPower * 8f)), colors.text());
+			line(ctx, mc, x + 4, y + 46, I18n.translate("hud.drmd.armament.count", String.format(Locale.ROOT, "%02d", held.getCount())), colors.text());
 			ctx.drawItem(held, x + w - 20, y + h - 22);
 		} else if (held.getItem() instanceof DescentWeaponItem weapon) {
 			var def = weapon.getDef();
-			line(ctx, mc, x + 4, y + 4, clip(mc, def.displayName.toUpperCase(Locale.ROOT), w - 8), colors.primary());
-			line(ctx, mc, x + 4, y + 15, clip(mc,def.category.toUpperCase(Locale.ROOT) + " · " + def.dmgClass.name(),w-8), colors.text());
-			line(ctx, mc, x + 4, y + 26, String.format(Locale.ROOT, "DAMAGE: %.0f", def.damage), colors.text());
-			line(ctx, mc, x + 4, y + 36, String.format(Locale.ROOT, "RADIUS: %.0fm", com.terminaldetector.drmd.weapon.core.WeaponCore.radiusBlocks(def.splashRadius)), colors.text());
+			line(ctx, mc, x + 4, y + 4, clip(mc, def.displayName.getString().toUpperCase(Locale.ROOT), w - 8), colors.primary());
+			line(ctx, mc, x + 4, y + 15, clip(mc,weaponLabel("category." + def.category) + " · " + weaponLabel("damage." + def.dmgClass.id),w-8), colors.text());
+			line(ctx, mc, x + 4, y + 26, I18n.translate("hud.drmd.armament.damage", Math.round(def.damage)), colors.text());
+			line(ctx, mc, x + 4, y + 36, I18n.translate("hud.drmd.armament.radius", Math.round(com.terminaldetector.drmd.weapon.core.WeaponCore.radiusBlocks(def.splashRadius))), colors.text());
 			float cost = com.terminaldetector.drmd.energy.ModuleEnergy.module(held).burst();
-			line(ctx, mc, x + 4, y + 46, String.format(Locale.ROOT, "ENERGY: %.1f", cost),
+			line(ctx, mc, x + 4, y + 46, I18n.translate("hud.drmd.armament.energy", String.format(Locale.ROOT, "%.1f", cost)),
 					cost > DescentClientState.energy ? colors.alert() : colors.text());
 			ctx.drawItem(held, x + w - 20, y + h - 22);
 		}
@@ -1059,16 +1070,16 @@ public final class DescentHud {
 					DescentClientState.worldFate.substring(9).toLowerCase(java.util.Locale.ROOT)).getString();
 			color = colors.primary();
 		} else if (DescentClientState.isVoidEnding()) {
-			line = "NOTHING REMAINS";
+			line = I18n.translate("hud.drmd.status.void");
 			color = 0xFFAA66FF;
 		} else if ("SILENCE".equals(DescentClientState.worldFate)) {
-			line = "MACHINE SILENCE  decay " + DescentClientState.fateDecayTicks;
+			line = I18n.translate("hud.drmd.status.silence", DescentClientState.fateDecayTicks);
 			color = colors.muted();
 		} else if (breachSec >= 0) {
-			line = "REACTOR BREACH  " + breachSec + "s";
+			line = I18n.translate("hud.drmd.status.breach", breachSec);
 			color = breachSec <= 15 ? colors.alert() : colors.primary();
 		} else if (falls > 0) {
-			line = "METEOR FALLS  " + falls;
+			line = I18n.translate("hud.drmd.status.meteors", falls);
 			color = colors.primary();
 		} else if (nearestImpact != PendingImpactMap.NONE) {
 			line = Text.translatable("hud.drmd.pending_impact", (int)(nearestImpact >> 32), (int)nearestImpact).getString();
@@ -1076,7 +1087,7 @@ public final class DescentHud {
 				line = Text.translatable("hud.drmd.pending_impact_short").getString();
 			color = colors.primary();
 		} else {
-			line = sync.lastOrbital() ? "ORBITAL DETONATION LOGGED" : "FACILITY DETONATION LOGGED";
+			line = I18n.translate(sync.lastOrbital() ? "hud.drmd.status.orbital" : "hud.drmd.status.facility");
 			color = colors.muted();
 		}
 		line = clip(mc, line, sw - 12);

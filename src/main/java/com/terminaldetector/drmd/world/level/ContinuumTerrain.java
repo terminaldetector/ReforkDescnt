@@ -81,16 +81,13 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 					var world=source.getWorld();
 					var site=com.terminaldetector.drmd.world.babel.BabelSystem.site(world);
 					if (site==null) {
-						source.sendError(Text.literal("Babel доступна в масштабных профилях Континуума"));
+						source.sendError(Text.translatable("drmd.command.babel.world"));
 						return 0;
 					}
-					source.sendFeedback(()->Text.literal("Babel · южный вход XYZ "
-							+ site.x()+" "+(site.y()+1)+" "+(site.z()+320)
-							+" · ось X "+site.x()+" Z "+site.z()
-							+" · основание Y "+site.y()+" · верх Y "+site.topY()
-							+" · нижний комплекс Y "+site.bottomY()
-							+" · причал XYZ "+site.x()+" "+(site.y()+BabelHarbour.DECK_Y+1)
-							+" "+(site.z()-BabelHarbour.LANDING)), false);
+					source.sendFeedback(()->Text.translatable("drmd.command.babel.site",
+							site.x(), site.y()+1, site.z()+320, site.x(), site.z(),
+							site.y(), site.topY(), site.bottomY(),
+							site.x(), site.y()+BabelHarbour.DECK_Y+1, site.z()-BabelHarbour.LANDING), false);
 					return 1;
 				})));
 		CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) ->
@@ -100,7 +97,7 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 					var source=ctx.getSource();
 					var scale=PlanetScale.of(source.getWorld());
 					if (scale==null) {
-						source.sendError(Text.literal("Лунные районы доступны в масштабных профилях Континуума"));
+						source.sendError(Text.translatable("drmd.command.lunar.world"));
 						return 0;
 					}
 					var plan=LunarDistricts.of(scale);
@@ -109,14 +106,12 @@ public record ContinuumTerrain(DensityFunction ground, DensityFunction gallery,
 							.mapToObj(i->Integer.toString(route.deck(i))).collect(java.util.stream.Collectors.joining(" / "));
 					source.sendFeedback(()->Text.translatable("message.drmd.lunar.transfer",stations,
 							ArchonMoon.CENTER_X,ArchonMoon.CENTER_Z,scale.moonTopY()),false);
-					source.sendFeedback(()->Text.literal("Вход с нижнего полюса XYZ "+ArchonMoon.CENTER_X
-							+" "+ContinuumAltitudeProfile.MOON_BASE_Y+" "+ArchonMoon.CENTER_Z
-							+" · западные ангары X "+LunarDistricts.bayX()+" Z "+LunarDistricts.bayZ()
-							+" · обратный путь по поднятой северной галерее"),false);
-					source.sendFeedback(()->Text.literal("Высоты выходов по меткам Y · L1 Внешний пост "+plan.altitude(0)
-							+" · L2 Стыковочный узел "+plan.altitude(1)+" · L3 Сборка "+plan.altitude(2)
-							+" · L4 Лаборатория "+plan.altitude(3)+" · L5 Командный пост "+plan.altitude(4)
-							+" · L6 Щит "+plan.altitude(5)+" · L7 Реакторная ферма "+plan.altitude(6)),false);
+					source.sendFeedback(()->Text.translatable("drmd.command.lunar.entrance",
+							ArchonMoon.CENTER_X, ContinuumAltitudeProfile.MOON_BASE_Y, ArchonMoon.CENTER_Z,
+							LunarDistricts.bayX(), LunarDistricts.bayZ()),false);
+					source.sendFeedback(()->Text.translatable("drmd.command.lunar.exits",
+							plan.altitude(0), plan.altitude(1), plan.altitude(2), plan.altitude(3),
+							plan.altitude(4), plan.altitude(5), plan.altitude(6)),false);
 					return 1;
 				})));
 		ForgeRegistries.register(Registries.DENSITY_FUNCTION_TYPE, Identifier.of(DescentMod.MOD_ID, "continuum_terrain"), CODEC);

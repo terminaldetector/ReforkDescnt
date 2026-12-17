@@ -97,11 +97,12 @@ public class GravityGeneratorBlock extends BlockWithEntity {
 		if (be instanceof GravityGeneratorBlockEntity gen) {
 			if (player.isSneaking()) {
 				gen.cycleShape();
-				player.sendMessage(Text.literal("§aGravity field shape: §f" + gen.getShape()), true);
+				player.sendMessage(Text.translatable("drmd.gravity.shape", Text.translatable("drmd.gravity.shape." + gen.getShape().name())), true);
 			} else {
 				gen.cyclePower();
-				player.sendMessage(Text.literal(String.format("§aGravity power: §f%.1f  radius=%.0f",
-						gen.getPower(), gen.getRadius())), true);
+				player.sendMessage(Text.translatable("drmd.gravity.power",
+                        String.format(java.util.Locale.ROOT, "%.1f", gen.getPower()),
+                        String.format(java.util.Locale.ROOT, "%.0f", gen.getRadius())), true);
 			}
 		}
 		return ActionResult.SUCCESS;

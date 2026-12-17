@@ -2,20 +2,16 @@ package com.terminaldetector.drmd.world.enclave;
 
 /** Caste / origin of a surviving human enclave. */
 public enum EnclaveOrigin {
-	MILITARY("military", "Military remnant", "солдаты старого приказа"),
-	ENGINEERS("engineers", "Engineer guild", "инженеры, что чинят веками"),
-	MINERS("miners", "Mine clan", "шахтёры глубины"),
-	CULTISTS("cultists", "Machine cult", "те, кто молится автоматам"),
-	SCAVENGERS("scavengers", "Scavenger court", "мусорщики кольца");
+	MILITARY("military"),
+	ENGINEERS("engineers"),
+	MINERS("miners"),
+	CULTISTS("cultists"),
+	SCAVENGERS("scavengers");
 
 	public final String id;
-	public final String labelEn;
-	public final String labelRu;
 
-	EnclaveOrigin(String id, String labelEn, String labelRu) {
+	EnclaveOrigin(String id) {
 		this.id = id;
-		this.labelEn = labelEn;
-		this.labelRu = labelRu;
 	}
 
 	public static EnclaveOrigin fromSalt(long salt) {

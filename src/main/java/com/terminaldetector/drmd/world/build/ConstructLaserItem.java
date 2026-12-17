@@ -15,6 +15,7 @@ import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
+import net.minecraft.util.Formatting;
 import net.minecraft.util.Hand;
 import net.minecraft.util.TypedActionResult;
 import net.minecraft.util.UseAction;
@@ -73,8 +74,7 @@ public class ConstructLaserItem extends Item {
 			if (user instanceof ServerPlayerEntity player && ConstructScaffold.hasDraft(user.getUuid())) {
 				ConstructScaffold.clear(player);
 			}
-			user.sendMessage(Text.literal(tier.colorCode + tier.label
-					+ " laser §7— put a block in the off-hand"), true);
+			user.sendMessage(Text.translatable("drmd.build.offhand", Text.translatable(getTranslationKey())).formatted(tierColor()), true);
 			return TypedActionResult.fail(stack);
 		}
 
@@ -89,8 +89,7 @@ public class ConstructLaserItem extends Item {
 		// Sneak + empty draft: cycle shape
 		if (user.isSneaking() && !ConstructScaffold.hasDraft(user.getUuid())) {
 			ConstructShape next = cycleShape(stack, tier);
-			user.sendMessage(Text.literal(tier.colorCode + tier.label
-					+ " laser §7shape: §f").append(shapeLabel(next)), true);
+			user.sendMessage(Text.translatable("drmd.build.selected", Text.translatable(getTranslationKey()), shapeLabel(next)).formatted(tierColor()), true);
 			return TypedActionResult.success(stack);
 		}
 
@@ -98,7 +97,7 @@ public class ConstructLaserItem extends Item {
 		if (user.isSneaking() && ConstructScaffold.hasDraft(user.getUuid())) {
 			if (user instanceof ServerPlayerEntity sp) {
 				ConstructScaffold.clear(sp);
-				sp.sendMessage(Text.literal("§7Scaffold cancelled"), true);
+				sp.sendMessage(Text.translatable("drmd.build.cancel").formatted(Formatting.GRAY), true);
 			}
 			return TypedActionResult.success(stack);
 		}
@@ -126,15 +125,14 @@ public class ConstructLaserItem extends Item {
 		// Draft new scaffold (Construction Mode: frame → build)
 		List<BlockPos> cells = ConstructShapes.resolve(world, user, tier, shape, false);
 		if (cells.isEmpty()) {
-			user.sendMessage(Text.literal("§7No cells for " + shape.label), true);
+			user.sendMessage(Text.translatable("drmd.build.empty", shapeLabel(shape)).formatted(Formatting.GRAY), true);
 			return TypedActionResult.fail(stack);
 		}
 
 		boolean useFrame = ConstructionMode.isActive(user.getUuid()) && shape.usesScaffold();
 		if (useFrame && user instanceof ServerPlayerEntity sp) {
 			ConstructScaffold.setDraft(sp, tier, shape, cells);
-			sp.sendMessage(Text.literal(tier.colorCode + "Каркас §f" + shape.label
-					+ " §7(" + cells.size() + ") — click again to build · sneak cancel"), true);
+			sp.sendMessage(Text.translatable("drmd.build.preview", shapeLabel(shape), cells.size()).formatted(tierColor()), true);
 			beam(world, user, cells.get(cells.size() / 2));
 			return TypedActionResult.success(stack);
 		}
@@ -144,7 +142,7 @@ public class ConstructLaserItem extends Item {
 		if (n > 0) {
 			beam(world, user, cells.get(0));
 			world.playSound(null, cells.get(0), SoundEvents.BLOCK_METAL_PLACE, SoundCategory.BLOCKS, 0.55f, 1.25f);
-			user.sendMessage(Text.literal(tier.colorCode + "Built §f" + n + " §7blocks (" + shape.label + ")"), true);
+			user.sendMessage(Text.translatable("drmd.build.placed", n, shapeLabel(shape)).formatted(tierColor()), true);
 		}
 		return TypedActionResult.success(stack);
 	}
@@ -174,10 +172,9 @@ public class ConstructLaserItem extends Item {
 			BlockPos mid = draft.positions().get(draft.positions().size() / 2);
 			beam(world, sp, mid);
 			world.playSound(null, mid, SoundEvents.BLOCK_ANVIL_USE, SoundCategory.BLOCKS, 0.4f, 1.4f);
-			sp.sendMessage(Text.literal(tier.colorCode + "Build §f" + n + " §7/ "
-					+ draft.positions().size() + " · " + draft.shape().label), true);
+			sp.sendMessage(Text.translatable("drmd.build.built", n, draft.positions().size(), shapeLabel(draft.shape())).formatted(tierColor()), true);
 		} else {
-			sp.sendMessage(Text.literal("§cBuild failed — no replaceable cells / no material"), true);
+			sp.sendMessage(Text.translatable("drmd.build.failed").formatted(Formatting.RED), true);
 		}
 		return TypedActionResult.success(stack);
 	}
@@ -220,18 +217,22 @@ public class ConstructLaserItem extends Item {
 	@Override
 	public void appendTooltip(ItemStack stack, TooltipContext context, List<Text> tooltip, TooltipType type) {
 		ConstructShape shape = shapeOf(stack, tier);
-		tooltip.add(Text.literal(tier.colorCode + tier.label + " §7construction laser"));
-		tooltip.add(Text.literal("§7Shape: §f").append(shapeLabel(shape))
-				.append(tier.continuous ? " §8· stream from blue+" : ""));
+		tooltip.add(Text.translatable(getTranslationKey()).formatted(tierColor()));
+		tooltip.add(Text.translatable("drmd.build.shape", shapeLabel(shape)).formatted(Formatting.GRAY));
+		if (tier.continuous) tooltip.add(Text.translatable("drmd.build.stream").formatted(Formatting.DARK_GRAY));
 		if (shape == ConstructShape.ORBITAL_ROD) {
 			tooltip.add(Text.translatable("message.drmd.orbital_rod.size", OrbitalConstruction.length(tier)));
 		}
-		tooltip.add(Text.literal("§8Off-hand block · sneak cycle · frame→build in Construct Mode"));
+		tooltip.add(Text.translatable("drmd.build.hint").formatted(Formatting.DARK_GRAY));
+	}
+
+	private Formatting tierColor() {
+		return Formatting.byCode(tier.colorCode.charAt(1));
 	}
 
 	private static Text shapeLabel(ConstructShape shape) {
 		return shape == ConstructShape.ORBITAL_ROD ? Text.translatable("message.drmd.orbital_rod.label")
-			: Text.literal(shape.label);
+			: Text.translatable("drmd.build.shape." + shape.id);
 	}
 
 	private static TypedActionResult<ItemStack> rejectOrbital(ServerPlayerEntity player, ItemStack stack,

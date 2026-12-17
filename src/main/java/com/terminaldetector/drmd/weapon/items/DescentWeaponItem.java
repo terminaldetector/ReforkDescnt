@@ -102,12 +102,12 @@ public class DescentWeaponItem extends Item {
 			if (off.isOf(net.minecraft.item.Items.GLOWSTONE_DUST)) {
 				int lvl = DescentLaserFire.levelOf(stack);
 				if (lvl >= 4) {
-					user.sendMessage(Text.literal("LASER LVL: 4 (max)"), true);
+					user.sendMessage(Text.translatable("message.drmd.laser.max", 4), true);
 					return TypedActionResult.fail(stack);
 				}
 				if (!user.getAbilities().creativeMode) off.decrement(1);
 				DescentLaserFire.setLevel(stack, lvl + 1);
-				user.sendMessage(Text.literal("LASER LVL: " + (lvl + 1)), true);
+				user.sendMessage(Text.translatable("message.drmd.laser.level", lvl + 1), true);
 				world.playSound(null, user.getX(), user.getY(), user.getZ(),
 						SoundEvents.BLOCK_BEACON_POWER_SELECT, SoundCategory.PLAYERS, 0.7f, 1.4f);
 				return TypedActionResult.success(stack);
@@ -1005,10 +1005,10 @@ public class DescentWeaponItem extends Item {
 		}
 		if ("laser".equals(def.behavior)) {
 			int lvl = DescentLaserFire.levelOf(stack);
-			tooltip.add(Text.literal("LASER LVL: " + lvl + "  ·  dual module bolts"));
-			tooltip.add(Text.literal("Energy/shot: " + DescentLaserFire.primaryEnergy(lvl)));
+			tooltip.add(Text.translatable("tooltip.drmd.laser.dual", lvl));
+			tooltip.add(Text.translatable("tooltip.drmd.laser.energy", Float.toString(DescentLaserFire.primaryEnergy(lvl))));
 		} else if ("quad_laser".equals(def.behavior) || "mega_laser".equals(def.behavior)) {
-			tooltip.add(Text.literal("Descent bolts from weapon modules (converge)"));
+			tooltip.add(Text.translatable("tooltip.drmd.laser.converge"));
 		} else if ("gravity_swarm".equals(def.behavior)) {
 			tooltip.add(Text.translatable("tooltip.drmd.gravity_swarm.1"));
 			tooltip.add(Text.translatable("tooltip.drmd.gravity_swarm.2"));

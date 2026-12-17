@@ -1,0 +1,114 @@
+import javax.net.ssl.HttpsURLConnection;
+import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+import static java.nio.file.StandardOpenOption.CREATE_NEW;
+
+/** Run explicitly from the extracted distribution before copying the new profile. */
+public final class InstallMods {
+    private record Mod(String name, String url, int size, String sha) {
+        void verify(byte[] bytes) throws Exception {
+            if (bytes.length != size || !sha.equals(HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(bytes))))
+                throw new IOException("Wrong file or SHA-256 mismatch for " + name);
+        }
+
+        byte[] fetch() throws Exception {
+            System.out.println("Download / Загрузка  " + name);
+            var uri = URI.create(url);
+            for (int i = 0; i < 5; ++i) {
+                if (!"https".equals(uri.getScheme()) || uri.getUserInfo() != null ||
+                        (uri.getPort() != -1 && uri.getPort() != 443) || !HOSTS.contains(uri.getHost()))
+                    throw new IOException("Untrusted download host");
+                var connection = (HttpsURLConnection)uri.toURL().openConnection();
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestProperty("User-Agent", "Ungravity-Sol-Setup/1");
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(60000);
+                try {
+                    int status = connection.getResponseCode();
+                    if (Set.of(301, 302, 303, 307, 308).contains(status)) {
+                        uri = uri.resolve(connection.getHeaderField("Location"));
+                        continue;
+                    }
+                    if (status != 200) throw new IOException(name + " HTTP " + status);
+                    try (var in = connection.getInputStream()) {
+                        var bytes = in.readNBytes(size + 1);
+                        verify(bytes);
+                        return bytes;
+                    }
+                } finally {
+                    connection.disconnect();
+                }
+            }
+            throw new IOException("Too many redirects");
+        }
+    }
+
+    private static final Set<String> HOSTS = Set.of("mediafilez.forgecdn.net", "cdn.modrinth.com",
+            "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com",
+            "github-releases.githubusercontent.com");
+    private static final List<Mod> MODS = List.of(
+            /* PINNED_MODS */);
+    private static final String CORE = "/* CORE_JAR */";
+
+    public static void main(String[] args) {
+        try {
+            install();
+            System.out.println("Ready. Copy mods, config and resourcepacks into your new NeoForge profile.");
+            System.out.println("Готово. Скопируйте mods, config и resourcepacks в новый профиль NeoForge.");
+        } catch (Exception e) {
+            System.err.println("Setup stopped / Установка остановлена. " + e.getMessage());
+            System.err.println("See SETUP.txt / См. SETUP.txt");
+            System.exit(1);
+        }
+    }
+
+    private static void install() throws Exception {
+        Path root = Path.of(InstallMods.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Path mods = root.resolve("mods");
+        if (!Files.isDirectory(mods, NOFOLLOW_LINKS) || !Files.isRegularFile(mods.resolve(CORE), NOFOLLOW_LINKS))
+            throw new IOException("Extract the complete ZIP into a fresh folder.");
+        try (var files = Files.list(mods)) {
+            for (Path path : files.toList()) {
+                String file = path.getFileName().toString();
+                if (!file.equals(CORE) && file.toLowerCase(Locale.ROOT).endsWith(".jar")
+                        && MODS.stream().noneMatch(m -> m.name.equals(file)))
+                    throw new IOException("Unexpected JAR in setup directory " + file);
+            }
+        }
+        var pending = new LinkedHashMap<Mod, Path>();
+        for (var mod : MODS) {
+            Path path = mods.resolve(mod.name);
+            if (Files.notExists(path, NOFOLLOW_LINKS)) {
+                pending.put(mod, path);
+                continue;
+            }
+            if (!Files.isRegularFile(path, NOFOLLOW_LINKS) || Files.size(path) != mod.size)
+                throw new IOException("Conflicting file " + path);
+            try (var in = Files.newInputStream(path, NOFOLLOW_LINKS)) {
+                mod.verify(in.readNBytes(mod.size + 1));
+            }
+            System.out.println("OK  " + mod.name);
+        }
+        if (pending.isEmpty()) return;
+        // No partial JAR in mods during network failures. Files.move refuses an existing destination.
+        Path stage = Files.createTempDirectory(mods, ".sol-");
+        try {
+            for (var mod : pending.keySet()) Files.write(stage.resolve(mod.name), mod.fetch(), CREATE_NEW);
+            for (var mod : pending.keySet()) Files.move(stage.resolve(mod.name), pending.get(mod));
+        } finally {
+            for (var mod : pending.keySet()) Files.deleteIfExists(stage.resolve(mod.name));
+            Files.delete(stage);
+        }
+    }
+}

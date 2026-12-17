@@ -237,31 +237,34 @@ public final class TripodCargo {
                     var source=ctx.getSource();
                     var world=source.getWorld();
                     var mob=ModEntities.TRIPOD.create(world);
-                    if(mob==null||world.getDifficulty()==Difficulty.PEACEFUL)return error(source,"Проверьте сложность мира");
+                    if(mob==null||world.getDifficulty()==Difficulty.PEACEFUL)return error(source,Text.translatable("drmd.tripod.difficulty"));
                     mob.setTripodClass(type);
                     mob.setPosition(Vec3d.ofBottomCenter(BlockPosArgumentType.getLoadedBlockPos(ctx,"at")));
                     if(!clear(mob,mob.getBoundingBox())||!world.spawnEntity(mob))
-                        return error(source,"Площадка не загружена или занята");
-                    source.sendFeedback(()->Text.literal("Страйдер "+type.id()+" · "+mob.getUuid()),false);return 1;
+                        return error(source,Text.translatable("drmd.tripod.space"));
+                    source.sendFeedback(()->tripodName(type).copy().append(" · " + mob.getUuid()),false);return 1;
                 })));
                 cargo.then(literal(type.id()).executes(ctx->{
                     var source=ctx.getSource();var ship=nearest(source);
-                    if(ship==null||!equip(ship,type))return error(source,"Нужен свободный подвес НЛО и место под ним");
-                    source.sendFeedback(()->Text.literal("Страйдер на подвесе · "+passenger(ship).getUuid()),false);return 1;
+                    if(ship==null||!equip(ship,type))return error(source,Text.translatable("drmd.tripod.rack"));
+                    source.sendFeedback(()->Text.translatable("drmd.tripod.loaded", passenger(ship).getUuid().toString()),false);return 1;
                 }));
             }
             root.then(spawn).then(cargo);
             root.then(literal("release").executes(ctx->{
                 var source=ctx.getSource();var ship=nearest(source);
-                if(ship==null||!requestRelease(ship))return error(source,"Нет страйдера на подвесе");
-                source.sendFeedback(()->Text.literal("Начата подготовка десанта. При препятствии сброс откладывается."),false);return 1;
+                if(ship==null||!requestRelease(ship))return error(source,Text.translatable("drmd.tripod.empty"));
+                source.sendFeedback(()->Text.translatable("drmd.tripod.release"),false);return 1;
             }));
             root.then(literal("status").executes(ctx->{
                 var source=ctx.getSource();var ship=nearest(source);
-                if(ship==null)return error(source,"НЛО не найден");
+                if(ship==null)return error(source,Text.translatable("drmd.tripod.missing"));
                 var mob=passenger(ship);
-                source.sendFeedback(()->Text.literal("НЛО "+ship.getUuid()+" · "+(mob==null?"пусто":
-                    mob.tripodClass().id()+" "+mob.getUuid()+" · "+(ship.cargo.countdown>0?"подготовка":"на подвесе"))),false);
+                source.sendFeedback(() -> Text.translatable("drmd.tripod.status", ship.getUuid().toString(),
+                        mob == null ? Text.translatable("drmd.tripod.vacant")
+                                : tripodName(mob.tripodClass()).copy().append(" " + mob.getUuid() + " · ")
+                                        .append(Text.translatable(ship.cargo.countdown > 0
+                                                ? "drmd.tripod.preparing" : "drmd.tripod.ready"))), false);
                 return 1;
             }));
             dispatcher.register(root);
@@ -270,5 +273,11 @@ public final class TripodCargo {
     private static SkyUfoEntity nearest(ServerCommandSource source) {
         return SkyUfoEntity.findNear(source.getWorld(),BlockPos.ofFloored(source.getPosition()),96);
     }
-    private static int error(ServerCommandSource source,String message){source.sendError(Text.literal(message));return 0;}
+    private static Text tripodName(TripodClass type) {
+        return Text.translatable(type == TripodClass.LIGHT ? "drmd.bestiary.name.tripod" : "drmd.bestiary.name.tripod_" + type.id());
+    }
+    private static int error(ServerCommandSource source, Text message) {
+        source.sendError(message);
+        return 0;
+    }
 }

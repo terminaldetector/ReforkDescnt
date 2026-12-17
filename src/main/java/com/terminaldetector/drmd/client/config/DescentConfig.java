@@ -19,6 +19,7 @@ import java.util.Properties;
  * Toggles save immediately; the settings screen also writes on close.
  */
 public final class DescentConfig {
+    public static volatile ModLanguage language = ModLanguage.AUTO;
     /** Compose optional far terrain and level-sky passes; essential near geometry stays present. */
     public static volatile boolean hybridRender=true;
     public static volatile boolean dynamicLights=true;
@@ -212,6 +213,7 @@ public final class DescentConfig {
 		try {
 			props = readProperties(configFile);
 		} catch (NoSuchFileException e) {
+			language = ModLanguage.AUTO;
 			hudScale = DEFAULT_HUD_SCALE;
 			readHudColors(new Properties());
 			hybridRender = true;
@@ -229,6 +231,7 @@ public final class DescentConfig {
 		}
 		hybridRender=com.terminaldetector.drmd.config.ProfileDefaults.hybrid(props);
         dynamicLights=bool(props,"dynamicLights",true);
+		language = ModLanguage.read(props.getProperty("language", "auto"));
 		readVoxelOptions(props);
 		cubismFarView = bool(props, "cubismFarView", true);
         moonShape = MoonShape.read(props);
@@ -278,6 +281,7 @@ public final class DescentConfig {
 			DescentMod.LOGGER.warn("Could not update {}: {}", configFile, e.toString());
 			return;
 		}
+		props.setProperty("language", language.code);
 		props.setProperty("hybridRender",Boolean.toString(hybridRender));
         props.setProperty("dynamicLights",Boolean.toString(dynamicLights));
 		props.setProperty("voxelDirect", voxelMode.stored);

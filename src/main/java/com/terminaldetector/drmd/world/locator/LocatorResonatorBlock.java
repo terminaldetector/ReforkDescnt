@@ -54,7 +54,7 @@ public class LocatorResonatorBlock extends Block {
 		if (player.age % 30 != 0) return;
 		if (!DescentPlayerData.get(player).isEnabled()) return;
 		player.addStatusEffect(new StatusEffectInstance(StatusEffects.SPEED, 40, 0, true, false, true));
-		player.sendMessage(Text.literal("§3Resonator link"), true);
+		player.sendMessage(Text.translatable("message.drmd.resonator_link"), true);
 	}
 
 	private static void pulse(ServerWorld world, BlockPos pos) {

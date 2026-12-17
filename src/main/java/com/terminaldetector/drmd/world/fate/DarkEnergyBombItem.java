@@ -49,7 +49,7 @@ public class DarkEnergyBombItem extends Item {
 		ServerWorld world = player.getServerWorld();
 		WorldFateState fate = WorldEndings.state(player.getServer());
 		if (fate != null && fate.isVoid()) {
-			player.sendMessage(Text.literal("§8Already nothing."), true);
+			player.sendMessage(Text.translatable("message.drmd.void_empty"), true);
 			return false;
 		}
 

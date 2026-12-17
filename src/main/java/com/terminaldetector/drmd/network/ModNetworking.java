@@ -865,7 +865,7 @@ public final class ModNetworking {
 		if (ship == null) return;
 		net.minecraft.item.ItemStack held = player.getMainHandStack();
 		if (held.isEmpty() || !(held.getItem() instanceof com.terminaldetector.drmd.flight.AcceleratorModuleItem)) {
-			player.sendMessage(net.minecraft.text.Text.literal("§7Hold an accelerator module to equip it."), true);
+			player.sendMessage(net.minecraft.text.Text.translatable("message.drmd.need_engine"), true);
 			return;
 		}
 		net.minecraft.item.ItemStack previous = ship.getPropulsionModule();
@@ -891,7 +891,7 @@ public final class ModNetworking {
 		if (ship == null) return;
 		net.minecraft.item.ItemStack held = player.getMainHandStack();
 		if (held.isEmpty() || !(held.getItem() instanceof com.terminaldetector.drmd.weapon.items.DescentWeaponItem)) {
-			player.sendMessage(net.minecraft.text.Text.literal("§7Hold a weapon to equip it."), true);
+			player.sendMessage(net.minecraft.text.Text.translatable("message.drmd.need_weapon"), true);
 			return;
 		}
 		if (ship.isSolGlider()) {

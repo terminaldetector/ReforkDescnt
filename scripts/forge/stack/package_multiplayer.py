@@ -78,7 +78,7 @@ def fresh_profile(base):
 
 
 def package(previous, jar, output):
-    release = jar.name.endswith(("-neoforge.81.jar", "-neoforge.82.jar"))
+    release = jar.name.endswith(("-neoforge.81.jar", "-neoforge.82.jar", "-neoforge.83.jar"))
     continuum = release or jar.name.endswith("-neoforge.80.jar")
     if release:
         version = jar.stem.rsplit(".", 1)[1]
@@ -104,7 +104,7 @@ def package(previous, jar, output):
         for name in ("forge/networking/v1/FlightProtocol", "flight/GliderFrames", "network/PlayerStateSync",
                      "network/DroneLoadoutSync", "inventory/FlightRack", "client/render/SolRailField"):
             mod.getinfo("com/terminaldetector/drmd/" + name + ".class")
-        if version == "82":
+        if version in ("82", "83"):
             for feature in ("client/input/GameModeShortcut", "client/screen/QuickGameModeScreen",
                             "mixin/GameModeFlightMixin"):
                 mod.getinfo("com/terminaldetector/drmd/" + feature + ".class")
@@ -112,6 +112,15 @@ def package(previous, jar, output):
                 language = json.loads(mod.read(f"assets/drmd/lang/{locale}.json"))
                 if not language.get("key.drmd.quick_mode") or not language.get("screen.drmd.quick_mode.hint"):
                     raise ValueError(f"Missing game mode controls for {locale}")
+        if version == "83":
+            mod.getinfo("com/terminaldetector/drmd/mixin/client/UngravityLanguageMixin.class")
+            dictionaries = [json.loads(mod.read(f"assets/drmd/lang/{lang}.json")) for lang in ("en_us", "ru_ru")]
+            en, ru = dictionaries
+            if en.keys() != ru.keys() or any(en[k].count("%s") != ru[k].count("%s") for k in en):
+                raise ValueError("Ungravity language keys or arguments differ")
+            for locale in ("auto", "en_us", "ru_ru"):
+                if not en.get("options.drmd.language." + locale):
+                    raise ValueError("Missing language setting " + locale)
         if release:
             for feature in ("world/orbit/HaloFrame", "world/gravity/PlanetWalking",
                             "world/store/PlanetSurfaceIngest", "entity/mob/CubeGuardEntity"):
@@ -143,11 +152,16 @@ def package(previous, jar, output):
         'java -cp . CheckSolServer\r\nset "code=%errorlevel%"\r\npause\r\nexit /b %code%\r\n'
     ).encode("ascii")
     files["README-RU.txt"] = Path("SOL81_CONTINUUM.md" if release else "SOL80_CONTINUUM.md" if continuum else "SOL79_MULTIPLAYER.md").read_bytes()
-    if version == "82":
+    if version in ("82", "83"):
         files["SOL81_CONTINUUM.md"] = files["README-RU.txt"]
         files["README-RU.txt"] = Path("SOL82_QUICK_MODE.md").read_bytes() + (
             "\nПодробная установка и описание мира приведены в SOL81_CONTINUUM.md.\n".encode()
         )
+    if version == "83":
+        files["SOL82_QUICK_MODE.md"] = files["README-RU.txt"]
+        files["README-RU.txt"] = Path("SOL83_LANGUAGE_RU.md").read_bytes()
+        files["README-EN.txt"] = Path("SOL83_CHANGELOG_EN.md").read_bytes()
+        files["config/drmd.properties"] += b"language=auto\n"
     guide = Path("SOL78_LOADOUT.md").read_text()
     section = guide[guide.index("## Как собрать пару"):guide.index("В галерее приведены кадры")]
     section += "\n\n" + guide[guide.index("Установите гравирельс"):guide.index("Файл `Sol78-Field.html`")]

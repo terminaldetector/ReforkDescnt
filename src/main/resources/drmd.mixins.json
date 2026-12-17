@@ -116,6 +116,8 @@
     "client.NativeCubicRenderSnapshotMixin",
     "client.CreateWorldScreenMixin",
     "client.GameMenuScreenMixin",
+    "client.UngravityLanguageMixin",
+    "client.SolTitleMixin",
     "client.InventoryScreenMixin",
     "client.CreativeInventoryScreenMixin",
     "client.CreativeInventoryListenerMixin",

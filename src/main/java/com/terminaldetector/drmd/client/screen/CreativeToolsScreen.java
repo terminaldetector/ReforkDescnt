@@ -63,7 +63,7 @@ public class CreativeToolsScreen extends Screen {
 			y += ROW + 8;
 		}
 
-		addDrawableChild(ButtonWidget.builder(Text.translatable("gui.done"), b -> close())
+		addDrawableChild(ButtonWidget.builder(Text.translatable("drmd.gui.done"), b -> close())
 				.dimensions(cx - 100, Math.min(this.height - 28, y), 200, 20).build());
 	}
 

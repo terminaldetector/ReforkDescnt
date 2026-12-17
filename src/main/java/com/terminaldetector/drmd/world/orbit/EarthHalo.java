@@ -411,15 +411,14 @@ public final class EarthHalo {
     public static int locate(ServerCommandSource source) {
         var world = source.getWorld();
         if (scaleOf(world) == null) {
-            source.sendError(Text.literal("Ореол доступен в Континууме и профиле кубической Луны"));
+            source.sendError(Text.translatable("drmd.command.halo.world"));
             return 0;
         }
         for (int i=0; i<SECTORS; i++) {
             BlockPos pos = destination(world,i);
-            String kind = i == 0 ? AsteroidOrbitSystem.stationSignal(world).label().getString() : "разрушенный";
-            var label = Text.translatable("hud.drmd.route.sector."+i).append(
-                    " · " + kind + " сектор " + (i+1) + " · подход XYZ "
-                    + pos.getX() + " " + pos.getY() + " " + pos.getZ());
+            Text status = (i == 0 ? AsteroidOrbitSystem.stationSignal(world) : StationSignal.DESTROYED).label();
+            Text label = Text.translatable("drmd.command.halo.sector",
+                    Text.translatable("hud.drmd.route.sector."+i), i+1, status, pos.getX(), pos.getY(), pos.getZ());
             source.sendFeedback(() -> label, false);
         }
         return SECTORS;

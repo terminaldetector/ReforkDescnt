@@ -52,7 +52,7 @@ public final class MechHangarScreen extends Screen {
         viewBottom = bottom - 80;
 
         var exit = control(viewRight - 20, top + 5, 20, 17, Text.literal("×"), b -> close());
-        exit.setTooltip(Tooltip.of(Text.translatable("gui.done")));
+        exit.setTooltip(Tooltip.of(Text.translatable("drmd.gui.done")));
         int row = (viewBottom - viewTop - 4) / 6;
         for (int i = 0; i < plans.length; i++) {
             int index = i;

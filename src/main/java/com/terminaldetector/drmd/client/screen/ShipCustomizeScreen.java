@@ -104,7 +104,7 @@ public class ShipCustomizeScreen extends Screen {
 				.dimensions(cx - 140, y, 280, 18).build()).active = false;
 		y += ROW + 8;
 
-		addDrawableChild(ButtonWidget.builder(Text.translatable("gui.done"), b -> close())
+		addDrawableChild(ButtonWidget.builder(Text.translatable("drmd.gui.done"), b -> close())
 				.dimensions(cx - 100, Math.min(this.height - 28, y), 200, 20).build());
 	}
 

@@ -141,14 +141,14 @@ public final class BombardmentItems {
 			if (hit.getType() == HitResult.Type.BLOCK) {
 				BlockPos mark = hit.getBlockPos();
 				LASER_MARKS.put(user.getUuid(), mark);
-				user.sendMessage(Text.literal("§aLaser mark §f" + mark.toShortString()), true);
+				user.sendMessage(Text.translatable("message.drmd.laser_mark", mark.toShortString()), true);
 				if (world instanceof ServerWorld sw) {
 					sw.spawnParticles(net.minecraft.particle.ParticleTypes.END_ROD,
 							mark.getX() + 0.5, mark.getY() + 1.2, mark.getZ() + 0.5,
 							16, 0.2, 0.4, 0.2, 0.02);
 				}
 			} else {
-				user.sendMessage(Text.literal("§7No laser lock"), true);
+				user.sendMessage(Text.translatable("message.drmd.no_lock"), true);
 			}
 			return TypedActionResult.success(stack);
 		}

@@ -10,6 +10,7 @@ import com.terminaldetector.drmd.d6.D6Consequence;
 import com.terminaldetector.drmd.d6.D6WorldEvent;
 import com.terminaldetector.drmd.energy.EnergyPreset;
 import com.terminaldetector.drmd.energy.EnergySystem;
+import com.terminaldetector.drmd.flight.AfterburnerTiers;
 import com.terminaldetector.drmd.flight.FlightSystem;
 import com.terminaldetector.drmd.network.ModNetworking;
 import com.terminaldetector.drmd.weapon.core.DescentLaserFire;
@@ -17,6 +18,8 @@ import com.terminaldetector.drmd.weapon.items.DescentWeaponItem;
 import com.terminaldetector.drmd.weapon.items.ModItems;
 import com.terminaldetector.drmd.weapon.registry.WeaponRegistry;
 import com.terminaldetector.drmd.world.event.WorldEventState;
+import com.terminaldetector.drmd.world.orbit.OrbitBands;
+import com.terminaldetector.drmd.world.level.WorldLevels;
 import com.terminaldetector.drmd.forge.command.v2.CommandRegistrationCallback;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
@@ -28,6 +31,10 @@ import net.minecraft.util.math.Vec3d;
 
 public final class DescentCommands {
 	private DescentCommands() {}
+
+	private static Text stateLabel(boolean enabled) {
+		return Text.translatable(enabled ? "drmd.command.enabled" : "drmd.command.disabled");
+	}
 
 	public static void register() {
 		CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
@@ -52,7 +59,7 @@ public final class DescentCommands {
 						ServerPlayerEntity p = ctx.getSource().getPlayer();
 						DescentPlayerData d = DescentPlayerData.get(p);
 						d.setFlightAssist(!d.isFlightAssist());
-						ctx.getSource().sendFeedback(() -> Text.literal("Flight Assist: " + d.isFlightAssist()), false);
+						ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.assist", stateLabel(d.isFlightAssist())), false);
 						return 1;
 					}))
 			);
@@ -70,8 +77,7 @@ public final class DescentCommands {
 						long id = state.add("flight",
 								new Vec3(at.x, at.y + 200, at.z + 3000), new Vec3(0, 0, -10),
 								overworld.getTime(), new int[] { 200, 200, 200 }, 5, 100);
-						ctx.getSource().sendFeedback(() -> Text.literal(
-								"Flight " + id + " inbound: glow at 1000, shape at 500, overhead in ~300 ticks"), false);
+						ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.flight", id), false);
 						return 1;
 					}))
 					.then(CommandManager.literal("strike").executes(ctx -> {
@@ -84,8 +90,7 @@ public final class DescentCommands {
 						long id = state.add("strike",
 								new Vec3(at.x + 60, at.y, at.z), new Vec3(0, 0, 0),
 								overworld.getTime(), new int[] { 20, 20, 20 }, 30, 6700);
-						ctx.getSource().sendFeedback(() -> Text.literal(
-								"Strike " + id + " sixty blocks east, over in three seconds, leaves BURNED over 24"), false);
+						ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.strike", id), false);
 						return 1;
 					}))
 					.then(CommandManager.literal("history").executes(ctx -> {
@@ -97,15 +102,13 @@ public final class DescentCommands {
 								state.consequences().near(new Vec3(eye.x, eye.y, eye.z), 512);
 						if (near.isEmpty()) {
 							int total = state.consequences().size();
-							ctx.getSource().sendFeedback(() -> Text.literal(
-									"Nothing happened within 512 blocks. " + total + " remembered elsewhere."), false);
+							ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.history.none", total), false);
 							return 0;
 						}
 						for (D6Consequence c : near) {
-							String line = String.format(java.util.Locale.ROOT,
-									"%s over %.0f blocks, from %s (event %d) at tick %d",
-									c.severity(), c.radius(), c.causeType(), c.causeEventId(), c.createdTick());
-							ctx.getSource().sendFeedback(() -> Text.literal(line), false);
+							ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.history",
+									c.severity().toString(), Math.round(c.radius()), c.causeType(),
+									c.causeEventId(), c.createdTick()), false);
 						}
 						return 1;
 					}))
@@ -117,7 +120,7 @@ public final class DescentCommands {
 						Vec3d eye = p.getEyePos();
 						Vec3 observer = new Vec3(eye.x, eye.y, eye.z);
 						if (state.registry().size() == 0) {
-							ctx.getSource().sendFeedback(() -> Text.literal("No world events."), false);
+							ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.events.none"), false);
 							return 0;
 						}
 						for (D6WorldEvent e : state.registry().events()) {
@@ -125,11 +128,10 @@ public final class DescentCommands {
 							double distance = observer.minus(where).length();
 							D6EventVisibility.Band day = e.bandFor(observer, now, true);
 							D6EventVisibility.Band night = e.bandFor(observer, now, false);
-							String line = String.format(java.util.Locale.ROOT,
-									"%d %s  phase %d/%d  %.0f blocks  night %s / day %s%s",
-									e.id(), e.type(), e.phaseAt(now) + 1, e.phaseCount(), distance,
-									night, day, state.registry().isRealised(e.id()) ? "  [realised]" : "");
-							ctx.getSource().sendFeedback(() -> Text.literal(line), false);
+							ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.events",
+									e.id(), e.type(), e.phaseAt(now) + 1, e.phaseCount(), Math.round(distance),
+									night.toString(), day.toString(), state.registry().isRealised(e.id())
+											? Text.translatable("drmd.command.events.realised") : Text.empty()), false);
 						}
 						return 1;
 					}))
@@ -143,7 +145,7 @@ public final class DescentCommands {
 										DescentPlayerData d = DescentPlayerData.get(p);
 										EnergySystem.setPreset(d, EnergyPreset.fromId(StringArgumentType.getString(ctx, "name")));
 										ModNetworking.syncPlayer(p, d);
-										ctx.getSource().sendFeedback(() -> Text.literal("Preset: " + d.getPreset().id), false);
+										ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.preset", d.getPreset().id), false);
 										return 1;
 									})))
 							.then(CommandManager.literal("set")
@@ -172,11 +174,11 @@ public final class DescentCommands {
 											case "drag" -> d.setDrag(val);
 											case "maxspeed" -> d.setMaxSpeed(val);
 											default -> {
-												ctx.getSource().sendError(Text.literal("Unknown key: " + key));
+												ctx.getSource().sendError(Text.translatable("drmd.command.unknown", key));
 												return 0;
 											}
 										}
-										ctx.getSource().sendFeedback(() -> Text.literal("Set " + key + " = " + val), true);
+										ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.set", key, val), true);
 										return 1;
 									}))))
 					.then(CommandManager.literal("afterburner")
@@ -184,12 +186,9 @@ public final class DescentCommands {
 								ServerPlayerEntity p = ctx.getSource().getPlayer();
 								DescentPlayerData d = DescentPlayerData.get(p);
 								int t = d.getAfterburnerTier();
-								ctx.getSource().sendFeedback(() -> Text.literal(
-										"Afterburner tier " + t + " ("
-												+ com.terminaldetector.drmd.flight.AfterburnerTiers.colorName(t)
-												+ ") · cost "
-												+ com.terminaldetector.drmd.flight.AfterburnerTiers.costPerSec(t)
-												+ "/s · hold R · menu: N"), false);
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.afterburner",
+										t, Text.translatable("drmd.command.color." + AfterburnerTiers.colorName(t)),
+										AfterburnerTiers.costPerSec(t), Text.keybind("key.drmd.alwaysrun"), Text.keybind("key.drmd.customize")), false);
 								return 1;
 							})
 							.then(CommandManager.argument("tier", IntegerArgumentType.integer(1, 4)).executes(ctx -> {
@@ -198,15 +197,14 @@ public final class DescentCommands {
 								int t = IntegerArgumentType.getInteger(ctx, "tier");
 								d.setAfterburnerTier(t);
 								ModNetworking.syncPlayer(p, d);
-								ctx.getSource().sendFeedback(() -> Text.literal(
-										"Afterburner → " + t + " "
-												+ com.terminaldetector.drmd.flight.AfterburnerTiers.colorName(t)), false);
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.afterburner.set",
+										t, Text.translatable("drmd.command.color." + AfterburnerTiers.colorName(t))), false);
 								return 1;
 							})))
 					.then(CommandManager.literal("weapons")
 							.then(CommandManager.literal("list").executes(ctx -> {
 								WeaponRegistry.all().forEach(w ->
-										ctx.getSource().sendFeedback(() -> Text.literal("- " + w.id + " (" + w.displayName + ")"), false));
+										ctx.getSource().sendFeedback(() -> Text.literal("- " + w.id + " (").append(w.displayName).append(")"), false));
 								return 1;
 							}))
 							.then(CommandManager.literal("give_all")
@@ -218,7 +216,7 @@ public final class DescentCommands {
 										}
 										p.giveItemStack(new ItemStack(ModItems.SHIELD_ORB, 8));
 										p.giveItemStack(new ItemStack(ModItems.ENERGY_ORB_PICKUP, 8));
-										ctx.getSource().sendFeedback(() -> Text.literal("Gave closed Descent arsenal"), false);
+										ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.arsenal"), false);
 										return 1;
 									})))
 					.then(CommandManager.literal("laserlevel")
@@ -228,13 +226,13 @@ public final class DescentCommands {
 										ItemStack stack = p.getMainHandStack();
 										if (!(stack.getItem() instanceof DescentWeaponItem dwi)
 												|| !"laser".equals(dwi.getDef().behavior)) {
-											ctx.getSource().sendError(Text.literal("Hold weapon_d6_laser in main hand"));
+											ctx.getSource().sendError(Text.translatable("drmd.command.laser.required", Text.translatable("item.drmd.weapon_d6_laser")));
 											return 0;
 										}
 										int lvl = IntegerArgumentType.getInteger(ctx, "level");
 										DescentLaserFire.setLevel(stack, lvl);
 										ctx.getSource().sendFeedback(
-												() -> Text.literal("LASER LVL: " + DescentLaserFire.levelOf(stack)), false);
+												() -> Text.translatable("drmd.command.laser", DescentLaserFire.levelOf(stack)), false);
 										return 1;
 									})))
 					.then(CommandManager.literal("radar").executes(ctx -> {
@@ -253,7 +251,7 @@ public final class DescentCommands {
 							.then(CommandManager.literal("reset").executes(ctx -> {
 								ServerPlayerEntity p = ctx.getSource().getPlayer();
 								com.terminaldetector.drmd.world.LocalOrientation.clear(p.getUuid());
-								ctx.getSource().sendFeedback(() -> Text.literal("Local UP reset to world +Y"), false);
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.up"), false);
 								return 1;
 							})))
 					.then(CommandManager.literal("construct")
@@ -267,10 +265,9 @@ public final class DescentCommands {
 							.executes(ctx -> {
 								ServerPlayerEntity p = ctx.getSource().getPlayer();
 								var level = com.terminaldetector.drmd.world.level.WorldLevels.at(p.getY());
-								ctx.getSource().sendFeedback(() -> Text.literal(
-										"Level: " + level.label + " (" + level.yMin + " … " + level.yMax + ")"
-												+ " | column " + p.getWorld().getBottomY()
-												+ " … " + (p.getWorld().getBottomY() + p.getWorld().getHeight())), false);
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.level",
+										Text.translatable("drmd.command.level." + level.name().toLowerCase(java.util.Locale.ROOT)),
+										level.yMin, level.yMax, p.getWorld().getBottomY(), p.getWorld().getTopY()), false);
 								return 1;
 							})
 							.then(CommandManager.argument("name", StringArgumentType.word())
@@ -279,8 +276,8 @@ public final class DescentCommands {
 										var level = com.terminaldetector.drmd.world.level.WorldLevels
 												.byName(StringArgumentType.getString(ctx, "name"));
 										p.requestTeleport(p.getX(), level.travelY(), p.getZ());
-										ctx.getSource().sendFeedback(() -> Text.literal(
-												"Ascending to " + level.label + " @ y=" + level.travelY()), false);
+										ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.level.travel",
+												Text.translatable("drmd.command.level." + level.name().toLowerCase(java.util.Locale.ROOT)), level.travelY()), false);
 										return 1;
 									})))
 					.then(CommandManager.literal("worldgen")
@@ -297,12 +294,11 @@ public final class DescentCommands {
 										}
 										var pos = p.getBlockPos();
 										if (!com.terminaldetector.drmd.world.gen.ModWorldgen.tryForceGenerate(p.getServerWorld(), pos, style)) {
-											ctx.getSource().sendError(Text.literal("The industrial complex needs its entire structure volume loaded inside the world bounds."));
+											ctx.getSource().sendError(Text.translatable("drmd.command.industrial.space"));
 											return 0;
 										}
 										com.terminaldetector.drmd.world.WorldRules.ComplexStyle finalStyle = style;
-										ctx.getSource().sendFeedback(() -> Text.literal(
-												"Generated Industrial Underground [" + finalStyle + "] at " + pos.toShortString()), true);
+										ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.industrial.generated", finalStyle.name(), pos.toShortString()), true);
 										return 1;
 									}))
 									.executes(ctx -> {
@@ -310,10 +306,10 @@ public final class DescentCommands {
 											if (!com.terminaldetector.drmd.world.gen.ModWorldgen.tryForceGenerate(
 												p.getServerWorld(), p.getBlockPos(),
 												com.terminaldetector.drmd.world.WorldRules.ComplexStyle.ANCIENT_POWER)) {
-											ctx.getSource().sendError(Text.literal("The industrial complex needs its entire structure volume loaded inside the world bounds."));
+											ctx.getSource().sendError(Text.translatable("drmd.command.industrial.space"));
 											return 0;
 										}
-										ctx.getSource().sendFeedback(() -> Text.literal("Generated Industrial Underground nearby"), true);
+										ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.industrial.near"), true);
 										return 1;
 									})))
 					.then(CommandManager.literal("kit")
@@ -343,17 +339,17 @@ public final class DescentCommands {
 								p.giveItemStack(new ItemStack(com.terminaldetector.drmd.entity.ModWorldBlocks.CYCLIC_LASER_KIT));
 								p.giveItemStack(new ItemStack(com.terminaldetector.drmd.entity.ModWorldBlocks.HERMETIC_GATE));
 								p.giveItemStack(new ItemStack(com.terminaldetector.drmd.entity.ModWorldBlocks.UNSTABLE_REACTOR));
-								ctx.getSource().sendFeedback(() -> Text.literal("Gave Phase 3 engineer / gravity / turret kit"), false);
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.kit"), false);
 								return 1;
 							}))
 					.then(CommandManager.literal("start")
 							.executes(ctx -> {
 								ServerPlayerEntity p = ctx.getSource().getPlayer();
 								if (!com.terminaldetector.drmd.world.base.ReactorRoomStarter.tryActivate(p)) {
-									ctx.getSource().sendError(Text.literal("The reactor room needs its entire structure volume loaded inside the world bounds."));
+									ctx.getSource().sendError(Text.translatable("drmd.command.reactor.space"));
 									return 0;
 								}
-								ctx.getSource().sendFeedback(() -> Text.literal("Descent Reactor Room activated"), true);
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.reactor.on"), true);
 								return 1;
 							}))
 					.then(CommandManager.literal("ship")
@@ -364,7 +360,7 @@ public final class DescentCommands {
 									var pos = p.getPos().add(p.getRotationVec(1f).multiply(3));
 									ship.refreshPositionAndAngles(pos.x, pos.y, pos.z, p.getYaw(), 0);
 									p.getServerWorld().spawnEntity(ship);
-									ctx.getSource().sendFeedback(() -> Text.literal("Spawned Pyro transport — ПКМ to board"), false);
+									ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.pyro", Text.keybind("key.use")), false);
 								}
 								return 1;
 							}))
@@ -390,18 +386,17 @@ public final class DescentCommands {
 									};
 								}
                                 if(kind==com.terminaldetector.drmd.world.gen2.MacroEntry.Kind.UFO) {
-                                    ctx.getSource().sendError(Text.literal("Use /d6 mega ufo"));return 0;
+                                    ctx.getSource().sendError(Text.translatable("drmd.command.mega.hint"));return 0;
                                 }
 								var pos = p.getBlockPos().up(8);
 								var entry = com.terminaldetector.drmd.world.gen2.ModWorldgen2.forceGenerate(
 										p.getServerWorld(), pos, kind);
 								if (entry == null) {
-									ctx.getSource().sendError(Text.literal("The structure site lies outside the loaded world volume."));
+									ctx.getSource().sendError(Text.translatable("drmd.command.worldgen.space"));
 									return 0;
 								}
 								com.terminaldetector.drmd.world.gen2.MacroEntry.Kind finalKind = kind;
-								ctx.getSource().sendFeedback(() -> Text.literal(
-										"WG2.0 " + finalKind + " [" + entry.label + "] at " + pos.toShortString()), true);
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.worldgen", finalKind.name(), entry.label, pos.toShortString()), true);
 								return 1;
 							})))
 					.then(CommandManager.literal("mega")
@@ -441,12 +436,11 @@ public final class DescentCommands {
 										}
 									}
 									default -> {
-										ctx.getSource().sendError(Text.literal(
-												"Use: swarm | keeper | ufo | seeker"));
+										ctx.getSource().sendError(Text.translatable("drmd.command.usage", "swarm | keeper | ufo | seeker"));
 										return 0;
 									}
 								}
-								ctx.getSource().sendFeedback(() -> Text.literal("Spawned mega creature: " + type), true);
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.mega.spawn", type), true);
 								return 1;
 							}))
 							.then(CommandManager.literal("uforeactordelay")
@@ -470,7 +464,7 @@ public final class DescentCommands {
 											default -> null;
 										};
 										if (mode == null) {
-											ctx.getSource().sendError(Text.literal("Use: crash | shockwave"));
+											ctx.getSource().sendError(Text.translatable("drmd.command.usage", "crash | shockwave"));
 											return 0;
 										}
 										var world = p.getServerWorld();
@@ -479,12 +473,12 @@ public final class DescentCommands {
 											ufo = com.terminaldetector.drmd.world.mega.SkyUfoEntity.findNear(world, p.getBlockPos(), 5);
 										}
 										if (ufo == null) {
-											ctx.getSource().sendError(Text.literal("No Sky UFO nearby"));
+											ctx.getSource().sendError(Text.translatable("drmd.command.ufo.missing"));
 											return 0;
 										}
 										ufo.forceDestructionMode(mode);
 										ufo.destroyFromCore(world, p, "debug " + modeArg);
-										ctx.getSource().sendFeedback(() -> Text.literal("Sky UFO destruction forced: " + modeArg), true);
+										ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.ufo.destroy", modeArg), true);
 										return 1;
 									})))
 							.then(CommandManager.literal("ufodebug")
@@ -498,7 +492,7 @@ public final class DescentCommands {
 													default -> null;
 												};
 												if (virtual == null) {
-													ctx.getSource().sendError(Text.literal("Use: on | off"));
+													ctx.getSource().sendError(Text.translatable("drmd.command.usage", "on | off"));
 													return 0;
 												}
 												var world = p.getServerWorld();
@@ -507,11 +501,11 @@ public final class DescentCommands {
 													ufo = com.terminaldetector.drmd.world.mega.SkyUfoEntity.findNear(world, p.getBlockPos(), 64);
 												}
 												if (ufo == null) {
-													ctx.getSource().sendError(Text.literal("No Sky UFO nearby"));
+													ctx.getSource().sendError(Text.translatable("drmd.command.ufo.missing"));
 													return 0;
 												}
 												ufo.forceVirtualFlight(world, virtual);
-												ctx.getSource().sendFeedback(() -> Text.literal("Sky UFO uses a physical block hull; virtual/world-copy switching is retired."), false);
+												ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.ufo.physical"), false);
 												return 1;
 											})))
 									.then(CommandManager.literal("box").executes(ctx -> {
@@ -522,11 +516,11 @@ public final class DescentCommands {
 											ufo = com.terminaldetector.drmd.world.mega.SkyUfoEntity.findNear(world, p.getBlockPos(), 64);
 										}
 										if (ufo == null) {
-											ctx.getSource().sendError(Text.literal("No Sky UFO nearby"));
+											ctx.getSource().sendError(Text.translatable("drmd.command.ufo.missing"));
 											return 0;
 										}
 										ufo.debugOutlineBox(world);
-										ctx.getSource().sendFeedback(() -> Text.literal("Sky UFO collision box outlined"), true);
+										ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.ufo.box"), true);
 										return 1;
 									}))))
 					.then(CommandManager.literal("scars")
@@ -536,10 +530,8 @@ public final class DescentCommands {
 								int n = ow == null ? 0
 										: com.terminaldetector.drmd.world.scar.ScarMapState.get(ow).size();
 								boolean dh = com.terminaldetector.drmd.world.compat.DistantHorizonsCompat.isPresent();
-								ctx.getSource().sendFeedback(() -> Text.literal(
-										"Reactor scars=" + n + " cells · far view = "
-												+ (dh ? "Distant Horizons"
-												: "vanilla only — install modrinth.com/mod/distanthorizons")),
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.scars",
+										n, dh ? Text.literal("Distant Horizons") : Text.translatable("drmd.command.scars.vanilla")),
 										false);
 								return 1;
 							})
@@ -551,8 +543,7 @@ public final class DescentCommands {
 										if (ow == null) return 0;
 										com.terminaldetector.drmd.world.scar.ScarMapState.get(ow)
 												.scarBlock(p.getBlockX(), p.getBlockZ());
-										ctx.getSource().sendFeedback(() -> Text.literal(
-												"Reactor scar recorded for this region. Expanded physics applies new scars once when the surface is loaded."), true);
+										ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.scars.painted"), true);
 										return 1;
 									})))
 					.then(CommandManager.literal("megacity")
@@ -623,24 +614,19 @@ public final class DescentCommands {
 								var mem = com.terminaldetector.drmd.world.enclave.FactionMemory
 										.of(p.getServerWorld());
 								int rep = mem.getRep(p.getUuid(), site.origin);
-								ctx.getSource().sendFeedback(() -> Text.literal(
-										"Enclave cell — " + site.shortLabel()
-												+ " · rep=" + rep
-												+ " · " + site.anchor.getX() + " " + site.anchor.getZ()
-												+ " | herald: use / sneak-use for dialogue+quest"), false);
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.enclave",
+										site.shortLabel(), rep, site.anchor.getX(), site.anchor.getZ()), false);
 								return 1;
 							}))
 					.then(CommandManager.literal("orbit")
 							.executes(ctx -> {
 								ServerPlayerEntity p = ctx.getSource().getPlayer();
-								String desc = com.terminaldetector.drmd.world.orbit.OrbitBands.describe(
-										p.getBlockX(), p.getBlockY(), p.getBlockZ());
-								ctx.getSource().sendFeedback(() -> Text.literal(
-										"Orbit — " + desc
-												+ " | junk A Y=" + com.terminaldetector.drmd.world.orbit.OrbitBands.LAYER_A_Y
-												+ " B Y=" + com.terminaldetector.drmd.world.orbit.OrbitBands.LAYER_B_Y
-												+ " ring Y=" + com.terminaldetector.drmd.world.orbit.OrbitBands.RING_Y
-												+ " | End = above orbital top (separate)"), false);
+								var zone = OrbitBands.zoneAt(p.getBlockX(), p.getBlockY(), p.getBlockZ());
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.orbit",
+										Text.translatable("drmd.command.orbit." + zone.name().toLowerCase(java.util.Locale.ROOT)),
+										OrbitBands.RING_RADIUS, (int) OrbitBands.ringDist(p.getBlockX(), p.getBlockZ()),
+										p.getBlockY() >= WorldLevels.ORBITAL_TOP - 8 ? Text.translatable("drmd.command.orbit.seam") : Text.empty(),
+										OrbitBands.LAYER_A_Y, OrbitBands.LAYER_B_Y, OrbitBands.RING_Y), false);
 								return 1;
 							})
 							.then(CommandManager.literal("ring")
@@ -651,29 +637,21 @@ public final class DescentCommands {
 										int x = (int) (Math.cos(ang) * com.terminaldetector.drmd.world.orbit.OrbitBands.RING_RADIUS);
 										int z = (int) (Math.sin(ang) * com.terminaldetector.drmd.world.orbit.OrbitBands.RING_RADIUS);
 										p.requestTeleport(x, com.terminaldetector.drmd.world.orbit.OrbitBands.RING_Y, z);
-										ctx.getSource().sendFeedback(() -> Text.literal(
-												"Teleported to techno-ring deck"), true);
+										ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.orbit.tp"), true);
 										return 1;
 									})))
 					.then(CommandManager.literal("reactor")
 							.executes(ctx -> {
 								int breaches = com.terminaldetector.drmd.world.dungeon.FacilityReactorFight.activeBreaches();
 								int falls = com.terminaldetector.drmd.world.dungeon.ReactorAftermath.pendingFalls();
-								ctx.getSource().sendFeedback(() -> Text.literal(
-										"Reactor — active breaches=" + breaches
-												+ " pending meteor falls=" + falls
-												+ " | vitality ALIVE/SEMI_ALIVE/DEAD on technogenic dungeons"
-												+ " | destroy core → 90s escape → detonation"), false);
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.reactor.status", breaches, falls), false);
 								return 1;
 							}))
 					.then(CommandManager.literal("fate")
 							.executes(ctx -> {
 								var fate = com.terminaldetector.drmd.world.fate.WorldEndings.fate(
 										ctx.getSource().getServer());
-								ctx.getSource().sendFeedback(() -> Text.literal(
-										"World fate=" + fate
-												+ " | SILENCE←giga-reactor | VOID←dark_energy_bomb @ core"
-												+ " | see docs/WORLD_PHILOSOPHY.md"), false);
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.fate", fate.toString()), false);
 								return 1;
 							})
 							.then(CommandManager.argument("set", StringArgumentType.word())
@@ -696,11 +674,11 @@ public final class DescentCommands {
 												}
 											}
 											default -> {
-												ctx.getSource().sendError(Text.literal("Use: SILENCE | VOID | CONTINUING"));
+												ctx.getSource().sendError(Text.translatable("drmd.command.usage", "SILENCE | VOID | CONTINUING"));
 												return 0;
 											}
 										}
-										ctx.getSource().sendFeedback(() -> Text.literal("Fate → " + set), true);
+										ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.fate.set", set), true);
 										return 1;
 									})))
 					.then(CommandManager.literal("psychedelic")
@@ -709,22 +687,17 @@ public final class DescentCommands {
 								var ow = server.getOverworld();
 								boolean cfg = ow != null && ow.getDimensionEntry().matchesKey(com.terminaldetector.drmd.world.level.WorldGenerationProfile.Preset.INFINITY_PSYCHEDELIC.dimensionType());
 								if (ow == null) {
-									ctx.getSource().sendFeedback(() -> Text.literal(
-											"Psychedelic profile=" + cfg + " (no overworld)"), false);
+									ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.psychedelic.config", stateLabel(cfg)), false);
 									return 1;
 								}
 								var st = com.terminaldetector.drmd.world.DescentWorldState.get(ow);
-								String variant = st.getPsychedelicVariant() < 0 ? "unset"
-										: com.terminaldetector.drmd.world.psychedelic.PsychedelicFractal
-										.fromIndex(st.getPsychedelicVariant()).label
-										+ " (#" + st.getPsychedelicVariant() + ")";
-								ctx.getSource().sendFeedback(() -> Text.literal(
-										"Psychedelic — config=" + cfg
-												+ " world=" + st.isPsychedelic()
-												+ " variant=" + variant
-												+ " | kinds=" + com.terminaldetector.drmd.world.psychedelic.PsychedelicFractal.count()
-												+ " | dock Y=" + com.terminaldetector.drmd.world.psychedelic.PsychedelicWorldgen.SPAWN_Y
-												+ " | set config/drmd-server.properties psychedelicWorlds=true before world create"), false);
+								Text variant = st.getPsychedelicVariant() < 0 ? Text.translatable("drmd.command.psychedelic.unset")
+										: Text.literal(com.terminaldetector.drmd.world.psychedelic.PsychedelicFractal
+										.fromIndex(st.getPsychedelicVariant()).label + " (#" + st.getPsychedelicVariant() + ")");
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.psychedelic.status",
+										stateLabel(cfg), stateLabel(st.isPsychedelic()), variant,
+										com.terminaldetector.drmd.world.psychedelic.PsychedelicFractal.count(),
+										com.terminaldetector.drmd.world.psychedelic.PsychedelicWorldgen.SPAWN_Y), false);
 								return 1;
 							})
 							.then(CommandManager.literal("seed")
@@ -735,22 +708,19 @@ public final class DescentCommands {
 										if (ow == null) return 0;
 										var st = com.terminaldetector.drmd.world.DescentWorldState.get(ow);
 										if (st.isStockSeeded() && st.isPsychedelic()) {
-											ctx.getSource().sendFeedback(() -> Text.literal(
-													"Already psychedelic-seeded — variant #" + st.getPsychedelicVariant()), false);
+											ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.psychedelic.already", st.getPsychedelicVariant()), false);
 											return 1;
 										}
 										if (st.isStockSeeded() && !st.isPsychedelic()) {
-											ctx.getSource().sendError(Text.literal(
-													"World already stock-seeded as non-psychedelic. Use a fresh world + psychedelicWorlds=true."));
+											ctx.getSource().sendError(Text.translatable("drmd.command.psychedelic.fresh"));
 											return 0;
 										}
 										st.setPsychedelic(true);
 										com.terminaldetector.drmd.world.psychedelic.PsychedelicWorldgen.seed(server, st);
 										st.setStockSeeded(true);
-										ctx.getSource().sendFeedback(() -> Text.literal(
-												"Forced psychedelic seed — " + com.terminaldetector.drmd.world.psychedelic.PsychedelicFractal
-														.fromIndex(st.getPsychedelicVariant()).label
-														+ " (#" + st.getPsychedelicVariant() + ")"), true);
+										ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.psychedelic.seed",
+												com.terminaldetector.drmd.world.psychedelic.PsychedelicFractal
+													.fromIndex(st.getPsychedelicVariant()).label, st.getPsychedelicVariant()), true);
 										return 1;
 									}))
 							.then(CommandManager.literal("dock")
@@ -762,8 +732,7 @@ public final class DescentCommands {
 										FlightSystem.enable(p, d);
 										d.setGravityFactor(0f);
 										ModNetworking.syncPlayer(p, d);
-										ctx.getSource().sendFeedback(() -> Text.literal(
-												"Teleported to psychedelic void dock @ y=" + y), false);
+										ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.psychedelic.dock", y), false);
 										return 1;
 									})))
 					.then(CommandManager.literal("bomb")
@@ -784,8 +753,7 @@ public final class DescentCommands {
 								};
 								p.giveItemStack(stack);
 								p.giveItemStack(new ItemStack(ModItems.LASER_DESIGNATOR));
-								ctx.getSource().sendFeedback(() -> Text.literal(
-										"Bomb bay: " + name + " + laser designator"), false);
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.bomb.bay", name), false);
 								return 1;
 							}))
 							.executes(ctx -> {
@@ -801,28 +769,27 @@ public final class DescentCommands {
 								p.giveItemStack(new ItemStack(ModItems.BOMB_GUIDED, 4));
 								p.giveItemStack(new ItemStack(ModItems.LASER_DESIGNATOR));
 								p.giveItemStack(new ItemStack(ModItems.MEGA_LASER));
-								ctx.getSource().sendFeedback(() -> Text.literal("Full bomb bay + mega laser issued"), false);
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.bomb.full"), false);
 								return 1;
 							}))
 					.then(CommandManager.literal("laser")
 							.executes(ctx -> {
 								ServerPlayerEntity p = ctx.getSource().getPlayer();
 								p.giveItemStack(new ItemStack(ModItems.LASER_DESIGNATOR));
-								ctx.getSource().sendFeedback(() -> Text.literal("Laser designator ready"), false);
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.designator"), false);
 								return 1;
 							}))
 					.then(CommandManager.literal("atmosphere")
 							.executes(ctx -> {
 								ServerPlayerEntity p = ctx.getSource().getPlayer();
 								var band = com.terminaldetector.drmd.world.atmosphere.AtmosphereBand.at(p.getWorld(), p.getX(), p.getY(), p.getZ());
-								ctx.getSource().sendFeedback(() -> Text.literal(
-										"Atmosphere: " + band.label
-												+ (p.getWorld().getRegistryKey() == net.minecraft.world.World.END ? " [END vacuum]" : "")
-												+ " | drag=" + band.airDrag
-												+ " thrust×" + band.thrustScale
-												+ " blast×" + band.blastScale
-												+ " | smoke=" + com.terminaldetector.drmd.world.smoke.SmokeSystem.count(ctx.getSource().getWorld())
-												+ " fire=" + com.terminaldetector.drmd.world.fire.FireSystem.focusCount()), false);
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.atmosphere",
+										Text.translatable("drmd.command.atmosphere." + band.name().toLowerCase(java.util.Locale.ROOT)),
+										p.getWorld().getRegistryKey() == net.minecraft.world.World.END
+											? Text.translatable("drmd.command.atmosphere.end") : Text.empty(),
+										band.airDrag, band.thrustScale, band.blastScale,
+										com.terminaldetector.drmd.world.smoke.SmokeSystem.count(ctx.getSource().getWorld()),
+										com.terminaldetector.drmd.world.fire.FireSystem.focusCount()), false);
 								return 1;
 							}))
 					.then(CommandManager.literal("endreactor")
@@ -831,7 +798,7 @@ public final class DescentCommands {
 								var server = ctx.getSource().getServer();
 								var end = server.getWorld(net.minecraft.world.World.END);
 								if (end == null) {
-									ctx.getSource().sendError(Text.literal("End dimension unavailable"));
+									ctx.getSource().sendError(Text.translatable("drmd.command.end.missing"));
 									return 0;
 								}
 								com.terminaldetector.drmd.world.end.EndReactorState st =
@@ -839,8 +806,7 @@ public final class DescentCommands {
 								st.setBaseGenerated(false);
 								st.setPhase(com.terminaldetector.drmd.world.end.EndReactorState.Phase.SHIELDED);
 								com.terminaldetector.drmd.world.end.EndReactorSession.ensureBase(end);
-								ctx.getSource().sendFeedback(() -> Text.literal(
-										"End giga-reactor base forced — phase " + st.getPhase()), true);
+								ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.end.reactor", String.valueOf(st.getPhase())), true);
 								return 1;
 							}))
 			);
@@ -851,10 +817,9 @@ public final class DescentCommands {
 								   String name, String tip, boolean here)
 			throws com.mojang.brigadier.exceptions.CommandSyntaxException {
 		ctx.getSource().getPlayer(); // require player
-		ctx.getSource().sendFeedback(() -> Text.literal(
-				(here ? "§aInside " + name + " · " : "§7")
-						+ tip
-						+ " §8· biome plate · /d6 " + name.split("_")[0] + " tp"), false);
+		ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.plate.status",
+				here ? Text.translatable("drmd.command.plate.here", name) : Text.literal("§7"),
+				tip, name.equals("iron_guild") ? "guild" : name.split("_")[0]), false);
 		return 1;
 	}
 
@@ -863,15 +828,14 @@ public final class DescentCommands {
 			throws com.mojang.brigadier.exceptions.CommandSyntaxException {
 		ServerPlayerEntity p = ctx.getSource().getPlayer();
 		if (anchor == null) {
-			ctx.getSource().sendError(Text.literal("No " + label + " plate found"));
+			ctx.getSource().sendError(Text.translatable("drmd.command.plate.none", label));
 			return 0;
 		}
 		var world = p.getServerWorld();
 		int y = world.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,
 				anchor.getX(), anchor.getZ()) + 8;
 		p.requestTeleport(anchor.getX() + 0.5, y, anchor.getZ() + 0.5);
-		ctx.getSource().sendFeedback(() -> Text.literal(
-				"Teleported to " + label + " @ " + anchor.getX() + " " + anchor.getZ()), true);
+		ctx.getSource().sendFeedback(() -> Text.translatable("drmd.command.plate.tp", label, anchor.getX(), anchor.getZ()), true);
 		return 1;
 	}
 }

@@ -58,12 +58,12 @@ public final class TerrainMap3d {
 			scanAge = 999;
 			MinecraftClient mc = MinecraftClient.getInstance();
 			if (mc.player != null) {
-				mc.player.sendMessage(Text.literal("§bPYRO GX §f· 3D MAP ON §7(Tab+H)"), true);
+				mc.player.sendMessage(Text.translatable("message.drmd.map_on"), true);
 			}
 		} else {
 			MinecraftClient mc = MinecraftClient.getInstance();
 			if (mc.player != null) {
-				mc.player.sendMessage(Text.literal("§7SOL  /  3D MAP OFF"), true);
+				mc.player.sendMessage(Text.translatable("message.drmd.map_off"), true);
 			}
 		}
 	}
@@ -171,7 +171,7 @@ public final class TerrainMap3d {
 		ctx.fill(px - 2, py - 14, px + PANEL_W + 2, py + PANEL_H + 2, 0xEB000810);
 		ctx.fill(px - 2, py - 14, px + PANEL_W + 2, py - 13, FlightPalette.current().primary());
 		ctx.fill(px - 2, py + PANEL_H + 1, px + PANEL_W + 2, py + PANEL_H + 2, FlightPalette.current().primary());
-		ctx.drawText(mc.textRenderer, Text.literal("SOL  /  3D MAP"), px, py - 11, FlightPalette.current().primary(), false);
+		ctx.drawText(mc.textRenderer, Text.translatable("hud.drmd.map_header"), px, py - 11, FlightPalette.current().primary(), false);
 		ctx.drawText(mc.textRenderer, Text.literal("Tab+H"), px + PANEL_W - 36, py - 11, FlightPalette.current().muted(), false);
 
 		if (hasImpacts(mc)) {

@@ -142,7 +142,7 @@ public final class QuickGameModeScreen extends Screen {
         int half = Math.min(width / 2 - 3, Math.max(110, textRenderer.getWidth(hint) / 2 + 10));
         ctx.fill(mid - half, top - 22, mid + half, top + 56, 0xe609151f);
         ctx.fill(mid - half, top - 22, mid + half, top - 21, 0xff60ddea);
-        ctx.drawCenteredTextWithShadow(textRenderer, MODES.get(selected).getSimpleTranslatableName(),
+        ctx.drawCenteredTextWithShadow(textRenderer, Text.translatable(TITLE + "." + MODES.get(selected).getName()),
                 mid, top - 14, 0xfff6fbff);
         for (int i = 0; i < MODES.size(); i++) {
             int cx = left() + i * CELL + CELL / 2;
