@@ -1,0 +1,23 @@
+name: Attach verified Sol 83 files to its GitHub release
+on:
+  push:
+    branches: [releases/sol83-neoforge]
+    paths: ['.github/workflows/sol83-assets.yml']
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0b330e62365302959063c3cbd36cafe4f2469fc6
+          persist-credentials: false
+      - name: Verify and attach the six release files
+        working-directory: dist/releases/1.1.36-stage-b.12.13-neoforge.83
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum --check Sol83-SHA256.txt
+          gh release upload v1.1.36-stage-b.12.13-neoforge.83 *.jar *.zip *.mrpack *.md Sol83-SHA256.txt
